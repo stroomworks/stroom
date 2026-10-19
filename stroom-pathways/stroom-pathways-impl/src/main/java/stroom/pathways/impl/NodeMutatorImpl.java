@@ -687,14 +687,16 @@ public class NodeMutatorImpl {
                     ? NanoTime.ZERO
                     : startTime.subtract(parentStartTime);
             setOrExpand(constraints, pathNode, "sinceParentStart", sinceParentStart, false,
-                    messageReceiver, pathwaysDoc);
+                    messageReceiver, pathwaysDoc, effective);
         }
 
         // Set or expand flags.
-        setOrExpand(constraints, pathNode, "flags", span.getFlags(), false, messageReceiver, pathwaysDoc, effective);
+        setOrExpand(constraints, pathNode, "flags", span.getFlags(), false,
+                messageReceiver, pathwaysDoc, effective);
 
         // Set or expand kind.
-        setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false, messageReceiver, pathwaysDoc, effective);
+        setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false,
+                messageReceiver, pathwaysDoc, effective);
 
         // Create attribute sets. A span can legitimately carry no attributes at all, and then arrives
         // with a null list rather than an empty one.
@@ -874,10 +876,10 @@ public class NodeMutatorImpl {
         if (value instanceof AnyValue || value == null) {
             return false;
         }
-        if (!pathwaysDoc.isAllowPathwayMutation()) {
+        if (!pathwaysDoc.getLocks().isAllowConstraintMutation()) {
             return false;
         }
-        if (constraint == null && !pathwaysDoc.isAllowConstraintCreation()) {
+        if (constraint == null && !pathwaysDoc.getLocks().isAllowConstraintDiscovery()) {
             return false;
         }
         // A constraint with one end left open is noted like any other. Only the end being learnt is
@@ -1064,7 +1066,7 @@ public class NodeMutatorImpl {
             return current;
         }
         if (current != null && !(current instanceof NanoTimeValue) && !(current instanceof NanoTimeRange)) {
-            if (!pathwaysDoc.isAllowPathwayMutation()) {
+            if (!pathwaysDoc.getLocks().isAllowConstraintMutation()) {
                 messageReceiver.log(Severity.ERROR, () ->
                         "Unexpected type found: " + location.get() + " " + value);
                 return current;
@@ -1091,7 +1093,7 @@ public class NodeMutatorImpl {
         if (result.equals(current)) {
             return current;
         }
-        if (!pathwaysDoc.isAllowPathwayMutation()) {
+        if (!pathwaysDoc.getLocks().isAllowConstraintMutation()) {
             messageReceiver.log(Severity.ERROR, () ->
                     "Time exceeds constraint: " + location.get() + " " + value);
             return current;

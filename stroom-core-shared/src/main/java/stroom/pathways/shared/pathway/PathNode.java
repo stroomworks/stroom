@@ -70,8 +70,7 @@ public class PathNode {
                     @JsonProperty("constraints") final Map<String, Constraint> constraints,
                     @JsonProperty("timesUsed") final long timesUsed,
                     @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
-                    @JsonProperty("retiredTime") final NanoTime retiredTime) {
-                    @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
+                    @JsonProperty("retiredTime") final NanoTime retiredTime,
                     @JsonProperty("locks") final PathwayLocks locks) {
         this.uuid = uuid;
         this.name = name;
@@ -94,7 +93,7 @@ public class PathNode {
                     final List<String> nodePath,
                     final List<PathNode> children,
                     final Map<String, Constraint> constraints) {
-        this(uuid, name, nodePath, children, constraints, 0L, null, null);
+        this(uuid, name, nodePath, children, constraints, 0L, null, null, PathwayLocks.builder().build());
     }
 
     public PathNode(final String name,

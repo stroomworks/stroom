@@ -731,7 +731,8 @@ public class PathwayEditPresenter
         // just those two, combined.
         constraintListPresenter.setData(node,
                 readOnly,
-                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getNodePath)));
+                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getNodePath)),
+                PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks)));
         // How often the model has been taught something about this node is not on the node — the
         // changes say it. Asked of the drawing, which has already worked it out to size the node by,
         // so the two cannot disagree about it.
@@ -749,8 +750,6 @@ public class PathwayEditPresenter
         getView().getNodeLayerContainer().show(infoTab.equals(tab)
                 ? nodeInfoPresenter
                 : constraintListPresenter);
-                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getPath)),
-                PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks)));
     }
 
     // Puts a node whose locks have changed back into the model this tab holds. The node is immutable,
