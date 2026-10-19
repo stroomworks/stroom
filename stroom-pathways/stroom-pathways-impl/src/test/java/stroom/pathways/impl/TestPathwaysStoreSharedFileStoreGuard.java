@@ -84,7 +84,9 @@ class TestPathwaysStoreSharedFileStoreGuard {
         // These tests are about the guard, so the user always holds the permission.
         when(securityContext.hasDocumentPermission(any(), any())).thenReturn(true);
         final Provider<ClusterLockService> lockServiceProvider = () -> clusterLockService;
-        storeImpl = new PathwaysStoreImpl(storeFactory, securityContext, serialiser, lockServiceProvider);
+        // These tests are about the guard, which never looks for a traces store.
+        storeImpl = new PathwaysStoreImpl(storeFactory, securityContext, serialiser, lockServiceProvider,
+                () -> null);
         shared = Files.createDirectories(tempDir.resolve("pathways_shared"));
     }
 
@@ -155,7 +157,7 @@ class TestPathwaysStoreSharedFileStoreGuard {
         // "Could not tell" must not read as "no data": unlocking the settings on an unreachable mount
         // is how a model gets orphaned by a change that looked safe.
         final Path unreadable = Files.createDirectories(tempDir.resolve("unreadable"));
-        Files.createDirectories(unreadable.resolve(PathwaysShardStore.SHARDS_DIR_NAME));
+        Files.createDirectories(unreadable.resolve(PlanBConstants.SHARDS_DIR_NAME));
 
         // Running as root defeats permission removal, so there would be nothing to observe.
         Assumptions.assumeThat(System.getProperty("user.name")).isNotEqualTo("root");
@@ -171,7 +173,7 @@ class TestPathwaysStoreSharedFileStoreGuard {
     }
 
     private void givenAModel() throws IOException {
-        Files.createDirectories(shared.resolve(PathwaysShardStore.SHARDS_DIR_NAME).resolve(UUID));
+        Files.createDirectories(shared.resolve(PlanBConstants.SHARDS_DIR_NAME).resolve(UUID));
     }
 
     private static PathwaysDoc doc(final int shardCount, final Path sharedPath) {

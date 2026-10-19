@@ -46,6 +46,8 @@ public class PathwaysSettingsViewImpl
         extends ViewWithUiHandlers<PathwaysSettingsUiHandlers>
         implements PathwaysSettingsView, ReadOnlyChangeHandler {
 
+    private static final SimpleDuration DEFAULT_NARROWING_WINDOW = new SimpleDuration(7, TimeUnit.DAYS);
+
     private final Widget widget;
     private final SharedFileStoreSettingsWidget sharedFileStoreWidget;
 
@@ -55,6 +57,8 @@ public class PathwaysSettingsViewImpl
     SimplePanel infoFeed;
     @UiField
     DurationPicker temporalOrderingTolerance;
+    @UiField
+    DurationPicker narrowingWindow;
     @UiField
     TextArea ignoredSpanNames;
     @UiField
@@ -69,6 +73,9 @@ public class PathwaysSettingsViewImpl
         sharedFileStore.setWidget(sharedFileStoreWidget.asWidget());
         temporalOrderingTolerance.smallTimeMode();
         temporalOrderingTolerance.setValue(new SimpleDuration(0, TimeUnit.NANOSECONDS));
+        // Counted in whole days whatever is typed, so the form offers nothing finer.
+        narrowingWindow.wholeDaysMode();
+        narrowingWindow.setValue(DEFAULT_NARROWING_WINDOW);
     }
 
     @Override
@@ -79,6 +86,28 @@ public class PathwaysSettingsViewImpl
     @Override
     public void setInfoFeedView(final View view) {
         this.infoFeed.setWidget(view.asWidget());
+    }
+
+    @Override
+    public SimpleDuration getNarrowingWindow() {
+        return narrowingWindow.getValue();
+    }
+
+    @Override
+    public void setNarrowingWindow(final SimpleDuration narrowingWindow) {
+        this.narrowingWindow.setValue(inWholeDays(narrowingWindow));
+    }
+
+    // The picker offers whole days and more, and a window shorter than a day is held to a day when it
+    // is used. A document given something shorter by import or by the API therefore shows the day it
+    // will actually be held to, rather than a unit the picker cannot display.
+    private static SimpleDuration inWholeDays(final SimpleDuration window) {
+        if (window == null || window.getTimeUnit() == null) {
+            return DEFAULT_NARROWING_WINDOW;
+        }
+        return window.getTimeUnit().getPrimitiveValue() < TimeUnit.DAYS.getPrimitiveValue()
+                ? new SimpleDuration(1, TimeUnit.DAYS)
+                : window;
     }
 
     @Override
@@ -156,6 +185,7 @@ public class PathwaysSettingsViewImpl
     @Override
     public void onReadOnly(final boolean readOnly) {
         temporalOrderingTolerance.setEnabled(!readOnly);
+        narrowingWindow.setEnabled(!readOnly);
         ignoredSpanNames.setEnabled(!readOnly);
         ignoredAttributes.setEnabled(!readOnly);
         sharedFileStoreWidget.onReadOnly(readOnly);
@@ -163,6 +193,11 @@ public class PathwaysSettingsViewImpl
 
     @UiHandler("temporalOrderingTolerance")
     public void onTemporalOrderingTolerance(final ValueChangeEvent<SimpleDuration> e) {
+        fireChange();
+    }
+
+    @UiHandler("narrowingWindow")
+    public void onNarrowingWindow(final ValueChangeEvent<SimpleDuration> e) {
         fireChange();
     }
 

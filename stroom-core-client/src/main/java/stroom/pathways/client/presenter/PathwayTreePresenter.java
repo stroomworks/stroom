@@ -37,6 +37,8 @@ import stroom.util.shared.PageRequest;
 import stroom.util.shared.PageResponse;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.button.client.InlineSvgToggleButton;
+import stroom.widget.popup.client.presenter.PopupPosition;
+import stroom.widget.tab.client.view.GlobalResizeObserver;
 import stroom.widget.util.client.ElementUtil;
 import stroom.widget.util.client.MySingleSelectionModel;
 
@@ -46,6 +48,7 @@ import com.google.gwt.dom.client.Node;
 import com.google.gwt.dom.client.NodeList;
 import com.google.gwt.dom.client.Style;
 import com.google.gwt.dom.client.Style.Position;
+import com.google.gwt.event.dom.client.ContextMenuEvent;
 import com.google.gwt.safehtml.shared.SafeHtmlUtils;
 import com.google.gwt.user.client.Timer;
 import com.google.gwt.user.client.ui.HTML;
@@ -61,6 +64,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 
 public class PathwayTreePresenter
         extends MyPresenterWidget<PathwayTreeView> {
@@ -73,7 +77,7 @@ public class PathwayTreePresenter
     // through, the next step arrives before a long run has finished and every node is caught part
     // way through one; a single pass finishes and settles before the drawing is replaced.
     private static final String HIGHLIGHT_ONCE_CLASS = "pathway-node--changed-once";
-    // A route walked, which is marked differently from a change: each node keeps a ring once the walk
+    // A path walked, which is marked differently from a change: each node keeps a ring once the walk
     // has reached it, so what has been covered can be seen rather than held in the reader's head.
     private static final String WALK_CLASS = "pathway-node--walk";
     // What draws the line reaching a node, and what clears it again once the node has been reached.
@@ -89,10 +93,10 @@ public class PathwayTreePresenter
     private static final String GRAPH_PULSE = "pathway-node-changed-ring";
     private static final String TREE_PULSE = "pathway-node-changed";
     private static final int PULSE_MS = 1100;
-    // How long the walk waits between one node and the next. The same for every route however many
-    // nodes it has: worked out from the length instead, a long route would travel so fast that the
+    // How long the walk waits between one node and the next. The same for every path however many
+    // nodes it has: worked out from the length instead, a long path would travel so fast that the
     // walk could not be followed, which is the whole of what it is for.
-    private static final int ROUTE_STAGGER_MS = 400;
+    private static final int PATH_STAGGER_MS = 400;
     private static final String GRAPH_TITLE = "Show as a graph";
     private static final String TREE_TITLE = "Show as a tree";
     private static final int MAX_HISTORY = 20000;
@@ -103,9 +107,17 @@ public class PathwayTreePresenter
     private final RestFactory restFactory;
     private final PathwayViewport viewport;
     private Runnable viewChangeHandler;
+    // Told when a node is asked about on the drawing, so whoever knows what can be done with one can
+    // offer it. Not decided here: this draws the model and says what was picked, and what a reader may
+    // do with a node belongs with the things that would do it.
+    private BiConsumer<PathNode, PopupPosition> nodeMenuHandler;
     private boolean historyPending;
     private boolean blanked;
     private String wantedSelection;
+    // Whether the drawing was last made against a panel with no size. Put right when the panel has
+    // one, rather than on every showing, so a reader who zoomed in and looked at something else keeps
+    // the drawing where they left it.
+    private boolean drewWhileHidden;
     private final Timer historyRequest = new Timer() {
         @Override
         public void run() {
@@ -145,7 +157,7 @@ public class PathwayTreePresenter
     private Map<String, List<Integer>> highlighted = Collections.emptyMap();
     // Whether what is picked out is a walk, which is shown one node after another and once, rather
     // than a change, which moved every node it touched at the same moment.
-    private boolean highlightedRoute;
+    private boolean highlightedPath;
     // Which runs of work that happened at the same time begin at each node, against the moment each
     // begins at. By node uuid, which is how the line into it is found.
     private Map<String, List<int[]>> runStarts = Collections.emptyMap();
@@ -186,11 +198,30 @@ public class PathwayTreePresenter
         // is neither, so it hangs off the panel rather than off the drawing.
         html.getElement().getStyle().setPosition(Position.RELATIVE);
         viewport = new PathwayViewport(html);
+        // Asked of whichever drawing is on show rather than of the one on show now, because the
+        // toolbar swaps them and fitting is a button press that can come at any time after that.
+        viewport.setArea(() -> renderer.drawnArea());
+        // Scaling the drawing does not draw it again, so what it measures in screen pixels rather
+        // than in its own units is put right here instead.
+        viewport.setScaleHandler(() -> renderer.rescale(html.getElement(), viewport.scale()));
         view.setDataWidget(html);
     }
 
     @Override
     protected void onBind() {
+        // A drawing is fitted and placed against the room it has. Made while its panel was off screen
+        // it was fitted against nothing, and the fit is spent, so showing the panel again leaves it
+        // zoomed out and off centre. Watched here rather than waiting to be told: what matters is the
+        // panel having a size, and nothing above knows that better than the panel does — a tab behind
+        // another measures nothing whichever way it came to be hidden.
+        GlobalResizeObserver.addListener(html.getElement(), element -> {
+            if (drewWhileHidden && html.getOffsetWidth() > 0 && html.getOffsetHeight() > 0) {
+                drewWhileHidden = false;
+                viewport.fitOnNextDraw();
+                refresh(false);
+            }
+        });
+
         super.onBind();
         // Follows the button rather than deciding for itself which clicks count: the button turns
         // itself over on any click it accepts, and a drawing that disagreed with the icon on it would
@@ -203,10 +234,8 @@ public class PathwayTreePresenter
                 return;
             }
 
-            final Element target = e.getNativeEvent().getEventTarget().cast();
             // Not from the buttons sitting over the drawing: they are there to be pressed.
-            if (target != null && ElementUtil.findParent(target, element ->
-                    NullSafe.isNonBlankString(element.getId()), 3) != null) {
+            if (isControl(e.getNativeEvent().getEventTarget().cast())) {
                 return;
             }
             viewport.startDrag(e.getClientX(), e.getClientY());
@@ -214,8 +243,33 @@ public class PathwayTreePresenter
 
         registerHandler(html.addMouseMoveHandler(e -> viewport.drag(e.getClientX(), e.getClientY())));
 
+        // The wheel scales the drawing rather than scrolling it. Only the graph: the tree is a list
+        // read top to bottom, where a wheel means what it means everywhere else. The browser's own
+        // answer is refused, or the panel would scroll as well as scale.
+        registerHandler(html.addMouseWheelHandler(e -> {
+            if (!renderer.isPannable()) {
+                return;
+            }
+            e.preventDefault();
+            if (e.isNorth()) {
+                viewport.zoomIn(e.getClientX(), e.getClientY());
+            } else {
+                viewport.zoomOut(e.getClientX(), e.getClientY());
+            }
+        }));
+
+        // A closer look at whatever was double clicked. The two clicks inside it still do what a click
+        // does, so a node is picked out as well as moved in on, which is what someone double clicking
+        // a node is asking for.
+        registerHandler(html.addDoubleClickHandler(e -> {
+            if (!renderer.isPannable() || isControl(e.getNativeEvent().getEventTarget().cast())) {
+                return;
+            }
+            viewport.zoomIn(e.getClientX(), e.getClientY());
+        }));
+
         // Showing another tab takes the drawing off the screen, and putting anything back on the
-        // screen starts every animation it carries over again. A route already walked would walk
+        // screen starts every animation it carries over again. A path already walked would walk
         // itself a second time for no reason but the reader having looked at something else, so the
         // drawing is put into the state the walk leaves it in on the way out.
         registerHandler(html.addAttachHandler(e -> {
@@ -251,6 +305,39 @@ public class PathwayTreePresenter
             }
         }));
 
+        // Asking about a node on the drawing. The node is picked out first, because everything offered
+        // acts on whatever is picked and a menu over a node the reader had not chosen would act
+        // somewhere else. The browser's own menu is refused: what it offers over a drawing is nothing
+        // anyone wants here.
+        registerHandler(html.addDomHandler(e -> {
+            final Element target = e.getNativeEvent().getEventTarget().cast();
+            if (target == null || nodeMenuHandler == null) {
+                return;
+            }
+            final Element node = ElementUtil.findParent(target, element ->
+                    NullSafe.isNonBlankString(element.getAttribute("uuid")), 3);
+            if (node == null) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            final PathNode picked = nodeMap.get(node.getAttribute("uuid"));
+            select(picked, node);
+            nodeMenuHandler.accept(picked, new PopupPosition(
+                    e.getNativeEvent().getClientX(), e.getNativeEvent().getClientY()));
+        }, ContextMenuEvent.getType()));
+    }
+
+    @Override
+    protected void onUnbind() {
+        GlobalResizeObserver.removeListener(html.getElement());
+        super.onUnbind();
+    }
+
+    // The drawing's own buttons, which are the only things on it carrying an id.
+    private static boolean isControl(final Element target) {
+        return target != null && ElementUtil.findParent(target, element ->
+                NullSafe.isNonBlankString(element.getId()), 3) != null;
     }
 
     // Selecting must not redraw the tree. Rebuilding it throws away where the view is scrolled to, so
@@ -412,6 +499,10 @@ public class PathwayTreePresenter
      * Told whenever the drawing is swapped for the other one, so a view around this one can offer
      * whatever only makes sense against one of them.
      */
+    public void setNodeMenuHandler(final BiConsumer<PathNode, PopupPosition> nodeMenuHandler) {
+        this.nodeMenuHandler = nodeMenuHandler;
+    }
+
     public void setViewChangeHandler(final Runnable viewChangeHandler) {
         this.viewChangeHandler = viewChangeHandler;
     }
@@ -456,12 +547,12 @@ public class PathwayTreePresenter
      * touched. They are picked out for a moment rather than marked, because it is what just happened
      * that is worth seeing, not a state the node is in.
      *
-     * <p>All at once, because a change moved all of them at the same moment. A route did not, and has
-     * {@link #setHighlightedRoute(List, Map)} instead.
+     * <p>All at once, because a change moved all of them at the same moment. A path did not, and has
+     * {@link #setHighlightedPath(List, Map)} instead.
      */
     public void setHighlighted(final List<List<String>> paths) {
         highlighted = new HashMap<>();
-        highlightedRoute = false;
+        highlightedPath = false;
         runStarts = Collections.emptyMap();
         holds = Collections.emptyList();
         // All at one moment, so one place each and all of them the same.
@@ -469,14 +560,14 @@ public class PathwayTreePresenter
     }
 
     /**
-     * The nodes a route ran, in the sequence it ran them. Picked out one after another rather than
+     * The nodes a path ran, in the sequence it ran them. Picked out one after another rather than
      * together, so the walk can be followed rather than only seen.
      */
-    public void setHighlightedRoute(final List<List<List<String>>> moments,
+    public void setHighlightedPath(final List<List<List<String>>> moments,
                                     final Map<String, List<int[]>> runStarts,
                                     final List<Integer> holds) {
         highlighted = new HashMap<>();
-        highlightedRoute = true;
+        highlightedPath = true;
         this.runStarts = NullSafe.map(runStarts);
         this.holds = NullSafe.list(holds);
         // Which moments of the walk each node lights at. A node the walk comes back to is held off
@@ -496,6 +587,17 @@ public class PathwayTreePresenter
      */
     public void setDocRef(final DocRef docRef) {
         this.docRef = docRef;
+    }
+
+    /**
+     * How often the model has been taught something about one node, and when it last was, as at the
+     * point the drawing is showing. Taken from here rather than worked out again so that anything
+     * else saying it cannot disagree with the picture.
+     */
+    public NodeChange getChange(final List<String> nodePath) {
+        return nodePath == null
+                ? null
+                : counts.node(nodePath);
     }
 
     /**
@@ -630,7 +732,12 @@ public class PathwayTreePresenter
         if (waiting()) {
             html.setHTML(SafeHtmlUtils.EMPTY_SAFE_HTML);
             blanked = true;
-            wantedSelection = was;
+            // Whatever was on show, or else whatever was already waiting to be picked out. A second
+            // drawing made before the first has anything to draw has nothing on show to remember, and
+            // taking that as the answer would forget the node the first one asked for.
+            if (was != null) {
+                wantedSelection = was;
+            }
             selectionModel.clear();
             return;
         }
@@ -649,7 +756,7 @@ public class PathwayTreePresenter
         wantedSelection = null;
 
         // Worked out before the drawing is built as well as after it: the drawing is made faint
-        // around the nodes a route ran, and then they are marked on it.
+        // around the nodes a path ran, and then they are marked on it.
         final Map<String, List<Integer>> wanted = wanted();
 
         final RenderRequest request = new RenderRequest(pathway, layout, byUuid(), usageAsAt(),
@@ -661,11 +768,12 @@ public class PathwayTreePresenter
                         ? NullSafe.get(pathway, Pathway::getRoot)
                         : layout),
                 showKey,
-                // Only a route says which nodes did not run. A change touched the nodes it touched
+                // Only a path says which nodes did not run. A change touched the nodes it touched
                 // and says nothing about the rest, so nothing is faded for one.
-                highlightedRoute
+                highlightedPath
                         ? wanted.keySet()
-                        : Collections.emptySet());
+                        : Collections.emptySet(),
+                viewport.scale());
 
         // Changed in place where the drawing on the screen is of the same model laid out the same
         // way, which is what stepping through the history is: only how large each node is, what
@@ -674,6 +782,13 @@ public class PathwayTreePresenter
         // be taken off and put back, and every animation starts again — which is what makes a replay
         // hard to watch. The renderer says whether it managed it; anything else falls through to
         // building the lot, which is always right.
+        if (html.getOffsetWidth() <= 0 || html.getOffsetHeight() <= 0) {
+            // Fitted and placed against a panel with no size, which is what a panel on a tab nobody
+            // is looking at measures. Noted so it can be made again once there is something to
+            // measure.
+            drewWhileHidden = true;
+        }
+
         final boolean changedInPlace = keep && renderer.update(html.getElement(), request);
         if (!changedInPlace) {
             // The element that scrolls is the one being rebuilt below, so where it had got to has to
@@ -736,7 +851,7 @@ public class PathwayTreePresenter
     private Map<String, NodeChange> byUuid() {
         final Map<String, NodeChange> byUuid = new HashMap<>();
         nodeMap.values().forEach(node -> {
-            final NodeChange change = counts.node(node.getPath());
+            final NodeChange change = counts.node(node.getNodePath());
             if (change != null) {
                 byUuid.put(node.getUuid(), change);
             }
@@ -754,7 +869,7 @@ public class PathwayTreePresenter
         }
         final Map<String, List<Integer>> wanted = new HashMap<>();
         nodeMap.values().forEach(node -> {
-            final List<Integer> places = highlighted.get(key(node.getPath()));
+            final List<Integer> places = highlighted.get(key(node.getNodePath()));
             if (places != null) {
                 wanted.put(node.getUuid(), places);
             }
@@ -762,18 +877,18 @@ public class PathwayTreePresenter
         return wanted;
     }
 
-    // How far apart to start the nodes of the route on show. Nothing for a change, whose nodes all
+    // How far apart to start the nodes of the path on show. Nothing for a change, whose nodes all
     // moved at once.
     private int stagger() {
-        return highlightedRoute
-                ? ROUTE_STAGGER_MS
+        return highlightedPath
+                ? PATH_STAGGER_MS
                 : 0;
     }
 
     // What to run on a node the walk reaches, or nothing where the stylesheet already says how — which
     // is a change, whose nodes all move at one moment and need no list.
     private String pulse() {
-        if (!highlightedRoute) {
+        if (!highlightedPath) {
             return null;
         }
         return renderer == graphRenderer
@@ -811,7 +926,7 @@ public class PathwayTreePresenter
     }
 
     private String highlightClass() {
-        if (highlightedRoute) {
+        if (highlightedPath) {
             // Walked once: the nodes are held off one after another to show the walk, and running that
             // over and over would replay it rather than show it.
             return WALK_CLASS;
@@ -847,7 +962,7 @@ public class PathwayTreePresenter
             holdOff(child(element, PathwayGraphRenderer.LABEL_CLASS), places.get(0) * stagger);
         }
 
-        // The line reaching a node, drawn over the gap before that node lights so the route traces
+        // The line reaching a node, drawn over the gap before that node lights so the path traces
         // itself along rather than blinking from one node to the next. A line is long and thin and can
         // still be seen where a ring round a dot cannot.
         // Drawn again for every arrival, because one line joins these two nodes however often the walk
@@ -864,7 +979,7 @@ public class PathwayTreePresenter
 
         // The badges on the line into a node, one for each run of work happening at the same time that
         // begins there. The drawing puts one empty badge on every line, because which runs there are
-        // is not known until a route is picked; the number and when it shows are written on here.
+        // is not known until a path is picked; the number and when it shows are written on here.
         //
         // A node that opens two runs — two of them beginning by doing the same thing — needs a badge
         // for each, taken by copying the one already drawn rather than building svg by hand. A badge
@@ -903,7 +1018,7 @@ public class PathwayTreePresenter
                                      final int durationMs) {
         // Two runs for every arrival: the line draws itself over the gap before the node it reaches,
         // and then clears again while that node is pinged. What is left is the drawing as it was, so a
-        // magenta stretch travels along the route rather than the whole of it staying painted over.
+        // magenta stretch travels along the path rather than the whole of it staying painted over.
         // Later runs are put after earlier ones because where two of them would say different things
         // about the line, the last one said wins, and the last one said is the one whose turn it is.
         final StringBuilder names = new StringBuilder();

@@ -18,7 +18,6 @@ package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBufferFactory;
 import stroom.bytebuffer.impl6.ByteBuffers;
-import stroom.cluster.lock.api.ClusterLockService;
 import stroom.docref.DocRef;
 import stroom.pathways.impl.TraceProcessor.ApplyOutcome;
 import stroom.pathways.shared.PathwaysDoc;
@@ -28,20 +27,23 @@ import stroom.planb.impl.dao.trace.IgnoredSpans;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.planb.impl.dao.trace.QueueItem;
 import stroom.planb.impl.dao.trace.QueueItemReader;
-import stroom.planb.impl.fs.ShardQueue;
+import stroom.planb.impl.fs.MergeContext;
+import stroom.planb.impl.fs.MergeResult;
+import stroom.planb.impl.fs.MergeStrategy;
+import stroom.planb.impl.fs.OperationMarker;
 import stroom.planb.impl.serde.trace.HexStringUtil;
+import stroom.planb.shared.PlanBDocument;
 import stroom.planb.shared.SharedFileStoreSettings;
-import stroom.security.api.SecurityContext;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.logging.LogUtil;
 import stroom.util.metrics.Metrics;
 import stroom.util.shared.NullSafe;
+import stroom.util.shared.Severity;
 
 import com.codahale.metrics.Counter;
 import com.codahale.metrics.Meter;
 import jakarta.inject.Inject;
-import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
@@ -49,15 +51,11 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -68,7 +66,7 @@ import java.util.function.Consumer;
  * both live on the shared filesystem.
  */
 @Singleton
-public class PathwaysProcessor {
+public class PathwaysProcessor implements MergeStrategy {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(PathwaysProcessor.class);
 
@@ -78,158 +76,165 @@ public class PathwaysProcessor {
      * <p>Bounded both ways because either bound alone can be wrong: a few enormous items outlast a
      * count bound, and a flood of tiny ones outlasts nothing. Kept well under the minute at which
      * {@code DbClusterLock} warns about a long hold, which also narrows the window in which a lease
-     * lost mid-batch can matter.
+     * lost part way through a hold can matter.
      *
      * <p>Both numbers are guesses until a run against real traffic replaces them.
      */
     static final int MAX_ITEMS_PER_HOLD = 50;
     static final Duration MAX_TIME_PER_HOLD = Duration.ofSeconds(30);
 
-    /**
-     * Shards worked at once by this node.
-     *
-     * <p>Shards are independent — one lock each, one queue folder each — so working them one after
-     * another would make a pass take the sum of their holds rather than the longest of them. At the
-     * bound above, a node with eight busy shards would need four minutes for a pass the scheduler
-     * starts every minute.
-     *
-     * <p>Deliberately not the Plan B merge thread count. The two compete for the same shared
-     * filesystem but are sized for different work, and silently spending a budget meant for merging
-     * would make each harder to reason about.
-     */
-    static final int SHARD_THREADS = 4;
 
-    private final PathwaysStore pathwaysStore;
+    /** When each shard was last narrowed, kept beside the shard on the shared file store. */
+    private static final OperationMarker NARROWED_MARKER =
+            new OperationMarker(PlanBConstants.NARROWED_LAST_FILE_NAME);
+
     private final PathwaysShardStore shardStore;
     private final MessageReceiverFactory messageReceiverFactory;
     private final PathwaySerde pathwaySerde;
-    private final ClusterLockService clusterLockService;
-    private final SecurityContext securityContext;
+    private final MutationLog mutationLog;
+    private final PathwayNarrower pathwayNarrower;
     private final ByteBuffers byteBuffers;
     private final ByteBufferFactory byteBufferFactory;
 
-    private final ExecutorService shardExecutor;
     private final Meter tracesApplied;
-    private final Counter itemsQuarantined;
+    private final Counter itemsFailed;
 
     /**
      * What the last pass saw, so the gauges can report it without listing the shared filesystem
      * themselves. At most one cycle stale, which is fine for a backlog, and it keeps a metrics scrape
      * off the shared mount and out of the permission checks that reading a document needs.
      */
-    private volatile long lastQueueDepth;
-    private volatile long lastOldestItemAgeMs;
+    private final Map<String, Backlog> backlogByShard = new ConcurrentHashMap<>();
 
     @Inject
-    public PathwaysProcessor(final PathwaysStore pathwaysStore,
-                                  final PathwaysShardStore shardStore,
-                                  final MessageReceiverFactory messageReceiverFactory,
-                                  final PathwaySerde pathwaySerde,
-                                  final ClusterLockService clusterLockService,
-                                  final SecurityContext securityContext,
-                                  final ByteBuffers byteBuffers,
-                                  final ByteBufferFactory byteBufferFactory,
-                                  final Metrics metrics) {
-        this.pathwaysStore = pathwaysStore;
+    public PathwaysProcessor(final MutationLog mutationLog,
+                             final PathwaysShardStore shardStore,
+                             final MessageReceiverFactory messageReceiverFactory,
+                             final PathwaySerde pathwaySerde,
+                             final PathwayNarrower pathwayNarrower,
+                             final ByteBuffers byteBuffers,
+                             final ByteBufferFactory byteBufferFactory,
+                             final Metrics metrics) {
+        this.mutationLog = mutationLog;
         this.shardStore = shardStore;
         this.messageReceiverFactory = messageReceiverFactory;
         this.pathwaySerde = pathwaySerde;
-        this.clusterLockService = clusterLockService;
-        this.securityContext = securityContext;
+        this.pathwayNarrower = pathwayNarrower;
         this.byteBuffers = byteBuffers;
         this.byteBufferFactory = byteBufferFactory;
-        this.shardExecutor = createShardExecutor();
 
         this.tracesApplied = metrics.registrationBuilder(getClass())
                 .addNamePart("tracesApplied")
                 .meter()
                 .createAndRegister();
-        this.itemsQuarantined = metrics.registrationBuilder(getClass())
-                .addNamePart("itemsQuarantined")
+        this.itemsFailed = metrics.registrationBuilder(getClass())
+                .addNamePart("itemsFailed")
                 .counter()
                 .createAndRegister();
         metrics.registrationBuilder(getClass())
                 .addNamePart("queueDepth")
                 .addNamePart(Metrics.COUNT)
-                .gauge(() -> lastQueueDepth)
+                .gauge(() -> backlogByShard.values().stream().mapToLong(Backlog::items).sum())
                 .register();
         metrics.registrationBuilder(getClass())
                 .addNamePart("oldestItem")
                 .addNamePart(Metrics.AGE_MS)
-                .gauge(() -> lastOldestItemAgeMs)
+                .gauge(() -> backlogByShard.values().stream().mapToLong(Backlog::oldestAgeMs).max().orElse(0))
                 .register();
     }
 
-    public void exec() {
-        securityContext.asProcessingUser(() -> {
-            long depth = 0;
-            long oldestAgeMs = 0;
-            for (final DocRef docRef : NullSafe.list(pathwaysStore.list())) {
-                try {
-                    final Backlog backlog = processDocument(docRef);
-                    depth += backlog.items();
-                    oldestAgeMs = Math.max(oldestAgeMs, backlog.oldestAgeMs());
-                } catch (final RuntimeException e) {
-                    // One unreadable or mid-deletion document must not stop the others being drained.
-                    LOGGER.error(() -> LogUtil.message("Error draining pathways queue for '{}': {}",
-                            docRef, e.getMessage()), e);
-                }
-            }
-            lastQueueDepth = depth;
-            lastOldestItemAgeMs = oldestAgeMs;
-        });
+    /**
+     * Whether this shard's model is due a narrowing — the only work a pathways document has that does
+     * not arrive as an item. A shard that has gone quiet still has to be opened for it, because
+     * narrowing is exactly what a model nobody is exercising any more needs: its paths should be
+     * falling away.
+     */
+    @Override
+    public boolean maintenanceDue(final PlanBDocument doc, final int shardIndex) {
+        final PathwaysDoc pathwaysDoc = (PathwaysDoc) doc;
+        final SharedFileStoreSettings settings = pathwaysDoc.getSharedFileStore();
+        return settings != null
+               && NullSafe.isNonBlankString(settings.getSharedPath())
+               && narrowingDue(shardStore.sharedDocDir(pathwaysDoc), shardIndex, Instant.now());
     }
 
-    private Backlog processDocument(final DocRef docRef) {
-        final PathwaysDoc doc = pathwaysStore.readDocument(docRef);
-        final SharedFileStoreSettings settings = doc == null
-                ? null
-                : doc.getSharedFileStore();
-        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())) {
-            // Nothing has been configured, so nothing was ever written for it.
-            return Backlog.NONE;
-        }
-        long items = 0;
-        long oldestAgeMs = 0;
-        final Instant now = Instant.now();
-        final List<CompletableFuture<Void>> inFlight = new ArrayList<>();
-        for (final int shard : shardsInRandomOrder(ShardQueue.shardCount(settings))) {
-            if (Thread.currentThread().isInterrupted()) {
-                LOGGER.debug("Interrupted, starting no more shards this pass");
-                break;
-            }
-            final ShardQueue queue = ShardQueue.of(settings, doc.getUuid(), shard);
-            final List<Path> waiting = queue.itemsOldestFirst();
-            if (waiting.isEmpty()) {
-                // Look before locking. A contended tryLock costs a warning and a query against
-                // cluster_lock to report who holds it, and most shards have nothing most cycles, so
-                // taking the lock only where there is work is most of the difference between quiet
-                // logs and sixty a minute.
-                continue;
-            }
-            items += waiting.size();
-            oldestAgeMs = Math.max(oldestAgeMs,
-                    now.toEpochMilli() - QueueItem.orderKeyOf(waiting.getFirst()));
+    /**
+     * The same lock the screens take when they write to a shard — see {@code PathwaysService} — so
+     * that a reader editing a model and a pass applying traces to it cannot hold one shard at once.
+     */
+    @Override
+    public String lockName(final PlanBDocument doc, final int shardIndex) {
+        return lockName(doc.getUuid(), shardIndex);
+    }
 
-            final String lockName = lockName(doc.getUuid(), shard);
-            inFlight.add(CompletableFuture
-                    // Each shard re-establishes the processing user: the identity is held per thread,
-                    // so it does not travel to a pool thread on its own.
-                    .runAsync(() -> securityContext.asProcessingUser(
-                            () -> clusterLockService.tryLock(
-                                    lockName, () -> drain(doc, shard, queue))),
-                            shardExecutor)
-                    .exceptionally(t -> {
-                        LOGGER.error(() -> LogUtil.message("Error draining {}: {}",
-                                queue, t.getMessage()), t);
-                        return null;
-                    }));
-        }
-        // Wait, so that a pass does not report a backlog it has not finished working and does not
-        // overlap the next one.
-        CompletableFuture.allOf(inFlight.toArray(new CompletableFuture[0])).join();
+    /**
+     * Applies this shard's queued traces to its model, narrows the model if that is due, and
+     * publishes it — inside the cluster lock the caller is holding.
+     *
+     * @param queueDirs the traces handed over to this shard, oldest first. Empty where the shard was
+     *                  opened only because its narrowing fell due.
+     * @return what went in, so the caller can delete it now the model holding it is published, and
+     * what failed, so the attempt is counted against it. What is left out is offered again.
+     */
+    @Override
+    public MergeResult mergeShard(final MergeContext ctx, final List<Path> queueDirs) {
+        final PathwaysDoc doc = (PathwaysDoc) ctx.doc();
+        // Asked again once the lock was held, so this is not what was decided before it: on a cluster
+        // another node may have narrowed this shard and stamped the marker since.
+        final boolean narrowNow = ctx.maintenanceDue();
 
-        return new Backlog(items, oldestAgeMs);
+        recordBacklog(doc, ctx.shardIndex(), queueDirs);
+
+        final List<Path> applied = new ArrayList<>();
+        final Map<Path, Exception> failures = new LinkedHashMap<>();
+        try {
+            shardStore.withShard(doc, ctx.shardIndex(),
+                    localDir -> work(doc, queueDirs, narrowNow, localDir, applied, failures));
+        } catch (final IOException e) {
+            // The model could not be taken down or put back, so nothing here was committed. Saying
+            // nothing was applied is the whole point: every item is offered again next cycle rather
+            // than being deleted here.
+            LOGGER.error(() -> LogUtil.message("Could not work shard {} of {}, leaving {} item(s): {}",
+                    ctx.shardIndex(), doc.getName(), queueDirs.size(), e.getMessage()), e);
+            return MergeResult.none();
+        }
+
+        if (narrowNow) {
+            // Stamped after the shard is safely back, and whether or not the narrowing changed
+            // anything — the work was done either way, and a model already as narrow as its window
+            // does not need looking at again today.
+            shardStore.sharedDocDir(doc)
+                    .ifPresent(dir -> NARROWED_MARKER.recordRun(dir, ctx.shardIndex()));
+        }
+        // What went in, so the caller can mark those merged and delete them now the model holding
+        // them is published. What is left out is offered again next cycle.
+        return new MergeResult(applied, failures);
+    }
+
+    // What was waiting for this shard when it was opened, for the gauges. Kept per shard rather than
+    // summed, because a shard another node is working is not reported here at all and its last known
+    // depth is a better answer than nothing.
+    private void recordBacklog(final PathwaysDoc doc, final int shardIndex, final List<Path> queueDirs) {
+        long oldestAgeMs = 0L;
+        if (!queueDirs.isEmpty()) {
+            try {
+                oldestAgeMs = System.currentTimeMillis() - QueueItem.orderKeyOf(queueDirs.get(0));
+            } catch (final RuntimeException e) {
+                // Something in the folder this pass is about to work is not named like an item.
+                // Worth saying, but not worth giving up the shard for: a gauge is not the work.
+                LOGGER.warn(() -> "Could not read the age of " + queueDirs.get(0) + ": " + e.getMessage());
+            }
+        }
+        backlogByShard.put(doc.getUuid() + "/" + shardIndex,
+                new Backlog(queueDirs.size(), oldestAgeMs));
+    }
+
+    // Whether this shard has been narrowed today. A shard that never has, or whose marker cannot be
+    // read, is due — which is also how deleting the marker file asks for a narrowing by hand.
+    private boolean narrowingDue(final Optional<Path> docDir, final int shard, final Instant now) {
+        return docDir
+                .map(dir -> PathwayNarrower.narrowingDue(NARROWED_MARKER.lastRun(dir, shard), now))
+                .orElse(false);
     }
 
     static String lockName(final String pathwaysDocUuid, final int shard) {
@@ -245,49 +250,65 @@ public class PathwaysProcessor {
         return "pathways-" + pathwaysDocUuid + "-";
     }
 
-    // Applies what this hold has time for into a local copy of the shard's model, pushes the model
-    // back, then deletes exactly what went into it.
-    private void drain(final PathwaysDoc doc,
-                       final int shardIndex,
-                       final ShardQueue queue) {
-        final List<Path> applied = new ArrayList<>();
-        try {
-            shardStore.withShard(doc, shardIndex,
-                    localDir -> applyBatch(doc, queue, localDir, applied));
-        } catch (final IOException e) {
-            // The model could not be taken down or put back, so nothing here was committed. Leaving
-            // the items queued is the whole point: they are applied again by whoever gets the shard
-            // next, rather than being dropped on the floor here.
-            LOGGER.error(() -> LogUtil.message("Could not work shard {} of {}, leaving {} item(s) queued: {}",
-                    shardIndex, doc.getName(), applied.size(), e.getMessage()), e);
-            return;
+    // Everything this hold does to the shard, in the order it happens: the waiting traces widen the
+    // model, and then the narrowing takes back whatever has fallen outside the window — so a run of
+    // widenings and the narrowing that answers them land in the history in that order.
+    private boolean work(final PathwaysDoc doc,
+                         final List<Path> queueDirs,
+                         final boolean narrowNow,
+                         final Path localDir,
+                         final List<Path> applied,
+                         final Map<Path, Exception> failures) {
+        // A shard opened only because its narrowing is due has nothing waiting, and applying nothing
+        // still opens the document's feed.
+        boolean changed = !queueDirs.isEmpty()
+                          && applyQueuedTraces(doc, queueDirs, localDir, applied, failures);
+        if (narrowNow) {
+            changed = narrow(doc, localDir) || changed;
         }
-        queue.delete(applied);
+        return changed;
+    }
+
+    private boolean narrow(final PathwaysDoc doc, final Path localDir) {
+        // Collected rather than written as the narrowing goes: opening the feed opens a stream
+        // whether or not anything is put in it, and a model already as narrow as its window has
+        // nothing to say — which is most models most days.
+        final List<String> lines = new ArrayList<>();
+        final boolean changed = pathwayNarrower.narrow(localDir,
+                PathwayNarrower.oldestDayInWindow(doc, Instant.now()),
+                (severity, message) -> lines.add(message.get()));
+        if (!lines.isEmpty()) {
+            withMessageReceiver(messageReceiverFactory, doc, messages ->
+                    lines.forEach(line -> messages.log(Severity.INFO, () -> line)));
+        }
+        return changed;
     }
 
     // Fills `applied` with the items that went in, so the caller can delete exactly those once the
     // model is safely back on the shared store. Returns whether the local model changed, which is what
     // decides whether it is worth pushing.
-    private boolean applyBatch(final PathwaysDoc doc,
-                               final ShardQueue queue,
+    private boolean applyQueuedTraces(final PathwaysDoc doc,
+                               final List<Path> queueDirs,
                                final Path localDir,
-                               final List<Path> applied) {
+                               final List<Path> applied,
+                               final Map<Path, Exception> failures) {
         final Instant deadline = Instant.now().plus(MAX_TIME_PER_HOLD);
         final Counts counts = new Counts();
 
         try (final PathwaysDb pathwaysDb = PathwaysDb.create(localDir, byteBuffers, false)) {
-            withMessageReceiver(doc, messageReceiver -> {
+            withMessageReceiver(messageReceiverFactory, doc, messageReceiver -> {
                 try (final LmdbWriter writer = pathwaysDb.createWriter()) {
-                    final TraceProcessor traceProcessor = new TraceProcessor(byteBuffers, pathwaySerde,
+                    final TraceProcessor traceProcessor = new TraceProcessor(mutationLog, byteBuffers,
+                            pathwaySerde,
                             new IgnoredAttributes(doc.getIgnoredAttributes()),
                             new IgnoredSpans(doc.getIgnoredSpanNames()));
-                    for (final Path item : queue.itemsOldestFirst()) {
+                    for (final Path item : queueDirs) {
                         if (Thread.currentThread().isInterrupted()) {
                             // The lock's heartbeat interrupts us when it cannot renew. Carrying on
                             // regardless is how two nodes end up working one shard, so stop and leave
-                            // the rest queued.
-                            LOGGER.warn(() -> "Interrupted part way through " + queue
-                                              + ", leaving the rest queued");
+                            // the rest for next time.
+                            LOGGER.warn(() -> "Interrupted part way through shard "
+                                              + localDir + ", leaving the rest");
                             break;
                         }
                         if (applied.size() >= MAX_ITEMS_PER_HOLD || Instant.now().isAfter(deadline)) {
@@ -298,16 +319,21 @@ public class PathwaysProcessor {
                                     messageReceiver, counts)) {
                                 applied.add(item);
                             } else {
-                                // Deleting is irreversible and nothing here applied, so the item is
-                                // set aside where it can still be looked at.
-                                itemsQuarantined.inc();
-                                queue.quarantine(item, "it holds a trace with no root span");
+                                // Nothing here applied and deleting is irreversible, so it is handed
+                                // back as a failure: the attempt is counted against it, and once it
+                                // has failed enough times it stops being offered.
+                                itemsFailed.inc();
+                                failures.put(item, new IllegalStateException(
+                                        "The item holds a trace with no root span"));
                             }
                         } catch (final Exception e) {
-                            itemsQuarantined.inc();
-                            queue.quarantine(item, e);
+                            itemsFailed.inc();
+                            failures.put(item, e);
                         }
                     }
+                    // Once the hold's traces are in, before the commit that ends it.
+                    traceProcessor.writeHistories(writer, pathwaysDb);
+                    traceProcessor.writeObservedValues(writer, pathwaysDb);
                     writer.commit();
                 }
             });
@@ -317,10 +343,10 @@ public class PathwaysProcessor {
 
         final int itemCount = applied.size();
         final long traceCount = counts.traces;
-        LOGGER.debug(() -> LogUtil.message("Applied {} item(s) holding {} trace(s) from {}",
-                itemCount, traceCount, queue));
+        LOGGER.debug(() -> LogUtil.message("Applied {} item(s) holding {} trace(s) into {}",
+                itemCount, traceCount, localDir));
 
-        // Only worth copying the model back up if a trace actually landed in it. A batch of traces
+        // Only worth copying the model back up if a trace actually landed in it. Traces
         // this shard had already seen changes nothing, and pushing then would move the whole file to
         // say so.
         return counts.changed;
@@ -350,7 +376,8 @@ public class PathwaysProcessor {
                         HexStringUtil.decode(root.getTraceId()),
                         traceId -> Optional.of(trace),
                         doc,
-                        messageReceiver);
+                        messageReceiver,
+                        reader.getSource());
                 counts.changed |= outcome == ApplyOutcome.APPLIED;
                 allDealtWith[0] &= outcome != ApplyOutcome.NOT_APPLICABLE;
             });
@@ -358,9 +385,14 @@ public class PathwaysProcessor {
         return allDealtWith[0];
     }
 
-    // Findings go to the document's info feed, as one stream per shard per hold. A document with no
-    // feed still learns; it just has nowhere to report what it found, which beats not learning at all.
-    private void withMessageReceiver(final PathwaysDoc doc, final Consumer<MessageReceiver> work) {
+    // Findings go to the document's info feed, as one stream per run of work. A document with no feed
+    // still learns; it just has nowhere to report what it found, which beats not learning at all.
+    //
+    // Static and shared, because the narrowing reports what it changed to the same feed and by the
+    // same rule. Two copies of the rule would mean a document that reported one and not the other.
+    static void withMessageReceiver(final MessageReceiverFactory messageReceiverFactory,
+                                    final PathwaysDoc doc,
+                                    final Consumer<MessageReceiver> work) {
         final DocRef infoFeed = doc.getInfoFeed();
         if (infoFeed == null || infoFeed.getName() == null) {
             work.accept((severity, message) -> {
@@ -374,50 +406,19 @@ public class PathwaysProcessor {
     // --------------------------------------------------------------------------------
 
 
-    /** Mutable across the lambdas that walk a batch. */
+    /** Mutable across the lambdas that walk the waiting traces. */
     private static final class Counts {
 
         private long traces;
         private boolean changed;
     }
 
-    // Sets an unreadable item aside rather than deleting or retrying it: retrying stalls the shard
-    // forever on the same item, and deleting destroys the only copy of whatever went wrong.
-
-    private static ExecutorService createShardExecutor() {
-        final AtomicInteger threadNo = new AtomicInteger();
-        return new ThreadPoolExecutor(
-                SHARD_THREADS,
-                SHARD_THREADS,
-                60L,
-                TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(),
-                runnable -> {
-                    final Thread thread = new Thread(
-                            runnable, "Pathways Queue Drain #" + threadNo.incrementAndGet());
-                    thread.setDaemon(true);
-                    thread.setPriority(3);
-                    return thread;
-                });
-    }
-
-    // Randomised so that nodes starting a cycle together do not all queue up on the same shard.
-    private static List<Integer> shardsInRandomOrder(final int shardCount) {
-        final List<Integer> shards = new ArrayList<>(shardCount);
-        for (int i = 0; i < shardCount; i++) {
-            shards.add(i);
-        }
-        Collections.shuffle(shards);
-        return shards;
-    }
-
 
     // --------------------------------------------------------------------------------
 
 
-    /** What one document had waiting at the start of a pass. */
+    /** What was waiting for one shard when it was opened. */
     private record Backlog(long items, long oldestAgeMs) {
 
-        private static final Backlog NONE = new Backlog(0, 0);
     }
 }

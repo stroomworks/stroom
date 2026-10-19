@@ -29,6 +29,9 @@ import stroom.planb.impl.dao.trace.QueueItem;
 import stroom.planb.impl.dao.trace.QueueItemWriter;
 import stroom.planb.impl.dao.trace.TraceDb;
 import stroom.planb.impl.data.value.SpanKV;
+import stroom.planb.impl.fs.MergeContext;
+import stroom.planb.impl.fs.MergeResult;
+import stroom.planb.impl.fs.OperationMarker;
 import stroom.planb.impl.fs.ShardQueue;
 import stroom.planb.impl.serde.trace.HexStringUtil;
 import stroom.planb.impl.serde.trace.SpanKey;
@@ -48,17 +51,19 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -67,6 +72,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
@@ -92,8 +98,6 @@ class TestPathwaysProcessor {
     Path tempDir;
 
     @Mock
-    private PathwaysStore pathwaysStore;
-    @Mock
     private ClusterLockService clusterLockService;
     @Mock
     private SecurityContext securityContext;
@@ -102,7 +106,11 @@ class TestPathwaysProcessor {
     @Mock
     private MessageReceiverFactory messageReceiverFactory;
 
+    private static final OperationMarker NARROWED_MARKER =
+            new OperationMarker(PlanBConstants.NARROWED_LAST_FILE_NAME);
+
     private Path pathwaysShared;
+    private Path narrowedMarkers;
     private Path bucketDir;
     private PlanBDoc tracesDoc;
     private PathwaysDoc pathwaysDoc;
@@ -116,14 +124,13 @@ class TestPathwaysProcessor {
     void setUp() throws IOException {
         MockitoAnnotations.openMocks(this);
         pathwaysShared = Files.createDirectories(tempDir.resolve("pathways_shared"));
+        narrowedMarkers = Files.createDirectories(tempDir.resolve("pathways_shards"));
 
         pathwaysDoc = PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
                 .sharedFileStore(new SharedFileStoreSettings(SHARD_COUNT, pathwaysShared.toString()))
                 .build();
-        doReturn(List.of(pathwaysDoc.asDocRef())).when(pathwaysStore).list();
-        doReturn(pathwaysDoc).when(pathwaysStore).readDocument(any());
 
         // Run the supplied work rather than mocking out the thing under test.
         doAnswer(invocation -> {
@@ -153,6 +160,14 @@ class TestPathwaysProcessor {
             return lastChanged;
         }).when(shardStore).withShard(any(), anyInt(), any());
 
+        // Where the marker saying when each shard was last narrowed lives. Every shard is marked as
+        // narrowed just now, so nothing is due unless a test says so — an unmarked shard is due, which
+        // is what makes a fresh install narrow everything once.
+        doReturn(Optional.of(narrowedMarkers)).when(shardStore).sharedDocDir(any());
+        for (int shard = 0; shard < SHARD_COUNT; shard++) {
+            NARROWED_MARKER.recordRun(narrowedMarkers, shard);
+        }
+
         tracesDoc = PlanBDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("test-traces")
@@ -162,16 +177,19 @@ class TestPathwaysProcessor {
         bucketDir = Files.createDirectories(tempDir.resolve("bucket"));
 
         processor = new PathwaysProcessor(
-                pathwaysStore, shardStore, messageReceiverFactory,
+                new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                shardStore, messageReceiverFactory,
                 new PathwaySerde(BYTE_BUFFER_FACTORY),
-                clusterLockService, securityContext,
+                new PathwayNarrower(new PathwaySerde(BYTE_BUFFER_FACTORY),
+                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                        BYTE_BUFFERS),
                 BYTE_BUFFERS, BYTE_BUFFER_FACTORY,
                 () -> new MetricRegistry());
     }
 
     @Test
     void anEmptyShardIsNeverLocked() {
-        processor.exec();
+        runPass();
 
         verify(clusterLockService, never()).tryLock(anyString(), any(Runnable.class));
     }
@@ -181,7 +199,7 @@ class TestPathwaysProcessor {
         final int shard = 2;
         writeItem(shard, 1_000L, 1);
 
-        processor.exec();
+        runPass();
 
         verify(clusterLockService).tryLock(
                 eq(PathwaysProcessor.lockName(pathwaysDoc.getUuid(), shard)), any(Runnable.class));
@@ -195,7 +213,7 @@ class TestPathwaysProcessor {
         writeItem(1, 2_000L, 1);
         assertThat(itemsIn(1)).hasSize(2);
 
-        processor.exec();
+        runPass();
 
         assertThat(itemsIn(1)).as("an applied item is taken out of the queue").isEmpty();
     }
@@ -207,7 +225,7 @@ class TestPathwaysProcessor {
         }
         final int before = itemsIn(1).size();
 
-        processor.exec();
+        runPass();
 
         assertThat(itemsIn(1))
                 .as("one hold takes at most the bound, and the rest stay queued")
@@ -223,7 +241,7 @@ class TestPathwaysProcessor {
             writeItem(1, 1_000L + i, 1);
         }
 
-        processor.exec();
+        runPass();
 
         final List<Path> left = itemsIn(1);
         assertThat(left).hasSize(1);
@@ -252,7 +270,7 @@ class TestPathwaysProcessor {
             return null;
         }).when(clusterLockService).tryLock(anyString(), any(Runnable.class));
 
-        processor.exec();
+        runPass();
 
         assertThat(itemsIn(1))
                 .as("an interrupted process must not delete what it never applied")
@@ -262,55 +280,23 @@ class TestPathwaysProcessor {
     @Test
     void anUnreadableItemIsSetAsideAndTheRestStillApply() throws IOException {
         writeItem(1, 1_000L, 1);
-        corruptItem(1, 2_000L);
+        final Path bad = corruptItem(1, 2_000L);
         writeItem(1, 3_000L, 1);
 
-        processor.exec();
+        runPass();
 
         assertThat(itemsIn(1)).as("the readable items were applied and removed").isEmpty();
-        final Path quarantine = shardDir(1).resolve(ShardQueue.QUARANTINE_DIR_NAME);
-        assertThat(quarantine).isDirectory();
-        try (final Stream<Path> stream = Files.list(quarantine)) {
-            assertThat(stream.toList()).as("the bad item is kept, not destroyed").hasSize(1);
-        }
-    }
-
-    @Test
-    void shardsAreWorkedAtTheSameTime() throws IOException, InterruptedException {
-        final int busyShards = 3;
-        assertThat(PathwaysProcessor.SHARD_THREADS)
-                .as("the pool has to be able to hold every busy shard for this to mean anything")
-                .isGreaterThanOrEqualTo(busyShards);
-        for (int shard = 0; shard < busyShards; shard++) {
-            writeItem(shard, 1_000L, 1);
-        }
-
-        // Each shard announces itself and then waits for the others. Worked one after another, the
-        // first would wait out the timeout because the second could not have started yet.
-        final CountDownLatch allStarted = new CountDownLatch(busyShards);
-        final AtomicBoolean overlapped = new AtomicBoolean(true);
-        doAnswer(invocation -> {
-            allStarted.countDown();
-            if (!allStarted.await(5, TimeUnit.SECONDS)) {
-                overlapped.set(false);
-            }
-            invocation.getArgument(1, Runnable.class).run();
-            return null;
-        }).when(clusterLockService).tryLock(anyString(), any(Runnable.class));
-
-        processor.exec();
-
-        assertThat(overlapped.get()).as("every busy shard was in flight together").isTrue();
-        for (int shard = 0; shard < busyShards; shard++) {
-            assertThat(itemsIn(shard)).as("shard %s drained", shard).isEmpty();
-        }
+        assertThat(bad).as("the bad item is kept, not destroyed").isDirectory();
+        assertThat(bad.resolve(PlanBConstants.FAILED_FILE_NAME))
+                .as("and the attempt is counted against it; enough of them and it stops being offered")
+                .exists();
     }
 
     @Test
     void aTraceBecomesAPathwayInTheShardsModel() throws IOException {
         writeItem(1, 1_000L, 1);
 
-        processor.exec();
+        runPass();
 
         try (final PathwaysDb db = PathwaysDb.create(lastLocalDir, BYTE_BUFFERS, true)) {
             final List<String> names = new ArrayList<>();
@@ -326,17 +312,43 @@ class TestPathwaysProcessor {
     void aTraceAlreadyAppliedDoesNotMakeTheModelWorthPushing() throws IOException {
         final String traceId = "d".repeat(32);
         writeItem(1, 1_000L, traceId);
-        processor.exec();
+        runPass();
         assertThat(lastChanged).as("the first sighting builds a pathway").isTrue();
 
         // The same trace again, into the model that already holds it — which is what at-least-once
         // delivery makes routine. Nothing changes, so there is nothing worth copying back up.
         writeItem(1, 2_000L, traceId);
-        processor.exec();
+        runPass();
 
         assertThat(lastChanged)
                 .as("re-applying a trace this shard has seen is not worth a push")
                 .isFalse();
+    }
+
+    @Test
+    void aQuietShardIsStillWorkedWhenItIsDueANarrowing() throws IOException {
+        // Nothing queued anywhere, so nothing to apply. Shard 2 has no marker, which is how a shard
+        // that has never been narrowed presents.
+        Files.delete(narrowedMarkers.resolve("0002").resolve(PlanBConstants.NARROWED_LAST_FILE_NAME));
+
+        runPass();
+
+        verify(clusterLockService).tryLock(
+                eq(PathwaysProcessor.lockName(pathwaysDoc.getUuid(), 2)), any(Runnable.class));
+        verify(clusterLockService, never()).tryLock(
+                eq(PathwaysProcessor.lockName(pathwaysDoc.getUuid(), 1)), any(Runnable.class));
+    }
+
+    @Test
+    void aShardNarrowedIsNotNarrowedAgainUntilTheMarkerIsOldEnough() throws IOException {
+        Files.delete(narrowedMarkers.resolve("0002").resolve(PlanBConstants.NARROWED_LAST_FILE_NAME));
+        runPass();
+
+        // The pass stamped the marker, so the next one has no reason to open the shard.
+        clearInvocations(clusterLockService);
+        runPass();
+
+        verify(clusterLockService, never()).tryLock(anyString(), any(Runnable.class));
     }
 
     @Test
@@ -345,26 +357,89 @@ class TestPathwaysProcessor {
         // tryLock returning without running is how a lock held by another node presents.
         doAnswer(invocation -> null).when(clusterLockService).tryLock(anyString(), any(Runnable.class));
 
-        processor.exec();
+        runPass();
 
         assertThat(itemsIn(1)).as("someone else's turn, so nothing is consumed").hasSize(1);
     }
 
     @Test
     void aDocumentWithNoSharedFileStoreIsSkipped() {
-        doReturn(PathwaysDoc.builder()
+        final PathwaysDoc unconfigured = PathwaysDoc.builder()
                 .uuid(pathwaysDoc.getUuid())
                 .name("Unconfigured")
-                .build()).when(pathwaysStore).readDocument(any());
+                .build();
 
-        processor.exec();
-
-        verify(clusterLockService, never()).tryLock(anyString(), any(Runnable.class));
+        for (int shard = 0; shard < SHARD_COUNT; shard++) {
+            assertThat(processor.maintenanceDue(unconfigured, shard))
+                    .as("nothing was ever written for it, so there is nothing to lock a shard for")
+                    .isFalse();
+        }
     }
 
     // -----------------------------------------------------------------------
     // Fixture
     // -----------------------------------------------------------------------
+
+    /**
+     * One pass over the document, done the way Plan B's merge does it: ask the strategy which shards
+     * have work, then take each one's lock and run what it gave back.
+     *
+     * <p>Here rather than calling something on the processor, because there is nothing to call — the
+     * processor no longer drives a pass of its own, and a test that drove one would be testing a path
+     * nothing uses.
+     */
+    private void runPass() {
+        final Set<Integer> shards = new LinkedHashSet<>();
+        for (int shard = 0; shard < SHARD_COUNT; shard++) {
+            if (!itemsIn(shard).isEmpty()) {
+                shards.add(shard);
+            }
+        }
+        for (int shard = 0; shard < SHARD_COUNT; shard++) {
+            if (processor.maintenanceDue(pathwaysDoc, shard)) {
+                shards.add(shard);
+            }
+        }
+
+        for (final int shardIndex : shards) {
+            final List<Path> queueDirs = itemsIn(shardIndex);
+            final String lockName = processor.lockName(pathwaysDoc, shardIndex);
+            // Asked again under the lock, as the merge does, so the answer the work acts on is the
+            // one that was true when the shard was held.
+            final boolean maintenanceDue = processor.maintenanceDue(pathwaysDoc, shardIndex);
+            securityContext.asProcessingUser(() -> clusterLockService.tryLock(lockName, () -> {
+                final MergeResult result = processor.mergeShard(
+                        new MergeContext(pathwaysDoc, shardIndex, lockName, maintenanceDue),
+                        queueDirs);
+                // What the merge does with the answer: delete what went in, count the attempt
+                // against what did not.
+                result.appliedQueueDirs().forEach(TestPathwaysProcessor::deleteDir);
+                result.failures().keySet().forEach(TestPathwaysProcessor::countFailedAttempt);
+            }));
+        }
+    }
+
+    private static void deleteDir(final Path dir) {
+        try (final Stream<Path> paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (final IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void countFailedAttempt(final Path dir) {
+        try {
+            Files.writeString(dir.resolve(PlanBConstants.FAILED_FILE_NAME), "1");
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
 
     private void writeItem(final int shard, final long orderKey, final String traceIdHex)
             throws IOException {
@@ -409,15 +484,20 @@ class TestPathwaysProcessor {
             final Path dir = Files.createDirectories(shardDir(shard));
             new QueueItemWriter(BYTE_BUFFERS, BYTE_BUFFER_FACTORY,
                     Files.createDirectories(pathwaysShared.resolveSibling("local_build")))
-                    .write(bucket, traceIds, dir, orderKey);
+                    .write(bucket, traceIds, dir, orderKey, null);
         }
     }
 
     // A directory that looks like an item but holds no LMDB environment, so opening it fails the way
     // a truncated or half-copied item would.
-    private void corruptItem(final int shard, final long orderKey) throws IOException {
+    // The item is named here and the name handed back: QueueItem.newName puts a fresh uuid in every
+    // name it makes, so asking for it a second time gives a different directory.
+    private Path corruptItem(final int shard, final long orderKey) throws IOException {
         final Path dir = Files.createDirectories(shardDir(shard).resolve(QueueItem.newName(orderKey)));
         Files.writeString(dir.resolve(PlanBConstants.DATA_FILE_NAME), "not an lmdb file");
+        // Finished as far as anything can tell from outside, which is what makes it worth offering.
+        Files.writeString(dir.resolve(PlanBConstants.VERSION_FILE_NAME), Instant.now().toString());
+        return dir;
     }
 
     // Through ShardQueue, so this cannot drift from where the code under test reads.
@@ -425,13 +505,20 @@ class TestPathwaysProcessor {
         return ShardQueue.of(pathwaysDoc.getSharedFileStore(), pathwaysDoc.getUuid(), shard).dir();
     }
 
-    private List<Path> itemsIn(final int shard) throws IOException {
+    // What the merge would hand to the strategy: finished, not yet merged, oldest first.
+    private List<Path> itemsIn(final int shard) {
         final Path dir = shardDir(shard);
         if (!Files.isDirectory(dir)) {
             return List.of();
         }
         try (final Stream<Path> stream = Files.list(dir)) {
-            return stream.filter(QueueItem::isItem).sorted(QueueItem.BY_ORDER_KEY).toList();
+            return stream
+                    .filter(p -> Files.exists(p.resolve(PlanBConstants.VERSION_FILE_NAME)))
+                    .filter(p -> !Files.exists(p.resolve(PlanBConstants.FAILED_FILE_NAME)))
+                    .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                    .toList();
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 }

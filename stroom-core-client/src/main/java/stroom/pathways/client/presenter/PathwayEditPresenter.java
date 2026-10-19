@@ -34,6 +34,8 @@ import stroom.pathways.shared.PathwaysResource;
 import stroom.pathways.shared.UpdatePathway;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathUse;
+import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
@@ -46,11 +48,16 @@ import stroom.util.shared.NullSafe;
 import stroom.util.shared.PageRequest;
 import stroom.util.shared.PageResponse;
 import stroom.widget.button.client.ButtonView;
+import stroom.widget.menu.client.presenter.IconMenuItem;
+import stroom.widget.menu.client.presenter.Item;
+import stroom.widget.menu.client.presenter.ShowMenuEvent;
+import stroom.widget.popup.client.presenter.PopupPosition;
 import stroom.widget.tab.client.presenter.TabData;
 import stroom.widget.tab.client.presenter.TabDataImpl;
 import stroom.widget.tab.client.view.LinkTabBar;
 
 import com.google.gwt.core.client.GWT;
+import com.google.gwt.core.client.Scheduler;
 import com.google.gwt.user.client.Timer;
 import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
@@ -60,6 +67,7 @@ import com.gwtplatform.mvp.client.View;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * One pathway open as a tab of its own. A tab rather than a dialog because reading a model is not a
@@ -85,8 +93,16 @@ public class PathwayEditPresenter
      */
     private static final String TAB_TYPE = "Pathway";
     private static final double TREE_SHARE = 0.6;
+    private static final double LOWER_SHARE = 0.4;
 
     private Pathway pathway;
+    // What the two tables were showing when the drawing was last made. Everything the drawing takes
+    // from either of them follows from the one row it has picked, so a row each says whether a
+    // selection event would draw anything different. Written where the drawing is made rather than
+    // where a row is clicked, so that a selection cleared without an event — which is how switching
+    // tabs starts afresh — leaves nothing stale here to be compared against.
+    private Long drawnChange;
+    private PathUse drawnPath;
     // The document's locks, held so the constraint list can show a node or constraint lock weaker where
     // the document (or pathway) already denies what it locks.
     private PathwayLocks docLocks;
@@ -111,11 +127,18 @@ public class PathwayEditPresenter
     private boolean usageArrived;
     private final PathwayTreePresenter pathwayTreePresenter;
     private final ConstraintListPresenter constraintListPresenter;
+    private final NodeInfoPresenter nodeInfoPresenter;
     private final PathwayMutationListPresenter mutationListPresenter;
-    private final PathwayRouteListPresenter routeListPresenter;
-    private final TabData routesTab = new TabDataImpl("Routes");
+    private final PathwayPathListPresenter pathListPresenter;
     private final TabData changesTab = new TabDataImpl("Changes");
-    private TabData selectedTab = routesTab;
+    private final TabData pathsTab = new TabDataImpl("Paths");
+    private TabData selectedTab = changesTab;
+    // The middle panel's own tabs, which say different things about one node rather than different
+    // things about the pathway.
+    private final TabData constraintsTab = new TabDataImpl("Constraints");
+    private final TabData infoTab = new TabDataImpl("Node Info");
+    // Whether a node is already waiting to be shown, so a run of selection changes draws once.
+    private boolean nodePending;
     private final ButtonView saveButton;
     private final ButtonView playButton;
     private final ButtonView stopButton;
@@ -137,21 +160,25 @@ public class PathwayEditPresenter
                                 final PathwayEditView view,
                                 final PathwayTreePresenter pathwayTreePresenter,
                                 final ConstraintListPresenter constraintListPresenter,
+                                final NodeInfoPresenter nodeInfoPresenter,
                                 final PathwayMutationListPresenter mutationListPresenter,
-                                final PathwayRouteListPresenter routeListPresenter,
+                                final PathwayPathListPresenter pathListPresenter,
                                 final RestFactory restFactory) {
         super(eventBus, view);
         this.restFactory = restFactory;
         this.pathwayTreePresenter = pathwayTreePresenter;
         this.constraintListPresenter = constraintListPresenter;
+        this.nodeInfoPresenter = nodeInfoPresenter;
         this.mutationListPresenter = mutationListPresenter;
-        this.routeListPresenter = routeListPresenter;
+        this.pathListPresenter = pathListPresenter;
         view.setTree(pathwayTreePresenter.getView());
-        view.setConstraints(constraintListPresenter.getView());
+        view.getNodeTabBar().addTab(constraintsTab);
+        view.getNodeTabBar().addTab(infoTab);
+        showNodeTab(constraintsTab);
         // One at a time rather than side by side. Both are wide tables of the whole pathway and
         // neither is read while the other is, so sharing the strip left each too narrow to read.
-        view.getTabBar().addTab(routesTab);
         view.getTabBar().addTab(changesTab);
+        view.getTabBar().addTab(pathsTab);
 
         // On the tab's own toolbar rather than on any one panel's, because it is the pathway that is
         // saved rather than anything on show.
@@ -183,23 +210,43 @@ public class PathwayEditPresenter
         // tree says the same thing a row at a time.
         pathwayTreePresenter.setViewChangeHandler(this::showPlayButtons);
 
+        // What a reader can ask of a node, offered where the node is. Built here rather than on the
+        // drawing because everything it offers narrows the table beside it, and the drawing knows
+        // nothing of that.
+        pathwayTreePresenter.setNodeMenuHandler(this::showNodeMenu);
+
         registerHandler(pathwayTreePresenter.getSelectionModel()
                 .addSelectionChangeHandler(e -> {
-                    // The routes table can narrow itself to the node being looked at, and the drawing
-                    // is where that node is picked out, so it is told each time that moves.
-                    routeListPresenter.setSelectedNode(
-                            pathwayTreePresenter.getSelectionModel().getSelectedObject());
+                    // Both tables narrow themselves to the node picked out on the drawing, so both
+                    // are told each time that moves.
+                    final PathNode selectedNode =
+                            pathwayTreePresenter.getSelectionModel().getSelectedObject();
+                    pathListPresenter.setSelectedNode(selectedNode);
+                    mutationListPresenter.setSelectedNode(selectedNode);
                     showConstraints();
                 }));
 
-        registerHandler(mutationListPresenter.getSelectionModel().addSelectionHandler(e -> showModel()));
-        registerHandler(routeListPresenter.getSelectionModel().addSelectionHandler(e -> showModel()));
+        // Clicking the row that is already picked asks for nothing new. Drawing anyway would put the
+        // same model back against a later clock, and a node is coloured by how long since it last
+        // changed — so the whole drawing would come back older without anything having been learnt.
+        registerHandler(mutationListPresenter.getSelectionModel().addSelectionHandler(e -> {
+            if (!Objects.equals(drawnChange, mutationListPresenter.getSelectedSequence())) {
+                showModel();
+            }
+        }));
+        registerHandler(pathListPresenter.getSelectionModel().addSelectionHandler(e -> {
+            if (!Objects.equals(drawnPath, pathListPresenter.getSelectionModel().getSelected())) {
+                showModel();
+            }
+        }));
         registerHandler(getView().getTabBar().addSelectionHandler(e -> showTab(e.getSelectedItem())));
+        registerHandler(getView().getNodeTabBar()
+                .addSelectionHandler(e -> showNodeTab(e.getSelectedItem())));
         registerHandler(getView().getTabBar().addShowMenuHandler(e -> getEventBus().fireEvent(e)));
 
-        // Routes first: what the pathway actually does is what a reader opens it for, and the changes
+        // Paths first: what the pathway actually does is what a reader opens it for, and the changes
         // are how it came to be that way.
-        showTab(routesTab);
+        showTab(changesTab);
 
 //        registerHandler(getView().getDetails().addClickHandler(e -> {
 //            final Element target = e.getNativeEvent().getEventTarget().cast();
@@ -489,6 +536,24 @@ public class PathwayEditPresenter
         showPlayButtons();
     }
 
+    // Narrowing the paths to a node, from the drawing. The node has already been picked out by the
+    // time this runs, so every entry acts on the one the reader asked about.
+    private void showNodeMenu(final PathNode node, final PopupPosition position) {
+        if (node == null) {
+            return;
+        }
+        // What the menu offers is what the table under it can do, so it follows whichever tab is up.
+        final List<Item> items = changesTab.equals(selectedTab)
+                ? changeFilterItems()
+                : pathFilterItems();
+
+        ShowMenuEvent
+                .builder()
+                .items(items)
+                .popupPosition(position)
+                .fire(this);
+    }
+
     private void showPlayButtons() {
         final boolean graph = pathwayTreePresenter.isGraphShown();
         playButton.setVisible(graph && !stepper.isRunning());
@@ -504,15 +569,18 @@ public class PathwayEditPresenter
             return;
         }
 
+        drawnChange = mutationListPresenter.getSelectedSequence();
+        drawnPath = pathListPresenter.getSelectionModel().getSelected();
+
         // Set before the model is read, because the nodes are picked out as the drawing is built. The
-        // tab on show decides which selection picks them out, so a route left selected behind the
+        // tab on show decides which selection picks them out, so a path left selected behind the
         // Changes tab does not keep marking the drawing while changes are being clicked through.
         if (changesTab.equals(selectedTab)) {
-            pathwayTreePresenter.setHighlighted(mutationListPresenter.getSelectedPaths());
+            pathwayTreePresenter.setHighlighted(mutationListPresenter.getSelectedNodePaths());
         } else {
-            pathwayTreePresenter.setHighlightedRoute(routeListPresenter.getSelectedPaths(),
-                    routeListPresenter.getSelectedRunStarts(),
-                    routeListPresenter.getSelectedHolds());
+            pathwayTreePresenter.setHighlightedPath(pathListPresenter.getSelectedNodePaths(),
+                    pathListPresenter.getSelectedRunStarts(),
+                    pathListPresenter.getSelectedHolds());
         }
         // Winding the model back takes nodes out of it. Placing what is left from the model as it
         // stands now keeps every node where it was, rather than closing the gaps and moving
@@ -554,6 +622,57 @@ public class PathwayEditPresenter
 
     // Only the selected one is built into the strip, so the other stops drawing rather than being
     // hidden behind it.
+    // A change is made to one node, so there is only the one thing to ask of it. There is no
+    // counterpart to the paths menu's "avoiding", because the changes that were not made to a node are
+    // not about that node at all.
+    private List<Item> changeFilterItems() {
+        final PathwayMutationListPresenter.Filter filter = mutationListPresenter.getFilter();
+        final List<Item> items = new ArrayList<>();
+        items.add(new IconMenuItem.Builder()
+                .priority(1)
+                .icon(SvgImage.FILTER)
+                .text("Show changes to the selected node")
+                .command(() -> mutationListPresenter.setFilter(
+                        PathwayMutationListPresenter.Filter.SELECTED_NODE))
+                .enabled(filter != PathwayMutationListPresenter.Filter.SELECTED_NODE)
+                .build());
+        items.add(new IconMenuItem.Builder()
+                .priority(2)
+                .icon(SvgImage.UNDO)
+                .text("Show every change")
+                .command(() -> mutationListPresenter.setFilter(PathwayMutationListPresenter.Filter.OFF))
+                .enabled(filter != PathwayMutationListPresenter.Filter.OFF)
+                .build());
+        return items;
+    }
+
+    private List<Item> pathFilterItems() {
+        final PathwayPathListPresenter.Filter filter = pathListPresenter.getFilter();
+        final List<Item> items = new ArrayList<>();
+        items.add(new IconMenuItem.Builder()
+                .priority(1)
+                .icon(SvgImage.FILTER)
+                .text("Show paths through the selected node")
+                .command(() -> pathListPresenter.setFilter(PathwayPathListPresenter.Filter.RUNNING_NODE))
+                .enabled(filter != PathwayPathListPresenter.Filter.RUNNING_NODE)
+                .build());
+        items.add(new IconMenuItem.Builder()
+                .priority(2)
+                .icon(SvgImage.FILTER)
+                .text("Show paths avoiding the selected node")
+                .command(() -> pathListPresenter.setFilter(PathwayPathListPresenter.Filter.AVOIDING_NODE))
+                .enabled(filter != PathwayPathListPresenter.Filter.AVOIDING_NODE)
+                .build());
+        items.add(new IconMenuItem.Builder()
+                .priority(3)
+                .icon(SvgImage.UNDO)
+                .text("Show every path")
+                .command(() -> pathListPresenter.setFilter(PathwayPathListPresenter.Filter.OFF))
+                .enabled(filter != PathwayPathListPresenter.Filter.OFF)
+                .build());
+        return items;
+    }
+
     private void showTab(final TabData tab) {
         if (tab == null) {
             return;
@@ -562,7 +681,7 @@ public class PathwayEditPresenter
         getView().getTabBar().selectTab(tab);
         getView().getLayerContainer().show(changesTab.equals(tab)
                 ? mutationListPresenter
-                : routeListPresenter);
+                : pathListPresenter);
 
         // Stepping through the changes is driven by the list on the Changes tab, and the buttons that
         // start and stop it sit on that list's own toolbar. Left running behind the other tab it would
@@ -570,28 +689,66 @@ public class PathwayEditPresenter
         stop();
 
         // Neither table's selection says anything on the other tab — a change winds the model back
-        // where a route picks nodes out of it as it stands — so the switch starts at the model as it
+        // where a path picks nodes out of it as it stands — so the switch starts at the model as it
         // is with nothing picked out. Cleared without telling anyone, because the read below is the
         // one the switch asked for rather than the third of three.
         mutationListPresenter.getSelectionModel().clear(false);
-        routeListPresenter.getSelectionModel().clear(false);
+        pathListPresenter.getSelectionModel().clear(false);
         showModel();
     }
 
     // The node the tree is holding, whichever model it came from. Winding the model back picks the same
     // node out again, and the selection model treats that as no change and says nothing, so this has to
     // be asked for rather than waited for.
+    /**
+     * Shows what is known about the node picked out on the drawing, once the picking has settled.
+     *
+     * <p>Deferred and folded into one, because reading a pathway clears the selection and then picks
+     * its root, which arrives here as two changes in a row — three where the read itself asks as well.
+     * Acting on each empties both panels and fills them again, and a table that empties is shorter
+     * than one that does not, so what sits under it jumps for a state that never lasted long enough
+     * to read.
+     */
     private void showConstraints() {
+        if (nodePending) {
+            return;
+        }
+        nodePending = true;
+        Scheduler.get().scheduleDeferred(() -> {
+            nodePending = false;
+            showSettledConstraints();
+        });
+    }
+
+    private void showSettledConstraints() {
         final PathNode node = pathwayTreePresenter.getSelectionModel().getSelectedObject();
-        // Nothing else on the screen says which node these constraints are for, and the drawing they
-        // were clicked on may have been scrolled away from since. The path ends with the node's own
-        // name, so one line says both what it is and where it sits.
+        // Nothing else on the screen says which node these are for, and the drawing they were clicked
+        // on may have been scrolled away from since. The path ends with the node's own name, so one
+        // line says both what it is and where it sits, whichever tab is up.
         getView().setNodePath(path(node));
         // The chain is document -> pathway -> node -> constraint; a node answers only to the document
         // and the pathway above it, never to other nodes in the tree. So the locks above this node are
         // just those two, combined.
         constraintListPresenter.setData(node,
                 readOnly,
+                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getNodePath)));
+        // How often the model has been taught something about this node is not on the node — the
+        // changes say it. Asked of the drawing, which has already worked it out to size the node by,
+        // so the two cannot disagree about it.
+        nodeInfoPresenter.setData(node,
+                pathwayTreePresenter.getChange(NullSafe.get(node, PathNode::getNodePath)));
+    }
+
+    // Only the selected one is built into the panel, so the other stops drawing rather than being
+    // hidden behind it.
+    private void showNodeTab(final TabData tab) {
+        if (tab == null) {
+            return;
+        }
+        getView().getNodeTabBar().selectTab(tab);
+        getView().getNodeLayerContainer().show(infoTab.equals(tab)
+                ? nodeInfoPresenter
+                : constraintListPresenter);
                 mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getPath)),
                 PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks)));
     }
@@ -646,7 +803,7 @@ public class PathwayEditPresenter
     private static String path(final PathNode node) {
         return node == null
                 ? ""
-                : String.join(" / ", NullSafe.list(node.getPath()));
+                : String.join(" / ", NullSafe.list(node.getNodePath()));
     }
 
     public void read(final PathwaysDoc pathwaysDoc, final String name, final boolean readOnly) {
@@ -681,9 +838,16 @@ public class PathwayEditPresenter
             return;
         }
 
-        // The routes arrive on the pathway itself, so they are on show as soon as it is opened rather
+        // Where the pathway has learnt from, which both tables name their rows' stores by position in.
+        // It comes with the model rather than from the configuration, so a store pointed elsewhere
+        // since does not take its old rows' trace links with it.
+        final List<String> sources = NullSafe.get(pathway.getPaths(), Paths::getSources);
+        pathListPresenter.setSources(sources);
+        mutationListPresenter.setSources(sources);
+
+        // The paths arrive on the pathway itself, so they are on show as soon as it is opened rather
         // than waiting on the history the way the changes do.
-        routeListPresenter.setData(pathway);
+        pathListPresenter.setData(pathway);
 
         // The drawing is coloured and sized from the changes behind the model, which are asked for at
         // the end of this. Nothing is handed over until they arrive: an empty list would say this
@@ -771,6 +935,10 @@ public class PathwayEditPresenter
     public void onOpened() {
         if (!split) {
             split = true;
+            // Three fifths of the height to the model and two to the tables under it. Set before
+            // the width below, so that the drawing is centred against the room it actually ends up
+            // with rather than against a height that is about to change under it.
+            getView().setLowerShare(LOWER_SHARE);
             // Three fifths to the drawing, the rest to the constraints. The drawing wants all the
             // room it can have, but a constraint's value is a whole sql statement or a set of names
             // and is worth nothing cut off at the second word.
@@ -822,6 +990,8 @@ public class PathwayEditPresenter
 
         ButtonView addButton(Preset preset);
 
+        void setLowerShare(double share);
+
         void setTreeShare(double share, Runnable onSized);
 
         void setTree(View view);
@@ -831,10 +1001,13 @@ public class PathwayEditPresenter
          */
         void setNodePath(String path);
 
-        void setConstraints(View view);
-
         LinkTabBar getTabBar();
 
         LayerContainer getLayerContainer();
+
+        /** The tabs over the middle panel, which are about the node picked out on the drawing. */
+        LinkTabBar getNodeTabBar();
+
+        LayerContainer getNodeLayerContainer();
     }
 }

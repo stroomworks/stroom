@@ -79,9 +79,23 @@ public final class PathwayReplay {
             return null;
         }
         if (MutationType.NODE_ADDED.equals(type)) {
-            return removeNode(root, mutation.getPath());
+            return removeNode(root, mutation.getNodePath());
         }
-        return change(root, mutation.getPath(), node -> undoConstraint(node, mutation));
+        if (MutationType.NODE_RETIRED.equals(type)) {
+            return change(root, mutation.getNodePath(), node -> node.copy().retiredTime(null).build());
+        }
+        if (MutationType.NODE_REVIVED.equals(type)) {
+            // Put back as retired. When it was retired is not kept on the change, and the drawing only
+            // asks whether it is, so the time this undo stands at says it as well as any other.
+            return change(root, mutation.getNodePath(),
+                    node -> node.copy().retiredTime(mutation.getTime()).build());
+        }
+        if (MutationType.PATH_DROPPED.equals(type)) {
+            // Paths are not part of the node tree a replay winds back, so there is nothing here to put
+            // back. The row says a path was dropped and when, which is what a reader wants from it.
+            return root;
+        }
+        return change(root, mutation.getNodePath(), node -> undoConstraint(node, mutation));
     }
 
     /**
@@ -94,7 +108,7 @@ public final class PathwayReplay {
 
         final MutationType type = mutation.getType();
         if (MutationType.PATHWAY_ADDED.equals(type)) {
-            final List<String> path = NullSafe.list(mutation.getPath());
+            final List<String> path = NullSafe.list(mutation.getNodePath());
             return new PathNode(mutation.getNodeUuid(), name(path, null), path,
                     new ArrayList<>(), new HashMap<>());
         }
@@ -104,7 +118,19 @@ public final class PathwayReplay {
         if (MutationType.NODE_ADDED.equals(type)) {
             return addNode(root, mutation);
         }
-        return change(root, mutation.getPath(), node -> applyConstraint(node, mutation));
+        if (MutationType.NODE_RETIRED.equals(type)) {
+            return change(root, mutation.getNodePath(),
+                    node -> node.copy().retiredTime(mutation.getTime()).build());
+        }
+        if (MutationType.NODE_REVIVED.equals(type)) {
+            return change(root, mutation.getNodePath(), node -> node.copy().retiredTime(null).build());
+        }
+        if (MutationType.PATH_DROPPED.equals(type)) {
+            // Nothing in the node tree changed, so there is nothing to put back on it. Named by the
+            // pathway rather than by a node, and paths are not what a replay winds through.
+            return root;
+        }
+        return change(root, mutation.getNodePath(), node -> applyConstraint(node, mutation));
     }
 
     private static PathNode undoConstraint(final PathNode node, final PathwayMutation mutation) {
@@ -194,7 +220,7 @@ public final class PathwayReplay {
     }
 
     private static PathNode addNode(final PathNode root, final PathwayMutation mutation) {
-        final List<String> path = NullSafe.list(mutation.getPath());
+        final List<String> path = NullSafe.list(mutation.getNodePath());
         if (path.size() < 2) {
             return root;
         }

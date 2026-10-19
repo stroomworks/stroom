@@ -108,7 +108,8 @@ class TestShardedPathwayReader {
                         Map.<StateType, MergeCompletionStrategy>of()),
                 BYTE_BUFFERS,
                 pathCreator);
-        reader = new ShardedPathwayReader(shardStore, new PathwaySerde(BYTE_BUFFER_FACTORY));
+        final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
+        reader = new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde));
     }
 
     @Test
@@ -301,7 +302,7 @@ class TestShardedPathwayReader {
 
     private Path sharedShardDir(final String name) {
         return Path.of(doc.getSharedFileStore().getSharedPath())
-                .resolve(PathwaysShardStore.SHARDS_DIR_NAME)
+                .resolve(PlanBConstants.SHARDS_DIR_NAME)
                 .resolve(doc.getUuid())
                 .resolve(PlanBConstants.formatShardIndex(shardOf(name)));
     }
@@ -352,7 +353,7 @@ class TestShardedPathwayReader {
                 final PathNode root = PathNode.builder()
                         .uuid(UUID.randomUUID().toString())
                         .name(name)
-                        .path(List.of(name))
+                        .nodePath(List.of(name))
                         .children(children)
                         .build();
                 final Pathway pathway = Pathway.builder()

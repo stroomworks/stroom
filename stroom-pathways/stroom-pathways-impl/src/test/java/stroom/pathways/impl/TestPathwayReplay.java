@@ -123,7 +123,7 @@ class TestPathwayReplay {
             final NodeMutatorImpl mutator = mutator();
             root = mutator.process(trace, new NamePathKey(OPERATION), root, quiet(), doc());
             for (final PathwayMutation mutation : mutator.getMutations()) {
-                mutations.add(mutation.withSequence(++sequence));
+                mutations.add(mutation.withSequence(++sequence, -1));
             }
         }
 
@@ -152,7 +152,7 @@ class TestPathwayReplay {
         final List<PathwayMutation> mutations = new ArrayList<>();
         long sequence = 0;
         for (final PathwayMutation mutation : mutator.getMutations()) {
-            mutations.add(mutation.withSequence(++sequence));
+            mutations.add(mutation.withSequence(++sequence, -1));
         }
 
         assertThat(root.getConstraints()).containsKey("attribute.http.method");
@@ -188,7 +188,7 @@ class TestPathwayReplay {
     }
 
     private static void describe(final PathNode node, final StringBuilder sb, final String indent) {
-        sb.append(indent).append(node.getName()).append(' ').append(node.getPath()).append('\n');
+        sb.append(indent).append(node.getName()).append(' ').append(node.getNodePath()).append('\n');
         final List<String> names = new ArrayList<>(node.getConstraints() == null
                 ? List.of()
                 : node.getConstraints().keySet());
@@ -245,7 +245,7 @@ class TestPathwayReplay {
             root = mutator.process(trace, new NamePathKey(OPERATION), root, quiet(), doc());
             for (final PathwayMutation mutation : mutator.getMutations()) {
                 sequence++;
-                mutations.add(mutation.withSequence(sequence));
+                mutations.add(mutation.withSequence(sequence, -1));
             }
         }
 

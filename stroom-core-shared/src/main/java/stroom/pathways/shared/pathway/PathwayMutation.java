@@ -57,13 +57,29 @@ public class PathwayMutation {
     private final long sequence;
     @JsonProperty
     private final NanoTime time;
+    /**
+     * When the trace itself ran, as against {@link #time}, which is when the model learnt from it.
+     *
+     * <p>A trace is queued and picked up later, so the two differ by however long it waited — minutes
+     * while the consumer keeps up, and as long as processing is stopped for when it does not. Held
+     * beside the applied time rather than instead of it: the list is ordered by the order things were
+     * learnt, and replay depends on that order, so what a row shows has to stay the applied time.
+     */
+    private final NanoTime traceTime;
+    /**
+     * Which trace store the trace came from, as a position in the source list on {@link Paths}, or
+     * -1 where it arrived without one. Recorded rather than looked up: a store can later be pointed
+     * at a different pathways document, and what it already taught this one stays behind.
+     */
+    @JsonProperty
+    private final int source;
     @JsonProperty
     private final String traceId;
     @JsonProperty
     private final String spanId;
     /** The node this happened to, named from the root down. Empty for the pathway itself. */
     @JsonProperty
-    private final List<String> path;
+    private final List<String> nodePath;
     /**
      * The node this happened to. Kept so a replay puts a node back with the identity it had, rather
      * than a fresh one that makes every frame look like the whole tree was replaced.
@@ -91,9 +107,11 @@ public class PathwayMutation {
     @JsonCreator
     public PathwayMutation(@JsonProperty("sequence") final long sequence,
                            @JsonProperty("time") final NanoTime time,
+                           @JsonProperty("traceTime") final NanoTime traceTime,
+                           @JsonProperty("source") final int source,
                            @JsonProperty("traceId") final String traceId,
                            @JsonProperty("spanId") final String spanId,
-                           @JsonProperty("path") final List<String> path,
+                           @JsonProperty("nodePath") final List<String> nodePath,
                            @JsonProperty("nodeUuid") final String nodeUuid,
                            @JsonProperty("constraint") final String constraint,
                            @JsonProperty("type") final MutationType type,
@@ -103,9 +121,11 @@ public class PathwayMutation {
         this.sequence = sequence;
         this.nodeUuid = nodeUuid;
         this.time = time;
+        this.traceTime = traceTime;
+        this.source = source;
         this.traceId = traceId;
         this.spanId = spanId;
-        this.path = path;
+        this.nodePath = nodePath;
         this.constraint = constraint;
         this.type = type;
         this.optional = optional;
@@ -126,9 +146,9 @@ public class PathwayMutation {
             case FIELD_TYPE -> text(m -> m.getType() == null
                     ? null
                     : m.getType().getDisplayValue());
-            case FIELD_PATH -> text(m -> m.getPath() == null
+            case FIELD_PATH -> text(m -> m.getNodePath() == null
                     ? null
-                    : String.join(" / ", m.getPath()));
+                    : String.join(" / ", m.getNodePath()));
             case FIELD_CONSTRAINT -> text(PathwayMutation::getConstraint);
             case FIELD_OLD_VALUE -> text(m -> asText(m.getOldValue()));
             case FIELD_NEW_VALUE -> text(m -> asText(m.getNewValue()));
@@ -152,15 +172,28 @@ public class PathwayMutation {
     }
 
     /**
-     * The same change, numbered. Used when writing, where its place in the pathway's history is known.
+     * The same change, numbered and attributed. Used when writing, where both its place in the
+     * pathway's history and the store its trace came from are known.
      */
-    public PathwayMutation withSequence(final long sequence) {
-        return new PathwayMutation(sequence, time, traceId, spanId, path, nodeUuid, constraint, type,
-                optional, oldValue, newValue);
+    public PathwayMutation withSequence(final long sequence, final int source) {
+        return new PathwayMutation(sequence, time, traceTime, source, traceId, spanId, nodePath,
+                nodeUuid, constraint, type, optional, oldValue, newValue);
     }
 
     public long getSequence() {
         return sequence;
+    }
+
+    public NanoTime getTraceTime() {
+        return traceTime;
+    }
+
+    /**
+     * Where the trace came from, as a position in the source list on {@link Paths}, or -1 where it
+     * arrived without one.
+     */
+    public int getSource() {
+        return source;
     }
 
     public NanoTime getTime() {
@@ -179,8 +212,8 @@ public class PathwayMutation {
         return spanId;
     }
 
-    public List<String> getPath() {
-        return path;
+    public List<String> getNodePath() {
+        return nodePath;
     }
 
     public String getConstraint() {
@@ -215,9 +248,11 @@ public class PathwayMutation {
         return sequence == that.sequence
                && Objects.equals(nodeUuid, that.nodeUuid)
                && Objects.equals(time, that.time)
+               && Objects.equals(traceTime, that.traceTime)
+               && source == that.source
                && Objects.equals(traceId, that.traceId)
                && Objects.equals(spanId, that.spanId)
-               && Objects.equals(path, that.path)
+               && Objects.equals(nodePath, that.nodePath)
                && Objects.equals(constraint, that.constraint)
                && type == that.type
                && optional == that.optional
@@ -227,13 +262,13 @@ public class PathwayMutation {
 
     @Override
     public int hashCode() {
-        return Objects.hash(sequence, time, traceId, spanId, path, nodeUuid, constraint, type,
-                optional, oldValue, newValue);
+        return Objects.hash(sequence, time, traceTime, source, traceId, spanId, nodePath, nodeUuid,
+                constraint, type, optional, oldValue, newValue);
     }
 
     @Override
     public String toString() {
-        return sequence + " " + type + " " + path + (constraint == null
+        return sequence + " " + type + " " + nodePath + (constraint == null
                 ? ""
                 : " " + constraint) + " " + oldValue + " -> " + newValue;
     }

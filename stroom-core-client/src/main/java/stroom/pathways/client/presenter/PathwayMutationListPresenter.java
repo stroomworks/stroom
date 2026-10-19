@@ -19,6 +19,7 @@ package stroom.pathways.client.presenter;
 import stroom.cell.expander.client.ExpanderCell;
 import stroom.config.global.client.presenter.ListDataProvider;
 import stroom.data.client.presenter.ColumnSizeConstants;
+import stroom.data.client.presenter.HasContextMenusCell;
 import stroom.data.grid.client.MyDataGrid;
 import stroom.data.grid.client.PagerView;
 import stroom.entity.client.presenter.TreeRowHandler;
@@ -27,15 +28,20 @@ import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.AbstractRange;
 import stroom.pathways.shared.pathway.ConstraintValue;
 import stroom.pathways.shared.pathway.MutationType;
+import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.svg.client.SvgPresets;
+import stroom.svg.shared.SvgImage;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.Expander;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.ButtonView;
+import stroom.widget.button.client.InlineSvgToggleButton;
 import stroom.widget.util.client.MultiSelectionModelImpl;
 
+import com.google.gwt.dom.client.Document;
+import com.google.gwt.dom.client.Element;
 import com.google.gwt.user.cellview.client.Column;
 import com.google.gwt.user.client.ui.InsertPanel;
 import com.google.inject.Inject;
@@ -72,6 +78,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
 
     private final PagerView pagerView;
     private final DateTimeFormatter dateTimeFormatter;
+    private final TraceNavigation traceNavigation;
     private final MyDataGrid<MutationRow> dataGrid;
     private final MultiSelectionModelImpl<MutationRow> selectionModel;
 
@@ -82,7 +89,19 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     // The whole history, which the rows are built from every time the list is drawn. Held apart from
     // the rows because a trace opening or closing changes the rows and not the history.
     private List<PathwayMutation> mutations = new ArrayList<>();
+    // Where the traces that taught this model are kept, or null where nothing keeps them.
+    private List<String> sources = List.of();
+    // What the button says when there is a filter to take off. It says nothing else, because it is
+    // only there when there is something to undo — the filtering itself is asked for on the drawing,
+    // over the node it is about.
+    private static final String FILTER_ON_TITLE = "Show every change";
+    private static final String FILTER_OFF_TITLE = "Right click a node on the drawing to filter";
+
+    private final InlineSvgToggleButton filterButton;
     private final ButtonView expandAllButton;
+    private Filter filter = Filter.OFF;
+    // The node picked out on the drawing, by uuid, or null where none is.
+    private String selectedNode;
     private final ButtonView collapseAllButton;
     // The same strip the traces list puts over its rows, here over the changes. Built from the history
     // already in hand rather than asked for, so it costs nothing to keep beside them.
@@ -91,10 +110,12 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     @Inject
     public PathwayMutationListPresenter(final EventBus eventBus,
                                         final PagerView view,
-                                        final DateTimeFormatter dateTimeFormatter) {
+                                        final DateTimeFormatter dateTimeFormatter,
+                                        final TraceNavigation traceNavigation) {
         super(eventBus, view);
         this.pagerView = view;
         this.dateTimeFormatter = dateTimeFormatter;
+        this.traceNavigation = traceNavigation;
 
         dataGrid = new MyDataGrid<>(this);
         selectionModel = dataGrid.addDefaultSelectionModel(true);
@@ -106,11 +127,26 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         dataProvider = new ListDataProvider<>();
         dataProvider.addDataDisplay(dataGrid);
 
+        // Narrows the table to the changes made to the node being looked at. On this toolbar rather
+        // than on the drawing because it is this table it changes, and the node it works from is
+        // picked out on the drawing either way.
+        filterButton = new InlineSvgToggleButton();
+        filterButton.setSvg(SvgImage.FILTER);
+        filterButton.setTitle(FILTER_OFF_TITLE);
+        // Off and out of reach until there is a filter on. Narrowing is asked for from the drawing,
+        // where the node being narrowed to is the one under the pointer; all this does is undo it,
+        // which is nothing to offer while nothing has been done.
+        filterButton.setEnabled(false);
+        pagerView.addButton(filterButton);
+
         expandAllButton = pagerView.addButton(SvgPresets.EXPAND_ALL);
         collapseAllButton = pagerView.addButton(SvgPresets.COLLAPSE_ALL);
 
         histogram = new HistogramWidget(dateTimeFormatter);
         histogram.setEmptyText("Nothing has changed this model yet");
+        // The bars cover everything that has ever taught this model, which runs to days — so the time
+        // on its own would not say which day either end of it was.
+        histogram.setShowDate(true);
         // Dragging across the bars walks the model through its own history, which is the same thing
         // the play button does and the same thing clicking down the rows does — by hand, and as fast
         // or as slowly as the reader likes.
@@ -143,7 +179,9 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         long to = Long.MIN_VALUE;
         for (final PathwayMutation mutation : mutations) {
             final NanoTime time = mutation.getTime();
-            if (time != null) {
+            // Only what the table is showing, so that narrowing the list narrows the plot over it
+            // rather than leaving the bars saying something the rows no longer do.
+            if (time != null && shown(mutation)) {
                 from = Math.min(from, time.toEpochMillis());
                 to = Math.max(to, time.toEpochMillis());
             }
@@ -151,6 +189,16 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         if (from > to) {
             return new TraceHistogram(false, 0, 0, 0, 0, Collections.emptyList(), false);
         }
+
+        // Up to now rather than up to the last change, so a model nothing has taught for an hour reads
+        // as an hour of quiet rather than as one that was busy right to the edge of the panel. How long
+        // ago a model last moved is the thing worth seeing here, and ending at its last change is the
+        // one way of drawing it that cannot show that at all.
+        //
+        // Still the later of the two, because a change made on another node can carry a clock a little
+        // ahead of this one and a panel that ended before its own last bar would be worse than one that
+        // ends a moment early.
+        to = Math.max(to, System.currentTimeMillis());
 
         // Always the same number of slices, however little time the history covers. Fitting the
         // slices to the history instead would leave a model taught by a single trace with one slice,
@@ -167,10 +215,10 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         final Set<String> counted = new HashSet<>();
         for (final PathwayMutation mutation : mutations) {
             final NanoTime time = mutation.getTime();
-            // A trace with no id of its own cannot be told from another, so each of its changes is
-            // counted once in its own right rather than all of them being folded into one.
-            if (time != null
-                && (mutation.getTraceId() == null || counted.add(mutation.getTraceId()))) {
+            // One bar unit per thing that changed the model rather than per change, so a trace that
+            // taught it twenty things counts the same as one that taught it one. The narrowing is
+            // counted the same way, a run at a time, which is what its group names.
+            if (time != null && shown(mutation) && counted.add(MutationRow.groupOf(mutation))) {
                 final int at = (int) Math.min(BUCKETS - 1, (time.toEpochMillis() - from) / width);
                 counts.set(at, counts.get(at) + 1);
             }
@@ -180,11 +228,24 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         return new TraceHistogram(true, from, from + (width * BUCKETS) - 1, width, 0, counts, false);
     }
 
+    /**
+     * The trace stores this pathway has learnt from, by position. A row names its store by position
+     * in this list rather than carrying a uuid of its own, and a row learnt from a store that has
+     * since been pointed elsewhere still names the one it came from.
+     */
+    public void setSources(final List<String> sources) {
+        this.sources = NullSafe.list(sources);
+    }
+
     @Override
     protected void onBind() {
         super.onBind();
+        registerHandler(filterButton.addClickHandler(e -> {
+            // Only reachable while something is filtered, so the only thing it can mean is stop.
+            setFilter(Filter.OFF);
+        }));
         registerHandler(expandAllButton.addClickHandler(event -> {
-            treeAction.expandAll(traceIds());
+            treeAction.expandAll(groups());
             order();
         }));
         registerHandler(collapseAllButton.addClickHandler(event -> {
@@ -204,26 +265,42 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     }
 
     // The trace nearest the moment scrubbed to. Nearest rather than the one before it, so dragging to
-    // the far left or right lands on the first or last trace rather than on nothing.
+    // the far left lands on the first trace rather than on nothing.
     private void selectNearest(final Long ms) {
         if (ms == null) {
             return;
         }
         MutationRow nearest = null;
         long best = Long.MAX_VALUE;
+        long latest = Long.MIN_VALUE;
         for (final MutationRow row : dataProvider.getList()) {
             if (row.isTrace() && row.getTime() != null) {
-                final long away = Math.abs(row.getTime().toEpochMillis() - ms);
+                final long at = row.getTime().toEpochMillis();
+                latest = Math.max(latest, at);
+                final long away = Math.abs(at - ms);
                 if (away < best) {
                     best = away;
                     nearest = row;
                 }
             }
         }
+
+        // The plot runs to now, and the stretch past the last change is time in which nothing happened
+        // to the model. There is no change to be looking at there, so nothing is picked and the model
+        // is shown as it stands — which is what the tab opens on. Holding the last change instead would
+        // say the reader was looking at a moment they had dragged well past.
+        if (ms > latest) {
+            if (selectionModel.getSelected() != null) {
+                releaseKeyboard();
+                selectionModel.clear();
+            }
+            return;
+        }
         // Only where it has moved. A drag reports every pixel it crosses, and each of those lands on
         // the same trace many times over — telling the view around this one each time would wind the
         // model back to where it already is, over and over, while the reader is still dragging.
         if (nearest != null && !Objects.equals(nearest, selectionModel.getSelected())) {
+            releaseKeyboard();
             selectionModel.setSelected(nearest);
         }
     }
@@ -246,7 +323,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
      * Which nodes the selected row changed, as paths. A trace answers with everything it touched,
      * which is the whole point of picking one rather than picking through its changes.
      */
-    public List<List<String>> getSelectedPaths() {
+    public List<List<String>> getSelectedNodePaths() {
         final MutationRow selected = selectionModel.getSelected();
         final List<List<String>> paths = new ArrayList<>();
         if (selected == null) {
@@ -263,10 +340,10 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
 
         for (final PathwayMutation mutation : mutations) {
             final boolean mine = selected.isTrace()
-                    ? Objects.equals(selected.getTraceId(), mutation.getTraceId())
+                    ? Objects.equals(selected.getGroup(), MutationRow.groupOf(mutation))
                     : mutation.getSequence() == selected.getSequence();
-            if (mine && !paths.contains(mutation.getPath())) {
-                paths.add(mutation.getPath());
+            if (mine && !paths.contains(mutation.getNodePath())) {
+                paths.add(mutation.getNodePath());
             }
         }
         return paths;
@@ -296,9 +373,9 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
 
         for (final PathwayMutation mutation : mutations) {
             final boolean mine = selected.isTrace()
-                    ? Objects.equals(selected.getTraceId(), mutation.getTraceId())
+                    ? Objects.equals(selected.getGroup(), MutationRow.groupOf(mutation))
                     : mutation.getSequence() == selected.getSequence();
-            if (mine && mutation.getConstraint() != null && path.equals(mutation.getPath())) {
+            if (mine && mutation.getConstraint() != null && path.equals(mutation.getNodePath())) {
                 names.add(mutation.getConstraint());
             }
         }
@@ -343,9 +420,28 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
 
         // The single-select form. Handed a flag instead, each step would add to the selection rather
         // than move it, and the list would fill up with everything stepped through.
+        releaseKeyboard();
         selectionModel.setSelected(next);
         return true;
     }
+
+    // Clicking a row focuses it so the table can then be worked by keyboard, and the browser draws
+    // its own ring around whatever has focus. A selection made from the plot or the step buttons is
+    // not the reader working the table, so the focus is given up rather than left on a row the
+    // selection has moved off — which shows as a ring flickering from row to row. Clicking a row
+    // takes it back.
+    private void releaseKeyboard() {
+        final Element focused = activeElement(Document.get());
+        if (focused != null && dataGrid.getElement().isOrHasChild(focused)) {
+            focused.blur();
+        }
+    }
+
+    // Which element has focus. Not on Document in this version of GWT, and the one helper that has it
+    // is not visible outside its own package.
+    private static native Element activeElement(Document doc) /*-{
+        return doc.activeElement;
+    }-*/;
 
     /**
      * When the selected row happened, or null where nothing is selected. What the model is being
@@ -376,9 +472,11 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         // what is selected to decide which model to show.
         selectionModel.clear();
 
-        // This is reused for every pathway opened, so which of the last one's traces were open is not
-        // carried over to the next.
+        // This is reused for every pathway opened, so which of the last one's traces were open, and
+        // whatever it was narrowed to, are not carried over to the next.
         treeAction.collapseAll();
+        selectedNode = null;
+        setFilter(Filter.OFF);
         this.mutations = new ArrayList<>(NullSafe.list(mutations));
         order();
         histogram.setData(bars());
@@ -388,71 +486,181 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     // Newest first, always. The only order that means anything here is the one the changes were made
     // in, and a reader who turned it round would be looking at a model growing backwards — so the
     // columns offer nothing to sort by and this has nothing to read.
+    /**
+     * Which changes the table is showing: all of them, or only those made to the node picked out on
+     * the drawing. There is no counterpart to the paths table's "avoiding" filter, because a change
+     * is made to one node and the changes that were not made to it are not about it at all.
+     */
+    public enum Filter {
+        OFF,
+        SELECTED_NODE
+    }
+
+    /**
+     * The node picked out on the drawing, which is what the filter works from.
+     *
+     * <p>Moving to another node takes the filter off rather than quietly aiming it somewhere else. A
+     * filter that re-aimed itself would change what the table was showing while the reader was reading
+     * it, and leave them no way of telling which node it had settled on.
+     */
+    public void setSelectedNode(final PathNode node) {
+        final String uuid = NullSafe.get(node, PathNode::getUuid);
+        if (!Objects.equals(uuid, selectedNode)) {
+            selectedNode = uuid;
+            if (filter != Filter.OFF) {
+                setFilter(Filter.OFF);
+            }
+        }
+    }
+
+    /**
+     * Narrows the table, or stops narrowing it. Asked for from the drawing as well as from the button
+     * beside the table, so the button is brought into line with whatever was asked.
+     */
+    public void setFilter(final Filter filter) {
+        this.filter = filter;
+        final boolean on = filter != Filter.OFF && selectedNode != null;
+        filterButton.setState(on);
+        filterButton.setEnabled(on);
+        filterButton.setTitle(on
+                ? FILTER_ON_TITLE
+                : FILTER_OFF_TITLE);
+        order();
+        histogram.setData(bars());
+    }
+
+    public Filter getFilter() {
+        return filter;
+    }
+
+    // Whether a change is one the table is showing. With a filter on and nothing picked out there is
+    // nothing to narrow by, so everything is shown rather than nothing.
+    private boolean shown(final PathwayMutation mutation) {
+        return filter == Filter.OFF
+               || selectedNode == null
+               || selectedNode.equals(mutation.getNodeUuid());
+    }
+
     private void order() {
         dataProvider.setCompleteList(buildRows());
         updateButtons();
     }
 
+    // The trace that made these changes, which is the one worth opening to see what it actually did.
+    // Right clicking it offers to go there — nothing, where no traces store feeds this pathway.
+    private void addTraceIdColumn() {
+        final Column<MutationRow, String> column = new Column<MutationRow, String>(
+                new HasContextMenusCell<String>((context, traceId) ->
+                        traceNavigation.getMenuItems(this, sourceOf(traceId), traceId, whenMade(traceId))) {
+                }) {
+            @Override
+            public String getValue(final MutationRow row) {
+                return row.getTraceId();
+            }
+        };
+        dataGrid.addResizableColumn(column, PathwayMutation.FIELD_TRACE_ID, TRACE_ID_COL);
+    }
+
+    // When the trace actually ran. Not the time beside it in the table: that is when the model learnt
+    // from the trace, which is however long after the trace ran that it waited to be applied.
+    // Which trace store a row's trace came from, resolved against the list the pathway carries. Null
+    // where the row names none, or names one this pathway no longer holds — the menu then offers
+    // nothing rather than opening a store that cannot answer.
+    private String sourceOf(final String traceId) {
+        final int index = indexOfSource(traceId);
+        return index < 0 || index >= sources.size()
+                ? null
+                : sources.get(index);
+    }
+
+    private int indexOfSource(final String traceId) {
+        for (final PathwayMutation mutation : mutations) {
+            if (Objects.equals(traceId, mutation.getTraceId())) {
+                return mutation.getSource();
+            }
+        }
+        return -1;
+    }
+
+    private Long whenMade(final String traceId) {
+        for (final PathwayMutation mutation : mutations) {
+            if (Objects.equals(traceId, mutation.getTraceId())) {
+                return NullSafe.get(mutation.getTraceTime(), NanoTime::toEpochMillis);
+            }
+        }
+        return null;
+    }
+
     // Nothing to open once everything is open, and nothing to close once everything is closed.
     private void updateButtons() {
-        final Set<String> traceIds = traceIds();
+        final Set<String> groups = groups();
         int open = 0;
-        for (final String traceId : traceIds) {
-            if (treeAction.isTraceExpanded(traceId)) {
+        for (final String group : groups) {
+            if (treeAction.isExpanded(group)) {
                 open++;
             }
         }
-        expandAllButton.setEnabled(open < traceIds.size());
+        expandAllButton.setEnabled(open < groups.size());
         collapseAllButton.setEnabled(open > 0);
     }
 
     // First appearance first, so what the buttons act on is the order the list is built in.
-    private Set<String> traceIds() {
-        final Set<String> traceIds = new LinkedHashSet<>();
+    private Set<String> groups() {
+        final Set<String> groups = new LinkedHashSet<>();
         for (final PathwayMutation mutation : mutations) {
-            traceIds.add(mutation.getTraceId());
+            groups.add(MutationRow.groupOf(mutation));
         }
-        return traceIds;
+        return groups;
     }
 
     /**
-     * A row per trace, each holding the changes that trace made.
+     * A row per thing that changed the model — a trace, or one run of the narrowing — each holding
+     * the changes it made.
      *
-     * <p>Everything one trace taught the model is written in one go, so a trace's changes are always
-     * next to each other in the history and grouping them is a walk rather than a sort. They are
-     * grouped in the order they were made and the result turned round afterwards, so which way the
-     * list is sorted cannot split a trace in two.
+     * <p>Everything one of them taught the model is written in one go, so its changes are always next
+     * to each other in the history and grouping them is a walk rather than a sort. They are grouped in
+     * the order they were made and the result turned round afterwards, so which way the list is sorted
+     * cannot split one in two.
      */
     private List<MutationRow> buildRows() {
         final List<PathwayMutation> oldestFirst = new ArrayList<>(mutations);
         oldestFirst.sort(PathwayMutation.comparator(PathwayMutation.FIELD_TIME, false));
 
-        final List<List<PathwayMutation>> traces = new ArrayList<>();
+        final List<List<PathwayMutation>> groups = new ArrayList<>();
         List<PathwayMutation> current = null;
         for (final PathwayMutation mutation : oldestFirst) {
-            if (current == null || !Objects.equals(current.get(0).getTraceId(), mutation.getTraceId())) {
+            if (current == null
+                || !Objects.equals(MutationRow.groupOf(current.get(0)), MutationRow.groupOf(mutation))) {
                 current = new ArrayList<>();
-                traces.add(current);
+                groups.add(current);
             }
             current.add(mutation);
         }
 
-        Collections.reverse(traces);
+        Collections.reverse(groups);
 
         final List<MutationRow> rows = new ArrayList<>();
-        for (final List<PathwayMutation> trace : traces) {
-            // The last change the trace made, which is the model as the trace left it however the
-            // list is turned round.
-            final PathwayMutation last = trace.get(trace.size() - 1);
-            final MutationRow traceRow = MutationRow.trace(last.getTraceId(), trace.get(0).getTime(),
-                    last.getSequence(), treeAction.isTraceExpanded(last.getTraceId()));
-            rows.add(traceRow);
+        for (final List<PathwayMutation> group : groups) {
+            // A trace stands where any one of its changes is one the table is showing, and then shows
+            // only those — so narrowing to a node never breaks a change away from the thing that made
+            // it, and the trace row still names the change the trace finished on.
+            if (group.stream().noneMatch(this::shown)) {
+                continue;
+            }
+            // The last change it made, which is the model as it left it however the list is turned
+            // round.
+            final PathwayMutation last = group.get(group.size() - 1);
+            final MutationRow groupRow = MutationRow.trace(last, group.get(0).getTime(),
+                    treeAction.isExpanded(MutationRow.groupOf(last)));
+            rows.add(groupRow);
 
-            if (traceRow.getExpander().isExpanded()) {
-                final List<PathwayMutation> changes = new ArrayList<>(trace);
+            if (groupRow.getExpander().isExpanded()) {
+                final List<PathwayMutation> changes = new ArrayList<>(group);
                 Collections.reverse(changes);
                 for (final PathwayMutation mutation : changes) {
-                    rows.add(MutationRow.change(mutation));
+                    if (shown(mutation)) {
+                        rows.add(MutationRow.change(mutation));
+                    }
                 }
             }
         }
@@ -474,15 +682,13 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         // What the change belonged to comes before what it was: the list is grouped by trace, so the
         // trace is what a row is found by. Kept on the changes as well as on the trace they sit under,
         // so a row still says which trace made it when the list is copied out of the grid.
-        addColumn(PathwayMutation.FIELD_TRACE_ID,
-                MutationRow::getTraceId,
-                TRACE_ID_COL);
+        addTraceIdColumn();
         addColumn(PathwayMutation.FIELD_SPAN_ID,
                 row -> ofChange(row, PathwayMutation::getSpanId),
                 SPAN_ID_COL);
 
         addColumn(PathwayMutation.FIELD_PATH,
-                row -> ofChange(row, mutation -> String.join(" / ", NullSafe.list(mutation.getPath()))),
+                row -> ofChange(row, mutation -> String.join(" / ", NullSafe.list(mutation.getNodePath()))),
                 400);
         addColumn(PathwayMutation.FIELD_CONSTRAINT,
                 row -> ofChange(row, PathwayMutation::getConstraint),
@@ -507,7 +713,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
             }
         };
         expanderColumn.setFieldUpdater((index, row, value) -> {
-            treeAction.setTraceExpanded(row.getTraceId(), !value.isExpanded());
+            treeAction.setExpanded(row.getGroup(), !value.isExpanded());
             order();
         });
         dataGrid.addColumn(expanderColumn, "");

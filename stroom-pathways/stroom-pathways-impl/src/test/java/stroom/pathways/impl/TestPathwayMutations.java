@@ -17,15 +17,20 @@
 package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
+import stroom.pathways.impl.PathwaySerde.StoredChange;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.AnyValue;
 import stroom.pathways.shared.otel.trace.KeyValue;
 import stroom.pathways.shared.otel.trace.NanoDuration;
+import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
+import stroom.pathways.shared.pathway.ConstraintValue;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NamePathKey;
+import stroom.pathways.shared.pathway.NanoTimeRange;
+import stroom.pathways.shared.pathway.NanoTimeValue;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.StringSet;
@@ -62,6 +67,76 @@ class TestPathwayMutations {
     private static final long BASE = 1_700_000_000_000_000_000L;
 
     @Test
+    void whatEachConstraintWasGivenIsKeptBesideTheChangeItCaused() {
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(childAt(0, 3), key(), null, quiet(), doc());
+
+        final Map<String, ConstraintValue> root = mutator.getObservations().values().iterator().next();
+        assertThat(root)
+                .as("the values this trace gave, not the envelope the model ended up with")
+                .containsEntry("duration", new NanoTimeValue(millis(20)))
+                .containsEntry("kind", new StringValue("SPAN_KIND_INTERNAL"));
+    }
+
+    @Test
+    void aNodeReachedTwiceInOneTraceFoldsItsValuesTogether() {
+        // The same child twice under one root, three milliseconds apart, so the node is folded in twice
+        // and what it was given spans both.
+        final Span root = span(OPERATION, "r0", "", 0, 20, "GET");
+        final Map<String, List<Span>> byParent = new HashMap<>();
+        byParent.put("", List.of(root));
+        byParent.put("r0", List.of(span(PING, "c0", "r0", 1, 1, null),
+                span(PING, "c1", "r0", 4, 1, null)));
+
+        final NodeMutatorImpl mutator = mutator();
+        final PathNode node = mutator.process(new Trace(TRACE_ID, byParent), key(), null, quiet(), doc());
+
+        final String childUuid = node.getChildren().getFirst().getUuid();
+        assertThat(mutator.getObservations().get(childUuid))
+                .containsEntry("sinceParentStart", new NanoTimeRange(millis(1), millis(4)));
+    }
+
+    @Test
+    void aChildSaysHowLongAfterItsParentItStarted() {
+        final PathNode root = mutator().process(childAt(0, 3), key(), null, quiet(), doc());
+
+        assertThat(sinceParentStart(root)).isEqualTo(new NanoTimeValue(millis(3)));
+        assertThat(root.getConstraints())
+                .as("the root is enclosed by nothing, so there is nothing to measure it against")
+                .doesNotContainKey("sinceParentStart");
+    }
+
+    @Test
+    void aChildThatStartedBeforeItsParentIsClampedToNothing() {
+        // Two machines whose clocks disagree: the child reports a start three milliseconds before the
+        // parent that contains it.
+        final PathNode root = mutator().process(childAt(5, 2), key(), null, quiet(), doc());
+
+        assertThat(sinceParentStart(root))
+                .as("a gap cannot be negative, so it is recorded as none")
+                .isEqualTo(new NanoTimeValue(NanoTime.ZERO));
+    }
+
+    @Test
+    void theGapWidensLikeAnyOtherRange() {
+        PathNode root = mutator().process(childAt(0, 3), key(), null, quiet(), doc());
+        root = mutator().process(childAt(0, 40), key(), root, quiet(), doc());
+
+        assertThat(sinceParentStart(root)).isEqualTo(new NanoTimeRange(millis(3), millis(40)));
+    }
+
+    @Test
+    void oneEndOfTheGapCanBeLeftOpen() {
+        final List<String> ignored = List.of("sinceParentStart.max");
+        PathNode root = mutator(ignored).process(childAt(0, 3), key(), null, quiet(), doc());
+        root = mutator(ignored).process(childAt(0, 40), key(), root, quiet(), doc());
+
+        assertThat(sinceParentStart(root))
+                .as("the same naming that works for duration works here, with no code of its own")
+                .isEqualTo(new NanoTimeRange(millis(3), null));
+    }
+
+    @Test
     void theFirstTraceRecordsThePathwayAndItsSteps() {
         final NodeMutatorImpl mutator = mutator();
         mutator.process(trace("GET", PING), key(), null, quiet(), doc());
@@ -71,7 +146,7 @@ class TestPathwayMutations {
                 .startsWith(MutationType.PATHWAY_ADDED)
                 .contains(MutationType.NODE_ADDED, MutationType.CONSTRAINT_ADDED);
 
-        assertThat(mutator.getMutations().getFirst().getPath())
+        assertThat(mutator.getMutations().getFirst().getNodePath())
                 .as("named like any node, so a replay can put the root back")
                 .containsExactly(OPERATION);
 
@@ -97,7 +172,7 @@ class TestPathwayMutations {
         assertThat(widened.getType()).isEqualTo(MutationType.CONSTRAINT_SET_EXPANDED);
         assertThat(widened.getOldValue()).isEqualTo(new StringValue("GET"));
         assertThat(widened.getNewValue()).isEqualTo(new StringSet(Set.of("GET", "POST")));
-        assertThat(widened.getPath())
+        assertThat(widened.getNodePath())
                 .as("the root node is where this attribute lives")
                 .containsExactly(OPERATION);
     }
@@ -114,7 +189,7 @@ class TestPathwayMutations {
                 .findFirst()
                 .orElseThrow();
 
-        assertThat(added.getPath())
+        assertThat(added.getNodePath())
                 .as("named from the root down, so a replay knows what to draw")
                 .containsExactly(OPERATION, "Commit");
     }
@@ -132,6 +207,36 @@ class TestPathwayMutations {
         final NodeMutatorImpl longer = mutator();
         longer.process(trace("GET", 90, PING), key(), root, quiet(), doc());
         assertThat(durationChange(longer)).isEqualTo(MutationType.CONSTRAINT_MAX_EXPANDED);
+    }
+
+    @Test
+    void anEndGivenUpOnIsNotAnEndThatMoved() {
+        // Learnt as an ordinary range first, then told to stop learning the bottom of it.
+        PathNode root = mutator().process(trace("GET", 20, PING), key(), null, quiet(), doc());
+        root = mutator().process(trace("GET", 5, PING), key(), root, quiet(), doc());
+
+        final NodeMutatorImpl opened = mutator(List.of("duration.min"));
+        root = opened.process(trace("GET", 30, PING), key(), root, quiet(), doc());
+        assertThat(durationChange(opened))
+                .as("the bottom was let go of, not pushed down")
+                .isEqualTo(MutationType.CONSTRAINT_BOUND_OPENED);
+
+        final NodeMutatorImpl slower = mutator(List.of("duration.min"));
+        slower.process(trace("GET", 90, PING), key(), root, quiet(), doc());
+        assertThat(durationChange(slower))
+                .as("the end still being learnt moves as it always did")
+                .isEqualTo(MutationType.CONSTRAINT_MAX_EXPANDED);
+    }
+
+    @Test
+    void anEndNeverLearntIsNotAnEndThatMoved() {
+        // Told not to learn the bottom before there is a range at all, so the single value seen so far
+        // is the top rather than an end that moved.
+        final PathNode root = mutator().process(trace("GET", 20, PING), key(), null, quiet(), doc());
+
+        final NodeMutatorImpl opened = mutator(List.of("duration.min"));
+        opened.process(trace("GET", 30, PING), key(), root, quiet(), doc());
+        assertThat(durationChange(opened)).isEqualTo(MutationType.CONSTRAINT_BOUND_OPENED);
     }
 
     @Test
@@ -193,8 +298,9 @@ class TestPathwayMutations {
         mutator.process(trace("GET", PING), key(), null, quiet(), doc());
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
 
-        for (final PathwayMutation written : mutator.getMutations()) {
-            final PathwayMutation[] read = new PathwayMutation[1];
+        for (final PathwayMutation mutation : mutator.getMutations()) {
+            final StoredChange written = stored(mutation);
+            final StoredChange[] read = new StoredChange[1];
             serde.writeMutation(written, buffer -> {
                 final ByteBuffer copy = ByteBuffer.allocateDirect(buffer.remaining());
                 copy.put(buffer).flip();
@@ -202,6 +308,20 @@ class TestPathwayMutations {
             });
             assertThat(read[0]).isEqualTo(written);
         }
+    }
+
+    // A change as it is stored: the node it was made against and the trace that made it stand as
+    // numbers here, and what those numbers mean is the log's business rather than the serde's.
+    private static StoredChange stored(final PathwayMutation mutation) {
+        return new StoredChange(7L,
+                5L,
+                3L,
+                mutation.getSpanId(),
+                mutation.getConstraint(),
+                mutation.getType(),
+                mutation.isOptional(),
+                mutation.getOldValue(),
+                mutation.getNewValue());
     }
 
     private static MutationType methodChange(final NodeMutatorImpl mutator) {
@@ -227,7 +347,7 @@ class TestPathwayMutations {
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
 
         final ByteBuffer[] written = new ByteBuffer[1];
-        serde.writeMutation(mutator.getMutations().getFirst(), buffer -> {
+        serde.writeMutation(stored(mutator.getMutations().getFirst()), buffer -> {
             final ByteBuffer copy = ByteBuffer.allocateDirect(buffer.remaining());
             copy.put(buffer).flip();
             written[0] = copy;
@@ -243,9 +363,13 @@ class TestPathwayMutations {
     }
 
     private static NodeMutatorImpl mutator() {
+        return mutator(List.of());
+    }
+
+    private static NodeMutatorImpl mutator(final List<String> ignoredAttributes) {
         return new NodeMutatorImpl(
                 new CanonicalSpanOrder(doc().getTemporalOrderingTolerance()),
-                new IgnoredAttributes(List.of()),
+                new IgnoredAttributes(ignoredAttributes),
                 new IgnoredSpans(List.of()));
     }
 
@@ -263,6 +387,25 @@ class TestPathwayMutations {
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
                 .build();
+    }
+
+    // One child under one root, each placed where the test wants it, so a test can say what the gap
+    // between the two starts is.
+    private static Trace childAt(final int rootMillis, final int childMillis) {
+        final Span root = span(OPERATION, "r0", "", rootMillis, 20, "GET");
+        final Span child = span(PING, "c0", "r0", childMillis, 1, null);
+        final Map<String, List<Span>> byParent = new HashMap<>();
+        byParent.put("", List.of(root));
+        byParent.put("r0", List.of(child));
+        return new Trace(TRACE_ID, byParent);
+    }
+
+    private static NanoTime millis(final int millis) {
+        return NanoTime.ofNanos(NanoDuration.ofMillis(millis).getNanos());
+    }
+
+    private static ConstraintValue sinceParentStart(final PathNode root) {
+        return root.getChildren().getFirst().getConstraints().get("sinceParentStart").getValue();
     }
 
     private static Trace trace(final String method, final String... childNames) {

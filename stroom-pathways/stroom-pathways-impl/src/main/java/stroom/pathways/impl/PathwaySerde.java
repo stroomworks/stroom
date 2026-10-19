@@ -40,17 +40,16 @@ import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.NamesPathKey;
 import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
-import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathKey;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathStep;
+import stroom.pathways.shared.pathway.PathUse;
+import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.pathways.shared.pathway.Regex;
-import stroom.pathways.shared.pathway.RouteStep;
-import stroom.pathways.shared.pathway.RouteUse;
-import stroom.pathways.shared.pathway.Routes;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.pathways.shared.pathway.StringValue;
 import stroom.pathways.shared.pathway.TerminalPathKey;
@@ -65,6 +64,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -101,8 +101,12 @@ public class PathwaySerde {
      * written by a build that laid the fields out differently cannot be told apart from a current one
      * by its contents alone. Raise this whenever a field is added, removed or moved.
      */
-    private static final byte MUTATION_VERSION = 1;
-    private static final byte USAGE_VERSION = 1;
+    private static final byte MUTATION_VERSION = 2;
+    private static final byte NODE_VERSION = 1;
+    private static final byte TRACE_VERSION = 1;
+    private static final byte USAGE_VERSION = 2;
+    private static final byte COUNTS_VERSION = 1;
+    private static final byte OBSERVED_VALUES_VERSION = 1;
 
     /**
      * Added to a shape's node before it is written and taken off after. A shape that is not a node
@@ -172,7 +176,7 @@ public class PathwaySerde {
                 .timesUsed(input.readLong())
                 .timesUpdated(input.readLong());
 
-        // The node and route counts the list reads. Taken off the front to keep everything after
+        // The node and path counts the list reads. Taken off the front to keep everything after
         // them lined up, and then dropped: what they count is about to be read in full, and a
         // pathway holding its own count of itself is a second answer that can disagree.
         input.readVarInt(true);
@@ -184,7 +188,7 @@ public class PathwaySerde {
         return builder
                 .pathKey(readPathKey(input))
                 .root(readPathNode(input))
-                .routes(readRoutes(input))
+                .paths(readPaths(input))
                 .build();
     }
 
@@ -219,36 +223,41 @@ public class PathwaySerde {
         return PathNode.builder()
                 .uuid(input.readString())
                 .name(input.readString())
-                .path(readStrings(input))
+                .nodePath(readStrings(input))
                 .children(readList(input, this::readPathNode))
                 .constraints(readConstraints(input))
                 .timesUsed(input.readLong())
                 .lastUsedTime(readNullableNanoTime(input))
+                .retiredTime(readNullableNanoTime(input))
                 .locks(unpackLocks(input.readByte() & 0xFF))
                 .build();
     }
 
-    private Routes readRoutes(final Input input) {
-        return new Routes(readStrings(input),
-                readList(input, this::readRouteStep),
-                readList(input, this::readRouteUse));
+    private Paths readPaths(final Input input) {
+        return new Paths(readStrings(input),
+                readList(input, this::readPathStep),
+                readList(input, this::readPathUse),
+                readStrings(input));
     }
 
     // Written one more than it is held, so the group marker of -1 fits a variable length integer
     // that cannot carry a negative.
-    private RouteStep readRouteStep(final Input input) {
-        return new RouteStep(
+    private PathStep readPathStep(final Input input) {
+        return new PathStep(
                 input.readVarInt(true) - MARKER_OFFSET,
                 readList(input, in -> in.readVarInt(true)));
     }
 
-    private RouteUse readRouteUse(final Input input) {
-        return new RouteUse(
+    private PathUse readPathUse(final Input input) {
+        return new PathUse(
                 input.readVarInt(true) - MARKER_OFFSET,
                 input.readLong(),
                 readNullableNanoTime(input),
                 readNullableNanoTime(input),
-                input.readString());
+                input.readString(),
+                readNullableNanoTime(input),
+                readNullableNanoTime(input),
+                input.readVarInt(true) - MARKER_OFFSET);
     }
 
     private List<String> readStrings(final Input input) {
@@ -301,6 +310,9 @@ public class PathwaySerde {
             case ConstraintValueType.ANY -> new AnyTypeValue();
             case ConstraintValueType.DURATION_VALUE -> new NanoTimeValue(readNanoTime(input));
             case ConstraintValueType.DURATION_RANGE -> new NanoTimeRange(readNanoTime(input), readNanoTime(input));
+            // One end left open, so only the other was written.
+            case ConstraintValueType.DURATION_AT_LEAST -> new NanoTimeRange(readNanoTime(input), null);
+            case ConstraintValueType.DURATION_AT_MOST -> new NanoTimeRange(null, readNanoTime(input));
             case ConstraintValueType.STRING -> new StringValue(input.readString());
             case ConstraintValueType.STRING_SET -> new StringSet(readSet(input, Input::readString));
             case ConstraintValueType.REGEX -> new Regex(input.readString());
@@ -329,41 +341,153 @@ public class PathwaySerde {
      *                 maximum would have every write of every pathway allocate whatever the largest
      *                 one needed.
      */
-    public void writeMutation(final PathwayMutation mutation, final Consumer<ByteBuffer> consumer) {
+    public void writeMutation(final StoredChange change, final Consumer<ByteBuffer> consumer) {
         try (final ByteBufferPoolOutput output =
                 new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
             output.writeByte(MUTATION_VERSION);
-            output.writeLong(mutation.getSequence());
-            writeNanoTime(mutation.getTime(), output);
-            output.writeString(mutation.getTraceId());
-            output.writeString(mutation.getSpanId());
-            writeStrings(mutation.getPath(), output);
-            output.writeString(mutation.getNodeUuid());
-            output.writeString(mutation.getConstraint());
-            output.writeByte(mutation.getType().getPrimitiveValue());
-            output.writeBoolean(mutation.isOptional());
-            writeNullableValue(mutation.getOldValue(), output);
-            writeNullableValue(mutation.getNewValue(), output);
+            output.writeLong(change.sequence());
+            output.writeVarLong(change.sequence() - change.traceSequence(), true);
+            output.writeVarLong(change.nodeId(), true);
+            output.writeString(change.spanId());
+            output.writeString(change.constraint());
+            output.writeByte(change.type().getPrimitiveValue());
+            output.writeBoolean(change.optional());
+            writeNullableValue(change.oldValue(), output);
+            writeNullableValue(change.newValue(), output);
             consumer.accept(output.getByteBuffer().flip());
         }
     }
 
-    public PathwayMutation readMutation(final ByteBuffer byteBuffer) {
+    /**
+     * One node of one pathway, written once and referred to by number from every change that node
+     * ever receives. The path is held alongside the uuid rather than worked out from the model,
+     * because the model's shape can move around a node and a change has to say where the node stood
+     * when it was made.
+     */
+    public void writeNode(final StoredNode node, final Consumer<ByteBuffer> consumer) {
+        try (final ByteBufferPoolOutput output =
+                new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
+            output.writeByte(NODE_VERSION);
+            output.writeString(node.uuid());
+            writeStrings(node.path(), output);
+            consumer.accept(output.getByteBuffer().flip());
+        }
+    }
+
+    public StoredNode readNode(final ByteBuffer byteBuffer) {
+        final Input input = new UnsafeByteBufferInput(byteBuffer);
+        checkVersion(input.readByte(), NODE_VERSION, "pathway node", "mutations");
+        return new StoredNode(input.readString(), readStrings(input));
+    }
+
+    /**
+     * What one trace, or one run of the narrowing, was: written once however many changes it made.
+     * The span is not here because it moves from node to node within a trace, so it stays with the
+     * change that names the node.
+     */
+    public void writeTrace(final StoredTrace trace, final Consumer<ByteBuffer> consumer) {
+        try (final ByteBufferPoolOutput output =
+                new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
+            output.writeByte(TRACE_VERSION);
+            output.writeString(trace.traceId());
+            writeNanoTime(trace.time(), output);
+            writeNanoTime(trace.traceTime(), output);
+            output.writeVarInt(trace.source() + MARKER_OFFSET, true);
+            consumer.accept(output.getByteBuffer().flip());
+        }
+    }
+
+    public StoredTrace readTrace(final ByteBuffer byteBuffer) {
+        final Input input = new UnsafeByteBufferInput(byteBuffer);
+        checkVersion(input.readByte(), TRACE_VERSION, "pathway trace", "mutations");
+        return new StoredTrace(input.readString(),
+                readNanoTime(input),
+                readNanoTime(input),
+                input.readVarInt(true) - MARKER_OFFSET);
+    }
+
+    /**
+     * A day's worth of what each of a model's constraints was given, by node uuid then constraint
+     * name. Written with the same constraint values the model holds, so the two can be compared
+     * without either being converted.
+     */
+    public void writeObservedValues(final Map<String, Map<String, ConstraintValue>> observed,
+                                    final Consumer<ByteBuffer> consumer) {
+        try (final ByteBufferPoolOutput output =
+                new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
+            output.writeByte(OBSERVED_VALUES_VERSION);
+            output.writeVarInt(observed.size(), true);
+            observed.forEach((nodeUuid, constraints) -> {
+                writeString(nodeUuid, output);
+                output.writeVarInt(constraints.size(), true);
+                constraints.forEach((name, value) -> {
+                    writeString(name, output);
+                    writeConstraintValue(value, output);
+                });
+            });
+            consumer.accept(output.getByteBuffer().flip());
+        }
+    }
+
+    public Map<String, Map<String, ConstraintValue>> readObservedValues(final ByteBuffer byteBuffer) {
+        final Input input = new UnsafeByteBufferInput(byteBuffer);
+        checkVersion(input.readByte(), OBSERVED_VALUES_VERSION, "observed values", "observed-values");
+
+        final int nodes = input.readVarInt(true);
+        final Map<String, Map<String, ConstraintValue>> observed = new LinkedHashMap<>(nodes);
+        for (int i = 0; i < nodes; i++) {
+            final String nodeUuid = input.readString();
+            final int count = input.readVarInt(true);
+            final Map<String, ConstraintValue> constraints = new LinkedHashMap<>(count);
+            for (int j = 0; j < count; j++) {
+                constraints.put(input.readString(), readConstraintValue(input));
+            }
+            observed.put(nodeUuid, constraints);
+        }
+        return observed;
+    }
+
+    public StoredChange readMutation(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
         checkVersion(input.readByte(), MUTATION_VERSION, "pathway mutation", "mutations");
 
-        return new PathwayMutation(
-                input.readLong(),
-                readNanoTime(input),
-                input.readString(),
-                input.readString(),
-                readStrings(input),
+        final long sequence = input.readLong();
+        return new StoredChange(
+                sequence,
+                sequence - input.readVarLong(true),
+                input.readVarLong(true),
                 input.readString(),
                 input.readString(),
                 MutationType.PRIMITIVE_VALUE_CONVERTER.fromPrimitiveValue(input.readByte()),
                 input.readBoolean(),
                 readNullableValue(input),
                 readNullableValue(input));
+    }
+
+    /**
+     * One change as it is stored: what it did, and numbers standing for the node it was made against
+     * and the trace that made it.
+     */
+    public record StoredChange(long sequence,
+                               long traceSequence,
+                               long nodeId,
+                               String spanId,
+                               String constraint,
+                               MutationType type,
+                               boolean optional,
+                               ConstraintValue oldValue,
+                               ConstraintValue newValue) {
+
+    }
+
+    /** A node of a pathway, as the changes against it refer to it. */
+    public record StoredNode(String uuid, List<String> path) {
+
+    }
+
+    /** What made a run of changes, as those changes refer to it. */
+    public record StoredTrace(String traceId, NanoTime time, NanoTime traceTime, int source) {
+
     }
 
     // A mutation that added something has no old value, and one that added a node has neither, so both
@@ -412,33 +536,37 @@ public class PathwaySerde {
         // Derived here rather than held on the pathway, so they cannot say something the model does
         // not. Written ahead of the model because the list reads them and stops before it.
         output.writeVarInt(countNodes(pathway.getRoot()), true);
-        output.writeVarInt(pathway.getRoutes().getRoutes().size(), true);
+        output.writeVarInt(pathway.getPaths().getPaths().size(), true);
         // After the header the summary reads, so a summary read stops before it; before the model.
         output.writeByte(packLocks(pathway.getLocks()));
         writePathKey(pathway.getPathKey(), output);
         writePathNode(pathway.getRoot(), output);
-        writeRoutes(pathway.getRoutes(), output);
+        writePaths(pathway.getPaths(), output);
     }
 
-    private void writeRoutes(final Routes routes, final Output output) {
-        writeStrings(routes.getNodes(), output);
-        writeList(routes.getSteps(), output, this::writeRouteStep);
-        writeList(routes.getRoutes(), output, this::writeRouteUse);
+    private void writePaths(final Paths paths, final Output output) {
+        writeStrings(paths.getNodes(), output);
+        writeList(paths.getSteps(), output, this::writePathStep);
+        writeList(paths.getPaths(), output, this::writePathUse);
+        writeStrings(paths.getSources(), output);
     }
 
-    private void writeRouteStep(final RouteStep step, final Output output) {
+    private void writePathStep(final PathStep step, final Output output) {
         output.writeVarInt(step.getNode() + MARKER_OFFSET, true);
         writeList(step.getSteps(), output, (child, out) -> out.writeVarInt(child, true));
     }
 
     // Positions rather than names, and both small, so a variable-length integer is most of why a
-    // route costs a couple of bytes a visit instead of the length of a uuid.
-    private void writeRouteUse(final RouteUse routeUse, final Output output) {
-        output.writeVarInt(routeUse.getRoot() + MARKER_OFFSET, true);
-        output.writeLong(routeUse.getTimesUsed());
-        writeNullableNanoTime(routeUse.getFirstUsedTime(), output);
-        writeNullableNanoTime(routeUse.getLastUsedTime(), output);
-        output.writeString(routeUse.getCreatedByTraceId());
+    // path costs a couple of bytes a visit instead of the length of a uuid.
+    private void writePathUse(final PathUse pathUse, final Output output) {
+        output.writeVarInt(pathUse.getRoot() + MARKER_OFFSET, true);
+        output.writeLong(pathUse.getTimesUsed());
+        writeNullableNanoTime(pathUse.getFirstUsedTime(), output);
+        writeNullableNanoTime(pathUse.getLastUsedTime(), output);
+        output.writeString(pathUse.getCreatedByTraceId());
+        writeNullableNanoTime(pathUse.getTraceTime(), output);
+        writeNullableNanoTime(pathUse.getLastTraceTime(), output);
+        output.writeVarInt(pathUse.getSource() + MARKER_OFFSET, true);
     }
 
     private static int countNodes(final PathNode pathNode) {
@@ -520,11 +648,12 @@ public class PathwaySerde {
     private void writePathNode(final PathNode pathNode, final Output output) {
         output.writeString(pathNode.getUuid());
         output.writeString(pathNode.getName());
-        writeStrings(pathNode.getPath(), output);
+        writeStrings(pathNode.getNodePath(), output);
         writeList(pathNode.getChildren(), output, this::writePathNode);
         writeConstraints(pathNode.getConstraints(), output);
         output.writeLong(pathNode.getTimesUsed());
         writeNullableNanoTime(pathNode.getLastUsedTime(), output);
+        writeNullableNanoTime(pathNode.getRetiredTime(), output);
         output.writeByte(packLocks(pathNode.getLocks()));
     }
 
@@ -573,28 +702,84 @@ public class PathwaySerde {
         }
     }
 
-    public void writeUsage(final PathwayUsage usage, final Consumer<ByteBuffer> consumer) {
+    public void writeUsage(final StoredUsage usage, final Consumer<ByteBuffer> consumer) {
         try (final ByteBufferPoolOutput output =
                 new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
             output.writeByte(USAGE_VERSION);
-            output.writeLong(usage.getSequence());
-            writeList(usage.getNodes(), output, (node, out) -> {
-                out.writeString(node.getNodeUuid());
-                out.writeLong(node.getTimesUsed());
-                writeNullableNanoTime(node.getLastUsedTime(), out);
-            });
+            output.writeLong(usage.sequence());
+            writeNanoTime(usage.time(), output);
+            writeList(usage.moved(), output, this::writeCount);
+            writeList(usage.gone(), output, (id, out) -> out.writeVarLong(id, true));
             consumer.accept(output.getByteBuffer().flip());
         }
     }
 
-    public PathwayUsage readUsage(final ByteBuffer byteBuffer) {
+    public StoredUsage readUsage(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
         checkVersion(input.readByte(), USAGE_VERSION, "pathway usage", "mutations");
         final long sequence = input.readLong();
-        return new PathwayUsage(sequence, readList(input, in -> new NodeUsage(
-                in.readString(),
-                in.readLong(),
-                readNullableNanoTime(in))));
+        final NanoTime time = readNanoTime(input);
+        return new StoredUsage(sequence,
+                time,
+                readList(input, this::readCount),
+                readList(input, in -> in.readVarLong(true)));
+    }
+
+    /**
+     * How busy every node of one pathway was when its last reading was taken. Not history: it is
+     * written over each time rather than added to, and is here only so that the next reading can say
+     * what has moved since without reading the readings back.
+     */
+    public void writeCounts(final List<StoredCount> counts, final Consumer<ByteBuffer> consumer) {
+        try (final ByteBufferPoolOutput output =
+                new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
+            output.writeByte(COUNTS_VERSION);
+            writeList(counts, output, this::writeCount);
+            consumer.accept(output.getByteBuffer().flip());
+        }
+    }
+
+    public List<StoredCount> readCounts(final ByteBuffer byteBuffer) {
+        final Input input = new UnsafeByteBufferInput(byteBuffer);
+        checkVersion(input.readByte(), COUNTS_VERSION, "pathway counts", "mutations");
+        return readList(input, this::readCount);
+    }
+
+    // A node used by the trace this reading belongs to was used at that trace's own time, which the
+    // reading already carries, so the time itself is only written for a node that was not.
+    private void writeCount(final StoredCount count, final Output output) {
+        output.writeVarLong(count.nodeId(), true);
+        output.writeVarLong(count.timesUsed(), true);
+        output.writeBoolean(count.usedNow());
+        if (!count.usedNow()) {
+            writeNullableNanoTime(count.lastUsedTime(), output);
+        }
+    }
+
+    private StoredCount readCount(final Input input) {
+        final long nodeId = input.readVarLong(true);
+        final long timesUsed = input.readVarLong(true);
+        final boolean usedNow = input.readBoolean();
+        return new StoredCount(nodeId, timesUsed, usedNow, usedNow
+                ? null
+                : readNullableNanoTime(input));
+    }
+
+    /**
+     * One reading of how busy a pathway's nodes are, holding only the nodes that have moved since the
+     * reading before it. A trace runs part of a pathway and leaves the rest of it exactly as it was,
+     * so naming the rest again is most of what a reading would otherwise cost.
+     */
+    public record StoredUsage(long sequence, NanoTime time, List<StoredCount> moved, List<Long> gone) {
+
+    }
+
+    /**
+     * How busy one node is. {@code usedNow} says the time is the reading's own, which it is for every
+     * node a trace actually ran.
+     */
+    public record StoredCount(long nodeId, long timesUsed, boolean usedNow, NanoTime lastUsedTime) {
+
     }
 
     private void writeConstraint(final Constraint constraint, final Output output) {
@@ -615,8 +800,13 @@ public class PathwaySerde {
                 writeNanoTime(nanoTimeValue.getValue(), output);
             }
             case final NanoTimeRange nanoTimeRange -> {
-                writeNanoTime(nanoTimeRange.getMin(), output);
-                writeNanoTime(nanoTimeRange.getMax(), output);
+                // Whichever ends are present, which the type byte written above already says.
+                if (nanoTimeRange.getMin() != null) {
+                    writeNanoTime(nanoTimeRange.getMin(), output);
+                }
+                if (nanoTimeRange.getMax() != null) {
+                    writeNanoTime(nanoTimeRange.getMax(), output);
+                }
             }
             case final StringValue stringValue -> {
                 writeString(stringValue.getValue(), output);

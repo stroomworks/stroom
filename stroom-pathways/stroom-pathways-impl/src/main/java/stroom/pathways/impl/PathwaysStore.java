@@ -32,4 +32,5 @@ public interface PathwaysStore extends DocumentStore<PathwaysDoc> {
      * editor can stop its path and shard count being changed out from under them.
      */
     boolean hasSharedFileStoreData(String uuid);
+
 }

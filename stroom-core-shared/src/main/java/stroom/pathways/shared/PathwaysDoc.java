@@ -23,11 +23,16 @@ import stroom.docstore.shared.DocumentType;
 import stroom.docstore.shared.DocumentTypeRegistry;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
+import stroom.planb.shared.AbstractPlanBSettings;
+import stroom.planb.shared.PathwaysSettings;
+import stroom.planb.shared.PlanBDocument;
 import stroom.planb.shared.SharedFileStoreSettings;
+import stroom.planb.shared.StateType;
 import stroom.util.shared.time.SimpleDuration;
 import stroom.util.shared.time.TimeUnit;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -66,7 +71,13 @@ import java.util.Objects;
         "pathways",
         "locks"})
 @JsonInclude(Include.NON_NULL)
-public class PathwaysDoc extends AbstractDoc {
+public class PathwaysDoc extends AbstractDoc implements PlanBDocument {
+
+    private static final boolean DEFAULT_ALLOW_PATHWAY_CREATION = true;
+    private static final boolean DEFAULT_ALLOW_PATHWAY_MUTATION = true;
+    private static final boolean DEFAULT_ALLOW_CONSTRAINT_CREATION = true;
+    private static final boolean DEFAULT_ALLOW_CONSTRAINT_MUTATION = true;
+    private static final SimpleDuration DEFAULT_NARROWING_WINDOW = new SimpleDuration(7L, TimeUnit.DAYS);
 
     public static final String TYPE = "Pathways";
     public static final DocumentType DOCUMENT_TYPE = DocumentTypeRegistry.PATHWAYS_DOCUMENT_TYPE;
@@ -76,11 +87,20 @@ public class PathwaysDoc extends AbstractDoc {
     @JsonProperty
     private final SimpleDuration temporalOrderingTolerance;
     /**
+     * How far back a pathway is held to. What a trace teaches only ever widens the model, so an
+     * envelope left to itself ends up admitting everything and saying nothing. Each night the model is
+     * narrowed to what has actually been seen within this of now, which is also what gives a widening
+     * its meaning again: something outside the envelope is something that has not happened lately,
+     * rather than something that has not happened since the model was new.
+     */
+    @JsonProperty
+    private final SimpleDuration narrowingWindow;
+    /**
      * Spans that are no part of a pathway, as names where '*' stands for any run of characters, e.g.
      * 'Ping'. For work the runtime does when it feels like it rather than when the code says to, such
      * as a connection pool checking a connection it has not used for a while: whether it happens is
-     * decided by how long something sat idle, so recording it doubles the routes for every place it
-     * can appear. Such a span is left out of the model as well as the route, along with whatever it
+     * decided by how long something sat idle, so recording it doubles the paths for every place it
+     * can appear. Such a span is left out of the model as well as the path, along with whatever it
      * ran, and it takes no part in deciding what else ran at the same time. Matching is case
      * sensitive and covers the whole name.
      */
@@ -128,6 +148,11 @@ public class PathwaysDoc extends AbstractDoc {
     @JsonInclude(Include.NON_NULL)
     private final Boolean hasSharedFileStoreData;
 
+    /** Held rather than made on demand: Plan B asks for it once per shard of every pass. */
+    @JsonIgnore
+    private final PathwaysSettings planBSettings;
+
+
     @JsonCreator
     public PathwaysDoc(@JsonProperty("uuid") final String uuid,
                        @JsonProperty("name") final String name,
@@ -138,6 +163,7 @@ public class PathwaysDoc extends AbstractDoc {
                        @JsonProperty("updateUser") final String updateUser,
                        @JsonProperty("description") final String description,
                        @JsonProperty("temporalOrderingTolerance") final SimpleDuration temporalOrderingTolerance,
+                       @JsonProperty("narrowingWindow") final SimpleDuration narrowingWindow,
                        @JsonProperty("ignoredSpanNames") final List<String> ignoredSpanNames,
                        @JsonProperty("ignoredAttributes") final List<String> ignoredAttributes,
                        @JsonProperty("pathways") final List<Pathway> pathways,
@@ -148,6 +174,7 @@ public class PathwaysDoc extends AbstractDoc {
         super(TYPE, uuid, name, version, createTimeMs, updateTimeMs, createUser, updateUser);
         this.description = description;
         this.temporalOrderingTolerance = temporalOrderingTolerance;
+        this.narrowingWindow = narrowingWindow;
         // Held as given, empty included, because a document saved with nothing to ignore means exactly
         // that and must not be read as never having been asked.
         this.ignoredSpanNames = ignoredSpanNames;
@@ -157,6 +184,7 @@ public class PathwaysDoc extends AbstractDoc {
         this.infoFeed = infoFeed;
         this.sharedFileStore = sharedFileStore;
         this.hasSharedFileStoreData = hasSharedFileStoreData;
+        this.planBSettings = new PathwaysSettings(sharedFileStore);
     }
 
     /**
@@ -179,8 +207,40 @@ public class PathwaysDoc extends AbstractDoc {
         return description;
     }
 
+    /**
+     * What kind of store this is to Plan B, which keeps every document that has shards on the shared
+     * file store and works them the same way.
+     */
+    @JsonIgnore
+    @Override
+    public StateType getStateType() {
+        return StateType.PATHWAYS;
+    }
+
+    /**
+     * What Plan B asks every document for when it wants to know where its shards are.
+     *
+     * <p>Built from this document's own shared file store setting rather than stored, so nothing
+     * about the document on disk changes — which is why it is not written out.
+     */
+    @JsonIgnore
+    @Override
+    public AbstractPlanBSettings getSettings() {
+        return planBSettings;
+    }
+
     public SimpleDuration getTemporalOrderingTolerance() {
         return temporalOrderingTolerance;
+    }
+
+    /**
+     * How far back the model is held to, never null — a document saved before there was such a setting
+     * takes the default rather than being held to nothing at all.
+     */
+    public SimpleDuration getNarrowingWindow() {
+        return narrowingWindow == null
+                ? DEFAULT_NARROWING_WINDOW
+                : narrowingWindow;
     }
 
     public List<String> getIgnoredSpanNames() {
@@ -225,14 +285,15 @@ public class PathwaysDoc extends AbstractDoc {
         final PathwaysDoc that = (PathwaysDoc) o;
         return Objects.equals(description, that.description) &&
                Objects.equals(temporalOrderingTolerance, that.temporalOrderingTolerance) &&
+               Objects.equals(narrowingWindow, that.narrowingWindow) &&
                Objects.equals(ignoredSpanNames, that.ignoredSpanNames) &&
                Objects.equals(ignoredAttributes, that.ignoredAttributes) &&
                Objects.equals(pathways, that.pathways) &&
                Objects.equals(locks, that.locks) &&
                Objects.equals(infoFeed, that.infoFeed) &&
-               // hasSharedFileStoreData is left out on purpose: it is stamped onto the document as it
-               // is fetched and never stored, so comparing it would make the editor think an untouched
-               // document had changed.
+               // hasSharedFileStoreData is left out on purpose: it is stamped onto the document as
+               // it is fetched and never stored, so comparing it would make an untouched document
+               // look edited.
                Objects.equals(sharedFileStore, that.sharedFileStore);
     }
 
@@ -241,6 +302,7 @@ public class PathwaysDoc extends AbstractDoc {
         return Objects.hash(super.hashCode(),
                 description,
                 temporalOrderingTolerance,
+                narrowingWindow,
                 ignoredSpanNames,
                 ignoredAttributes,
                 pathways,
@@ -254,6 +316,7 @@ public class PathwaysDoc extends AbstractDoc {
         return "PathwaysDoc{" +
                "description='" + description + '\'' +
                ", temporalOrderingTolerance=" + temporalOrderingTolerance +
+               ", narrowingWindow=" + narrowingWindow +
                ", pathways=" + pathways +
                ", locks=" + locks +
                ", infoFeed=" + infoFeed +
@@ -274,6 +337,7 @@ public class PathwaysDoc extends AbstractDoc {
 
         private String description;
         private SimpleDuration temporalOrderingTolerance = new SimpleDuration(0L, TimeUnit.NANOSECONDS);
+        private SimpleDuration narrowingWindow = DEFAULT_NARROWING_WINDOW;
         private List<String> ignoredSpanNames;
         private List<String> ignoredAttributes;
         private List<Pathway> pathways;
@@ -291,6 +355,7 @@ public class PathwaysDoc extends AbstractDoc {
             super(pathwaysDoc);
             this.description = pathwaysDoc.description;
             this.temporalOrderingTolerance = pathwaysDoc.temporalOrderingTolerance;
+            this.narrowingWindow = pathwaysDoc.narrowingWindow;
             this.ignoredSpanNames = pathwaysDoc.ignoredSpanNames;
             this.ignoredAttributes = pathwaysDoc.ignoredAttributes;
             this.pathways = pathwaysDoc.pathways;
@@ -301,6 +366,11 @@ public class PathwaysDoc extends AbstractDoc {
 
         public Builder description(final String description) {
             this.description = description;
+            return self();
+        }
+
+        public Builder narrowingWindow(final SimpleDuration narrowingWindow) {
+            this.narrowingWindow = narrowingWindow;
             return self();
         }
 
@@ -360,6 +430,7 @@ public class PathwaysDoc extends AbstractDoc {
                     updateUser,
                     description,
                     temporalOrderingTolerance,
+                    narrowingWindow,
                     ignoredSpanNames,
                     ignoredAttributes,
                     pathways,

@@ -52,6 +52,7 @@ import stroom.widget.dropdowntree.client.view.QuickFilterPageView;
 import stroom.widget.dropdowntree.client.view.QuickFilterUiHandlers;
 import stroom.widget.util.client.MouseUtil;
 import stroom.widget.util.client.MultiSelectionModelImpl;
+import stroom.widget.util.client.SelectionType;
 
 import com.google.gwt.core.client.GWT;
 import com.google.gwt.user.cellview.client.Column;
@@ -86,7 +87,11 @@ public class PathwayListPresenter
     private PathwayLocks docLocks;
     private RestDataProvider<PathwaySummary, ResultPage<PathwaySummary>> dataProvider;
     private String selectedName;
-    private Pathway selectedPathway;
+    // The row the reader picked, by name. Held apart from the selection model because a refresh brings
+    // back new summaries and the model matches them by equality — and a summary carries readings that
+    // move, so the row that comes back is never equal to the one that went, however plainly it is the
+    // same pathway.
+    private String wantedSelection;
     private boolean fetching;
     private long requests;
     private final List<Consumer<Pathway>> waiting = new ArrayList<>();
@@ -134,6 +139,11 @@ public class PathwayListPresenter
     @Override
     protected void onBind() {
         super.onBind();
+
+        // Remembered by name as the reader moves, including when they move off everything, so a
+        // refresh puts them back where they were rather than on whatever used to be there.
+        registerHandler(selectionModel.addSelectionHandler(event ->
+                wantedSelection = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName)));
 
         registerHandler(lockButton.addClickHandler(event -> {
             if (MouseUtil.isPrimary(event)) {
@@ -214,7 +224,7 @@ public class PathwayListPresenter
         addTimesUsedColumn();
         addTimesUpdatedColumn();
         addNodesColumn();
-        addRoutesColumn();
+        addPathsColumn();
         addSizeColumn();
     }
 
@@ -351,8 +361,8 @@ public class PathwayListPresenter
 
     // How many distinct ways traces have gone through. Against Traces it says whether the ways through
     // have settled or are still being found.
-    private void addRoutesColumn() {
-        addIntColumn(PathwaySummary.FIELD_ROUTES, PathwaySummary::getRoutes);
+    private void addPathsColumn() {
+        addIntColumn(PathwaySummary.FIELD_PATHS, PathwaySummary::getPaths);
     }
 
     private void addIntColumn(final String name, final Function<PathwaySummary, Integer> count) {
@@ -397,7 +407,7 @@ public class PathwayListPresenter
         addTimeColumn(PathwaySummary.FIELD_LAST_USED_TIME, PathwaySummary::getLastUsedTime);
     }
 
-    // How many traces have taken this route, beside the time the last one did. A route used once an
+    // How many traces have taken this path, beside the time the last one did. A path used once an
     // hour and one used a thousand times an hour read the same from Last Used alone.
     private void addTimesUsedColumn() {
         addCountColumn(PathwaySummary.FIELD_TIMES_USED, PathwaySummary::getTimesUsed);
@@ -470,9 +480,17 @@ public class PathwayListPresenter
     }
 
     /**
-     * The model for the row being looked at, fetched once and held. The row carries only its size —
-     * see {@link PathwaySummary} — and the model is the expensive half, so it is not fetched again
-     * while the same row is selected.
+     * The model for the row being looked at.
+     *
+     * <p>Fetched afresh each time it is asked for, including for the row already selected. A click on
+     * a row is the reader asking to see it, and answering with what was fetched when they last looked
+     * would draw minutes-old facts against the clock as it stands: the drawing colours a node by how
+     * long since it last changed, so the same model put up again comes back older without anything
+     * having been learnt about it.
+     *
+     * <p>What is held is only a fetch already on its way. The row carries nothing but its size — see
+     * {@link PathwaySummary} — so everything around it wants the model, and they share one request
+     * rather than making one each.
      */
     public void withSelectedPathway(final Consumer<Pathway> consumer) {
         final String name = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
@@ -483,14 +501,10 @@ public class PathwayListPresenter
             return;
         }
 
-        if (name.equals(selectedName)) {
-            if (fetching) {
-                // One is already on its way for this row. Everyone asking is told when it lands, so a
-                // row is fetched once however many parts of the view want it.
-                waiting.add(consumer);
-            } else {
-                consumer.accept(selectedPathway);
-            }
+        if (name.equals(selectedName) && fetching) {
+            // One is already on its way for this row. Everyone asking is told when it lands, so a row
+            // is fetched once however many parts of the view want it.
+            waiting.add(consumer);
             return;
         }
 
@@ -508,7 +522,6 @@ public class PathwayListPresenter
                 .method(res -> res.fetchPathway(new FetchPathwayRequest(docRef, name)))
                 .onSuccess(pathway -> {
                     if (request == requests) {
-                        selectedPathway = pathway;
                         fetching = false;
                         tell(pathway);
                     }
@@ -538,7 +551,6 @@ public class PathwayListPresenter
 
     private void forget() {
         selectedName = null;
-        selectedPathway = null;
         fetching = false;
         waiting.clear();
     }
@@ -573,6 +585,8 @@ public class PathwayListPresenter
     // rest of the work with it.
     private void deleteNext(final List<PathwaySummary> list, final int at) {
         if (at >= list.size()) {
+            // Nothing to go back to: what was selected is what was just removed.
+            wantedSelection = null;
             selectionModel.clear();
             refresh();
             return;
@@ -613,6 +627,32 @@ public class PathwayListPresenter
         return document.copy().locks(docLocks).build();
     }
 
+    // Puts the reader back on the row they were on, found by name among the ones that have just
+    // arrived. Told to no one: the row has not changed, only the object standing for it, and saying so
+    // would have everything around this fetch the same pathway again.
+    //
+    // Whether something is selected is not the question — after a read the model can still be holding
+    // the row that went, which is of the right name and in no list, so the grid shows nothing picked
+    // while the model says otherwise. What is asked instead is whether what it holds is one of the
+    // rows just handed over.
+    private void reselect(final String wanted, final List<PathwaySummary> values) {
+        if (wanted == null) {
+            return;
+        }
+        final List<PathwaySummary> rows = NullSafe.list(values);
+        final PathwaySummary selected = selectionModel.getSelected();
+        if (selected != null && wanted.equals(selected.getName()) && rows.contains(selected)) {
+            return;
+        }
+        for (final PathwaySummary summary : rows) {
+            if (wanted.equals(summary.getName())) {
+                selectionModel.setSelected(summary, true, new SelectionType(), false);
+                wantedSelection = wanted;
+                return;
+            }
+        }
+    }
+
     private void refresh() {
         if (dataProvider == null) {
             dataProvider = new RestDataProvider<PathwaySummary, ResultPage<PathwaySummary>>(getEventBus()) {
@@ -630,8 +670,15 @@ public class PathwayListPresenter
                     restFactory
                             .create(PATHWAYS_RESOURCE)
                             .method(res -> res.findPathways(criteria))
-                            .onSuccess(result -> dataConsumer.accept(
-                                    new ResultPage<>(result.getValues(), result.getPageResponse())))
+                            .onSuccess(result -> {
+                                // Taken before the rows are handed over, because handing them over can
+                                // clear the selection — and clearing it is a change like any other, so
+                                // what was wanted would be forgotten a moment before it was wanted.
+                                final String wanted = wantedSelection;
+                                dataConsumer.accept(
+                                        new ResultPage<>(result.getValues(), result.getPageResponse()));
+                                reselect(wanted, result.getValues());
+                            })
                             .onFailure(errorHandler)
                             .taskMonitorFactory(pagerView)
                             .exec();

@@ -30,6 +30,7 @@ import stroom.pathways.shared.pathway.AnyTypeValue;
 import stroom.pathways.shared.pathway.BooleanValue;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.ConstraintValue;
+import stroom.pathways.shared.pathway.DoubleValue;
 import stroom.pathways.shared.pathway.IntegerRange;
 import stroom.pathways.shared.pathway.IntegerSet;
 import stroom.pathways.shared.pathway.IntegerValue;
@@ -75,6 +76,10 @@ public class NodeMutatorImpl {
     // this is not one a reader would follow as a repeat.
     private static final int MAX_GROUP = 64;
     private static final String ATTRIBUTE_PREFIX = "attribute.";
+    // What the configuration adds to a constraint's name to leave one end of its range open, as in
+    // "duration.max" for a span whose slowest runs are outliers worth nothing to the model.
+    private static final String MIN_SUFFIX = ".min";
+    private static final String MAX_SUFFIX = ".max";
     private static final String OCCURRENCES = "occurrences";
 
     private final CanonicalSpanOrder spanOrder;
@@ -90,13 +95,18 @@ public class NodeMutatorImpl {
     // The shape of what each span did, by the span it was folded from. Held while the trace is walked
     // because a span's shape is only complete once its children have been, and the walk reaches those
     // grouped by name rather than in the order they ran.
-    private final Map<String, RouteShape> shapeBySpan = new HashMap<>();
+    private final Map<String, PathShape> shapeBySpan = new HashMap<>();
     private String rootSpanId;
 
     // Which trace and span the change being recorded came from. Fields because the methods that
     // notice a constraint moving are several calls below the one that knows. Which node it happened to
     // is passed instead, so a constraint is never recorded against the wrong one.
     private NanoTime time;
+    private final Map<String, Map<String, ConstraintValue>> observations = new LinkedHashMap<>();
+    // When the trace ran, which is not when this ran: a trace waits in a queue to be applied, and how
+    // long it waited is anyone's guess. Taken off the root span, which is the one span of a trace that
+    // stands for the whole of it.
+    private NanoTime traceTime;
     private String traceId;
     private String spanId;
     // Whether what is being recorded is a node this trace did not carry.
@@ -112,7 +122,7 @@ public class NodeMutatorImpl {
 
     /**
      * Every change the trace just folded in made to the model, in the order it made them. Empty where
-     * it took a route the model already knew in a way it already allowed, which is the normal case
+     * it took a path the model already knew in a way it already allowed, which is the normal case
      * once a pathway has settled.
      */
     public List<PathwayMutation> getMutations() {
@@ -121,10 +131,18 @@ public class NodeMutatorImpl {
 
 
     /**
+     * When the trace this walked actually ran, off its root span. Not when this ran: a trace waits to
+     * be applied, and how long it waited is not knowable from the applied time alone.
+     */
+    public NanoTime getTraceTime() {
+        return traceTime;
+    }
+
+    /**
      * What the trace did, as one shape holding the whole walk: every node it reached, the children it
      * ran at each, and the order it ran them in. Null where no trace has been folded in.
      */
-    public RouteShape getRouteShape() {
+    public PathShape getPathShape() {
         return shapeBySpan.get(rootSpanId);
     }
 
@@ -147,9 +165,10 @@ public class NodeMutatorImpl {
         final MutationType type = absent
                 ? MutationType.NODE_ABSENT
                 : type0;
-        // Numbered when written, because where it sits in the pathway's history is not known here.
-        mutations.add(new PathwayMutation(0L, time, traceId, spanId, node.getPath(), node.getUuid(),
-                constraint, type, optional, oldValue, newValue));
+        // Numbered and attributed when written, because neither where it sits in the pathway's
+        // history nor where the trace came from is known here.
+        mutations.add(new PathwayMutation(0L, time, traceTime, -1, traceId, spanId,
+                node.getNodePath(), node.getUuid(), constraint, type, optional, oldValue, newValue));
     }
 
     // A change to the node rather than to one of its constraints, so there is no flag to carry.
@@ -180,6 +199,7 @@ public class NodeMutatorImpl {
                             final PathwayLocks pathwayLocks) {
         final Span root = trace.root();
         time = NanoTimeUtil.fromInstant(Instant.now());
+        traceTime = NanoTime.fromString(root.getStartTimeUnixNano());
         traceId = trace.getTraceId();
         spanId = root.getSpanId();
         rootSpanId = root.getSpanId();
@@ -211,13 +231,19 @@ public class NodeMutatorImpl {
             node = pathNode;
         }
 
-        return walk(trace, root, node, messageReceiver, inherited);
+        // The root has nothing above it to be measured against, so it starts with no parent time.
+        return walk(trace, root, node, null, messageReceiver, pathwaysDoc, inherited);
     }
 
+    // parentStartTime is the start of the span enclosing parentSpan, not of parentSpan itself — the
+    // name below is the span being folded in, and this is what it is measured against. Null at the
+    // root, which is enclosed by nothing.
     private PathNode walk(final Trace trace,
                           final Span parentSpan,
                           final PathNode parentNode,
+                          final NanoTime parentStartTime,
                           final MessageReceiver messageReceiver,
+                          final PathwaysDoc pathwaysDoc,
                           final EffectiveLocks inherited) {
         // This node's own locks anded onto what it was handed, so a lock set on the node holds alongside
         // whatever the pathway and document set. Passed on down, so a child starts from this.
@@ -231,7 +257,7 @@ public class NodeMutatorImpl {
                 MessageReceiver.forSpan(messageReceiver, traceId, spanId);
 
         // Left out before anything else is done with them. A span the document says to ignore is no
-        // part of this node's work: not a step of the route, not a child in the model, and whatever it
+        // part of this node's work: not a step of the path, not a child in the model, and whatever it
         // ran goes with it, because the walk below never reaches it and so never reaches what it held.
         //
         // Left out before the grouping as well as before the model, because a span that is not part of
@@ -261,7 +287,7 @@ public class NodeMutatorImpl {
         // then b, and a model that could not tell the two apart said the second was the first.
         //
         final PathNode.Builder pathNodeBuilder =
-                addConstraints(parentNode, parentSpan, messages, nodeEffective);
+                addConstraints(parentNode, parentSpan, parentStartTime, messages, pathwaysDoc, nodeEffective);
 
         final Map<String, PathNode> existing = new LinkedHashMap<>();
         NullSafe.list(parentNode.getChildren()).forEach(child -> existing.put(child.getName(), child));
@@ -280,10 +306,10 @@ public class NodeMutatorImpl {
             if (child == null) {
                 if (!nodeEffective.nodeDiscovery()) {
                     messages.log(Severity.ERROR, () ->
-                            "Invalid path: " + parentNode.getPath() + " " + name);
+                            "Invalid path: " + parentNode.getNodePath() + " " + name);
                     continue;
                 }
-                final List<String> path = new ArrayList<>(parentNode.getPath());
+                final List<String> path = new ArrayList<>(parentNode.getNodePath());
                 path.add(name);
                 messages.log(Severity.INFO, () -> "Adding new path: " + path);
                 child = new PathNode(name, path);
@@ -294,7 +320,8 @@ public class NodeMutatorImpl {
             // child the model knows about that this trace did not carry happened no times.
             if (spans != null) {
                 for (final Span span : spans) {
-                    child = walk(trace, span, child, messageReceiver, nodeEffective);
+                    child = walk(trace, span, child, NanoTime.fromString(parentSpan.getStartTimeUnixNano()),
+                            messageReceiver, pathwaysDoc, nodeEffective);
                 }
                 // The recursion moved the span on; put it back for what this level does next.
                 spanId = parentSpan.getSpanId();
@@ -306,18 +333,19 @@ public class NodeMutatorImpl {
                             ? 0
                             : spans.size(),
                     messages,
+                    pathwaysDoc,
                     nodeEffective.and(child.getLocks())));
         }
 
         // Read in the order the work happened rather than the order the model holds the names, so the
         // shape says what the trace did. The children loop above has put each span's shape in hand.
-        final List<RouteShape> ran = new ArrayList<>(ordered.size());
+        final List<PathShape> ran = new ArrayList<>(ordered.size());
         for (final SpanGroup group : groups) {
-            final List<RouteShape> runs = new ArrayList<>(group.runs().size());
+            final List<PathShape> runs = new ArrayList<>(group.runs().size());
             for (final List<Span> run : group.runs()) {
-                final List<RouteShape> shapes = shapesOf(run);
+                final List<PathShape> shapes = shapesOf(run);
                 if (!shapes.isEmpty()) {
-                    runs.add(RouteShape.run(collapse(sameNodeRunsInOrder(shapes))));
+                    runs.add(PathShape.run(collapse(sameNodeRunsInOrder(shapes))));
                 }
             }
             if (runs.size() == 1) {
@@ -326,7 +354,7 @@ public class NodeMutatorImpl {
                 ran.addAll(runs.getFirst().steps());
             } else if (!runs.isEmpty()) {
                 // Read in an order settled by what the runs are rather than by which thread got there
-                // first, so the same work on four threads is the same route however they were timed.
+                // first, so the same work on four threads is the same path however they were timed.
                 // Sorting also brings runs that did the same thing together, and the collapse then
                 // says them once: how many threads there were is how much work there was to do.
                 //
@@ -334,11 +362,11 @@ public class NodeMutatorImpl {
                 // to a single run, because that is the thing worth saying about it. Only a moment one
                 // run had to itself, handled above, is read as a plain sequence.
                 runs.sort(NodeMutatorImpl::compare);
-                ran.add(RouteShape.concurrent(mergeTurnsOfOneNode(collapse(runs))));
+                ran.add(PathShape.concurrent(mergeTurnsOfOneNode(collapse(runs))));
             }
         }
         shapeBySpan.put(parentSpan.getSpanId(),
-                RouteShape.of(parentNode.getUuid(), collapse(sameNodeRunsInOrder(ran))));
+                PathShape.of(parentNode.getUuid(), collapse(sameNodeRunsInOrder(ran))));
 
         pathNodeBuilder.children(children);
         return pathNodeBuilder.build();
@@ -362,10 +390,10 @@ public class NodeMutatorImpl {
 
     // The shapes of the spans given. Everything here is already part of the work: what is not was left
     // out before the spans were grouped.
-    private List<RouteShape> shapesOf(final List<Span> spans) {
-        final List<RouteShape> shapes = new ArrayList<>(spans.size());
+    private List<PathShape> shapesOf(final List<Span> spans) {
+        final List<PathShape> shapes = new ArrayList<>(spans.size());
         for (final Span span : spans) {
-            final RouteShape shape = shapeBySpan.get(span.getSpanId());
+            final PathShape shape = shapeBySpan.get(span.getSpanId());
             if (shape != null) {
                 shapes.add(shape);
             }
@@ -378,13 +406,13 @@ public class NodeMutatorImpl {
     //
     // Where several threads take turns of the same node off a shared queue, which thread takes which
     // turn is decided by what it reached first. A thread that took a turn the others did not is then
-    // a run apart, and the route records which thread that was — a fact about the workload that
+    // a run apart, and the path records which thread that was — a fact about the workload that
     // changes every time the job runs. Saying the turns between them keeps what was done and drops
     // who did it; how many threads there were is already counted on the node.
     //
     // Threads doing different work keep their runs, because doing different things is what the runs
     // are there to say.
-    private static List<RouteShape> mergeTurnsOfOneNode(final List<RouteShape> runs) {
+    private static List<PathShape> mergeTurnsOfOneNode(final List<PathShape> runs) {
         if (runs.size() < 2) {
             return runs;
         }
@@ -392,9 +420,9 @@ public class NodeMutatorImpl {
         // else at the time is held apart without stopping the rest being said between them. One
         // unrelated query running alongside otherwise left the whole group as one run per thread,
         // which is the share-out the runs are there to drop.
-        final Map<String, List<RouteShape>> byNode = new LinkedHashMap<>();
-        final List<RouteShape> kept = new ArrayList<>();
-        for (final RouteShape run : runs) {
+        final Map<String, List<PathShape>> byNode = new LinkedHashMap<>();
+        final List<PathShape> kept = new ArrayList<>();
+        for (final PathShape run : runs) {
             final String node = soleNodeOf(run);
             if (node == null) {
                 kept.add(run);
@@ -406,16 +434,16 @@ public class NodeMutatorImpl {
             return runs;
         }
         byNode.values().forEach(turns ->
-                kept.add(RouteShape.run(collapse(sameNodeRunsInOrder(turns)))));
+                kept.add(PathShape.run(collapse(sameNodeRunsInOrder(turns)))));
         kept.sort(NodeMutatorImpl::compare);
         return kept;
     }
 
     // The node every turn of this run reached, or null where the run holds anything else — a turn of
     // another node, or a shape that is not a node at all.
-    private static String soleNodeOf(final RouteShape run) {
+    private static String soleNodeOf(final PathShape run) {
         String node = null;
-        for (final RouteShape turn : run.steps()) {
+        for (final PathShape turn : run.steps()) {
             if (turn.nodeUuid() == null) {
                 return null;
             }
@@ -433,13 +461,13 @@ public class NodeMutatorImpl {
     // A node reached several times in a row can behave differently each time, and which turn behaved
     // which way is not the path through the code: where the turns run in parallel it is decided by
     // which thread read the clock first, and where they do not it is decided by what was queued. Two
-    // traces where the same node ran both ways took the same route, so the turns are read in an order
+    // traces where the same node ran both ways took the same path, so the turns are read in an order
     // settled by what they are rather than by when they happened.
     //
     // Only turns of the same node next to each other, so a node that came back after another one ran
     // is left where it is: running a then b then a is not running a twice and then b.
-    private static List<RouteShape> sameNodeRunsInOrder(final List<RouteShape> steps) {
-        final List<RouteShape> out = new ArrayList<>(steps);
+    private static List<PathShape> sameNodeRunsInOrder(final List<PathShape> steps) {
+        final List<PathShape> out = new ArrayList<>(steps);
         int i = 0;
         while (i < out.size()) {
             final String node = out.get(i).nodeUuid();
@@ -456,7 +484,7 @@ public class NodeMutatorImpl {
     }
 
     // Any order at all, so long as the same shapes always come out the same way round.
-    private static int compare(final RouteShape a, final RouteShape b) {
+    private static int compare(final PathShape a, final PathShape b) {
         if (a.steps().size() != b.steps().size()) {
             return Integer.compare(a.steps().size(), b.steps().size());
         }
@@ -479,8 +507,8 @@ public class NodeMutatorImpl {
     // whose turn stopped early be told from a clean one wherever in the run it happened, rather than
     // only at the end, and what stops a doubled child being eaten before the round it belongs to is
     // looked at.
-    private static List<RouteShape> collapse(final List<RouteShape> steps) {
-        final List<RouteShape> out = new ArrayList<>(steps.size());
+    private static List<PathShape> collapse(final List<PathShape> steps) {
+        final List<PathShape> out = new ArrayList<>(steps.size());
         int i = 0;
         while (i < steps.size()) {
             final int unit = bestUnit(steps, i);
@@ -488,7 +516,7 @@ public class NodeMutatorImpl {
                 out.add(steps.get(i));
                 i++;
             } else {
-                final List<RouteShape> group = new ArrayList<>(steps.subList(i, i + unit));
+                final List<PathShape> group = new ArrayList<>(steps.subList(i, i + unit));
                 int next = i + unit;
                 boolean partial = false;
                 while (next < steps.size()) {
@@ -506,9 +534,9 @@ public class NodeMutatorImpl {
                 }
                 // The unit is read the same way, so a repeat inside a repeat comes out once rather
                 // than several times. It is shorter than what it came from, so this ends.
-                final List<RouteShape> said = collapse(group);
+                final List<PathShape> said = collapse(group);
                 if (partial) {
-                    out.add(RouteShape.unfinished(said));
+                    out.add(PathShape.unfinished(said));
                 } else {
                     // Said once, with nothing to mark that it happened again. How much work there was
                     // to do is the workload rather than the path through the code, so a turn that ran
@@ -523,11 +551,11 @@ public class NodeMutatorImpl {
 
     // How long a run has to be for the list from here to be that run happening again, taking the
     // length that covers the most; zero where nothing from here repeats.
-    private static int bestUnit(final List<RouteShape> steps, final int from) {
+    private static int bestUnit(final List<PathShape> steps, final int from) {
         int best = 0;
         int bestCover = 0;
         for (int length = 1; length <= MAX_GROUP && from + 2 * length <= steps.size(); length++) {
-            final List<RouteShape> unit = steps.subList(from, from + length);
+            final List<PathShape> unit = steps.subList(from, from + length);
             int runs = 1;
             while (matches(steps, from + runs * length, unit)) {
                 runs++;
@@ -540,7 +568,7 @@ public class NodeMutatorImpl {
         return best;
     }
 
-    private static boolean matches(final List<RouteShape> steps, final int at, final List<RouteShape> unit) {
+    private static boolean matches(final List<PathShape> steps, final int at, final List<PathShape> unit) {
         return at + unit.size() <= steps.size()
                && steps.subList(at, at + unit.size()).equals(unit);
     }
@@ -553,9 +581,9 @@ public class NodeMutatorImpl {
     // Longest first, because a shorter reading can satisfy that test where the longest does not: a
     // turn of "a b P d" that stopped after "a b" is followed by another turn beginning "a b", so
     // matching as far as the names go would run past where the turn actually ended.
-    private static int partialRun(final List<RouteShape> steps,
+    private static int partialRun(final List<PathShape> steps,
                                   final int at,
-                                  final List<RouteShape> unit) {
+                                  final List<PathShape> unit) {
         int longest = 0;
         while (longest < unit.size() - 1
                && at + longest < steps.size()
@@ -573,6 +601,7 @@ public class NodeMutatorImpl {
     private PathNode withCount(final PathNode pathNode,
                                final int count,
                                final MessageReceiver messageReceiver,
+                               final PathwaysDoc pathwaysDoc,
                                final EffectiveLocks effective) {
         final Map<String, Constraint> constraints = pathNode.getConstraints() == null
                 ? new HashMap<>()
@@ -587,7 +616,7 @@ public class NodeMutatorImpl {
         }
         try {
             setOrExpand(constraints, pathNode, OCCURRENCES, count, false, messageReceiver,
-                    effective);
+                    pathwaysDoc, effective);
         } finally {
             spanId = was;
             absent = false;
@@ -597,12 +626,25 @@ public class NodeMutatorImpl {
 
     private PathNode.Builder addConstraints(final PathNode pathNode,
                                             final Span span,
+                                            final NanoTime parentStartTime,
                                             final MessageReceiver messageReceiver,
+                                            final PathwaysDoc pathwaysDoc,
                                             final EffectiveLocks effective) {
         // This runs once for every span folded into the node, so it counts spans rather than traces.
         final PathNode.Builder pathNodeBuilder = pathNode.copy()
                 .timesUsed(pathNode.getTimesUsed() + 1)
                 .lastUsedTime(time);
+
+        // Something the model had stopped expecting, carried again. Said here rather than left to the
+        // narrowing: whether a node has gone takes a window to answer, because it is answered from
+        // what has not happened, but one span folded into it is the whole answer to its being back.
+        // Waiting would leave the model calling a node retired through every hour the changes beside
+        // it show traces running through it, and would hang the answer on where the trace's own time
+        // falls — a trace carrying it is a trace carrying it, whenever it ran.
+        if (pathNode.isRetired()) {
+            record(pathNode, MutationType.NODE_REVIVED);
+            pathNodeBuilder.retiredTime(null);
+        }
 //        // Add additional span info if wanted.
 //        final List<Span> spans;
 //        if (pathNode.getSpans() != null) {
@@ -631,13 +673,28 @@ public class NodeMutatorImpl {
         final NanoTime endTime = NanoTime.fromString(span.getEndTimeUnixNano());
         final NanoTime duration = endTime.subtract(startTime);
 
-        setOrExpand(constraints, pathNode, "duration", duration, false, messageReceiver, effective);
+        setOrExpand(constraints, pathNode, "duration", duration, false, messageReceiver, pathwaysDoc, effective);
+
+        // How long after its parent started this span started, which says when in the parent's work a
+        // step happens as against how long the step takes. The root has no parent to be measured
+        // against and so does not carry it.
+        if (parentStartTime != null) {
+            // Clamped, because a child can record a start before its parent where the two ran on
+            // machines whose clocks disagree, and a duration here cannot be negative: NanoTime holds
+            // no sign and orders on its seconds. Nothing worth keeping is lost — what this is for is
+            // spotting a step that starts unusually late, not sub-millisecond skew at the other end.
+            final NanoTime sinceParentStart = startTime.isLessThan(parentStartTime)
+                    ? NanoTime.ZERO
+                    : startTime.subtract(parentStartTime);
+            setOrExpand(constraints, pathNode, "sinceParentStart", sinceParentStart, false,
+                    messageReceiver, pathwaysDoc);
+        }
 
         // Set or expand flags.
-        setOrExpand(constraints, pathNode, "flags", span.getFlags(), false, messageReceiver, effective);
+        setOrExpand(constraints, pathNode, "flags", span.getFlags(), false, messageReceiver, pathwaysDoc, effective);
 
         // Set or expand kind.
-        setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false, messageReceiver, effective);
+        setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false, messageReceiver, pathwaysDoc, effective);
 
         // Create attribute sets. A span can legitimately carry no attributes at all, and then arrives
         // with a null list rather than an empty one.
@@ -657,10 +714,10 @@ public class NodeMutatorImpl {
                 // lock is anded in alongside everything above it.
                 if (!effective.and(value.getLocks()).constraintMutation()) {
                     messageReceiver.log(Severity.ERROR, () ->
-                            "Attribute required: " + pathNode.getPath() + " " + key);
+                            "Attribute required: " + pathNode.getNodePath() + " " + key);
                 } else {
                     messageReceiver.log(Severity.INFO, () -> "Making constraint optional: " +
-                                                             pathNode.getPath() + " " +
+                                                             pathNode.getNodePath() + " " +
                                                              key);
                     record(pathNode, MutationType.CONSTRAINT_OPTIONAL, key, true, value.getValue(),
                             value.getValue());
@@ -671,31 +728,10 @@ public class NodeMutatorImpl {
             }
         });
 
-        // Set or expand attributes. One the configuration says to ignore is recorded as accepting
-        // anything, once, and then left alone — it stays visible against the node without its value
-        // being learnt or widened every time a trace carries a different one.
-        attributes.forEach((key, value) -> {
-            if (!ignoredAttributes.isEmpty()
-                && ignoredAttributes.test(key.substring(ATTRIBUTE_PREFIX.length()))) {
-                final Constraint was = newConstraints.get(key);
-                if (!(NullSafe.get(was, Constraint::getValue) instanceof AnyTypeValue)) {
-                    // Not through put(): AnyTypeValue defines no equals, so every trace would look
-                    // like a change. Recorded once, and thereafter only the count moves.
-                    record(pathNode, MutationType.CONSTRAINT_IGNORED, key, optional,
-                            NullSafe.get(was, Constraint::getValue), new AnyTypeValue());
-                }
-                // The span carried the attribute whether or not its value is being learnt, so it
-                // counts as a use like any other.
-                newConstraints.put(key, new Constraint(key, new AnyTypeValue(), optional,
-                        was == null
-                                ? 1L
-                                : was.getTimesUsed() + 1,
-                        time));
-            } else {
+        // Set or expand attributes.
+        attributes.forEach((key, value) ->
                 setOrExpand(newConstraints, pathNode, key, value.getValue(), optional,
-                        messageReceiver, effective);
-            }
-        });
+                        messageReceiver, pathwaysDoc, effective));
 
         pathNodeBuilder.constraints(newConstraints);
         return pathNodeBuilder;
@@ -707,9 +743,23 @@ public class NodeMutatorImpl {
                              final Object value,
                              final boolean optional,
                              final MessageReceiver messageReceiver,
+                             final PathwaysDoc pathwaysDoc,
                              final EffectiveLocks effective) {
-        final Supplier<String> location = () -> pathNode.getPath() + " " + name;
+        // One the configuration says to ignore is recorded as accepting anything, once, and then left
+        // alone — it stays visible against the node without its value being learnt or widened every
+        // time a trace carries a different one. Tested here rather than beside the attributes so that
+        // the built-ins, which are set by name from the span itself, can be named too.
+        if (isIgnored(name)) {
+            ignore(constraints, pathNode, name, optional);
+            return;
+        }
+
+        final Supplier<String> location = () -> pathNode.getNodePath() + " " + name;
         final Constraint constraint = constraints.get(name);
+
+        if (isLearntFrom(value, constraint, pathwaysDoc)) {
+            observe(pathNode, name, value);
+        }
 
         if (value == null) {
             if (!optional) {
@@ -735,6 +785,7 @@ public class NodeMutatorImpl {
                                     getConstraintValue(constraint),
                                     val,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     ce),
                             opt);
                     case final Long val -> put(constraints, pathNode, name,
@@ -742,6 +793,7 @@ public class NodeMutatorImpl {
                                     getConstraintValue(constraint),
                                     val,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     ce),
                             opt);
                     case final Boolean val -> put(constraints, pathNode, name,
@@ -749,6 +801,7 @@ public class NodeMutatorImpl {
                                     getConstraintValue(constraint),
                                     val,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     ce),
                             opt);
                     case final String val -> put(constraints, pathNode, name,
@@ -757,13 +810,16 @@ public class NodeMutatorImpl {
                                     getConstraintValue(constraint),
                                     val,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     ce),
                             opt);
                     case final NanoTime val -> put(constraints, pathNode, name,
                             createNanoTimeConstraint(location,
+                                    name,
                                     getConstraintValue(constraint),
                                     val,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     ce),
                             opt);
                     case final AnyValue val -> {
@@ -775,6 +831,7 @@ public class NodeMutatorImpl {
                                     val.getStringValue(),
                                     optional,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     effective);
                         } else if (val.getBoolValue() != null) {
                             setOrExpand(constraints,
@@ -783,6 +840,7 @@ public class NodeMutatorImpl {
                                     val.getBoolValue(),
                                     optional,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     effective);
                         } else if (val.getIntValue() != null) {
                             setOrExpand(constraints,
@@ -791,6 +849,7 @@ public class NodeMutatorImpl {
                                     val.getIntValue(),
                                     optional,
                                     messageReceiver,
+                                    pathwaysDoc,
                                     effective);
                         }
 
@@ -801,6 +860,111 @@ public class NodeMutatorImpl {
                 }
             }
         }
+    }
+
+    // Whether this value is one the model is allowed to learn from, which is the only kind worth
+    // noting. What is noted is what the narrowing later holds the model to, so a value the document
+    // refuses here would otherwise be learnt a day late and by the back door — on a document whose
+    // whole purpose is to report such values rather than absorb them.
+    private boolean isLearntFrom(final Object value,
+                                 final Constraint constraint,
+                                 final PathwaysDoc pathwaysDoc) {
+        // An attribute arrives wrapped and is handed straight back to this method unwrapped, so it is
+        // the unwrapped value that gets noted rather than the wrapper, which says nothing.
+        if (value instanceof AnyValue || value == null) {
+            return false;
+        }
+        if (!pathwaysDoc.isAllowPathwayMutation()) {
+            return false;
+        }
+        if (constraint == null && !pathwaysDoc.isAllowConstraintCreation()) {
+            return false;
+        }
+        // A constraint with one end left open is noted like any other. Only the end being learnt is
+        // ever brought in, so noting a value here cannot close the other one: naming an end asks for
+        // it never to be asserted, not for the rest of the constraint to stop being held to what it
+        // has been given lately.
+        return true;
+    }
+
+    // What this trace gave each constraint, kept beside the model change it caused so the day it
+    // belongs to can be summarised once the trace has been applied. A node reached more than once in a
+    // trace folds its values together here, the same way a day folds a trace's into the ones before it.
+    private void observe(final PathNode node, final String name, final Object value) {
+        final ConstraintValue observed = asValue(value);
+        if (observed != null) {
+            observations
+                    .computeIfAbsent(node.getUuid(), uuid -> new LinkedHashMap<>())
+                    .merge(name, observed, ObservedValues::add);
+        }
+    }
+
+    private static ConstraintValue asValue(final Object value) {
+        return switch (value) {
+            case final Integer val -> new IntegerValue(val);
+            case final Long val -> new LongValue(val);
+            case final Double val -> new DoubleValue(val);
+            case final Boolean val -> new BooleanValue(val);
+            case final String val -> new StringValue(val);
+            case final NanoTime val -> new NanoTimeValue(val);
+            case null, default -> null;
+        };
+    }
+
+    /**
+     * What this trace gave every constraint it touched, by node uuid then constraint name. Folded into
+     * the day's values once the trace has been applied, so the model can later be held to what it
+     * has been given lately rather than to everything it has ever been given.
+     */
+    public Map<String, Map<String, ConstraintValue>> getObservations() {
+        return observations;
+    }
+
+    // The name as the configuration spells it. An attribute is named without the prefix the model
+    // stores it under; a built-in such as duration is named as it stands.
+    private static String configuredName(final String name) {
+        return name.startsWith(ATTRIBUTE_PREFIX)
+                ? name.substring(ATTRIBUTE_PREFIX.length())
+                : name;
+    }
+
+    // Whether the configuration says to leave this constraint's value unlearnt. Naming both ends of a
+    // range says the same as naming the constraint itself: neither end is learnt, so nothing is
+    // asserted, and the shorter way of recording that is to ignore the whole thing.
+    private boolean isIgnored(final String name) {
+        if (ignoredAttributes.isEmpty()) {
+            return false;
+        }
+        final String configured = configuredName(name);
+        return ignoredAttributes.test(configured)
+               || (ignoredAttributes.test(configured + MIN_SUFFIX)
+                   && ignoredAttributes.test(configured + MAX_SUFFIX));
+    }
+
+    // Whether one end of a range is to be left open. Only a duration reads this; naming an end of
+    // anything else has no effect.
+    private boolean isBoundIgnored(final String name, final String suffix) {
+        return !ignoredAttributes.isEmpty() && ignoredAttributes.test(configuredName(name) + suffix);
+    }
+
+    private void ignore(final Map<String, Constraint> constraints,
+                        final PathNode pathNode,
+                        final String name,
+                        final boolean optional) {
+        final Constraint was = constraints.get(name);
+        if (!(NullSafe.get(was, Constraint::getValue) instanceof AnyTypeValue)) {
+            // Not through put(): AnyTypeValue defines no equals, so every trace would look like a
+            // change. Recorded once, and thereafter only the count moves.
+            record(pathNode, MutationType.CONSTRAINT_IGNORED, name, optional,
+                    NullSafe.get(was, Constraint::getValue), new AnyTypeValue());
+        }
+        // The span carried the value whether or not it is being learnt, so it counts as a use like
+        // any other.
+        constraints.put(name, new Constraint(name, new AnyTypeValue(), optional,
+                was == null
+                        ? 1L
+                        : was.getTimesUsed() + 1,
+                time));
     }
 
     // Records the constraint, noticing whether it is really different from the one already there.
@@ -847,6 +1011,12 @@ public class NodeMutatorImpl {
                 return MutationType.CONSTRAINT_RANGED;
             }
             if (was instanceof final AbstractRange<?> from) {
+                // An end that was there and now is not was given up on, not pushed outwards, and both
+                // can happen at once: the end being learnt moves in the same step the other is let go.
+                if ((to.getMin() == null && from.getMin() != null)
+                    || (to.getMax() == null && from.getMax() != null)) {
+                    return MutationType.CONSTRAINT_BOUND_OPENED;
+                }
                 if (!Objects.equals(from.getMin(), to.getMin())) {
                     return MutationType.CONSTRAINT_MIN_EXPANDED;
                 }
@@ -854,6 +1024,11 @@ public class NodeMutatorImpl {
                     return MutationType.CONSTRAINT_MAX_EXPANDED;
                 }
             } else if (was instanceof final AbstractValue<?> from) {
+                if (to.getMin() == null || to.getMax() == null) {
+                    // The one value seen so far is the end being learnt, and the other is not being
+                    // learnt at all, so it was never an end that moved.
+                    return MutationType.CONSTRAINT_BOUND_OPENED;
+                }
                 // The one value seen so far becomes one end of the range; the other end is the new one.
                 return Objects.equals(to.getMin(), from.getValue())
                         ? MutationType.CONSTRAINT_MAX_EXPANDED
@@ -874,11 +1049,82 @@ public class NodeMutatorImpl {
         return constraint.getValue();
     }
 
+    // One end of a duration is learnt and the other is configured to be left open, so what is kept is
+    // a range with that end absent. An end already learnt is dropped the first time a trace comes
+    // through afterwards, the same way an ignored constraint drops the value it had.
+    private ConstraintValue oneSided(final Supplier<String> location,
+                                     final ConstraintValue current,
+                                     final NanoTime value,
+                                     final boolean learnMax,
+                                     final MessageReceiver messageReceiver,
+                                     final PathwaysDoc pathwaysDoc) {
+        if (current instanceof AnyTypeValue) {
+            // Already admits everything. Narrowing it back to a bound would start rejecting traces it
+            // has been accepting, which no configuration change should do on its own.
+            return current;
+        }
+        if (current != null && !(current instanceof NanoTimeValue) && !(current instanceof NanoTimeRange)) {
+            if (!pathwaysDoc.isAllowPathwayMutation()) {
+                messageReceiver.log(Severity.ERROR, () ->
+                        "Unexpected type found: " + location.get() + " " + value);
+                return current;
+            }
+            messageReceiver.log(Severity.WARNING, () ->
+                    "Changing to any type: " + location.get() + " " + value);
+            return new AnyTypeValue();
+        }
+
+        final NanoTime bound = learntBound(current, learnMax);
+        final NanoTime widened;
+        if (bound == null) {
+            widened = value;
+        } else if (learnMax
+                ? value.isGreaterThan(bound)
+                : value.isLessThan(bound)) {
+            widened = value;
+        } else {
+            widened = bound;
+        }
+        final ConstraintValue result = learnMax
+                ? new NanoTimeRange(null, widened)
+                : new NanoTimeRange(widened, null);
+        if (result.equals(current)) {
+            return current;
+        }
+        if (!pathwaysDoc.isAllowPathwayMutation()) {
+            messageReceiver.log(Severity.ERROR, () ->
+                    "Time exceeds constraint: " + location.get() + " " + value);
+            return current;
+        }
+        messageReceiver.log(Severity.INFO, () ->
+                "Setting time constraint: " + location.get() + " " + result);
+        return result;
+    }
+
+    // The end being learnt, as it stands, or null where nothing has been learnt on that side yet.
+    private static NanoTime learntBound(final ConstraintValue current, final boolean learnMax) {
+        return switch (current) {
+            case final NanoTimeValue nanoTimeValue -> nanoTimeValue.getValue();
+            case final NanoTimeRange range -> learnMax
+                    ? range.getMax()
+                    : range.getMin();
+            case null, default -> null;
+        };
+    }
+
     private ConstraintValue createNanoTimeConstraint(final Supplier<String> location,
+                                                     final String name,
                                                      final ConstraintValue current,
                                                      final NanoTime value,
                                                      final MessageReceiver messageReceiver,
+                                                     final PathwaysDoc pathwaysDoc,
                                                      final EffectiveLocks effective) {
+        final boolean learnMin = !isBoundIgnored(name, MIN_SUFFIX);
+        final boolean learnMax = !isBoundIgnored(name, MAX_SUFFIX);
+        if (!learnMin || !learnMax) {
+            return oneSided(location, current, value, learnMax, messageReceiver, pathwaysDoc);
+        }
+
         if (current == null) {
             if (!effective.constraintDiscovery()) {
                 messageReceiver.log(Severity.ERROR, () ->
@@ -959,6 +1205,7 @@ public class NodeMutatorImpl {
                                                 final ConstraintValue current,
                                                 final int value,
                                                 final MessageReceiver messageReceiver,
+                                                final PathwaysDoc pathwaysDoc,
                                                 final EffectiveLocks effective) {
         switch (current) {
             case null -> {
@@ -1047,10 +1294,11 @@ public class NodeMutatorImpl {
     }
 
     private ConstraintValue createLongConstraint(final Supplier<String> location,
-                                                final ConstraintValue current,
-                                                final long value,
-                                                final MessageReceiver messageReceiver,
-                                                final EffectiveLocks effective) {
+                                                 final ConstraintValue current,
+                                                 final long value,
+                                                 final MessageReceiver messageReceiver,
+                                                 final PathwaysDoc pathwaysDoc,
+                                                 final EffectiveLocks effective) {
         switch (current) {
             case null -> {
                 if (!effective.constraintDiscovery()) {
@@ -1141,6 +1389,7 @@ public class NodeMutatorImpl {
                                                     final ConstraintValue current,
                                                     final boolean value,
                                                     final MessageReceiver messageReceiver,
+                                                    final PathwaysDoc pathwaysDoc,
                                                     final EffectiveLocks effective) {
         switch (current) {
             case null -> {
@@ -1189,6 +1438,7 @@ public class NodeMutatorImpl {
                                                    final ConstraintValue current,
                                                    final String value,
                                                    final MessageReceiver messageReceiver,
+                                                   final PathwaysDoc pathwaysDoc,
                                                    final EffectiveLocks effective) {
         switch (current) {
             case null -> {

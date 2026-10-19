@@ -21,12 +21,13 @@ import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.NamePathKey;
+import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathStep;
+import stroom.pathways.shared.pathway.PathUse;
+import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
-import stroom.pathways.shared.pathway.RouteStep;
-import stroom.pathways.shared.pathway.RouteUse;
-import stroom.pathways.shared.pathway.Routes;
 import stroom.pathways.shared.pathway.StringValue;
 
 import org.junit.jupiter.api.Test;
@@ -99,34 +100,38 @@ class TestStoredFormats {
     }
 
     @Test
-    void aStoredPathwayKeepsItsRoutes() {
+    void aStoredPathwayKeepsItsPaths() {
         final Pathway read = new PathwaySerde(BYTE_BUFFER_FACTORY).readPathway(write());
-        final RouteUse route = read.getRoutes().getRoutes().getFirst();
+        final PathUse path = read.getPaths().getPaths().getFirst();
 
-        assertThat(read.getRoutes().getNodes()).containsExactly("node-a", "node-b");
-        assertThat(route.getRoot()).isEqualTo(2);
-        assertThat(route.getTimesUsed()).isEqualTo(19);
-        assertThat(route.getFirstUsedTime()).isEqualTo(NanoTime.ofMillis(4));
-        assertThat(route.getLastUsedTime()).isEqualTo(NanoTime.ofMillis(5));
-        assertThat(route.getCreatedByTraceId()).isEqualTo("0a0b0c0d");
+        assertThat(read.getPaths().getNodes()).containsExactly("node-a", "node-b");
+        assertThat(path.getRoot()).isEqualTo(2);
+        assertThat(path.getTimesUsed()).isEqualTo(19);
+        assertThat(path.getFirstUsedTime()).isEqualTo(NanoTime.ofMillis(4));
+        assertThat(path.getLastUsedTime()).isEqualTo(NanoTime.ofMillis(5));
+        assertThat(path.getCreatedByTraceId()).isEqualTo("0a0b0c0d");
+        assertThat(path.getLastTraceTime())
+                .as("when the newest trace to take it ran, which is what decides whether it is still"
+                    + " being taken")
+                .isEqualTo(NanoTime.ofMillis(6));
     }
 
     @Test
-    void aStoredPathwayKeepsTheShapesItsRoutesAreBuiltFrom() {
+    void aStoredPathwayKeepsTheShapesItsPathsAreBuiltFrom() {
         final Pathway read = new PathwaySerde(BYTE_BUFFER_FACTORY).readPathway(write());
 
-        assertThat(read.getRoutes().getSteps()).containsExactly(
-                new RouteStep(1, List.of()),
-                new RouteStep(RouteStep.UNFINISHED, List.of(0)),
-                new RouteStep(0, List.of(0, 1)));
-        assertThat(read.getRoutes().getRoutes().getFirst().getRoot()).isEqualTo(2);
+        assertThat(read.getPaths().getSteps()).containsExactly(
+                new PathStep(1, List.of()),
+                new PathStep(PathStep.UNFINISHED, List.of(0)),
+                new PathStep(0, List.of(0, 1)));
+        assertThat(read.getPaths().getPaths().getFirst().getRoot()).isEqualTo(2);
         // The unfinished marker is negative and the length written is not, so it is the one value
         // that could be lost in the round trip.
-        assertThat(read.getRoutes().getSteps().get(1).isUnfinished()).isTrue();
+        assertThat(read.getPaths().getSteps().get(1).isUnfinished()).isTrue();
     }
 
     @Test
-    void aPathwayWithNoRoutesYetReadsBackWithNone() {
+    void aPathwayWithNoPathsYetReadsBackWithNone() {
         final Pathway pathway = Pathway.builder()
                 .name("GET /orders")
                 .createTime(NanoTime.ofMillis(1))
@@ -144,18 +149,18 @@ class TestStoredFormats {
         });
 
         final Pathway read = new PathwaySerde(BYTE_BUFFER_FACTORY).readPathway(written[0]);
-        assertThat(read.getRoutes().getRoutes()).isEmpty();
-        assertThat(read.getRoutes().getNodes()).isEmpty();
-        assertThat(read.getRoutes().getSteps()).isEmpty();
+        assertThat(read.getPaths().getPaths()).isEmpty();
+        assertThat(read.getPaths().getNodes()).isEmpty();
+        assertThat(read.getPaths().getSteps()).isEmpty();
     }
 
     @Test
-    void aSummaryCountsTheNodesAndRoutesWithoutReadingTheModel() {
+    void aSummaryCountsTheNodesAndPathsWithoutReadingTheModel() {
         final PathwaySummary summary = new PathwaySerde(BYTE_BUFFER_FACTORY).readSummary(write());
 
-        // Three nodes: the root and the two children built below. One route.
+        // Three nodes: the root and the two children built below. One path.
         assertThat(summary.getNodes()).isEqualTo(3);
-        assertThat(summary.getRoutes()).isEqualTo(1);
+        assertThat(summary.getPaths()).isEqualTo(1);
     }
 
     @Test
@@ -167,7 +172,22 @@ class TestStoredFormats {
         assertThat(read.getName()).isEqualTo("GET /orders");
         assertThat(read.getRoot().getName()).isEqualTo("GET /orders");
         assertThat(read.getRoot().getChildren()).hasSize(2);
-        assertThat(read.getRoutes().getRoutes()).hasSize(1);
+        assertThat(read.getPaths().getPaths()).hasSize(1);
+    }
+
+    @Test
+    void aDurationWithOneEndLeftOpenIsStoredWithThatEndAbsent() {
+        final Pathway read = new PathwaySerde(BYTE_BUFFER_FACTORY).readPathway(write());
+        final Map<String, Constraint> constraints = read.getRoot().getConstraints();
+
+        assertThat(constraints.get("duration").getValue())
+                .as("both ends learnt, as before")
+                .isEqualTo(new NanoTimeRange(NanoTime.ofMillis(1), NanoTime.ofMillis(9)));
+        assertThat(constraints.get("bottom.only").getValue())
+                .as("the top was left open, so only the bottom was written")
+                .isEqualTo(new NanoTimeRange(NanoTime.ofMillis(1), null));
+        assertThat(constraints.get("top.only").getValue())
+                .isEqualTo(new NanoTimeRange(null, NanoTime.ofMillis(9)));
     }
 
     @Test
@@ -252,18 +272,28 @@ class TestStoredFormats {
                         "GET /orders",
                         List.of("GET /orders"),
                         List.of(new PathNode("Prepare statement"), new PathNode("Commit")),
-                        null))
-                .routes(new Routes(
+                        Map.of(
+                                "duration", new Constraint("duration",
+                                        new NanoTimeRange(NanoTime.ofMillis(1), NanoTime.ofMillis(9)), false),
+                                "bottom.only", new Constraint("bottom.only",
+                                        new NanoTimeRange(NanoTime.ofMillis(1), null), false),
+                                "top.only", new Constraint("top.only",
+                                        new NanoTimeRange(null, NanoTime.ofMillis(9)), false))))
+                .paths(new Paths(
                         List.of("node-a", "node-b"),
-                        List.of(new RouteStep(1, List.of()),
-                                new RouteStep(RouteStep.UNFINISHED, List.of(0)),
-                                new RouteStep(0, List.of(0, 1))),
-                        List.of(new RouteUse(
+                        List.of(new PathStep(1, List.of()),
+                                new PathStep(PathStep.UNFINISHED, List.of(0)),
+                                new PathStep(0, List.of(0, 1))),
+                        List.of(new PathUse(
                                 2,
                                 19,
                                 NanoTime.ofMillis(4),
                                 NanoTime.ofMillis(5),
-                                "0a0b0c0d"))))
+                                "0a0b0c0d",
+                                NanoTime.ofMillis(3),
+                                NanoTime.ofMillis(6),
+                                0)),
+                        List.of("a-traces-doc-uuid")))
                 .build();
 
         final ByteBuffer[] written = new ByteBuffer[1];
