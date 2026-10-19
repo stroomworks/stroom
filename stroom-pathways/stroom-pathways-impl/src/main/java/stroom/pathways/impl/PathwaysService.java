@@ -61,18 +61,21 @@ public class PathwaysService {
     private final PathwaysShardStore shardStore;
     private final ClusterLockService clusterLockService;
     private final ByteBuffers byteBuffers;
+    private final PathwaySerde pathwaySerde;
 
     @Inject
     public PathwaysService(final ShardedPathwayReader shardedPathwayReader,
                            final PathwaysStore pathwaysStore,
                            final PathwaysShardStore shardStore,
                            final ClusterLockService clusterLockService,
-                           final ByteBuffers byteBuffers) {
+                           final ByteBuffers byteBuffers,
+                           final PathwaySerde pathwaySerde) {
         this.shardedPathwayReader = shardedPathwayReader;
         this.pathwaysStore = pathwaysStore;
         this.shardStore = shardStore;
         this.clusterLockService = clusterLockService;
         this.byteBuffers = byteBuffers;
+        this.pathwaySerde = pathwaySerde;
     }
 
     public PathwayResultPage findPathways(final FindPathwayCriteria criteria) {
@@ -118,8 +121,55 @@ public class PathwaysService {
         throw new UnsupportedOperationException("Not implemented");
     }
 
+    /**
+     * Writes one learnt pathway back, there and then — how an edit made in the UI, such as a change to
+     * its locks, reaches the model.
+     *
+     * <p>Takes the same shard cluster lock as the job that applies traces and the delete above, for the
+     * same reason: nothing writes to the shared store directly, a shard is taken down, worked on locally
+     * and put back, and only the lock holder may do it. A pathway is keyed on its name and the name
+     * decides its shard, so this is one shard, once. The name the pathway is stored under is the one it
+     * was fetched under, carried on the request, so an edit that happened to change the name still lands
+     * on the right key.
+     */
     public Boolean updatePathway(final UpdatePathway updatePathway) {
-        throw new UnsupportedOperationException("Not implemented");
+        final PathwaysDoc doc = pathwaysStore.readDocument(updatePathway.getDocRef());
+        if (doc == null) {
+            throw new DocumentNotFoundException(updatePathway.getDocRef());
+        }
+        final String name = updatePathway.getName();
+        final Pathway pathway = updatePathway.getPathway();
+        final SharedFileStoreSettings settings = doc.getSharedFileStore();
+        if (settings == null
+            || NullSafe.isBlankString(settings.getSharedPath())
+            || NullSafe.isBlankString(name)
+            || pathway == null) {
+            return Boolean.FALSE;
+        }
+
+        final int shard = ShardKeyRouter.computeShardIndex(name, Math.max(1, settings.getShardCount()));
+        clusterLockService.lock(PathwaysProcessor.lockName(doc.getUuid(), shard), () -> {
+            try {
+                shardStore.withShard(doc, shard, localDir -> writeToShard(localDir, name, pathway));
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        return Boolean.TRUE;
+    }
+
+    // Writes the pathway under its name key, replacing whatever was there. Returns true so the shard is
+    // always pushed back: the value has been rewritten whether or not any byte of it differs.
+    private boolean writeToShard(final Path localDir, final String name, final Pathway pathway) {
+        try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
+            try (final LmdbWriter writer = db.createWriter()) {
+                withKey(name, keyBuffer ->
+                        pathwaySerde.writePathway(pathway, 0, valueBuffer ->
+                                db.getPathways().insert(writer, keyBuffer, valueBuffer)));
+                writer.commit();
+                return true;
+            }
+        }
     }
 
     /**

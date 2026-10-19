@@ -47,6 +47,8 @@ public class Pathway {
     private final PathNode root;
     @JsonProperty
     private final Routes routes;
+    @JsonProperty
+    private final PathwayLocks locks;
 
     @JsonCreator
     public Pathway(@JsonProperty("name") final String name,
@@ -57,7 +59,8 @@ public class Pathway {
                    @JsonProperty("timesUpdated") final long timesUpdated,
                    @JsonProperty("pathKey") final PathKey pathKey,
                    @JsonProperty("root") final PathNode root,
-                   @JsonProperty("routes") final Routes routes) {
+                   @JsonProperty("routes") final Routes routes,
+                   @JsonProperty("locks") final PathwayLocks locks) {
         this.name = name;
         this.createTime = createTime;
         this.updateTime = updateTime;
@@ -69,6 +72,7 @@ public class Pathway {
         this.routes = routes == null
                 ? Routes.empty()
                 : routes;
+        this.locks = locks;
     }
 
     public String getName() {
@@ -123,6 +127,10 @@ public class Pathway {
         return routes;
     }
 
+    public PathwayLocks getLocks() {
+        return locks;
+    }
+
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
@@ -140,13 +148,14 @@ public class Pathway {
                timesUpdated == pathway.timesUpdated &&
                Objects.equals(pathKey, pathway.pathKey) &&
                Objects.equals(root, pathway.root) &&
-               Objects.equals(routes, pathway.routes);
+               Objects.equals(routes, pathway.routes) &&
+               Objects.equals(locks, pathway.locks);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(name, createTime, updateTime, lastUsedTime, timesUsed, timesUpdated,
-                pathKey, root, routes);
+                pathKey, root, routes, locks);
     }
 
     @Override
@@ -160,6 +169,7 @@ public class Pathway {
                ", timesUpdated=" + timesUpdated +
                ", pathKey=" + pathKey +
                ", root=" + root +
+               ", locks=" + locks +
                '}';
     }
 
@@ -182,6 +192,7 @@ public class Pathway {
         private PathKey pathKey;
         private PathNode root;
         private Routes routes;
+        private PathwayLocks locks;
 
         public Builder() {
         }
@@ -196,6 +207,7 @@ public class Pathway {
             this.pathKey = pathway.pathKey;
             this.root = pathway.root;
             this.routes = pathway.routes;
+            this.locks = pathway.locks;
         }
 
         public Builder name(final String name) {
@@ -243,6 +255,11 @@ public class Pathway {
             return self();
         }
 
+        public Builder locks(final PathwayLocks locks) {
+            this.locks = locks;
+            return self();
+        }
+
         @Override
         protected Builder self() {
             return this;
@@ -258,7 +275,8 @@ public class Pathway {
                     timesUpdated,
                     pathKey,
                     root,
-                    routes);
+                    routes,
+                    locks);
         }
     }
 }

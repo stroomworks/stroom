@@ -187,7 +187,7 @@ public class TraceProcessor {
             });
 
             final PathNode pathNode = nodeMutator.process(trace, pathKey, pathway.getRoot(),
-                    messageReceiver, doc);
+                    messageReceiver, doc, pathway.getLocks());
             if (pathNode == null) {
                 // The document does not allow a pathway to be created and there was none, so there is
                 // nothing to write. The mutator has already said so.

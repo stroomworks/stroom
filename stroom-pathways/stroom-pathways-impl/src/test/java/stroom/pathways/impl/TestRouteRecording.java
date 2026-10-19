@@ -352,10 +352,6 @@ class TestRouteRecording {
         return PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                .allowPathwayCreation(true)
-                .allowPathwayMutation(true)
-                .allowConstraintCreation(true)
-                .allowConstraintMutation(true)
                 .build();
     }
 

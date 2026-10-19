@@ -39,18 +39,35 @@ public class Constraint {
     private final long timesUsed;
     @JsonProperty
     private final NanoTime lastUsedTime;
+    /**
+     * Whether this constraint may still be loosened by a trace. Only
+     * {@link PathwayLocks#isAllowConstraintMutation()} is meaningful on a constraint; the discovery
+     * locks are ignored when it is consulted and are not stored for it.
+     */
+    @JsonProperty
+    private final PathwayLocks locks;
 
     @JsonCreator
     public Constraint(@JsonProperty("name") final String name,
                       @JsonProperty("value") final ConstraintValue value,
                       @JsonProperty("optional") final boolean optional,
                       @JsonProperty("timesUsed") final long timesUsed,
-                      @JsonProperty("lastUsedTime") final NanoTime lastUsedTime) {
+                      @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
+                      @JsonProperty("locks") final PathwayLocks locks) {
         this.name = name;
         this.value = value;
         this.optional = optional;
         this.timesUsed = timesUsed;
         this.lastUsedTime = lastUsedTime;
+        this.locks = locks;
+    }
+
+    public Constraint(final String name,
+                      final ConstraintValue value,
+                      final boolean optional,
+                      final long timesUsed,
+                      final NanoTime lastUsedTime) {
+        this(name, value, optional, timesUsed, lastUsedTime, null);
     }
 
     /**
@@ -58,7 +75,7 @@ public class Constraint {
      * learner.
      */
     public Constraint(final String name, final ConstraintValue value, final boolean optional) {
-        this(name, value, optional, 0L, null);
+        this(name, value, optional, 0L, null, null);
     }
 
     public String getName() {
@@ -92,6 +109,10 @@ public class Constraint {
         return lastUsedTime;
     }
 
+    public PathwayLocks getLocks() {
+        return locks;
+    }
+
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
@@ -103,12 +124,13 @@ public class Constraint {
         final Constraint that = (Constraint) o;
         return optional == that.optional &&
                Objects.equals(name, that.name) &&
-               Objects.equals(value, that.value);
+               Objects.equals(value, that.value) &&
+               Objects.equals(locks, that.locks);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, value, optional);
+        return Objects.hash(name, value, optional, locks);
     }
 
     @Override
@@ -117,6 +139,7 @@ public class Constraint {
                "name='" + name + '\'' +
                ", value=" + value +
                ", optional=" + optional +
+               ", locks=" + locks +
                '}';
     }
 
@@ -135,6 +158,7 @@ public class Constraint {
         private boolean optional;
         private long timesUsed;
         private NanoTime lastUsedTime;
+        private PathwayLocks locks;
 
         public Builder() {
         }
@@ -145,6 +169,7 @@ public class Constraint {
             this.optional = constraint.optional;
             this.timesUsed = constraint.timesUsed;
             this.lastUsedTime = constraint.lastUsedTime;
+            this.locks = constraint.locks;
         }
 
         public Builder name(final String name) {
@@ -172,6 +197,11 @@ public class Constraint {
             return self();
         }
 
+        public Builder locks(final PathwayLocks locks) {
+            this.locks = locks;
+            return self();
+        }
+
         @Override
         protected Builder self() {
             return this;
@@ -183,7 +213,8 @@ public class Constraint {
                     value,
                     optional,
                     timesUsed,
-                    lastUsedTime);
+                    lastUsedTime,
+                    locks);
         }
     }
 }

@@ -22,6 +22,7 @@ import stroom.docstore.shared.AbstractDoc;
 import stroom.docstore.shared.DocumentType;
 import stroom.docstore.shared.DocumentTypeRegistry;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.planb.shared.SharedFileStoreSettings;
 import stroom.util.shared.time.SimpleDuration;
 import stroom.util.shared.time.TimeUnit;
@@ -62,14 +63,10 @@ import java.util.Objects;
         "sharedFileStore",
         "ignoredSpanNames",
         "ignoredAttributes",
-        "pathways"})
+        "pathways",
+        "locks"})
 @JsonInclude(Include.NON_NULL)
 public class PathwaysDoc extends AbstractDoc {
-
-    private static final boolean DEFAULT_ALLOW_PATHWAY_CREATION = true;
-    private static final boolean DEFAULT_ALLOW_PATHWAY_MUTATION = true;
-    private static final boolean DEFAULT_ALLOW_CONSTRAINT_CREATION = true;
-    private static final boolean DEFAULT_ALLOW_CONSTRAINT_MUTATION = true;
 
     public static final String TYPE = "Pathways";
     public static final DocumentType DOCUMENT_TYPE = DocumentTypeRegistry.PATHWAYS_DOCUMENT_TYPE;
@@ -99,14 +96,14 @@ public class PathwaysDoc extends AbstractDoc {
     private final List<String> ignoredAttributes;
     @JsonProperty
     private final List<Pathway> pathways;
+    /**
+     * Document-wide locks on whether the model may still grow and move. The same locks hang off each
+     * {@link Pathway}, {@link stroom.pathways.shared.pathway.PathNode} and
+     * {@link stroom.pathways.shared.pathway.Constraint}, each anded onto those above it, so learning can
+     * be frozen at any level; this is the top of that chain.
+     */
     @JsonProperty
-    private final boolean allowPathwayCreation;
-    @JsonProperty
-    private final boolean allowPathwayMutation;
-    @JsonProperty
-    private final boolean allowConstraintCreation;
-    @JsonProperty
-    private final boolean allowConstraintMutation;
+    private final PathwayLocks locks;
     @JsonProperty
     private final DocRef infoFeed;
     /**
@@ -144,10 +141,7 @@ public class PathwaysDoc extends AbstractDoc {
                        @JsonProperty("ignoredSpanNames") final List<String> ignoredSpanNames,
                        @JsonProperty("ignoredAttributes") final List<String> ignoredAttributes,
                        @JsonProperty("pathways") final List<Pathway> pathways,
-                       @JsonProperty("allowPathwayCreation") final Boolean allowPathwayCreation,
-                       @JsonProperty("allowPathwayMutation") final Boolean allowPathwayMutation,
-                       @JsonProperty("allowConstraintCreation") final Boolean allowConstraintCreation,
-                       @JsonProperty("allowConstraintMutation") final Boolean allowConstraintMutation,
+                       @JsonProperty("locks") final PathwayLocks locks,
                        @JsonProperty("infoFeed") final DocRef infoFeed,
                        @JsonProperty("sharedFileStore") final SharedFileStoreSettings sharedFileStore,
                        @JsonProperty("hasSharedFileStoreData") final Boolean hasSharedFileStoreData) {
@@ -159,14 +153,7 @@ public class PathwaysDoc extends AbstractDoc {
         this.ignoredSpanNames = ignoredSpanNames;
         this.ignoredAttributes = ignoredAttributes;
         this.pathways = pathways;
-        this.allowPathwayCreation =
-                Objects.requireNonNullElse(allowPathwayCreation, DEFAULT_ALLOW_PATHWAY_CREATION);
-        this.allowPathwayMutation =
-                Objects.requireNonNullElse(allowPathwayMutation, DEFAULT_ALLOW_PATHWAY_MUTATION);
-        this.allowConstraintCreation =
-                Objects.requireNonNullElse(allowConstraintCreation, DEFAULT_ALLOW_CONSTRAINT_CREATION);
-        this.allowConstraintMutation =
-                Objects.requireNonNullElse(allowConstraintMutation, DEFAULT_ALLOW_CONSTRAINT_MUTATION);
+        this.locks = locks;
         this.infoFeed = infoFeed;
         this.sharedFileStore = sharedFileStore;
         this.hasSharedFileStoreData = hasSharedFileStoreData;
@@ -208,20 +195,8 @@ public class PathwaysDoc extends AbstractDoc {
         return pathways;
     }
 
-    public boolean isAllowPathwayCreation() {
-        return allowPathwayCreation;
-    }
-
-    public boolean isAllowPathwayMutation() {
-        return allowPathwayMutation;
-    }
-
-    public boolean isAllowConstraintCreation() {
-        return allowConstraintCreation;
-    }
-
-    public boolean isAllowConstraintMutation() {
-        return allowConstraintMutation;
+    public PathwayLocks getLocks() {
+        return locks;
     }
 
     public DocRef getInfoFeed() {
@@ -248,15 +223,12 @@ public class PathwaysDoc extends AbstractDoc {
             return false;
         }
         final PathwaysDoc that = (PathwaysDoc) o;
-        return allowPathwayCreation == that.allowPathwayCreation &&
-               allowPathwayMutation == that.allowPathwayMutation &&
-               allowConstraintCreation == that.allowConstraintCreation &&
-               allowConstraintMutation == that.allowConstraintMutation &&
-               Objects.equals(description, that.description) &&
+        return Objects.equals(description, that.description) &&
                Objects.equals(temporalOrderingTolerance, that.temporalOrderingTolerance) &&
                Objects.equals(ignoredSpanNames, that.ignoredSpanNames) &&
                Objects.equals(ignoredAttributes, that.ignoredAttributes) &&
                Objects.equals(pathways, that.pathways) &&
+               Objects.equals(locks, that.locks) &&
                Objects.equals(infoFeed, that.infoFeed) &&
                // hasSharedFileStoreData is left out on purpose: it is stamped onto the document as it
                // is fetched and never stored, so comparing it would make the editor think an untouched
@@ -272,10 +244,7 @@ public class PathwaysDoc extends AbstractDoc {
                 ignoredSpanNames,
                 ignoredAttributes,
                 pathways,
-                allowPathwayCreation,
-                allowPathwayMutation,
-                allowConstraintCreation,
-                allowConstraintMutation,
+                locks,
                 infoFeed,
                 sharedFileStore);
     }
@@ -286,10 +255,7 @@ public class PathwaysDoc extends AbstractDoc {
                "description='" + description + '\'' +
                ", temporalOrderingTolerance=" + temporalOrderingTolerance +
                ", pathways=" + pathways +
-               ", allowPathwayCreation=" + allowPathwayCreation +
-               ", allowPathwayMutation=" + allowPathwayMutation +
-               ", allowConstraintCreation=" + allowConstraintCreation +
-               ", allowConstraintMutation=" + allowConstraintMutation +
+               ", locks=" + locks +
                ", infoFeed=" + infoFeed +
                ", sharedFileStore=" + sharedFileStore +
                '}';
@@ -311,10 +277,7 @@ public class PathwaysDoc extends AbstractDoc {
         private List<String> ignoredSpanNames;
         private List<String> ignoredAttributes;
         private List<Pathway> pathways;
-        private boolean allowPathwayCreation = true;
-        private boolean allowPathwayMutation = true;
-        private boolean allowConstraintCreation = true;
-        private boolean allowConstraintMutation = true;
+        private PathwayLocks locks;
         private DocRef infoFeed;
         private SharedFileStoreSettings sharedFileStore;
 
@@ -331,10 +294,7 @@ public class PathwaysDoc extends AbstractDoc {
             this.ignoredSpanNames = pathwaysDoc.ignoredSpanNames;
             this.ignoredAttributes = pathwaysDoc.ignoredAttributes;
             this.pathways = pathwaysDoc.pathways;
-            this.allowPathwayCreation = pathwaysDoc.allowPathwayCreation;
-            this.allowPathwayMutation = pathwaysDoc.allowPathwayMutation;
-            this.allowConstraintCreation = pathwaysDoc.allowConstraintCreation;
-            this.allowConstraintMutation = pathwaysDoc.allowConstraintMutation;
+            this.locks = pathwaysDoc.locks;
             this.infoFeed = pathwaysDoc.infoFeed;
             this.sharedFileStore = pathwaysDoc.sharedFileStore;
         }
@@ -364,23 +324,8 @@ public class PathwaysDoc extends AbstractDoc {
             return self();
         }
 
-        public Builder allowPathwayCreation(final boolean allowPathwayCreation) {
-            this.allowPathwayCreation = allowPathwayCreation;
-            return self();
-        }
-
-        public Builder allowPathwayMutation(final boolean allowPathwayMutation) {
-            this.allowPathwayMutation = allowPathwayMutation;
-            return self();
-        }
-
-        public Builder allowConstraintCreation(final boolean allowConstraintCreation) {
-            this.allowConstraintCreation = allowConstraintCreation;
-            return self();
-        }
-
-        public Builder allowConstraintMutation(final boolean allowConstraintMutation) {
-            this.allowConstraintMutation = allowConstraintMutation;
+        public Builder locks(final PathwayLocks locks) {
+            this.locks = locks;
             return self();
         }
 
@@ -418,10 +363,7 @@ public class PathwaysDoc extends AbstractDoc {
                     ignoredSpanNames,
                     ignoredAttributes,
                     pathways,
-                    allowPathwayCreation,
-                    allowPathwayMutation,
-                    allowConstraintCreation,
-                    allowConstraintMutation,
+                    locks,
                     infoFeed,
                     sharedFileStore,
                     hasSharedFileStoreData);

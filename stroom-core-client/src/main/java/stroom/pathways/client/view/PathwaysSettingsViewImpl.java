@@ -25,7 +25,6 @@ import stroom.util.shared.NullSafe;
 import stroom.util.shared.time.SimpleDuration;
 import stroom.util.shared.time.TimeUnit;
 import stroom.widget.customdatebox.client.DurationPicker;
-import stroom.widget.tickbox.client.view.CustomCheckBox;
 
 import com.google.gwt.event.dom.client.KeyUpEvent;
 import com.google.gwt.event.logical.shared.ValueChangeEvent;
@@ -60,14 +59,6 @@ public class PathwaysSettingsViewImpl
     TextArea ignoredSpanNames;
     @UiField
     TextArea ignoredAttributes;
-    @UiField
-    CustomCheckBox allowPathwayCreation;
-    @UiField
-    CustomCheckBox allowPathwayMutation;
-    @UiField
-    CustomCheckBox allowConstraintCreation;
-    @UiField
-    CustomCheckBox allowConstraintMutation;
 
     @Inject
     public PathwaysSettingsViewImpl(final Binder binder,
@@ -148,46 +139,6 @@ public class PathwaysSettingsViewImpl
     }
 
     @Override
-    public boolean isAllowPathwayCreation() {
-        return allowPathwayCreation.getValue();
-    }
-
-    @Override
-    public void setAllowPathwayCreation(final boolean allowPathwayCreation) {
-        this.allowPathwayCreation.setValue(allowPathwayCreation);
-    }
-
-    @Override
-    public boolean isAllowPathwayMutation() {
-        return allowPathwayMutation.getValue();
-    }
-
-    @Override
-    public void setAllowPathwayMutation(final boolean allowPathwayMutation) {
-        this.allowPathwayMutation.setValue(allowPathwayMutation);
-    }
-
-    @Override
-    public boolean isAllowConstraintCreation() {
-        return allowConstraintCreation.getValue();
-    }
-
-    @Override
-    public void setAllowConstraintCreation(final boolean allowConstraintCreation) {
-        this.allowConstraintCreation.setValue(allowConstraintCreation);
-    }
-
-    @Override
-    public boolean isAllowConstraintMutation() {
-        return allowConstraintMutation.getValue();
-    }
-
-    @Override
-    public void setAllowConstraintMutation(final boolean allowConstraintMutation) {
-        this.allowConstraintMutation.setValue(allowConstraintMutation);
-    }
-
-    @Override
     public SharedFileStoreSettings getSharedFileStore() {
         return sharedFileStoreWidget.getSharedFileStore();
     }
@@ -237,26 +188,6 @@ public class PathwaysSettingsViewImpl
 
     @UiHandler("ignoredAttributes")
     public void onIgnoredAttributes(final ValueChangeEvent<String> e) {
-        fireChange();
-    }
-
-    @UiHandler("allowPathwayCreation")
-    public void onAllowPathwayCreation(final ValueChangeEvent<Boolean> e) {
-        fireChange();
-    }
-
-    @UiHandler("allowPathwayMutation")
-    public void onAllowPathwayMutation(final ValueChangeEvent<Boolean> e) {
-        fireChange();
-    }
-
-    @UiHandler("allowConstraintCreation")
-    public void onAllowConstraintCreation(final ValueChangeEvent<Boolean> e) {
-        fireChange();
-    }
-
-    @UiHandler("allowConstraintMutation")
-    public void onAllowConstraintMutation(final ValueChangeEvent<Boolean> e) {
         fireChange();
     }
 

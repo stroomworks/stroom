@@ -34,15 +34,20 @@ import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
+import stroom.pathways.shared.UpdatePathway;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.preferences.client.DateTimeFormatter;
+import stroom.svg.client.Preset;
 import stroom.svg.client.SvgPresets;
+import stroom.svg.shared.SvgImage;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.ModelStringUtil;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.ResultPage;
 import stroom.widget.button.client.ButtonView;
+import stroom.widget.button.client.InlineSvgButton;
 import stroom.widget.dropdowntree.client.view.QuickFilterPageView;
 import stroom.widget.dropdowntree.client.view.QuickFilterUiHandlers;
 import stroom.widget.util.client.MouseUtil;
@@ -71,9 +76,14 @@ public class PathwayListPresenter
     private final MyDataGrid<PathwaySummary> dataGrid;
     private final MultiSelectionModelImpl<PathwaySummary> selectionModel;
     private final PathwayTabManager pathwayTabManager;
+    private final PathwayLockEditPresenter lockEditPresenter;
+    private final InlineSvgButton lockButton;
     private final ButtonView newButton;
     private final ButtonView editButton;
     private final ButtonView removeButton;
+    // The document's own locks, edited by the toolbar lock button. Held so onWrite can fold them into
+    // the document the editor saves, and marked dirty when changed.
+    private PathwayLocks docLocks;
     private RestDataProvider<PathwaySummary, ResultPage<PathwaySummary>> dataProvider;
     private String selectedName;
     private Pathway selectedPathway;
@@ -92,7 +102,8 @@ public class PathwayListPresenter
                                 final PagerView pagerView,
                                 final RestFactory restFactory,
                                 final DateTimeFormatter dateTimeFormatter,
-                                final PathwayTabManager pathwayTabManager) {
+                                final PathwayTabManager pathwayTabManager,
+                                final PathwayLockEditPresenter lockEditPresenter) {
         super(eventBus, view);
         this.pagerView = pagerView;
         this.restFactory = restFactory;
@@ -106,7 +117,12 @@ public class PathwayListPresenter
         pagerView.setDataWidget(dataGrid);
 
         this.pathwayTabManager = pathwayTabManager;
+        this.lockEditPresenter = lockEditPresenter;
 
+        // Leftmost on the toolbar, and it edits the document's own locks, which sit above every pathway.
+        lockButton = new InlineSvgButton();
+        lockButton.setSvg(SvgImage.UNLOCK);
+        pagerView.addButton(lockButton);
         newButton = pagerView.addButton(SvgPresets.NEW_ITEM);
         editButton = pagerView.addButton(SvgPresets.EDIT);
         removeButton = pagerView.addButton(SvgPresets.DELETE);
@@ -119,6 +135,11 @@ public class PathwayListPresenter
     protected void onBind() {
         super.onBind();
 
+        registerHandler(lockButton.addClickHandler(event -> {
+            if (MouseUtil.isPrimary(event)) {
+                onDocLocks();
+            }
+        }));
         registerHandler(newButton.addClickHandler(event -> {
             if (!readOnly) {
                 if (MouseUtil.isPrimary(event)) {
@@ -185,6 +206,7 @@ public class PathwayListPresenter
     }
 
     private void addColumns() {
+        addLockColumn();
         addNameColumn();
         addCreateTimeColumn();
         addUpdateTimeColumn();
@@ -199,6 +221,130 @@ public class PathwayListPresenter
     // How wide the model is, against Size which is how heavy. A handful of nodes taking a lot of room
     // is a pathway carrying large constraint values rather than much structure, which is the one shape
     // the size on its own cannot be read for.
+    // A padlock on the left of each row, opening the lock dialog for that pathway. Shape says locked or
+    // not and colour how much, read from the summary so no fetch is needed to say which — the full
+    // pathway is fetched only when the dialog is opened. Coloured weaker where the document already
+    // denies what the pathway locks.
+    private void addLockColumn() {
+        final Column<PathwaySummary, Preset> column = DataGridUtil
+                .svgPresetColumnBuilder(true, (PathwaySummary summary) -> {
+                    final PathwayLockDisplay.State state = pathwayState(summary);
+                    return new Preset(PathwayLockDisplay.icon(state),
+                            lockTitle(state, docPartial(), "Pathway"), true);
+                })
+                .withConditionalStyleName((PathwaySummary summary) ->
+                        PathwayLockDisplay.styleNames(pathwayState(summary), docPartial()))
+                .build();
+        column.setFieldUpdater((index, summary, value) -> onPathwayLocks(summary));
+        dataGrid.addColumn(column, "", 24);
+    }
+
+    private PathwayLockDisplay.State pathwayState(final PathwaySummary summary) {
+        return PathwayLockDisplay.forNode(
+                NullSafe.get(summary, PathwaySummary::getLocks),
+                PathwayLockDisplay.combine(docLocks));
+    }
+
+    // Whether the document denies some but not all of what a pathway governs — the asterisk flag that
+    // is the same for every row, since the document is the only thing above a pathway.
+    private boolean docPartial() {
+        return PathwayLockDisplay.partialFromAbove(PathwayLockDisplay.combine(docLocks));
+    }
+
+    private static String lockTitle(final PathwayLockDisplay.State state,
+                                    final boolean flagged,
+                                    final String what) {
+        final String base = switch (state) {
+            case UNLOCKED -> what + " not locked";
+            case PARTIAL -> what + " partly locked";
+            case FULL -> what + " locked";
+            case OVERRIDDEN -> what + " locked higher up";
+        };
+        return flagged
+                ? base + " (also partly locked higher up)"
+                : base;
+    }
+
+    // The lock dialog for one pathway. The summary says whether it is locked for the row's icon, but
+    // the pathway is fetched fresh to edit so the dialog and the save work from the true state rather
+    // than the summary's copy of it.
+    private void onPathwayLocks(final PathwaySummary summary) {
+        if (readOnly || summary == null || docRef == null) {
+            return;
+        }
+        final String name = summary.getName();
+        restFactory
+                .create(PATHWAYS_RESOURCE)
+                .method(res -> res.fetchPathway(new FetchPathwayRequest(docRef, name)))
+                .onSuccess(pathway -> {
+                    if (pathway != null) {
+                        lockEditPresenter.read(pathway.getLocks(), false);
+                        lockEditPresenter.show("Pathway Locks - " + name, e -> {
+                            if (e.isOk()) {
+                                final Pathway updated = pathway.copy()
+                                        .locks(lockEditPresenter.write(false))
+                                        .build();
+                                restFactory
+                                        .create(PATHWAYS_RESOURCE)
+                                        .method(res -> res.updatePathway(
+                                                new UpdatePathway(docRef, name, updated)))
+                                        .onSuccess(ok -> {
+                                            forget();
+                                            refresh();
+                                        })
+                                        .onFailure(new DefaultErrorHandler(this, null))
+                                        .taskMonitorFactory(pagerView)
+                                        .exec();
+                            }
+                            e.hide();
+                        });
+                    }
+                })
+                .onFailure(new DefaultErrorHandler(this, null))
+                .taskMonitorFactory(pagerView)
+                .exec();
+    }
+
+    // The lock dialog for the document, whose locks sit above every pathway. Held and folded into the
+    // document on save rather than sent on its own, because the document is what the editor saves.
+    private void onDocLocks() {
+        if (readOnly) {
+            return;
+        }
+        lockEditPresenter.read(docLocks, false);
+        lockEditPresenter.show("Document Locks", e -> {
+            if (e.isOk()) {
+                docLocks = lockEditPresenter.write(false);
+                // Keep the held document in step, so a pathway opened after this is handed the current
+                // locks as it reads them.
+                pathwaysDoc = pathwaysDoc.copy().locks(docLocks).build();
+                updateLockButton();
+                // The document sits above every pathway, so a change to its locks changes how every
+                // row is coloured. Redraw them against the new ancestor without re-fetching.
+                dataGrid.redraw();
+                // And push the change into any pathway already open in a tab, whose node and constraint
+                // locks are shown against the document above them.
+                pathwayTabManager.documentLocksChanged(pathwaysDoc.getUuid(), docLocks);
+                setDirty(true);
+            }
+            e.hide();
+        });
+    }
+
+    // The toolbar button for the document's own locks, which sit at the top of the chain so nothing
+    // overrides them. Shaped and coloured the same way as a row.
+    private void updateLockButton() {
+        // Nothing sits above the document, so its lock is never overridden and never flagged.
+        final PathwayLockDisplay.State state = PathwayLockDisplay.forNode(
+                docLocks, PathwayLockDisplay.combine());
+        lockButton.setSvg(PathwayLockDisplay.icon(state));
+        PathwayLockDisplay.apply(lockButton.getElement(), state, false);
+        lockButton.setTitle(readOnly
+                ? "Document locks disabled as read only"
+                : lockTitle(state, false, "Document"));
+        lockButton.setEnabled(!readOnly);
+    }
+
     private void addNodesColumn() {
         addIntColumn(PathwaySummary.FIELD_NODES, PathwaySummary::getNodes);
     }
@@ -455,13 +601,16 @@ public class PathwayListPresenter
         this.docRef = docRef;
         this.pathwaysDoc = document;
         this.readOnly = readOnly;
+        this.docLocks = NullSafe.get(document, PathwaysDoc::getLocks);
+        updateLockButton();
         enableButtons();
         refresh();
     }
 
     @Override
     protected PathwaysDoc onWrite(final PathwaysDoc document) {
-        return document;
+        // The toolbar lock button edits the document's locks; fold them in so the save carries them.
+        return document.copy().locks(docLocks).build();
     }
 
     private void refresh() {

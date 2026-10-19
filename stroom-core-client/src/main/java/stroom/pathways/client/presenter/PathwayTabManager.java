@@ -19,6 +19,7 @@ package stroom.pathways.client.presenter;
 import stroom.core.client.ContentManager;
 import stroom.core.client.event.CloseContentEvent;
 import stroom.pathways.shared.PathwaysDoc;
+import stroom.pathways.shared.pathway.PathwayLocks;
 
 import com.google.inject.Inject;
 import com.google.inject.Provider;
@@ -73,6 +74,21 @@ public class PathwayTabManager {
         presenter.read(pathwaysDoc, name, readOnly);
         // Told once the tab is open, because that is when there is something laid out to measure.
         contentManager.open(closeHandler(key), presenter, presenter, presenter, p -> presenter.onOpened());
+    }
+
+    /**
+     * Pushes a document's current locks into every open tab belonging to it, so a node or constraint
+     * lock shown in a tab recolours at once when the document's locks change on another screen. Only
+     * the document's locks travel this way — a pathway's own locks are editable in its tab, so they are
+     * left to that tab's own copy rather than overwritten from outside.
+     */
+    public void documentLocksChanged(final String docUuid, final PathwayLocks docLocks) {
+        final String prefix = docUuid + "|";
+        for (final Map.Entry<String, PathwayEditPresenter> entry : open.entrySet()) {
+            if (entry.getKey().startsWith(prefix)) {
+                entry.getValue().setDocLocks(docLocks);
+            }
+        }
     }
 
     private CloseContentEvent.Handler closeHandler(final String key) {

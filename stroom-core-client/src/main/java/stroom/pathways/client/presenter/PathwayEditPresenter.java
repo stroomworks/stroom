@@ -35,6 +35,7 @@ import stroom.pathways.shared.UpdatePathway;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.svg.client.Preset;
@@ -86,6 +87,9 @@ public class PathwayEditPresenter
     private static final double TREE_SHARE = 0.6;
 
     private Pathway pathway;
+    // The document's locks, held so the constraint list can show a node or constraint lock weaker where
+    // the document (or pathway) already denies what it locks.
+    private PathwayLocks docLocks;
     private DocRef docRef;
     // The name the pathway was opened under, which is what it is saved back against. Held rather than
     // read off the model, so a tab can be labelled before the model it is waiting for arrives.
@@ -170,6 +174,9 @@ public class PathwayEditPresenter
         // into the model the moment the constraint dialog is accepted. This is how the tab learns
         // there is something to save.
         registerHandler(constraintListPresenter.addDirtyHandler(e -> setDirty(true)));
+        // The node these constraints belong to is immutable and lives in the tree this tab holds, so
+        // when its locks change the list hands back the rebuilt node for this to put in place.
+        constraintListPresenter.setNodeLocksHandler(this::onNodeLocksChanged);
         registerHandler(playButton.addClickHandler(e -> play()));
         registerHandler(stopButton.addClickHandler(e -> stop()));
         // Still driven by which drawing is on show: only the graph is worth watching change, and the
@@ -580,9 +587,54 @@ public class PathwayEditPresenter
         // were clicked on may have been scrolled away from since. The path ends with the node's own
         // name, so one line says both what it is and where it sits.
         getView().setNodePath(path(node));
+        // The chain is document -> pathway -> node -> constraint; a node answers only to the document
+        // and the pathway above it, never to other nodes in the tree. So the locks above this node are
+        // just those two, combined.
         constraintListPresenter.setData(node,
                 readOnly,
-                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getPath)));
+                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getPath)),
+                PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks)));
+    }
+
+    // Puts a node whose locks have changed back into the model this tab holds. The node is immutable,
+    // so it is rebuilt and swapped for the old one: in place within its parent's children where it has
+    // one, so the root the tree and the model share stays the same object, or as a new root where it is
+    // the root. The tree selection is pointed at the new node and the constraints re-shown, so the list
+    // and its lock button pick up the change, and the tab is marked dirty so the change can be saved.
+    private void onNodeLocksChanged(final PathNode oldNode, final PathNode newNode) {
+        if (pathway == null || oldNode == null || newNode == null) {
+            return;
+        }
+
+        // Only the model needs updating here, for the save; the constraint list redraws itself from the
+        // new node. Re-selecting it on the tree would not help — a node is matched by name, so the
+        // selection reads the rebuilt node as no change — and would risk reading the stale one back.
+        if (oldNode == pathway.getRoot()) {
+            pathway = pathway.copy().root(newNode).build();
+        } else if (!replaceChild(pathway.getRoot(), oldNode, newNode)) {
+            return;
+        }
+
+        setDirty(true);
+    }
+
+    private static boolean replaceChild(final PathNode parent,
+                                        final PathNode oldChild,
+                                        final PathNode newChild) {
+        final List<PathNode> children = parent.getChildren();
+        if (children != null) {
+            for (int i = 0; i < children.size(); i++) {
+                final PathNode child = children.get(i);
+                if (child == oldChild) {
+                    children.set(i, newChild);
+                    return true;
+                }
+                if (replaceChild(child, oldChild, newChild)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -600,6 +652,7 @@ public class PathwayEditPresenter
     public void read(final PathwaysDoc pathwaysDoc, final String name, final boolean readOnly) {
         this.readOnly = readOnly;
         this.docRef = pathwaysDoc.asDocRef();
+        this.docLocks = pathwaysDoc.getLocks();
         this.name = name;
         setDirty(false);
         restFactory
@@ -609,6 +662,17 @@ public class PathwayEditPresenter
                 .onFailure(new DefaultErrorHandler(this, null))
                 .taskMonitorFactory(this)
                 .exec();
+    }
+
+    /**
+     * Told when the document's own locks change on another screen while this tab is open. The document
+     * sits above the pathway, so its locks decide how this tab's node and constraint locks are shown;
+     * re-showing the constraints recolours them. Not a change to anything this tab saves, so it does
+     * not make the tab dirty.
+     */
+    public void setDocLocks(final PathwayLocks docLocks) {
+        this.docLocks = docLocks;
+        showConstraints();
     }
 
     private void show(final Pathway pathway) {

@@ -17,6 +17,7 @@
 package stroom.pathways.shared;
 
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.PathwayLocks;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -66,6 +67,14 @@ public class PathwaySummary {
     private final int routes;
     @JsonProperty
     private final long sizeBytes;
+    /**
+     * The pathway's own locks, read from the stored model so the row can show whether it is locked
+     * without fetching the whole thing. A display hint only: it is derived from the pathway and the
+     * pathway is the source of truth, so anything editing locks works from the fetched pathway rather
+     * than this. Null where the pathway has no locks.
+     */
+    @JsonProperty
+    private final PathwayLocks locks;
 
     @JsonCreator
     public PathwaySummary(@JsonProperty("name") final String name,
@@ -76,7 +85,8 @@ public class PathwaySummary {
                           @JsonProperty("timesUpdated") final long timesUpdated,
                           @JsonProperty("nodes") final int nodes,
                           @JsonProperty("routes") final int routes,
-                          @JsonProperty("sizeBytes") final long sizeBytes) {
+                          @JsonProperty("sizeBytes") final long sizeBytes,
+                          @JsonProperty("locks") final PathwayLocks locks) {
         this.name = name;
         this.createTime = createTime;
         this.updateTime = updateTime;
@@ -86,6 +96,7 @@ public class PathwaySummary {
         this.nodes = nodes;
         this.routes = routes;
         this.sizeBytes = sizeBytes;
+        this.locks = locks;
     }
 
     public String getName() {
@@ -142,6 +153,10 @@ public class PathwaySummary {
         return sizeBytes;
     }
 
+    public PathwayLocks getLocks() {
+        return locks;
+    }
+
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
@@ -159,13 +174,14 @@ public class PathwaySummary {
                && Objects.equals(name, that.name)
                && Objects.equals(createTime, that.createTime)
                && Objects.equals(updateTime, that.updateTime)
-               && Objects.equals(lastUsedTime, that.lastUsedTime);
+               && Objects.equals(lastUsedTime, that.lastUsedTime)
+               && Objects.equals(locks, that.locks);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(name, createTime, updateTime, lastUsedTime, timesUsed, timesUpdated,
-                nodes, routes, sizeBytes);
+                nodes, routes, sizeBytes, locks);
     }
 
     @Override

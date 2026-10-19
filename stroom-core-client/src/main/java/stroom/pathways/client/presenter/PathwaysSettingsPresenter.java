@@ -64,10 +64,6 @@ public class PathwaysSettingsPresenter extends DocPresenter<PathwaysSettingsView
         getView().setTemporalOrderingTolerance(doc.getTemporalOrderingTolerance());
         getView().setIgnoredSpanNames(doc.getIgnoredSpanNames());
         getView().setIgnoredAttributes(doc.getIgnoredAttributes());
-        getView().setAllowPathwayCreation(doc.isAllowPathwayCreation());
-        getView().setAllowPathwayMutation(doc.isAllowPathwayMutation());
-        getView().setAllowConstraintCreation(doc.isAllowConstraintCreation());
-        getView().setAllowConstraintMutation(doc.isAllowConstraintMutation());
         feedPresenter.setSelectedEntityReference(doc.getInfoFeed(), true);
         getView().setSharedFileStore(doc.getSharedFileStore());
         // Where a pathway already lives is decided by these two, so once anything has been written
@@ -83,10 +79,6 @@ public class PathwaysSettingsPresenter extends DocPresenter<PathwaysSettingsView
                 .temporalOrderingTolerance(getView().getTemporalOrderingTolerance())
                 .ignoredSpanNames(getView().getIgnoredSpanNames())
                 .ignoredAttributes(getView().getIgnoredAttributes())
-                .allowPathwayCreation(getView().isAllowPathwayCreation())
-                .allowPathwayMutation(getView().isAllowPathwayMutation())
-                .allowConstraintCreation(getView().isAllowConstraintCreation())
-                .allowConstraintMutation(getView().isAllowConstraintMutation())
                 .infoFeed(feedPresenter.getSelectedEntityReference())
                 .sharedFileStore(configuredSharedFileStore())
                 .build();
@@ -118,22 +110,6 @@ public class PathwaysSettingsPresenter extends DocPresenter<PathwaysSettingsView
         List<String> getIgnoredAttributes();
 
         void setIgnoredAttributes(List<String> ignoredAttributes);
-
-        boolean isAllowPathwayCreation();
-
-        void setAllowPathwayCreation(boolean allowPathwayCreation);
-
-        boolean isAllowPathwayMutation();
-
-        void setAllowPathwayMutation(boolean allowPathwayMutation);
-
-        boolean isAllowConstraintCreation();
-
-        void setAllowConstraintCreation(boolean allowConstraintCreation);
-
-        boolean isAllowConstraintMutation();
-
-        void setAllowConstraintMutation(boolean allowConstraintMutation);
 
         SharedFileStoreSettings getSharedFileStore();
 

@@ -1233,3 +1233,46 @@
        end is on show. A flat end reads as a cut-off pipe where a round one reads as a join. */
     stroke-linecap: round;
 }
+
+/* Lock buttons on the pathway and constraint lists. The padlock svg fills with
+   var(--icon-colour__orange); each colour class redefines that variable on the button or cell (the svg
+   inherits it) so the one padlock shape shows every colour without a separate asset. The colour is the
+   level's own: green open padlock when unlocked, amber for some properties locked, red for all. Grey is
+   the one thing a higher layer imposes — a lock whose every property is already denied above does
+   nothing. */
+.pathways-lock--unlocked {
+    --icon-colour__orange: var(--icon-colour__green);
+}
+/* partial: left at the base amber, so no colour override needed */
+.pathways-lock--full {
+    --icon-colour__orange: var(--icon-colour__red);
+}
+.pathways-lock--overridden {
+    --icon-colour__orange: var(--icon-colour__grey);
+}
+.pathways-lock--overridden svg {
+    opacity: 0.2;
+}
+
+/* An asterisk flagging that the lock coming in from above is partial — some, but not all, of what this
+   level governs is already denied higher up. Purely a flag laid over the top-right of the padlock; it
+   does not change the lock's own colour. */
+.pathways-lock--flagged {
+    position: relative;
+}
+.pathways-lock--flagged::after {
+    content: "*";
+    position: absolute;
+    top: -1px;
+    right: 0;
+    /* A fixed size, not em: the toolbar lock button sets font-size: 0, so an em here would vanish. */
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    /* Set explicitly: the icon colour lives on the button's child .face, so the pseudo-element would
+       otherwise inherit the button's own (theme-dependent, often invisible) text colour. */
+    color: white;
+    /* Above the padlock svg, which is absolutely positioned within the button. */
+    z-index: 1;
+    pointer-events: none;
+}

@@ -44,6 +44,7 @@ import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathKey;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.pathways.shared.pathway.Regex;
@@ -84,7 +85,16 @@ public class PathwaySerde {
      * Which shape a stored pathway has. Raise this whenever a field is added, removed or moved,
      * anywhere in the pathway, its nodes, or their constraints.
      */
-    private static final byte PATHWAY_VERSION = 1;
+    private static final byte PATHWAY_VERSION = 2;
+
+    // One bit per lock within a packed byte: set means the lock denies. A lock byte is written for the
+    // pathway, for every node and for every constraint — one byte each, whether or not anything is
+    // locked. Simple rather than small; a later pass can skip the all-allow bytes. Nodes and the pathway
+    // use the three discovery/mutation bits; a constraint uses only the mutation bit, its discovery
+    // locks being meaningless and so neither consulted nor stored.
+    private static final int LOCK_NODE_DISCOVERY = 0x01;
+    private static final int LOCK_CONSTRAINT_DISCOVERY = 0x02;
+    private static final int LOCK_CONSTRAINT_MUTATION = 0x04;
 
     /**
      * Which shape a stored mutation has. The layout is positional and carries no field names, so a row
@@ -128,16 +138,29 @@ public class PathwaySerde {
         final long sizeBytes = byteBuffer.remaining();
         final Input input = new UnsafeByteBufferInput(byteBuffer);
         checkVersion(input.readByte(), PATHWAY_VERSION, "pathway", "pathways");
+        final String name = input.readString();
+        final NanoTime createTime = readNanoTime(input);
+        final NanoTime updateTime = readNanoTime(input);
+        final NanoTime lastUsedTime = readNanoTime(input);
+        final long timesUsed = input.readLong();
+        final long timesUpdated = input.readLong();
+        final int nodes = input.readVarInt(true);
+        final int routes = input.readVarInt(true);
+        // The pathway's lock byte, so the row can show whether it is locked without the model being
+        // read. It sits right after the counts and before the model, so this is the last thing the
+        // summary reads.
+        final PathwayLocks locks = unpackLocks(input.readByte() & 0xFF);
         return new PathwaySummary(
-                input.readString(),
-                readNanoTime(input),
-                readNanoTime(input),
-                readNanoTime(input),
-                input.readLong(),
-                input.readLong(),
-                input.readVarInt(true),
-                input.readVarInt(true),
-                sizeBytes);
+                name,
+                createTime,
+                updateTime,
+                lastUsedTime,
+                timesUsed,
+                timesUpdated,
+                nodes,
+                routes,
+                sizeBytes,
+                locks);
     }
 
     private Pathway readPathway(final Input input) {
@@ -154,6 +177,9 @@ public class PathwaySerde {
         // pathway holding its own count of itself is a second answer that can disagree.
         input.readVarInt(true);
         input.readVarInt(true);
+
+        // The pathway's lock byte, after everything the summary reads and before the model.
+        builder.locks(unpackLocks(input.readByte() & 0xFF));
 
         return builder
                 .pathKey(readPathKey(input))
@@ -198,6 +224,7 @@ public class PathwaySerde {
                 .constraints(readConstraints(input))
                 .timesUsed(input.readLong())
                 .lastUsedTime(readNullableNanoTime(input))
+                .locks(unpackLocks(input.readByte() & 0xFF))
                 .build();
     }
 
@@ -262,6 +289,8 @@ public class PathwaySerde {
                 .optional(input.readBoolean())
                 .timesUsed(input.readLong())
                 .lastUsedTime(readNullableNanoTime(input))
+                // A constraint stores only its mutation lock, the discovery locks meaning nothing to it.
+                .locks(unpackConstraintLock(input.readByte() & 0xFF))
                 .build();
     }
 
@@ -384,6 +413,8 @@ public class PathwaySerde {
         // not. Written ahead of the model because the list reads them and stops before it.
         output.writeVarInt(countNodes(pathway.getRoot()), true);
         output.writeVarInt(pathway.getRoutes().getRoutes().size(), true);
+        // After the header the summary reads, so a summary read stops before it; before the model.
+        output.writeByte(packLocks(pathway.getLocks()));
         writePathKey(pathway.getPathKey(), output);
         writePathNode(pathway.getRoot(), output);
         writeRoutes(pathway.getRoutes(), output);
@@ -421,6 +452,52 @@ public class PathwaySerde {
         return count;
     }
 
+    // A node's or the pathway's locks packed into the low three bits, a bit set where that lock denies.
+    // Null locks, or locks denying nothing, pack to zero, which is why a missing byte reads as no lock.
+    private static int packLocks(final PathwayLocks locks) {
+        if (locks == null) {
+            return 0;
+        }
+        int packed = 0;
+        if (!locks.isAllowNodeDiscovery()) {
+            packed |= LOCK_NODE_DISCOVERY;
+        }
+        if (!locks.isAllowConstraintDiscovery()) {
+            packed |= LOCK_CONSTRAINT_DISCOVERY;
+        }
+        if (!locks.isAllowConstraintMutation()) {
+            packed |= LOCK_CONSTRAINT_MUTATION;
+        }
+        return packed;
+    }
+
+    private static PathwayLocks unpackLocks(final int packed) {
+        final int bits = packed
+                         & (LOCK_NODE_DISCOVERY | LOCK_CONSTRAINT_DISCOVERY | LOCK_CONSTRAINT_MUTATION);
+        if (bits == 0) {
+            return null;
+        }
+        return PathwayLocks.builder()
+                .allowNodeDiscovery((bits & LOCK_NODE_DISCOVERY) == 0)
+                .allowConstraintDiscovery((bits & LOCK_CONSTRAINT_DISCOVERY) == 0)
+                .allowConstraintMutation((bits & LOCK_CONSTRAINT_MUTATION) == 0)
+                .build();
+    }
+
+    // A constraint keeps only its mutation lock; its discovery locks mean nothing and are not stored.
+    private static int packConstraintLock(final PathwayLocks locks) {
+        return locks != null && !locks.isAllowConstraintMutation()
+                ? LOCK_CONSTRAINT_MUTATION
+                : 0;
+    }
+
+    private static PathwayLocks unpackConstraintLock(final int packed) {
+        if ((packed & LOCK_CONSTRAINT_MUTATION) == 0) {
+            return null;
+        }
+        return PathwayLocks.builder().allowConstraintMutation(false).build();
+    }
+
     private void writeNanoTime(final NanoTime nanoTime, final Output output) {
         output.writeLong(nanoTime.getSeconds());
         output.writeInt(nanoTime.getNanos());
@@ -448,6 +525,7 @@ public class PathwaySerde {
         writeConstraints(pathNode.getConstraints(), output);
         output.writeLong(pathNode.getTimesUsed());
         writeNullableNanoTime(pathNode.getLastUsedTime(), output);
+        output.writeByte(packLocks(pathNode.getLocks()));
     }
 
     private void writeString(final String string, final Output output) {
@@ -525,6 +603,7 @@ public class PathwaySerde {
         output.writeBoolean(constraint.isOptional());
         output.writeLong(constraint.getTimesUsed());
         writeNullableNanoTime(constraint.getLastUsedTime(), output);
+        output.writeByte(packConstraintLock(constraint.getLocks()));
     }
 
     private void writeConstraintValue(final ConstraintValue constraintValue, final Output output) {

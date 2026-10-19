@@ -29,10 +29,14 @@ import stroom.document.client.event.HasDirtyHandlers;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathwayLocks;
+import stroom.svg.client.Preset;
 import stroom.svg.client.SvgPresets;
+import stroom.svg.shared.SvgImage;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.ButtonView;
+import stroom.widget.button.client.InlineSvgButton;
 import stroom.widget.util.client.MouseUtil;
 import stroom.widget.util.client.MultiSelectionModelImpl;
 
@@ -48,6 +52,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -62,12 +67,21 @@ public class ConstraintListPresenter
     private final MyDataGrid<Constraint> dataGrid;
     private final MultiSelectionModelImpl<Constraint> selectionModel;
     private final ConstraintEditPresenter constraintEditPresenter;
+    private final PathwayLockEditPresenter lockEditPresenter;
+    private final InlineSvgButton lockButton;
     private final ButtonView newButton;
     private final ButtonView editButton;
     private final ButtonView removeButton;
 
+    // Supplied by whoever owns the node these constraints live on, so a change to the node's own locks
+    // can be put back into the model. Given the node as it was and as it should become, because the
+    // node is immutable and the owner holds the tree it sits in.
+    private BiConsumer<PathNode, PathNode> nodeLocksHandler;
 
     private PathNode pathNode;
+    // Everything above this node in the chain, already combined: the document, the pathway and every
+    // ancestor node. A lock here is shown weaker, or greyed, where these already deny what it locks.
+    private PathwayLocks ancestorLocks;
     private Set<String> changed = Collections.emptySet();
 
     //    private String filter;
@@ -77,7 +91,8 @@ public class ConstraintListPresenter
     public ConstraintListPresenter(final EventBus eventBus,
                                    final PagerView view,
                                    final RestFactory restFactory,
-                                   final ConstraintEditPresenter constraintEditPresenter) {
+                                   final ConstraintEditPresenter constraintEditPresenter,
+                                   final PathwayLockEditPresenter lockEditPresenter) {
         super(eventBus, view);
         this.pagerView = view;
         this.restFactory = restFactory;
@@ -90,7 +105,13 @@ public class ConstraintListPresenter
         pagerView.setDataWidget(dataGrid);
 
         this.constraintEditPresenter = constraintEditPresenter;
+        this.lockEditPresenter = lockEditPresenter;
 
+        // Leftmost on the toolbar, and it edits the node these constraints belong to rather than any
+        // one of them.
+        lockButton = new InlineSvgButton();
+        lockButton.setSvg(SvgImage.UNLOCK);
+        pagerView.addButton(lockButton);
         newButton = pagerView.addButton(SvgPresets.NEW_ITEM);
         editButton = pagerView.addButton(SvgPresets.EDIT);
         removeButton = pagerView.addButton(SvgPresets.DELETE);
@@ -109,6 +130,11 @@ public class ConstraintListPresenter
     protected void onBind() {
         super.onBind();
 
+        registerHandler(lockButton.addClickHandler(event -> {
+            if (MouseUtil.isPrimary(event)) {
+                onNodeLocks();
+            }
+        }));
         registerHandler(newButton.addClickHandler(event -> {
             if (!readOnly) {
                 if (MouseUtil.isPrimary(event)) {
@@ -168,13 +194,62 @@ public class ConstraintListPresenter
             editButton.setTitle("Edit Constraint");
             removeButton.setTitle("Remove Constraint");
         }
+
+        updateLockButton();
     }
 
     private void addColumns() {
+        addLockColumn();
         addNameColumn();
         addTypeColumn();
         addValueColumn();
         addOptionalColumn();
+    }
+
+    // A padlock on the left of each row. The shape says locked or not and the colour how much; a click
+    // toggles this constraint's one lock directly rather than opening a dialog.
+    private void addLockColumn() {
+        // A constraint governs one property, so its upper lock is all-or-nothing — never partial — and
+        // it is never flagged with an asterisk.
+        final Column<Constraint, Preset> column = DataGridUtil
+                .svgPresetColumnBuilder(true, (Constraint constraint) -> {
+                    final PathwayLockDisplay.State state = constraintState(constraint);
+                    return new Preset(PathwayLockDisplay.icon(state), lockTitle(state, false, "Constraint"), true);
+                })
+                .withConditionalStyleName((Constraint constraint) ->
+                        PathwayLockDisplay.styleNames(constraintState(constraint), false))
+                .build();
+        column.setFieldUpdater((index, constraint, value) -> toggleConstraintLock(constraint));
+        dataGrid.addColumn(column, "", 24);
+    }
+
+    private PathwayLockDisplay.State constraintState(final Constraint constraint) {
+        return PathwayLockDisplay.forConstraint(
+                NullSafe.get(constraint, Constraint::getLocks), constraintAncestors());
+    }
+
+    // The effective locks above a constraint: the document and pathway, plus the node it sits on.
+    private PathwayLocks constraintAncestors() {
+        return PathwayLockDisplay.combine(ancestorLocks, NullSafe.get(pathNode, PathNode::getLocks));
+    }
+
+    // The effective locks above this node: the document and the pathway.
+    private PathwayLocks nodeAncestors() {
+        return PathwayLockDisplay.combine(ancestorLocks);
+    }
+
+    private static String lockTitle(final PathwayLockDisplay.State state,
+                                    final boolean flagged,
+                                    final String what) {
+        final String base = switch (state) {
+            case UNLOCKED -> what + " not locked";
+            case PARTIAL -> what + " partly locked";
+            case FULL -> what + " locked";
+            case OVERRIDDEN -> what + " locked higher up";
+        };
+        return flagged
+                ? base + " (also partly locked higher up)"
+                : base;
     }
 
     // How much this constraint has been checked and how often it moved. Uses are counted per span, so
@@ -235,6 +310,80 @@ public class ConstraintListPresenter
         dataGrid.addColumn(selectionColumn,
                 "Optional",
                 100);
+    }
+
+    /**
+     * Supplied by the owner of the node these constraints live on. Called with the node as it was and
+     * as it should become when the node's own locks are changed, so the owner can put the rebuilt node
+     * back into the tree it holds.
+     */
+    public void setNodeLocksHandler(final BiConsumer<PathNode, PathNode> nodeLocksHandler) {
+        this.nodeLocksHandler = nodeLocksHandler;
+    }
+
+    // A constraint has one lock that means anything — may it be loosened — so a click just flips it,
+    // no dialog. Written straight into the node, as every other constraint edit here is. Unlocking
+    // clears the lock to null rather than leaving an all-allow object, so an untouched constraint and
+    // a toggled-then-untoggled one read the same.
+    private void toggleConstraintLock(final Constraint constraint) {
+        if (readOnly || constraint == null) {
+            return;
+        }
+        final PathwayLocks locks = constraint.getLocks();
+        final boolean allowed = locks == null || locks.isAllowConstraintMutation();
+        final PathwayLocks updated = allowed
+                ? PathwayLocks.builder().allowConstraintMutation(false).build()
+                : null;
+        pathNode.getConstraints().put(constraint.getName(),
+                constraint.copy().locks(updated).build());
+        refresh();
+        DirtyEvent.fire(this, true);
+    }
+
+    // The lock dialog for the node these constraints belong to. The node is immutable and lives in a
+    // tree this does not hold, so the rebuilt node is handed to the owner to put into the model for
+    // saving — but this also takes the new node as its own straight away and redraws, so the node
+    // button and the rows (whose colour depends on the node above them) reflect it at once. The owner
+    // cannot be relied on to redraw us: a node is matched by name, so re-selecting the rebuilt node
+    // reads back as no change and the stale one stays shown.
+    private void onNodeLocks() {
+        if (readOnly || pathNode == null || nodeLocksHandler == null) {
+            return;
+        }
+        lockEditPresenter.read(pathNode.getLocks(), false);
+        lockEditPresenter.show("Node Locks", e -> {
+            try {
+                if (e.isOk()) {
+                    final PathNode old = pathNode;
+                    final PathNode updated = old.copy()
+                            .locks(lockEditPresenter.write(false))
+                            .build();
+                    pathNode = updated;
+                    nodeLocksHandler.accept(old, updated);
+                    updateLockButton();
+                    refresh();
+                }
+            } catch (final RuntimeException ex) {
+                AlertEvent.fireErrorFromException(this, "Error", ex, null);
+            } finally {
+                e.hide();
+            }
+        });
+    }
+
+    // The toolbar button for the node the whole list belongs to, shaped and coloured the same way as a
+    // row, from the node's own locks against those above it.
+    private void updateLockButton() {
+        final PathwayLocks ancestors = nodeAncestors();
+        final PathwayLockDisplay.State state = PathwayLockDisplay.forNode(
+                NullSafe.get(pathNode, PathNode::getLocks), ancestors);
+        final boolean flagged = PathwayLockDisplay.partialFromAbove(ancestors);
+        lockButton.setSvg(PathwayLockDisplay.icon(state));
+        PathwayLockDisplay.apply(lockButton.getElement(), state, flagged);
+        lockButton.setTitle(readOnly
+                ? "Node locks disabled as read only"
+                : lockTitle(state, flagged, "Node"));
+        lockButton.setEnabled(!readOnly && pathNode != null);
     }
 
     private void onAdd() {
@@ -315,10 +464,15 @@ public class ConstraintListPresenter
      *                can see which of a node's constraints that change was about. Empty where no
      *                change is being looked at.
      */
-    public void setData(final PathNode pathNode, final boolean readOnly, final Set<String> changed) {
+    public void setData(final PathNode pathNode,
+                        final boolean readOnly,
+                        final Set<String> changed,
+                        final PathwayLocks ancestorLocks) {
         this.pathNode = pathNode;
         this.readOnly = readOnly;
         this.changed = NullSafe.set(changed);
+        this.ancestorLocks = ancestorLocks;
+        updateLockButton();
         refresh();
     }
 
