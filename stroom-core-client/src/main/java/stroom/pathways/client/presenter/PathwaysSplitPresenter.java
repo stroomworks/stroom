@@ -63,6 +63,10 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
     @Override
     protected void onBind() {
         super.onBind();
+        // The document's own locks are edited on the list's toolbar and folded into the document by its
+        // onWrite, so the list is where that change is marked dirty. It fires from itself, so this tab
+        // has to relay it or the save button never lights and the lock cannot be saved.
+        registerHandler(pathwayListPresenter.addDirtyHandler(e -> setDirty(e.isDirty())));
         registerHandler(pathwayListPresenter.getSelectionModel().addSelectionHandler(e ->
                 pathwayListPresenter.withSelectedPathway(pathway ->
                         pathwayTreePresenter.read(pathway))));
@@ -111,7 +115,10 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
         // Nothing here holds the changes behind a model, so the tree is told where to ask for them.
         // It only does so for the graph, which is the one drawing that needs them.
         pathwayTreePresenter.setDocRef(docRef);
-        pathwayListPresenter.onRead(docRef, document, readOnly);
+        // read() rather than onRead() so the list's own dirty flag is reset to false on every (re)load,
+        // including the reload after a save. Calling the hook direct left it stuck true, and setDirty
+        // only fires when the value changes — so a second lock toggle after a save marked nothing dirty.
+        pathwayListPresenter.read(docRef, document, readOnly);
     }
 
     @Override

@@ -180,7 +180,12 @@ public class PathwaysDoc extends AbstractDoc implements PlanBDocument {
         this.ignoredSpanNames = ignoredSpanNames;
         this.ignoredAttributes = ignoredAttributes;
         this.pathways = pathways;
-        this.locks = locks;
+        // Absent in stored JSON means no lock was ever set, which is the same as fully unlocked. A
+        // document saved before locks existed deserialises straight through this constructor, so the
+        // default has to land here rather than only in the builder or getLocks() would hand back null.
+        this.locks = locks == null
+                ? PathwayLocks.builder().build()
+                : locks;
         this.infoFeed = infoFeed;
         this.sharedFileStore = sharedFileStore;
         this.hasSharedFileStoreData = hasSharedFileStoreData;
