@@ -344,6 +344,18 @@ public class MutationLog {
         return readings;
     }
 
+    /**
+     * The sequence this pathway's history has reached, i.e. the number of the last change made to it, or
+     * 0 where it has none. Read on the batch's own transaction, so it counts changes earlier traces in
+     * the same batch made. Used by the violation log to stamp a refused change with the model version it
+     * was refused against.
+     */
+    long currentSequence(final LmdbWriter writer,
+                         final PathwaysDb pathwaysDb,
+                         final byte[] pathwayKey) {
+        return lastSequence(writer, pathwaysDb.getMutations(), pathwayKey);
+    }
+
     // Where this pathway's history got to, taken from the last key rather than kept anywhere, so
     // nothing has to stay in step with it. Read on the batch's own transaction, so it counts on from
     // what earlier traces in the same batch wrote rather than starting them all again from what was

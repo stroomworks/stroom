@@ -48,6 +48,9 @@ public class HistogramWidget extends Composite {
     private final HTML panel = new HTML();
     private final DateTimeFormatter dateTimeFormatter;
     private TraceHistogram data;
+    // A second series drawn stacked on top of the bars, or null for none. Used by the changes list to
+    // put the changes a trace was refused over the ones it made. The same length as the data's counts.
+    private List<Long> stackedCounts;
     private boolean rendered;
     private BiConsumer<Long, Long> zoomHandler;
     // What to say when there is no histogram to draw. The default talks about narrowing a time range,
@@ -260,13 +263,22 @@ public class HistogramWidget extends Composite {
     }
 
     public void setData(final TraceHistogram data) {
+        setData(data, null);
+    }
+
+    /**
+     * @param stackedCounts a second series, the same length as {@code data}'s counts, drawn stacked on
+     *                      top of the bars, or null for none.
+     */
+    public void setData(final TraceHistogram data, final List<Long> stackedCounts) {
         // The same histogram draws the same HTML, so skip the repaint. The list re-fetches its
         // histogram on every page turn and it almost always comes back unchanged, the window being a
         // property of the query rather than of the page.
-        if (rendered && Objects.equals(this.data, data)) {
+        if (rendered && Objects.equals(this.data, data) && Objects.equals(this.stackedCounts, stackedCounts)) {
             return;
         }
         this.data = data;
+        this.stackedCounts = stackedCounts;
         this.rendered = true;
         // Bars over a different stretch of time, so where the reader last left the line says nothing
         // about this one.
@@ -281,10 +293,14 @@ public class HistogramWidget extends Composite {
         }
 
         final List<Long> counts = data.getCounts();
+        final List<Long> stacked = stackedCounts;
+        // The tallest bar is a bucket's two series together, so a stacked bar fits the panel rather than
+        // running off the top of it.
         long max = 1L;
-        for (final Long c : counts) {
-            if (c != null && c > max) {
-                max = c;
+        for (int i = 0; i < counts.size(); i++) {
+            final long total = at(counts, i) + at(stacked, i);
+            if (total > max) {
+                max = total;
             }
         }
 
@@ -300,20 +316,32 @@ public class HistogramWidget extends Composite {
 
         hb.div(plot -> {
             for (int i = 0; i < n; i++) {
-                final long count = counts.get(i) == null ? 0L : counts.get(i);
+                final long base = at(counts, i);
+                final long extra = at(stacked, i);
                 final double leftPct = i * barWidthPct;
-                final double heightPct = count == 0 ? 0D : count * 100D / finalMax;
+                final double baseHeightPct = base == 0 ? 0D : base * 100D / finalMax;
                 final long start = data.getFromMs() + (long) i * data.getBucketWidthMs();
                 final long end = Math.min(data.getToMs(), start + data.getBucketWidthMs());
-                final String title = dateTimeFormatter.format(start) + " – "
-                        + dateTimeFormatter.format(end) + ": " + count;
-                final String minHeight = count > 0 ? " min-height: 3px;" : "";
+                final String when = dateTimeFormatter.format(start) + " – " + dateTimeFormatter.format(end);
+                final String baseMin = base > 0 ? " min-height: 3px;" : "";
+                // The changes that took, from the bottom up.
                 plot.div("",
                         Attribute.className("histogram-bar"),
-                        Attribute.title(title),
+                        Attribute.title(when + ": " + base),
                         new Attribute("data-bucket-index", String.valueOf(i)),
                         Attribute.style("left: " + leftPct + "%; width: " + barWidthPct
-                                + "%; height: " + heightPct + "%;" + minHeight));
+                                + "%; height: " + baseHeightPct + "%;" + baseMin));
+                // The changes refused, stacked on top of the ones that took.
+                if (extra > 0) {
+                    final double extraHeightPct = extra * 100D / finalMax;
+                    plot.div("",
+                            Attribute.className("histogram-bar histogram-bar--violation"),
+                            Attribute.title(when + ": " + extra + " refused"),
+                            new Attribute("data-bucket-index", String.valueOf(i)),
+                            Attribute.style("left: " + leftPct + "%; width: " + barWidthPct
+                                    + "%; bottom: " + baseHeightPct + "%; height: " + extraHeightPct
+                                    + "%; min-height: 3px;"));
+                }
             }
             // Last, so it stands over the bars rather than behind them. Always there, and put in its
             // place below once the plot exists.
@@ -336,6 +364,17 @@ public class HistogramWidget extends Composite {
 
         panel.setHTML(hb.toSafeHtml());
         place(marker());
+    }
+
+    // The count in a bucket, or zero where the series is absent or stops short of it.
+    private static long at(final List<Long> counts, final int index) {
+        if (counts == null || index >= counts.size()) {
+            return 0L;
+        }
+        final Long count = counts.get(index);
+        return count == null
+                ? 0L
+                : count;
     }
 
     private SafeHtml hint() {

@@ -48,6 +48,7 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     String FIND_PATHWAYS_SUB_PATH = "/findPathways";
     String FETCH_PATHWAY_SUB_PATH = "/fetchPathway";
     String FIND_MUTATIONS_SUB_PATH = "/findMutations";
+    String FIND_VIOLATIONS_SUB_PATH = "/findViolations";
     String FIND_USAGE_SUB_PATH = "/findUsage";
 
     @GET
@@ -88,6 +89,14 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             operationId = "findPathwayMutations")
     PathwayMutationResultPage findMutations(
             @Parameter(description = "criteria", required = true) FindPathwayMutationCriteria criteria);
+
+    @POST
+    @Path(FIND_VIOLATIONS_SUB_PATH)
+    @Operation(
+            summary = "Find the changes a lock refused on one learnt pathway",
+            operationId = "findPathwayViolations")
+    PathwayViolationResultPage findViolations(
+            @Parameter(description = "criteria", required = true) FindPathwayViolationCriteria criteria);
 
     @POST
     @Path(FIND_USAGE_SUB_PATH)

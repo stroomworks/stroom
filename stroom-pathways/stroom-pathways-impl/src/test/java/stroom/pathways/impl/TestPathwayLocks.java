@@ -24,11 +24,13 @@ import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.Constraint;
+import stroom.pathways.shared.pathway.DeniedLock;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.pathways.shared.pathway.StringValue;
 import stroom.planb.impl.dao.trace.CanonicalSpanOrder;
@@ -129,6 +131,33 @@ class TestPathwayLocks {
                 .contains(MutationType.PATHWAY_ADDED, MutationType.NODE_ADDED)
                 .doesNotContain(MutationType.CONSTRAINT_ADDED);
         assertThat(rec.errors()).anyMatch(m -> m.contains("Constraint not found"));
+    }
+
+    @Test
+    void allowingNodeDiscoveryButBlockingBothConstraintLocksLearnsNodesWithNoConstraints() {
+        // The exact reported setup: a document that lets nodes be discovered but refuses both to discover
+        // a constraint and to mutate one. The nodes should appear carrying nothing.
+        final Recorder rec = new Recorder();
+        final NodeMutatorImpl mutator = mutator();
+
+        final PathNode result = mutator.process(
+                trace("GET", "A"), key(), null, rec, doc(locks(true, false, false)), null);
+
+        assertThat(result)
+                .as("node discovery is allowed, so the root is made")
+                .isNotNull();
+        assertThat(result.getConstraints())
+                .as("but the root learns no constraints")
+                .isNullOrEmpty();
+        assertThat(childNames(result))
+                .as("the child is discovered too")
+                .contains("A");
+        assertThat(child(result, "A").getConstraints())
+                .as("and it likewise learns no constraints")
+                .isNullOrEmpty();
+        assertThat(types(mutator))
+                .contains(MutationType.PATHWAY_ADDED, MutationType.NODE_ADDED)
+                .doesNotContain(MutationType.CONSTRAINT_ADDED);
     }
 
     @Test
@@ -290,6 +319,121 @@ class TestPathwayLocks {
 
 
     // --------------------------------------------------------------------------------
+    // Violations: a refused change is recorded as a violation, the counterpart to the mutation it
+    // would have been. The lock that refused it and the change it would have made are both kept.
+    // --------------------------------------------------------------------------------
+
+
+    @Test
+    void aRefusedWideningIsRecordedAsAViolation() {
+        final PathNode root = learn(trace("GET", "A"));
+
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace("POST", "A"), key(), root, quiet(), doc(locks(true, true, false)), null);
+
+        assertThat(violationsFor(mutator, METHOD))
+                .hasSize(1)
+                .first()
+                .satisfies(v -> {
+                    assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.CONSTRAINT_MUTATION);
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.CONSTRAINT_SET_EXPANDED);
+                    assertThat(v.getCurrentValue()).isEqualTo(new StringValue("GET"));
+                    assertThat(v.getAttemptedValue()).isEqualTo(new StringValue("POST"));
+                    assertThat(v.getNodePath()).containsExactly(OPERATION);
+                });
+    }
+
+    @Test
+    void aRefusedChildIsRecordedAsANodeDiscoveryViolation() {
+        final PathNode root = learn(trace("GET", "A"));
+
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace("GET", "A", "B"), key(), root, quiet(), doc(locks(false, true, true)), null);
+
+        assertThat(mutator.getViolations())
+                .anySatisfy(v -> {
+                    assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.NODE_DISCOVERY);
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.NODE_ADDED);
+                    assertThat(v.getNodePath()).containsExactly(OPERATION, "B");
+                });
+    }
+
+    @Test
+    void aRefusedPathwayRootIsRecordedAsAViolation() {
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace("GET", "A"), key(), null, quiet(), doc(locks(false, true, true)), null);
+
+        assertThat(mutator.getViolations())
+                .hasSize(1)
+                .first()
+                .satisfies(v -> {
+                    assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.NODE_DISCOVERY);
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.PATHWAY_ADDED);
+                });
+    }
+
+    @Test
+    void aRefusedConstraintIsRecordedAsADiscoveryViolation() {
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace("GET", "A"), key(), null, quiet(), doc(locks(true, false, true)), null);
+
+        assertThat(violationsFor(mutator, METHOD))
+                .anySatisfy(v -> {
+                    assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.CONSTRAINT_DISCOVERY);
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.CONSTRAINT_ADDED);
+                    assertThat(v.getAttemptedValue()).isEqualTo(new StringValue("GET"));
+                });
+    }
+
+    @Test
+    void aRefusedRequiredToOptionalIsRecordedAsAViolation() {
+        final PathNode root = learn(trace("GET", "A"));
+
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace(null, "A"), key(), root, quiet(), doc(locks(true, true, false)), null);
+
+        assertThat(violationsFor(mutator, METHOD))
+                .anySatisfy(v -> {
+                    assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.CONSTRAINT_MUTATION);
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.CONSTRAINT_OPTIONAL);
+                });
+    }
+
+    @Test
+    void aLockOnOneConstraintRecordsAViolationOnlyForIt() {
+        final PathNode learnt = learn(trace("GET", 1, "A"));
+        final PathNode root = withConstraintLock(learnt, OPERATION, METHOD, false);
+
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace("POST", 999, "A"), key(), root, quiet(), doc(), null);
+
+        assertThat(violationsFor(mutator, METHOD))
+                .as("the locked constraint's refused widening is recorded")
+                .hasSize(1);
+        assertThat(violationsFor(mutator, "duration"))
+                .as("the sibling widened, so it has no violation")
+                .isEmpty();
+    }
+
+    @Test
+    void anAllowedChangeRecordsNoViolation() {
+        final PathNode root = learn(trace("GET", "A"));
+
+        // Node discovery is locked but constraint mutation is not, so the new child is refused while the
+        // widening succeeds. Only the refusal is a violation.
+        final NodeMutatorImpl mutator = mutator();
+        mutator.process(trace("POST", "A", "B"), key(), root, quiet(), doc(locks(false, true, true)), null);
+
+        assertThat(violationsFor(mutator, METHOD))
+                .as("constraint mutation was allowed, so the widening is a mutation, not a violation")
+                .isEmpty();
+        assertThat(mutator.getViolations())
+                .as("only the refused child is a violation")
+                .allSatisfy(v -> assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.NODE_DISCOVERY));
+    }
+
+
+    // --------------------------------------------------------------------------------
     // Helpers
     // --------------------------------------------------------------------------------
 
@@ -370,6 +514,12 @@ class TestPathwayLocks {
     private static List<PathwayMutation> mutationsFor(final NodeMutatorImpl mutator, final String constraint) {
         return mutator.getMutations().stream()
                 .filter(m -> constraint.equals(m.getConstraint()))
+                .toList();
+    }
+
+    private static List<PathwayViolation> violationsFor(final NodeMutatorImpl mutator, final String constraint) {
+        return mutator.getViolations().stream()
+                .filter(v -> constraint.equals(v.getConstraint()))
                 .toList();
     }
 

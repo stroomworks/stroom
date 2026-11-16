@@ -109,7 +109,8 @@ class TestShardedPathwayReader {
                 BYTE_BUFFERS,
                 pathCreator);
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
-        reader = new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde));
+        reader = new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde),
+                new ViolationLog(BYTE_BUFFERS, serde));
     }
 
     @Test

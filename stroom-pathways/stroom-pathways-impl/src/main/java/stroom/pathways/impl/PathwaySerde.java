@@ -26,6 +26,7 @@ import stroom.pathways.shared.pathway.BooleanValue;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.ConstraintValue;
 import stroom.pathways.shared.pathway.ConstraintValueType;
+import stroom.pathways.shared.pathway.DeniedLock;
 import stroom.pathways.shared.pathway.DoubleRange;
 import stroom.pathways.shared.pathway.DoubleSet;
 import stroom.pathways.shared.pathway.DoubleValue;
@@ -49,6 +50,7 @@ import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayUsage;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.pathways.shared.pathway.Regex;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.pathways.shared.pathway.StringValue;
@@ -102,6 +104,11 @@ public class PathwaySerde {
      * by its contents alone. Raise this whenever a field is added, removed or moved.
      */
     private static final byte MUTATION_VERSION = 2;
+    /**
+     * Which shape a stored violation has. Like a mutation it is positional and carries no field names,
+     * so raise this whenever a field is added, removed or moved.
+     */
+    private static final byte VIOLATION_VERSION = 1;
     private static final byte NODE_VERSION = 1;
     private static final byte TRACE_VERSION = 1;
     private static final byte USAGE_VERSION = 2;
@@ -462,6 +469,58 @@ public class PathwaySerde {
                 input.readBoolean(),
                 readNullableValue(input),
                 readNullableValue(input));
+    }
+
+    /**
+     * One change a lock refused, stored whole. Unlike a mutation it does not refer to its node and trace
+     * by number: a violation is not part of the replayable history the numbering serves, so it carries
+     * what it needs itself. Its {@code sequence} is the model's version when the attempt was made, not a
+     * place in a run of changes, so it is not unique and is not what the row is keyed by.
+     */
+    public void writeViolation(final PathwayViolation violation, final Consumer<ByteBuffer> consumer) {
+        try (final ByteBufferPoolOutput output =
+                new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
+            output.writeByte(VIOLATION_VERSION);
+            output.writeLong(violation.getSequence());
+            writeNullableNanoTime(violation.getTime(), output);
+            writeNullableNanoTime(violation.getTraceTime(), output);
+            output.writeVarInt(violation.getSource() + MARKER_OFFSET, true);
+            output.writeString(violation.getTraceId());
+            output.writeString(violation.getSpanId());
+            writeStrings(violation.getNodePath(), output);
+            output.writeString(violation.getNodeUuid());
+            output.writeString(violation.getConstraint());
+            output.writeByte(violation.getAttemptedType().getPrimitiveValue());
+            output.writeBoolean(violation.isOptional());
+            writeNullableValue(violation.getCurrentValue(), output);
+            writeNullableValue(violation.getAttemptedValue(), output);
+            output.writeByte(violation.getDeniedLock().getPrimitiveValue());
+            consumer.accept(output.getByteBuffer().flip());
+        }
+    }
+
+    public PathwayViolation readViolation(final ByteBuffer byteBuffer) {
+        final Input input = new UnsafeByteBufferInput(byteBuffer);
+        checkVersion(input.readByte(), VIOLATION_VERSION, "pathway violation", "mutations");
+
+        final long sequence = input.readLong();
+        final NanoTime time = readNullableNanoTime(input);
+        final NanoTime traceTime = readNullableNanoTime(input);
+        final int source = input.readVarInt(true) - MARKER_OFFSET;
+        final String traceId = input.readString();
+        final String spanId = input.readString();
+        final List<String> nodePath = readStrings(input);
+        final String nodeUuid = input.readString();
+        final String constraint = input.readString();
+        final MutationType attemptedType =
+                MutationType.PRIMITIVE_VALUE_CONVERTER.fromPrimitiveValue(input.readByte());
+        final boolean optional = input.readBoolean();
+        final ConstraintValue currentValue = readNullableValue(input);
+        final ConstraintValue attemptedValue = readNullableValue(input);
+        final DeniedLock deniedLock =
+                DeniedLock.PRIMITIVE_VALUE_CONVERTER.fromPrimitiveValue(input.readByte());
+        return new PathwayViolation(sequence, time, traceTime, source, traceId, spanId, nodePath,
+                nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock);
     }
 
     /**

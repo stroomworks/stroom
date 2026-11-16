@@ -1,0 +1,134 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.pathways.impl;
+
+import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
+import stroom.bytebuffer.impl6.ByteBuffers;
+import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.DeniedLock;
+import stroom.pathways.shared.pathway.MutationType;
+import stroom.pathways.shared.pathway.PathwayViolation;
+import stroom.pathways.shared.pathway.StringValue;
+import stroom.planb.impl.dao.LmdbWriter;
+import stroom.planb.impl.dao.trace.PathwaysDb;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * What the violation log keeps and hands back once it has gone through a real environment: the order it
+ * was written in, the model version and source stamped on at write time, and that a pathway's violations
+ * can be cleared.
+ */
+class TestViolationLog {
+
+    private static final ByteBufferFactoryImpl BYTE_BUFFER_FACTORY = new ByteBufferFactoryImpl();
+    private static final ByteBuffers BYTE_BUFFERS = new ByteBuffers(BYTE_BUFFER_FACTORY);
+    private static final byte[] KEY = "GET /orders".getBytes(StandardCharsets.UTF_8);
+
+    @Test
+    void violationsAreStoredInOrderAndStamped(@TempDir final Path dir) {
+        final ViolationLog log = log();
+        final List<PathwayViolation> input = List.of(
+                violation(MutationType.CONSTRAINT_SET_EXPANDED, "attribute.http.method",
+                        new StringValue("GET"), new StringValue("POST"), DeniedLock.CONSTRAINT_MUTATION),
+                violation(MutationType.NODE_ADDED, null, null, null, DeniedLock.NODE_DISCOVERY));
+
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
+                final LmdbWriter writer = db.createWriter()) {
+            log.append(writer, db, KEY, input, 7L, 2);
+            writer.commit();
+        }
+
+        final List<PathwayViolation> read = read(dir);
+
+        assertThat(read)
+                .as("kept in the order they were tried")
+                .extracting(PathwayViolation::getAttemptedType)
+                .containsExactly(MutationType.CONSTRAINT_SET_EXPANDED, MutationType.NODE_ADDED);
+        assertThat(read).allSatisfy(v -> {
+            assertThat(v.getSequence()).as("stamped with the model version at write time").isEqualTo(7L);
+            assertThat(v.getSource()).as("stamped with the trace's source").isEqualTo(2);
+        });
+        assertThat(read.getFirst().getCurrentValue()).isEqualTo(new StringValue("GET"));
+        assertThat(read.getFirst().getAttemptedValue()).isEqualTo(new StringValue("POST"));
+        assertThat(read.getFirst().getDeniedLock()).isEqualTo(DeniedLock.CONSTRAINT_MUTATION);
+    }
+
+    @Test
+    void appendContinuesFromWhatIsAlreadyThere(@TempDir final Path dir) {
+        final ViolationLog log = log();
+        append(dir, violation(MutationType.CONSTRAINT_CHANGED, "a",
+                new StringValue("1"), new StringValue("2"), DeniedLock.CONSTRAINT_MUTATION));
+        append(dir, violation(MutationType.CONSTRAINT_CHANGED, "b",
+                new StringValue("3"), new StringValue("4"), DeniedLock.CONSTRAINT_MUTATION));
+
+        assertThat(read(dir))
+                .as("a second batch adds to the first rather than overwriting it")
+                .extracting(PathwayViolation::getConstraint)
+                .containsExactly("a", "b");
+    }
+
+    @Test
+    void removeAllClearsThem(@TempDir final Path dir) {
+        append(dir, violation(MutationType.NODE_ADDED, null, null, null, DeniedLock.NODE_DISCOVERY));
+
+        final int removed;
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
+                final LmdbWriter writer = db.createWriter()) {
+            removed = log().removeAll(writer, db.getMutations(), KEY);
+            writer.commit();
+        }
+
+        assertThat(removed).isEqualTo(1);
+        assertThat(read(dir)).isEmpty();
+    }
+
+    private static ViolationLog log() {
+        return new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY));
+    }
+
+    private static void append(final Path dir, final PathwayViolation violation) {
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
+                final LmdbWriter writer = db.createWriter()) {
+            log().append(writer, db, KEY, List.of(violation), 0L, -1);
+            writer.commit();
+        }
+    }
+
+    private static List<PathwayViolation> read(final Path dir) {
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, true)) {
+            return log().read(db.getMutations(), KEY);
+        }
+    }
+
+    private static PathwayViolation violation(final MutationType attemptedType,
+                                              final String constraint,
+                                              final StringValue currentValue,
+                                              final StringValue attemptedValue,
+                                              final DeniedLock deniedLock) {
+        return new PathwayViolation(0L, NanoTime.ofMillis(10), NanoTime.ofMillis(5), -1,
+                "trace-abc", "span-1", List.of("GET /orders"), "node-uuid", constraint, attemptedType,
+                false, currentValue, attemptedValue, deniedLock);
+    }
+}

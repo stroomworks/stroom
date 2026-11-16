@@ -24,8 +24,10 @@ import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.FindPathwayMutationCriteria;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
 import stroom.pathways.shared.UpdatePathway;
@@ -98,6 +100,12 @@ class PathwaysResourceImpl implements PathwaysResource {
     @AutoLogged(OperationType.UNLOGGED)
     public PathwayMutationResultPage findMutations(final FindPathwayMutationCriteria criteria) {
         return pathwaysServiceProvider.get().findMutations(criteria);
+    }
+
+    @Override
+    @AutoLogged(OperationType.UNLOGGED)
+    public PathwayViolationResultPage findViolations(final FindPathwayViolationCriteria criteria) {
+        return pathwaysServiceProvider.get().findViolations(criteria);
     }
 
     @AutoLogged(OperationType.UNLOGGED)

@@ -83,6 +83,9 @@ public class ConstraintListPresenter
     // ancestor node. A lock here is shown weaker, or greyed, where these already deny what it locks.
     private PathwayLocks ancestorLocks;
     private Set<String> changed = Collections.emptySet();
+    // Whether the highlighted constraints are ones a change was refused on rather than made on, so the
+    // mark reads red for a refusal and blue for a change.
+    private boolean highlightRefused;
 
     //    private String filter;
     private boolean readOnly = true;
@@ -119,10 +122,14 @@ public class ConstraintListPresenter
         addColumns();
         // Which rows are marked changes with the selection rather than with the data, so the style is
         // asked for at draw time rather than baked into a row.
-        dataGrid.setRowStyles((constraint, index) ->
-                constraint != null && changed.contains(constraint.getName())
-                        ? "constraint-row--changed"
-                        : "");
+        dataGrid.setRowStyles((constraint, index) -> {
+            if (constraint == null || !changed.contains(constraint.getName())) {
+                return "";
+            }
+            return highlightRefused
+                    ? "constraint-row--refused"
+                    : "constraint-row--changed";
+        });
         enableButtons();
     }
 
@@ -463,14 +470,18 @@ public class ConstraintListPresenter
      * @param changed the constraints the change being looked at moved, which are marked so the reader
      *                can see which of a node's constraints that change was about. Empty where no
      *                change is being looked at.
+     * @param refused whether that change was one refused rather than made, so the mark reads red rather
+     *                than blue.
      */
     public void setData(final PathNode pathNode,
                         final boolean readOnly,
                         final Set<String> changed,
+                        final boolean refused,
                         final PathwayLocks ancestorLocks) {
         this.pathNode = pathNode;
         this.readOnly = readOnly;
         this.changed = NullSafe.set(changed);
+        this.highlightRefused = refused;
         this.ancestorLocks = ancestorLocks;
         updateLockButton();
         refresh();

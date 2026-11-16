@@ -29,6 +29,7 @@ import stroom.docref.DocRef;
 import stroom.pathways.client.presenter.PathwayEditPresenter.PathwayEditView;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayMutationCriteria;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
 import stroom.pathways.shared.UpdatePathway;
@@ -40,6 +41,7 @@ import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.svg.client.Preset;
 import stroom.svg.client.SvgPresets;
 import stroom.svg.shared.SvgImage;
@@ -232,6 +234,15 @@ public class PathwayEditPresenter
         registerHandler(mutationListPresenter.getSelectionModel().addSelectionHandler(e -> {
             if (!Objects.equals(drawnChange, mutationListPresenter.getSelectedSequence())) {
                 showModel();
+            }
+            // Double clicking a change jumps to the node it was about, so a reader can go from what
+            // changed to where it changed in one step. Nothing to go to where the change was refused a
+            // node that was never made, or where the row is a trace rather than one change.
+            if (e.getSelectionType().isDoubleSelect()) {
+                final String uuid = mutationListPresenter.getSelectedNodeUuid();
+                if (uuid != null) {
+                    pathwayTreePresenter.selectNode(uuid);
+                }
             }
         }));
         registerHandler(pathListPresenter.getSelectionModel().addSelectionHandler(e -> {
@@ -500,6 +511,32 @@ public class PathwayEditPresenter
                 .exec();
     }
 
+    // The changes a lock refused on this pathway, shown in the changes list beside the ones that took.
+    // Their own query rather than part of the history, and bounded the same way: a model can refuse far
+    // more traces than it ever learns from, so the list shows what arrived. Not something the drawing
+    // waits on — a refused change did not move the model — so it does not feed drawWhenReady.
+    private void fetchViolations(final DocRef docRef, final String name) {
+        final FindPathwayViolationCriteria criteria = new FindPathwayViolationCriteria(
+                new PageRequest(0, MAX_HISTORY),
+                List.of(new CriteriaFieldSort(PathwayViolation.FIELD_TIME, false, false)),
+                docRef,
+                name);
+        restFactory
+                .create(PATHWAYS_RESOURCE)
+                .method(res -> res.findViolations(criteria))
+                .onSuccess(result -> {
+                    // Opened again for other pathways, so a late answer must not land on the wrong one.
+                    if (pathway == null || !name.equals(pathway.getName())) {
+                        return;
+                    }
+                    mutationListPresenter.setViolations(result.getValues());
+                })
+                .onFailure(new DefaultErrorHandler(this, () ->
+                        mutationListPresenter.setViolations(Collections.emptyList())))
+                .taskMonitorFactory(this)
+                .exec();
+    }
+
     // Once, when everything the drawing is made from is in. The changes say how much each node has
     // moved and the readings say how much has gone through it, and a drawing made with one but not
     // the other is drawn at the wrong sizes and then drawn again — on a large model that is two slow
@@ -732,6 +769,7 @@ public class PathwayEditPresenter
         constraintListPresenter.setData(node,
                 readOnly,
                 mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getNodePath)),
+                mutationListPresenter.isViolationSelected(),
                 PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks)));
         // How often the model has been taught something about this node is not on the node — the
         // changes say it. Asked of the drawing, which has already worked it out to size the node by,
@@ -857,6 +895,9 @@ public class PathwayEditPresenter
         showConstraints();
         showPlayButtons();
         mutationListPresenter.setData(Collections.emptyList());
+        // Cleared here so a slower pathway does not show the last one's refused changes while its own
+        // are still being fetched.
+        mutationListPresenter.setViolations(Collections.emptyList());
 
         // Both at once rather than one after the other. The changes and the readings are answered by
         // different queries and neither needs the other, so asking in turn only made the wait twice
@@ -865,6 +906,8 @@ public class PathwayEditPresenter
         usageArrived = false;
         fetchHistory(docRef, pathway.getName());
         fetchUsage(docRef, pathway.getName());
+        // The refused changes are a third query, shown in the changes list beside the ones that took.
+        fetchViolations(docRef, pathway.getName());
     }
 
     private Pathway write() {

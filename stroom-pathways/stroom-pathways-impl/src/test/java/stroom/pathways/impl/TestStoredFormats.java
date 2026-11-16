@@ -213,7 +213,7 @@ class TestStoredFormats {
         final PathNode child = PathNode.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Commit")
-                .path(List.of("GET /orders", "Commit"))
+                .nodePath(List.of("GET /orders", "Commit"))
                 .constraints(Map.of(lockedConstraint.getName(), lockedConstraint))
                 .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
                 .build();
@@ -226,7 +226,7 @@ class TestStoredFormats {
                 .root(PathNode.builder()
                         .uuid(UUID.randomUUID().toString())
                         .name("GET /orders")
-                        .path(List.of("GET /orders"))
+                        .nodePath(List.of("GET /orders"))
                         .children(List.of(child))
                         .locks(PathwayLocks.builder().allowNodeDiscovery(false).build())
                         .build())

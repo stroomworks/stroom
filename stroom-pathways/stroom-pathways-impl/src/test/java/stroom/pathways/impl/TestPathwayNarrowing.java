@@ -32,6 +32,7 @@ import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.planb.impl.dao.LmdbWriter;
@@ -355,7 +356,8 @@ class TestPathwayNarrowing {
     void aDocumentThatRefusesToLearnIsNotTaughtOvernight(@TempDir final Path tempDir) {
         // Learnt while it was allowed to, then locked and given a value well outside what it holds.
         applied(tempDir, List.of(trace(0, 20)), doc());
-        applied(tempDir, List.of(trace(1, 900)), doc().copy().allowPathwayMutation(false).build());
+        applied(tempDir, List.of(trace(1, 900)), doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build());
 
         assertThat(duration(tempDir))
                 .as("the trace was refused, as the document asked")
@@ -638,10 +640,7 @@ class TestPathwayNarrowing {
         return PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                .allowPathwayCreation(true)
-                .allowPathwayMutation(true)
-                .allowConstraintCreation(true)
-                .allowConstraintMutation(true)
+                // Locks default to allowing everything, which is what this helper wants.
                 .build();
     }
 

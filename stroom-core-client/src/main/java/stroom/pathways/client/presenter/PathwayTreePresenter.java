@@ -703,6 +703,15 @@ public class PathwayTreePresenter
         }
     }
 
+    /**
+     * Picks out the node with this uuid on the drawing, as though it had been clicked, so another panel
+     * can send a reader here from a change to the node it was about. Does nothing where the drawing holds
+     * no such node — it may have been wound back past it, or the node may never have been added.
+     */
+    public void selectNode(final String uuid) {
+        reselect(uuid);
+    }
+
     private static String uuid(final PathNode pathNode) {
         return pathNode == null
                 ? null

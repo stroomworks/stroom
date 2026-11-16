@@ -19,14 +19,17 @@ package stroom.pathways.impl;
 import stroom.bytebuffer.ByteBufferUtils;
 import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.FindPathwayMutationCriteria;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaySummary;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayUsage;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.planb.impl.dao.ShardKeyRouter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.planb.shared.SharedFileStoreSettings;
@@ -72,14 +75,17 @@ public class ShardedPathwayReader {
     private final PathwaysShardStore shardStore;
     private final PathwaySerde pathwaySerde;
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
 
     @Inject
     public ShardedPathwayReader(final PathwaysShardStore shardStore,
                                 final PathwaySerde pathwaySerde,
-                                final MutationLog mutationLog) {
+                                final MutationLog mutationLog,
+                                final ViolationLog violationLog) {
         this.shardStore = shardStore;
         this.pathwaySerde = pathwaySerde;
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
     }
 
     public PathwayResultPage findPathways(final PathwaysDoc doc, final FindPathwayCriteria criteria) {
@@ -254,6 +260,60 @@ public class ShardedPathwayReader {
         }
         return comparator == null
                 ? PathwayMutation.comparator(PathwayMutation.FIELD_TIME, true)
+                : comparator;
+    }
+
+    /**
+     * The changes a lock refused on one learnt pathway. Like the mutations, only that pathway's shard is
+     * opened and only its own run of keys is walked, because the violation key begins with the name it
+     * belongs to.
+     */
+    public PathwayViolationResultPage findViolations(final PathwaysDoc doc,
+                                                     final FindPathwayViolationCriteria criteria) {
+        final SharedFileStoreSettings settings = doc.getSharedFileStore();
+        final String name = criteria.getPathwayName();
+        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())
+            || NullSafe.isBlankString(name)) {
+            return new PathwayViolationResultPage(List.of(), PageResponse.empty());
+        }
+
+        final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
+        final List<PathwayViolation> violations = new ArrayList<>();
+        readShard(doc, shard, db -> {
+            violations.addAll(violationLog.read(db.getMutations(), name.getBytes(StandardCharsets.UTF_8)));
+            return null;
+        });
+
+        violations.sort(violationComparator(criteria.getSortList()));
+
+        final PageRequest pageRequest = criteria.getPageRequest();
+        final List<PathwayViolation> page = violations.stream()
+                .skip(pageRequest.getOffset())
+                .limit(pageRequest.getLength())
+                .toList();
+        final PageResponse pageResponse = PageResponse
+                .builder()
+                .offset(pageRequest.getOffset())
+                .length(page.size())
+                .total((long) violations.size())
+                .exact(true)
+                .build();
+        return new PathwayViolationResultPage(page, pageResponse);
+    }
+
+    // Ordered the way the view orders it, so the two cannot drift apart. Newest first where nothing was
+    // asked for, which is what a list of recent violations wants.
+    private static Comparator<PathwayViolation> violationComparator(final List<CriteriaFieldSort> sortList) {
+        Comparator<PathwayViolation> comparator = null;
+        for (final CriteriaFieldSort sort : NullSafe.list(sortList)) {
+            final Comparator<PathwayViolation> field =
+                    PathwayViolation.comparator(sort.getId(), sort.isDesc());
+            comparator = comparator == null
+                    ? field
+                    : comparator.thenComparing(field);
+        }
+        return comparator == null
+                ? PathwayViolation.comparator(PathwayViolation.FIELD_TIME, true)
                 : comparator;
     }
 

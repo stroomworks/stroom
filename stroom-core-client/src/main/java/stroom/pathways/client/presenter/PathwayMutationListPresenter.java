@@ -16,7 +16,6 @@
 
 package stroom.pathways.client.presenter;
 
-import stroom.cell.expander.client.ExpanderCell;
 import stroom.config.global.client.presenter.ListDataProvider;
 import stroom.data.client.presenter.ColumnSizeConstants;
 import stroom.data.client.presenter.HasContextMenusCell;
@@ -27,9 +26,11 @@ import stroom.pathways.shared.TraceHistogram;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.AbstractRange;
 import stroom.pathways.shared.pathway.ConstraintValue;
+import stroom.pathways.shared.pathway.DeniedLock;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.svg.client.SvgPresets;
 import stroom.svg.shared.SvgImage;
@@ -43,6 +44,7 @@ import stroom.widget.util.client.MultiSelectionModelImpl;
 import com.google.gwt.dom.client.Document;
 import com.google.gwt.dom.client.Element;
 import com.google.gwt.user.cellview.client.Column;
+import com.google.gwt.user.cellview.client.RowStyles;
 import com.google.gwt.user.client.ui.InsertPanel;
 import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
@@ -50,9 +52,12 @@ import com.gwtplatform.mvp.client.MyPresenterWidget;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -73,6 +78,8 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     private static final int TRACE_ID_COL = 270;
     private static final int SPAN_ID_COL = 150;
     private static final int CHANGE_COL = 170;
+    // The lock names come from a closed set, the longest being "Constraint Discovery".
+    private static final int LOCK_COL = 160;
     // Enough bars to show where the model was busy without any of them being too thin to see.
     private static final int BUCKETS = 60;
 
@@ -89,6 +96,13 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     // The whole history, which the rows are built from every time the list is drawn. Held apart from
     // the rows because a trace opening or closing changes the rows and not the history.
     private List<PathwayMutation> mutations = new ArrayList<>();
+    // What this model refused to learn, shown beside what it did, tinted so the two are told apart. Held
+    // the same way as the mutations: the whole lot, rebuilt into rows every time the list is drawn.
+    private List<PathwayViolation> violations = new ArrayList<>();
+    // Which kinds of change the list shows, toggled from the toolbar. Both on to begin with, so opening
+    // a pathway shows everything that happened to it, applied or refused.
+    private boolean showMutations = true;
+    private boolean showViolations = true;
     // Where the traces that taught this model are kept, or null where nothing keeps them.
     private List<String> sources = List.of();
     // What the button says when there is a filter to take off. It says nothing else, because it is
@@ -98,6 +112,8 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     private static final String FILTER_OFF_TITLE = "Right click a node on the drawing to filter";
 
     private final InlineSvgToggleButton filterButton;
+    private final InlineSvgToggleButton mutationsButton;
+    private final InlineSvgToggleButton violationsButton;
     private final ButtonView expandAllButton;
     private Filter filter = Filter.OFF;
     // The node picked out on the drawing, by uuid, or null where none is.
@@ -139,6 +155,20 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         filterButton.setEnabled(false);
         pagerView.addButton(filterButton);
 
+        // What the list shows, each kind on its own switch, so a reader can look at only the changes a
+        // model made, only the ones it refused, or both. Both on to begin with.
+        mutationsButton = new InlineSvgToggleButton();
+        mutationsButton.setSvg(SvgImage.HISTORY);
+        mutationsButton.setTitle("Show applied changes");
+        mutationsButton.setState(true);
+        pagerView.addButton(mutationsButton);
+
+        violationsButton = new InlineSvgToggleButton();
+        violationsButton.setSvg(SvgImage.ERROR);
+        violationsButton.setTitle("Show refused changes");
+        violationsButton.setState(true);
+        pagerView.addButton(violationsButton);
+
         expandAllButton = pagerView.addButton(SvgPresets.EXPAND_ALL);
         collapseAllButton = pagerView.addButton(SvgPresets.COLLAPSE_ALL);
 
@@ -162,6 +192,27 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         }
 
         addColumns();
+        // A refused change is tinted red so it reads apart from the ones that took. A trace row carries a
+        // fainter tint saying what is under it: red where it was refused anything, blue where everything
+        // it did took.
+        dataGrid.setRowStyles((row, index) -> {
+            if (row == null) {
+                return "";
+            }
+            if (row.isViolation()) {
+                return "change-row--violation";
+            }
+            if (row.isTrace()) {
+                if (row.traceHasViolations() && row.traceHasMutations()) {
+                    return "change-row--trace-mixed";
+                }
+                return row.traceHasViolations()
+                        ? "change-row--trace-violation"
+                        : "change-row--trace-mutation";
+            }
+            // A change that took: the mutation event rows.
+            return "change-row--mutation";
+        });
         // Sizes the expander column to the depth on show, which is what keeps the indent from
         // taking a fixed slice of the width whether anything is open or not.
         dataProvider.setTreeRowHandler(new TreeRowHandler<>(treeAction, dataGrid, expanderColumn));
@@ -174,20 +225,33 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     //
     // Worked out here rather than asked for, because the whole history is already held for the model
     // to be wound back through it.
-    private TraceHistogram bars() {
+    private void updateHistogram() {
+        // The window covers both what the model took and what it refused, so a bar for one kind does not
+        // fall outside the panel the other drew. Only what the table is showing, and only the kinds the
+        // toggles leave on.
         long from = Long.MAX_VALUE;
         long to = Long.MIN_VALUE;
-        for (final PathwayMutation mutation : mutations) {
-            final NanoTime time = mutation.getTime();
-            // Only what the table is showing, so that narrowing the list narrows the plot over it
-            // rather than leaving the bars saying something the rows no longer do.
-            if (time != null && shown(mutation)) {
-                from = Math.min(from, time.toEpochMillis());
-                to = Math.max(to, time.toEpochMillis());
+        if (showMutations) {
+            for (final PathwayMutation mutation : mutations) {
+                final NanoTime time = mutation.getTime();
+                if (time != null && shown(mutation)) {
+                    from = Math.min(from, time.toEpochMillis());
+                    to = Math.max(to, time.toEpochMillis());
+                }
+            }
+        }
+        if (showViolations) {
+            for (final PathwayViolation violation : violations) {
+                final NanoTime time = violation.getTime();
+                if (time != null && shown(violation)) {
+                    from = Math.min(from, time.toEpochMillis());
+                    to = Math.max(to, time.toEpochMillis());
+                }
             }
         }
         if (from > to) {
-            return new TraceHistogram(false, 0, 0, 0, 0, Collections.emptyList(), false);
+            histogram.setData(new TraceHistogram(false, 0, 0, 0, 0, Collections.emptyList(), false), null);
+            return;
         }
 
         // Up to now rather than up to the last change, so a model nothing has taught for an hour reads
@@ -211,21 +275,41 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         // than the history, so the labels along the bottom say what the bars actually show.
         final long span = Math.max(1L, (to - from) + 1);
         final long width = Math.max(1L, ((span + BUCKETS) - 1) / BUCKETS);
-        final List<Long> counts = new ArrayList<>(Collections.nCopies(BUCKETS, 0L));
-        final Set<String> counted = new HashSet<>();
-        for (final PathwayMutation mutation : mutations) {
-            final NanoTime time = mutation.getTime();
-            // One bar unit per thing that changed the model rather than per change, so a trace that
-            // taught it twenty things counts the same as one that taught it one. The narrowing is
-            // counted the same way, a run at a time, which is what its group names.
-            if (time != null && shown(mutation) && counted.add(MutationRow.groupOf(mutation))) {
-                final int at = (int) Math.min(BUCKETS - 1, (time.toEpochMillis() - from) / width);
-                counts.set(at, counts.get(at) + 1);
+
+        // One bar unit per trace rather than per change, so a trace that moved a dozen constraints and a
+        // trace that moved one stand the same height. The two kinds are counted the same way and apart,
+        // so a trace that both changed the model and was refused something stands in each.
+        final List<Long> mutationCounts = new ArrayList<>(Collections.nCopies(BUCKETS, 0L));
+        if (showMutations) {
+            final Set<String> counted = new HashSet<>();
+            for (final PathwayMutation mutation : mutations) {
+                final NanoTime time = mutation.getTime();
+                if (time != null && shown(mutation) && counted.add(MutationRow.groupOf(mutation))) {
+                    final int at = (int) Math.min(BUCKETS - 1, (time.toEpochMillis() - from) / width);
+                    mutationCounts.set(at, mutationCounts.get(at) + 1);
+                }
             }
         }
+
+        List<Long> violationCounts = null;
+        if (showViolations) {
+            violationCounts = new ArrayList<>(Collections.nCopies(BUCKETS, 0L));
+            final Set<String> counted = new HashSet<>();
+            for (final PathwayViolation violation : violations) {
+                final NanoTime time = violation.getTime();
+                if (time != null && shown(violation) && counted.add(MutationRow.groupOf(violation))) {
+                    final int at = (int) Math.min(BUCKETS - 1, (time.toEpochMillis() - from) / width);
+                    violationCounts.set(at, violationCounts.get(at) + 1);
+                }
+            }
+        }
+
         // Not drillable: narrowing the window is the traces list's answer to a crowded bar, and there
-        // is no window here to narrow — this is the whole history, however long it took.
-        return new TraceHistogram(true, from, from + (width * BUCKETS) - 1, width, 0, counts, false);
+        // is no window here to narrow — this is the whole history, however long it took. The refused
+        // changes ride on top of the ones that took as a second, stacked series.
+        final TraceHistogram base = new TraceHistogram(true, from, from + (width * BUCKETS) - 1, width, 0,
+                mutationCounts, false);
+        histogram.setData(base, violationCounts);
     }
 
     /**
@@ -243,6 +327,16 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         registerHandler(filterButton.addClickHandler(e -> {
             // Only reachable while something is filtered, so the only thing it can mean is stop.
             setFilter(Filter.OFF);
+        }));
+        registerHandler(mutationsButton.addClickHandler(e -> {
+            showMutations = mutationsButton.getState();
+            order();
+            updateHistogram();
+        }));
+        registerHandler(violationsButton.addClickHandler(e -> {
+            showViolations = violationsButton.getState();
+            order();
+            updateHistogram();
         }));
         registerHandler(expandAllButton.addClickHandler(event -> {
             treeAction.expandAll(groups());
@@ -262,6 +356,17 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         // after the table under it emptied would be pointing at a row that is no longer picked.
         registerHandler(selectionModel.addSelectionChangeHandler(e ->
                 histogram.setSelectedTime(selectedMs())));
+
+        // Double clicking a trace opens or closes it, so the whole row works the way its expander arrow
+        // does rather than only the arrow itself. A change row answers a double click elsewhere — it
+        // jumps to its node — so only a trace is toggled here.
+        registerHandler(selectionModel.addSelectionHandler(e -> {
+            final MutationRow row = selectionModel.getSelected();
+            if (e.getSelectionType().isDoubleSelect() && row != null && row.isTrace()) {
+                treeAction.setExpanded(row.getGroup(), !treeAction.isExpanded(row.getGroup()));
+                order();
+            }
+        }));
     }
 
     // The trace nearest the moment scrubbed to. Nearest rather than the one before it, so dragging to
@@ -320,6 +425,30 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     }
 
     /**
+     * Whether the row being looked at is a refused change rather than one that was made. What the node's
+     * constraint list reads to mark the constraint red for a refusal and blue for a change.
+     */
+    public boolean isViolationSelected() {
+        final MutationRow selected = selectionModel.getSelected();
+        return selected != null && selected.isViolation();
+    }
+
+    /**
+     * The node the selected change was about, by uuid, or null where the selection is a trace row or a
+     * change on a node that was never created (a refused or stopped node discovery). What a double click
+     * on a change follows to pick the node out on the drawing.
+     */
+    public String getSelectedNodeUuid() {
+        final MutationRow selected = selectionModel.getSelected();
+        if (selected == null || selected.isTrace()) {
+            return null;
+        }
+        return selected.isViolation()
+                ? selected.getViolation().getNodeUuid()
+                : selected.getMutation().getNodeUuid();
+    }
+
+    /**
      * Which nodes the selected row changed, as paths. A trace answers with everything it touched,
      * which is the whole point of picking one rather than picking through its changes.
      */
@@ -327,6 +456,17 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         final MutationRow selected = selectionModel.getSelected();
         final List<List<String>> paths = new ArrayList<>();
         if (selected == null) {
+            return paths;
+        }
+
+        // A refused change picks out the one node it was refused on, which is what it is about. Told
+        // apart from a mutation because its sequence is the model version and not its own place, so it
+        // cannot be matched against the history the way a mutation is.
+        if (selected.isViolation()) {
+            final List<String> path = NullSafe.get(selected.getViolation(), PathwayViolation::getNodePath);
+            if (path != null) {
+                paths.add(path);
+            }
             return paths;
         }
 
@@ -361,6 +501,16 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         final MutationRow selected = selectionModel.getSelected();
         final Set<String> names = new HashSet<>();
         if (selected == null || path == null) {
+            return names;
+        }
+
+        // A refused change names the one constraint it was refused on, where it names one and it belongs
+        // to the node being shown.
+        if (selected.isViolation()) {
+            final PathwayViolation violation = selected.getViolation();
+            if (violation.getConstraint() != null && path.equals(violation.getNodePath())) {
+                names.add(violation.getConstraint());
+            }
             return names;
         }
 
@@ -479,8 +629,19 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         setFilter(Filter.OFF);
         this.mutations = new ArrayList<>(NullSafe.list(mutations));
         order();
-        histogram.setData(bars());
+        updateHistogram();
         histogram.setSelectedTime(selectedMs());
+    }
+
+    /**
+     * Shows the changes this pathway refused, beside the ones it made. Given rather than fetched for the
+     * same reason the changes are, and set apart from them because the two are answered by different
+     * queries and arrive one after the other.
+     */
+    public void setViolations(final List<PathwayViolation> violations) {
+        this.violations = new ArrayList<>(NullSafe.list(violations));
+        order();
+        updateHistogram();
     }
 
     // Newest first, always. The only order that means anything here is the one the changes were made
@@ -526,7 +687,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
                 ? FILTER_ON_TITLE
                 : FILTER_OFF_TITLE);
         order();
-        histogram.setData(bars());
+        updateHistogram();
     }
 
     public Filter getFilter() {
@@ -539,6 +700,14 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         return filter == Filter.OFF
                || selectedNode == null
                || selectedNode.equals(mutation.getNodeUuid());
+    }
+
+    // The same node filter for a refused change. A node-discovery violation never reached a node, so it
+    // has no uuid and shows only when nothing is being narrowed to.
+    private boolean shown(final PathwayViolation violation) {
+        return filter == Filter.OFF
+               || selectedNode == null
+               || selectedNode.equals(violation.getNodeUuid());
     }
 
     private void order() {
@@ -604,11 +773,15 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         collapseAllButton.setEnabled(open > 0);
     }
 
-    // First appearance first, so what the buttons act on is the order the list is built in.
+    // First appearance first, so what the buttons act on is the order the list is built in. Both kinds,
+    // because a trace that only had changes refused is still a group that opens and closes.
     private Set<String> groups() {
         final Set<String> groups = new LinkedHashSet<>();
         for (final PathwayMutation mutation : mutations) {
             groups.add(MutationRow.groupOf(mutation));
+        }
+        for (final PathwayViolation violation : violations) {
+            groups.add(MutationRow.groupOf(violation));
         }
         return groups;
     }
@@ -623,48 +796,134 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
      * cannot split one in two.
      */
     private List<MutationRow> buildRows() {
-        final List<PathwayMutation> oldestFirst = new ArrayList<>(mutations);
-        oldestFirst.sort(PathwayMutation.comparator(PathwayMutation.FIELD_TIME, false));
-
-        final List<List<PathwayMutation>> groups = new ArrayList<>();
-        List<PathwayMutation> current = null;
-        for (final PathwayMutation mutation : oldestFirst) {
-            if (current == null
-                || !Objects.equals(MutationRow.groupOf(current.get(0)), MutationRow.groupOf(mutation))) {
-                current = new ArrayList<>();
-                groups.add(current);
-            }
-            current.add(mutation);
+        // Both kinds gathered under their trace group: a trace that ran usually both taught the model
+        // something and was refused something, so its mutations and its violations meet in one group and
+        // open together. The group keyed by the trace id they share.
+        final Map<String, Group> byGroup = new LinkedHashMap<>();
+        for (final PathwayMutation mutation : mutations) {
+            byGroup.computeIfAbsent(MutationRow.groupOf(mutation), k -> new Group()).mutations.add(mutation);
+        }
+        for (final PathwayViolation violation : violations) {
+            byGroup.computeIfAbsent(MutationRow.groupOf(violation), k -> new Group()).violations.add(violation);
         }
 
-        Collections.reverse(groups);
+        // Newest group first, each placed by the latest thing in it.
+        final List<Map.Entry<String, Group>> groups = new ArrayList<>(byGroup.entrySet());
+        groups.sort(Comparator.comparingLong((Map.Entry<String, Group> e) -> e.getValue().latest()).reversed());
 
         final List<MutationRow> rows = new ArrayList<>();
-        for (final List<PathwayMutation> group : groups) {
-            // A trace stands where any one of its changes is one the table is showing, and then shows
-            // only those — so narrowing to a node never breaks a change away from the thing that made
-            // it, and the trace row still names the change the trace finished on.
-            if (group.stream().noneMatch(this::shown)) {
-                continue;
-            }
-            // The last change it made, which is the model as it left it however the list is turned
-            // round.
-            final PathwayMutation last = group.get(group.size() - 1);
-            final MutationRow groupRow = MutationRow.trace(last, group.get(0).getTime(),
-                    treeAction.isExpanded(MutationRow.groupOf(last)));
-            rows.add(groupRow);
+        for (final Map.Entry<String, Group> entry : groups) {
+            final String key = entry.getKey();
+            final Group group = entry.getValue();
 
-            if (groupRow.getExpander().isExpanded()) {
-                final List<PathwayMutation> changes = new ArrayList<>(group);
-                Collections.reverse(changes);
-                for (final PathwayMutation mutation : changes) {
+            // Only the kinds the toolbar is showing, and within those only what the node filter leaves.
+            final List<PathwayMutation> shownMutations = new ArrayList<>();
+            if (showMutations) {
+                for (final PathwayMutation mutation : group.mutations) {
                     if (shown(mutation)) {
-                        rows.add(MutationRow.change(mutation));
+                        shownMutations.add(mutation);
                     }
                 }
             }
+            final List<PathwayViolation> shownViolations = new ArrayList<>();
+            if (showViolations) {
+                for (final PathwayViolation violation : group.violations) {
+                    if (shown(violation)) {
+                        shownViolations.add(violation);
+                    }
+                }
+            }
+            // A trace stands where any one of its changes is on show, and then shows only those.
+            if (shownMutations.isEmpty() && shownViolations.isEmpty()) {
+                continue;
+            }
+
+            final boolean expanded = treeAction.isExpanded(key);
+            rows.add(group.header(key, expanded, !shownMutations.isEmpty(), !shownViolations.isEmpty()));
+
+            if (expanded) {
+                final List<MutationRow> children =
+                        new ArrayList<>(shownMutations.size() + shownViolations.size());
+                for (final PathwayMutation mutation : shownMutations) {
+                    children.add(MutationRow.change(mutation));
+                }
+                for (final PathwayViolation violation : shownViolations) {
+                    children.add(MutationRow.violation(violation));
+                }
+                // Newest first within the group, mutations and violations interleaved by when each
+                // happened, so the trace reads the way the list does.
+                children.sort(Comparator.comparingLong((MutationRow row) -> epoch(row.getTime())).reversed());
+                rows.addAll(children);
+            }
         }
         return rows;
+    }
+
+    // One trace's changes, applied and refused, held together so they build one group.
+    private static final class Group {
+
+        private final List<PathwayMutation> mutations = new ArrayList<>();
+        private final List<PathwayViolation> violations = new ArrayList<>();
+
+        // When the latest thing in the group happened, which is what places it against the others.
+        private long latest() {
+            long latest = Long.MIN_VALUE;
+            for (final PathwayMutation mutation : mutations) {
+                latest = Math.max(latest, epoch(mutation.getTime()));
+            }
+            for (final PathwayViolation violation : violations) {
+                latest = Math.max(latest, epoch(violation.getTime()));
+            }
+            return latest;
+        }
+
+        // The trace row for the group: shown at the earliest moment in it, winding the model to the last
+        // change it made — or, where it only had changes refused, to the version those were refused
+        // against.
+        private MutationRow header(final String key,
+                                   final boolean expanded,
+                                   final boolean hasMutations,
+                                   final boolean hasViolations) {
+            String traceId = null;
+            NanoTime earliest = null;
+            long sequence = Long.MIN_VALUE;
+            for (final PathwayMutation mutation : mutations) {
+                traceId = traceId != null
+                        ? traceId
+                        : mutation.getTraceId();
+                earliest = earlier(earliest, mutation.getTime());
+                sequence = Math.max(sequence, mutation.getSequence());
+            }
+            for (final PathwayViolation violation : violations) {
+                traceId = traceId != null
+                        ? traceId
+                        : violation.getTraceId();
+                earliest = earlier(earliest, violation.getTime());
+                if (mutations.isEmpty()) {
+                    sequence = Math.max(sequence, violation.getSequence());
+                }
+            }
+            return MutationRow.trace(traceId, key, earliest, sequence, expanded, hasMutations,
+                    hasViolations);
+        }
+    }
+
+    private static long epoch(final NanoTime time) {
+        return time == null
+                ? Long.MIN_VALUE
+                : time.toEpochNanos();
+    }
+
+    private static NanoTime earlier(final NanoTime a, final NanoTime b) {
+        if (a == null) {
+            return b;
+        }
+        if (b == null) {
+            return a;
+        }
+        return epoch(a) <= epoch(b)
+                ? a
+                : b;
     }
 
     private void addColumns() {
@@ -684,29 +943,32 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         // so a row still says which trace made it when the list is copied out of the grid.
         addTraceIdColumn();
         addColumn(PathwayMutation.FIELD_SPAN_ID,
-                row -> ofChange(row, PathwayMutation::getSpanId),
+                PathwayMutationListPresenter::spanText,
                 SPAN_ID_COL);
 
         addColumn(PathwayMutation.FIELD_PATH,
-                row -> ofChange(row, mutation -> String.join(" / ", NullSafe.list(mutation.getNodePath()))),
+                PathwayMutationListPresenter::pathText,
                 400);
         addColumn(PathwayMutation.FIELD_CONSTRAINT,
-                row -> ofChange(row, PathwayMutation::getConstraint),
+                PathwayMutationListPresenter::constraintText,
                 ColumnSizeConstants.MEDIUM_COL);
         addColumn(PathwayMutation.FIELD_TYPE,
-                row -> ofChange(row, mutation ->
-                        NullSafe.get(mutation.getType(), MutationType::getDisplayValue)),
+                PathwayMutationListPresenter::typeText,
                 CHANGE_COL);
+        // Only a violation fills this; a trace and a mutation leave it empty.
+        addColumn(PathwayViolation.FIELD_DENIED_LOCK,
+                PathwayMutationListPresenter::deniedText,
+                LOCK_COL);
         addColumn(PathwayMutation.FIELD_OLD_VALUE,
-                row -> ofChange(row, mutation -> text(mutation, mutation.getOldValue())),
+                PathwayMutationListPresenter::wasText,
                 ColumnSizeConstants.MEDIUM_COL);
         addColumn(PathwayMutation.FIELD_NEW_VALUE,
-                row -> ofChange(row, mutation -> text(mutation, mutation.getNewValue())),
+                PathwayMutationListPresenter::nowText,
                 ColumnSizeConstants.MEDIUM_COL);
     }
 
     private void addExpanderColumn() {
-        expanderColumn = new Column<MutationRow, Expander>(new ExpanderCell()) {
+        expanderColumn = new Column<MutationRow, Expander>(new ChangeExpanderCell()) {
             @Override
             public Expander getValue(final MutationRow row) {
                 return row.getExpander();
@@ -719,13 +981,75 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         dataGrid.addColumn(expanderColumn, "");
     }
 
-    // The columns below the trace describe one change, so a trace leaves them empty rather than
-    // repeating itself across a row that stands for many.
-    private static String ofChange(final MutationRow row,
-                                   final Function<PathwayMutation, String> value) {
-        return row.isTrace()
+    // The columns below the trace describe one change, applied or refused, so a trace leaves them empty
+    // rather than repeating itself across a row that stands for many. A mutation and a violation carry
+    // the same things under different names, so each column reads whichever the row holds.
+
+    private static String spanText(final MutationRow row) {
+        if (row.isTrace()) {
+            return "";
+        }
+        return row.isViolation()
+                ? row.getViolation().getSpanId()
+                : row.getMutation().getSpanId();
+    }
+
+    private static String pathText(final MutationRow row) {
+        if (row.isTrace()) {
+            return "";
+        }
+        final List<String> path = row.isViolation()
+                ? row.getViolation().getNodePath()
+                : row.getMutation().getNodePath();
+        return String.join(" / ", NullSafe.list(path));
+    }
+
+    private static String constraintText(final MutationRow row) {
+        if (row.isTrace()) {
+            return "";
+        }
+        return row.isViolation()
+                ? row.getViolation().getConstraint()
+                : row.getMutation().getConstraint();
+    }
+
+    private static String typeText(final MutationRow row) {
+        if (row.isTrace()) {
+            return "";
+        }
+        return row.isViolation()
+                ? NullSafe.get(row.getViolation().getAttemptedType(), MutationType::getDisplayValue)
+                : NullSafe.get(row.getMutation().getType(), MutationType::getDisplayValue);
+    }
+
+    private static String deniedText(final MutationRow row) {
+        return row.isViolation()
+                ? NullSafe.get(row.getViolation().getDeniedLock(), DeniedLock::getDisplayValue)
+                : "";
+    }
+
+    private static String wasText(final MutationRow row) {
+        if (row.isTrace()) {
+            return "";
+        }
+        return row.isViolation()
+                ? plain(row.getViolation().getCurrentValue())
+                : text(row.getMutation(), row.getMutation().getOldValue());
+    }
+
+    private static String nowText(final MutationRow row) {
+        if (row.isTrace()) {
+            return "";
+        }
+        return row.isViolation()
+                ? plain(row.getViolation().getAttemptedValue())
+                : text(row.getMutation(), row.getMutation().getNewValue());
+    }
+
+    private static String plain(final ConstraintValue value) {
+        return value == null
                 ? ""
-                : value.apply(row.getMutation());
+                : value.toString();
     }
 
     private Column<MutationRow, String> addColumn(final String name,

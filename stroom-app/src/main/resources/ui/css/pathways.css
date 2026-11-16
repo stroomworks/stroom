@@ -738,6 +738,16 @@
     background-color: rgba(144, 202, 249, 1);
 }
 
+/* The refused changes, stacked red over the blue of the ones that took. Its bottom is set inline to
+   the height of the blue bar below it, so the two read as one stacked bar. */
+.histogram-bar--violation {
+    background-color: rgba(232, 84, 63, 0.85);
+}
+
+.histogram-bar--violation:hover {
+    background-color: rgba(240, 120, 102, 1);
+}
+
 /* Where the row being looked at falls. A line across the bars rather than a bar painted differently,
    so it says the moment itself rather than the slice the moment landed in, and so it slides from one
    row to the next instead of jumping a bar at a time.
@@ -1281,11 +1291,56 @@
    changed. Steady rather than pulsing, because a row is read and text that moves is harder to read
    than a circle that does. Translucent so the selected row still shows through it. */
 .constraint-row--changed .dataGridCell {
-    background-color: rgba(232, 84, 63, 0.16);
+    background-color: rgba(61, 132, 232, 0.16);
 }
 
 .constraint-row--changed .dataGridCell:first-child {
+    box-shadow: inset 3px 0 0 0 rgb(61, 132, 232);
+}
+
+/* The constraint a refused change was about, marked red to match its red row in the changes list,
+   against the blue of a constraint a change was made on. */
+.constraint-row--refused .dataGridCell {
+    background-color: rgba(232, 84, 63, 0.16);
+}
+
+.constraint-row--refused .dataGridCell:first-child {
     box-shadow: inset 3px 0 0 0 rgb(232, 84, 63);
+}
+
+/* The change rows in the changes list, saturated and with a coloured left edge so the actual changes
+   carry the colour: red for one a lock refused, blue for one that took. Translucent so the selected
+   row still shows through. */
+.change-row--violation .dataGridCell {
+    background-color: rgba(232, 84, 63, 0.16);
+}
+
+.change-row--violation .dataGridCell:first-child {
+    box-shadow: inset 3px 0 0 0 rgb(232, 84, 63);
+}
+
+.change-row--mutation .dataGridCell {
+    background-color: rgba(61, 132, 232, 0.16);
+}
+
+.change-row--mutation .dataGridCell:first-child {
+    box-shadow: inset 3px 0 0 0 rgb(61, 132, 232);
+}
+
+/* The trace rows sit just off the default grey so the parent stays quiet under its saturated changes:
+   a whisper of blue where everything it did took, a touch more red where it was refused anything (red
+   at a whisper reads grey, so it is given a little more). No left edge — that belongs to the changes. */
+.change-row--trace-mutation .dataGridCell {
+    background-color: rgba(61, 132, 232, 0.05);
+}
+
+.change-row--trace-violation .dataGridCell {
+    background-color: rgba(232, 84, 63, 0.11);
+}
+
+/* A trace that both changed the model and was refused something — orange, between its blue and red. */
+.change-row--trace-mixed .dataGridCell {
+    background-color: rgba(230, 146, 46, 0.12);
 }
 
 /* Selecting in the tree fills the name in, which is what a row wants. On a circle the same styling

@@ -24,8 +24,10 @@ import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.FindPathwayMutationCriteria;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.UpdatePathway;
 import stroom.pathways.shared.pathway.Pathway;
@@ -62,6 +64,7 @@ public class PathwaysService {
     private final ClusterLockService clusterLockService;
     private final ByteBuffers byteBuffers;
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
     private final PathwaySerde pathwaySerde;
 
     @Inject
@@ -71,6 +74,7 @@ public class PathwaysService {
                            final ClusterLockService clusterLockService,
                            final ByteBuffers byteBuffers,
                            final MutationLog mutationLog,
+                           final ViolationLog violationLog,
                            final PathwaySerde pathwaySerde) {
         this.shardedPathwayReader = shardedPathwayReader;
         this.pathwaysStore = pathwaysStore;
@@ -78,6 +82,7 @@ public class PathwaysService {
         this.clusterLockService = clusterLockService;
         this.byteBuffers = byteBuffers;
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
         this.pathwaySerde = pathwaySerde;
     }
 
@@ -98,6 +103,14 @@ public class PathwaysService {
             throw new DocumentNotFoundException(criteria.getPathwaysDocRef());
         }
         return shardedPathwayReader.findMutations(pathwaysDoc, criteria);
+    }
+
+    public PathwayViolationResultPage findViolations(final FindPathwayViolationCriteria criteria) {
+        final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(criteria.getPathwaysDocRef());
+        if (pathwaysDoc == null) {
+            throw new DocumentNotFoundException(criteria.getPathwaysDocRef());
+        }
+        return shardedPathwayReader.findViolations(pathwaysDoc, criteria);
     }
 
     public List<PathwayUsage> findUsage(final FindPathwayMutationCriteria criteria) {
@@ -227,12 +240,14 @@ public class PathwaysService {
                 withKey(name, key -> went[0] = db.getPathways().delete(writer, key));
                 final int history = mutationLog.removeAll(writer, db.getMutations(),
                         name.getBytes(StandardCharsets.UTF_8));
+                final int violations = violationLog.removeAll(writer, db.getMutations(),
+                        name.getBytes(StandardCharsets.UTF_8));
                 writer.commit();
                 removed.set(went[0]);
                 LOGGER.info(() -> LogUtil.message(
-                        "Removed pathway {}: {} model, {} history row(s)",
-                        name, went[0] ? "1" : "0", history));
-                return went[0] || history > 0;
+                        "Removed pathway {}: {} model, {} history row(s), {} violation row(s)",
+                        name, went[0] ? "1" : "0", history, violations));
+                return went[0] || history > 0 || violations > 0;
             }
         }
     }
