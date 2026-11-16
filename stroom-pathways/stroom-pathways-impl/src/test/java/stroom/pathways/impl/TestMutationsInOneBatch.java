@@ -447,6 +447,7 @@ class TestMutationsInOneBatch {
                 final LmdbWriter writer = db.createWriter()) {
             final TraceProcessor processor = new TraceProcessor(
                     new MutationLog(BYTE_BUFFERS, serde),
+                    new ViolationLog(BYTE_BUFFERS, serde),
                     BYTE_BUFFERS, serde, NO_IGNORED, new IgnoredSpans(List.of()));
             for (final Trace trace : traces) {
                 processor.processTrace(writer,

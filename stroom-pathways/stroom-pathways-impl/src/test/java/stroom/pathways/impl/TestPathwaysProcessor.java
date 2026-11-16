@@ -178,6 +178,7 @@ class TestPathwaysProcessor {
 
         processor = new PathwaysProcessor(
                 new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
                 shardStore, messageReceiverFactory,
                 new PathwaySerde(BYTE_BUFFER_FACTORY),
                 new PathwayNarrower(new PathwaySerde(BYTE_BUFFER_FACTORY),

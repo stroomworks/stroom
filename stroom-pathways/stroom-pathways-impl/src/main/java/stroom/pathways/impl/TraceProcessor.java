@@ -65,14 +65,13 @@ public class TraceProcessor {
     private final IgnoredSpans ignoredSpans;
 
     public TraceProcessor(final MutationLog mutationLog,
+                          final ViolationLog violationLog,
                           final ByteBuffers byteBuffers,
                           final PathwaySerde pathwaySerde,
                           final IgnoredAttributes ignoredAttributes,
                           final IgnoredSpans ignoredSpans) {
         this.mutationLog = mutationLog;
-        // Stateless and sharing this processor's dependencies, so made here rather than threaded through
-        // every caller. The read side injects its own.
-        this.violationLog = new ViolationLog(byteBuffers, pathwaySerde);
+        this.violationLog = violationLog;
         this.byteBuffers = byteBuffers;
         this.pathwaySerde = pathwaySerde;
         this.ignoredAttributes = ignoredAttributes;

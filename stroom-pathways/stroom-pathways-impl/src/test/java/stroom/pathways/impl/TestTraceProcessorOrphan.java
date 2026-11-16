@@ -118,7 +118,9 @@ class TestTraceProcessorOrphan {
         // quiet return as "done" and removes the queue item that held it.
         try (final PathwaysDb pathwaysDb = PathwaysDb.create(pathwaysDir, BYTE_BUFFERS, false);
                 final LmdbWriter writer = pathwaysDb.createWriter()) {
-            assertThatThrownBy(() -> new TraceProcessor(mutationLog(), BYTE_BUFFERS,
+            assertThatThrownBy(() -> new TraceProcessor(mutationLog(),
+                    violationLog(),
+                    BYTE_BUFFERS,
                     new PathwaySerde(BYTE_BUFFER_FACTORY), NO_IGNORED, new IgnoredSpans(List.of()))
                     .processTrace(writer,
                             pathwaysDb,
@@ -139,7 +141,10 @@ class TestTraceProcessorOrphan {
     private static ApplyOutcome processOrphan(final PathwaysDb pathwaysDb,
                                               final LmdbWriter writer,
                                               final List<String> warnings) {
-        return new TraceProcessor(mutationLog(), BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY), NO_IGNORED,
+        return new TraceProcessor(mutationLog(),
+                violationLog(),
+                BYTE_BUFFERS,
+                new PathwaySerde(BYTE_BUFFER_FACTORY), NO_IGNORED,
                 new IgnoredSpans(List.of()))
                 .processTrace(writer,
                         pathwaysDb,
@@ -174,6 +179,10 @@ class TestTraceProcessorOrphan {
 
     private static MutationLog mutationLog() {
         return new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY));
+    }
+
+    private static ViolationLog violationLog() {
+        return new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY));
     }
 
 }

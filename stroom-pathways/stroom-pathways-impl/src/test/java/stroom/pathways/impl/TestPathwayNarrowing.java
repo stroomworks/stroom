@@ -447,7 +447,8 @@ class TestPathwayNarrowing {
     private static int recordsWritten(final Path dir, final List<Trace> traces, final PathwaysDoc doc) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
-                final TraceProcessor processor = new TraceProcessor(mutationLog(), BYTE_BUFFERS, serde(),
+                final TraceProcessor processor = new TraceProcessor(mutationLog(),
+                        new ViolationLog(BYTE_BUFFERS, serde()), BYTE_BUFFERS, serde(),
                         new IgnoredAttributes(doc.getIgnoredAttributes()),
                         new stroom.planb.impl.dao.trace.IgnoredSpans(List.of()));
                 for (final Trace trace : traces) {
