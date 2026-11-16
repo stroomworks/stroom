@@ -280,7 +280,7 @@ public class ShardedPathwayReader {
         final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
         final List<PathwayViolation> violations = new ArrayList<>();
         readShard(doc, shard, db -> {
-            violations.addAll(violationLog.read(db.getMutations(), name.getBytes(StandardCharsets.UTF_8)));
+            violations.addAll(violationLog.read(db.getViolations(), name.getBytes(StandardCharsets.UTF_8)));
             return null;
         });
 

@@ -58,13 +58,14 @@ public class PathwaysDb implements AutoCloseable {
     protected final SimpleDb pathways;
     protected final SimpleDb mutations;
     protected final SimpleDb observedValues;
+    protected final SimpleDb violations;
 
     private PathwaysDb(final PlanBEnv env,
                        final ByteBuffers byteBuffers) {
         this.env = env;
         this.byteBuffers = byteBuffers;
 
-        // Four plain key/value DBIs, created on first open. Unlike AbstractDb there is no stored
+        // Five plain key/value DBIs, created on first open. Unlike AbstractDb there is no stored
         // schema to read back and validate, because neither key nor value goes through a versioned
         // serde.
         processingStatus = new SimpleDb(
@@ -82,6 +83,10 @@ public class PathwaysDb implements AutoCloseable {
         observedValues = new SimpleDb(
                 env,
                 env.openDbi("observed-values", DbiFlags.MDB_CREATE),
+                new PutFlags[]{});
+        violations = new SimpleDb(
+                env,
+                env.openDbi("violations", DbiFlags.MDB_CREATE),
                 new PutFlags[]{});
     }
 
@@ -111,6 +116,16 @@ public class PathwaysDb implements AutoCloseable {
      */
     public SimpleDb getObservedValues() {
         return observedValues;
+    }
+
+    /**
+     * Every change a trace tried to make to a model that a lock refused, in its own table so a
+     * pathway's violations are a single run of keys apart from the mutations that did happen. In the
+     * same environment as the models, so a trace's refused changes and the changes it did make are
+     * written in one transaction.
+     */
+    public SimpleDb getViolations() {
+        return violations;
     }
 
     public LmdbWriter createWriter() {

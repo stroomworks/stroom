@@ -240,7 +240,7 @@ public class PathwaysService {
                 withKey(name, key -> went[0] = db.getPathways().delete(writer, key));
                 final int history = mutationLog.removeAll(writer, db.getMutations(),
                         name.getBytes(StandardCharsets.UTF_8));
-                final int violations = violationLog.removeAll(writer, db.getMutations(),
+                final int violations = violationLog.removeAll(writer, db.getViolations(),
                         name.getBytes(StandardCharsets.UTF_8));
                 writer.commit();
                 removed.set(went[0]);

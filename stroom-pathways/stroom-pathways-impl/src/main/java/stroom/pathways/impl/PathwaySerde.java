@@ -501,7 +501,7 @@ public class PathwaySerde {
 
     public PathwayViolation readViolation(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
-        checkVersion(input.readByte(), VIOLATION_VERSION, "pathway violation", "mutations");
+        checkVersion(input.readByte(), VIOLATION_VERSION, "pathway violation", "violations");
 
         final long sequence = input.readLong();
         final NanoTime time = readNullableNanoTime(input);

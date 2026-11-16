@@ -94,7 +94,7 @@ class TestViolationSerde {
 
         assertThatThrownBy(() -> new PathwaySerde(BYTE_BUFFER_FACTORY).readViolation(foreign))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("mutations table has to be cleared");
+                .hasMessageContaining("violations table has to be cleared");
     }
 
     private static PathwayViolation roundTrip(final PathwayViolation violation) {

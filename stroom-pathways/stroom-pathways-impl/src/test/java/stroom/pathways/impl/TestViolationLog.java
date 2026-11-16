@@ -96,7 +96,7 @@ class TestViolationLog {
         final int removed;
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
                 final LmdbWriter writer = db.createWriter()) {
-            removed = log().removeAll(writer, db.getMutations(), KEY);
+            removed = log().removeAll(writer, db.getViolations(), KEY);
             writer.commit();
         }
 
@@ -118,7 +118,7 @@ class TestViolationLog {
 
     private static List<PathwayViolation> read(final Path dir) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, true)) {
-            return log().read(db.getMutations(), KEY);
+            return log().read(db.getViolations(), KEY);
         }
     }
 
