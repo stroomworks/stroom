@@ -33,6 +33,7 @@ import com.google.gwt.uibinder.client.UiField;
 import com.google.gwt.uibinder.client.UiHandler;
 import com.google.gwt.user.client.ui.SimplePanel;
 import com.google.gwt.user.client.ui.TextArea;
+import com.google.gwt.user.client.ui.TextBox;
 import com.google.gwt.user.client.ui.Widget;
 import com.google.inject.Inject;
 import com.gwtplatform.mvp.client.View;
@@ -46,7 +47,7 @@ public class PathwaysSettingsViewImpl
         extends ViewWithUiHandlers<PathwaysSettingsUiHandlers>
         implements PathwaysSettingsView, ReadOnlyChangeHandler {
 
-    private static final SimpleDuration DEFAULT_NARROWING_WINDOW = new SimpleDuration(7, TimeUnit.DAYS);
+    private static final SimpleDuration DEFAULT_NARROWING_WINDOW = new SimpleDuration(7L, TimeUnit.DAYS);
 
     private final Widget widget;
     private final SharedFileStoreSettingsWidget sharedFileStoreWidget;
@@ -57,6 +58,8 @@ public class PathwaysSettingsViewImpl
     SimplePanel infoFeed;
     @UiField
     DurationPicker temporalOrderingTolerance;
+    @UiField
+    TextBox groupingAttribute;
     @UiField
     DurationPicker narrowingWindow;
     @UiField
@@ -72,7 +75,7 @@ public class PathwaysSettingsViewImpl
         sharedFileStoreWidget.setUiHandlers(this::fireChange);
         sharedFileStore.setWidget(sharedFileStoreWidget.asWidget());
         temporalOrderingTolerance.smallTimeMode();
-        temporalOrderingTolerance.setValue(new SimpleDuration(0, TimeUnit.NANOSECONDS));
+        temporalOrderingTolerance.setValue(new SimpleDuration(0L, TimeUnit.NANOSECONDS));
         // Counted in whole days whatever is typed, so the form offers nothing finer.
         narrowingWindow.wholeDaysMode();
         narrowingWindow.setValue(DEFAULT_NARROWING_WINDOW);
@@ -106,7 +109,7 @@ public class PathwaysSettingsViewImpl
             return DEFAULT_NARROWING_WINDOW;
         }
         return window.getTimeUnit().getPrimitiveValue() < TimeUnit.DAYS.getPrimitiveValue()
-                ? new SimpleDuration(1, TimeUnit.DAYS)
+                ? new SimpleDuration(1L, TimeUnit.DAYS)
                 : window;
     }
 
@@ -118,10 +121,20 @@ public class PathwaysSettingsViewImpl
     @Override
     public void setTemporalOrderingTolerance(final SimpleDuration temporalOrderingTolerance) {
         if (temporalOrderingTolerance == null) {
-            this.temporalOrderingTolerance.setValue(new SimpleDuration(0, TimeUnit.NANOSECONDS));
+            this.temporalOrderingTolerance.setValue(new SimpleDuration(0L, TimeUnit.NANOSECONDS));
         } else {
             this.temporalOrderingTolerance.setValue(temporalOrderingTolerance);
         }
+    }
+
+    @Override
+    public String getGroupingAttribute() {
+        return NullSafe.trim(groupingAttribute.getValue());
+    }
+
+    @Override
+    public void setGroupingAttribute(final String groupingAttribute) {
+        this.groupingAttribute.setValue(NullSafe.string(groupingAttribute));
     }
 
     @Override
@@ -185,6 +198,7 @@ public class PathwaysSettingsViewImpl
     @Override
     public void onReadOnly(final boolean readOnly) {
         temporalOrderingTolerance.setEnabled(!readOnly);
+        groupingAttribute.setEnabled(!readOnly);
         narrowingWindow.setEnabled(!readOnly);
         ignoredSpanNames.setEnabled(!readOnly);
         ignoredAttributes.setEnabled(!readOnly);
@@ -213,6 +227,16 @@ public class PathwaysSettingsViewImpl
 
     @UiHandler("ignoredSpanNames")
     public void onIgnoredSpanNames(final ValueChangeEvent<String> e) {
+        fireChange();
+    }
+
+    @UiHandler("groupingAttribute")
+    public void onGroupingAttributeTyped(final KeyUpEvent e) {
+        fireChange();
+    }
+
+    @UiHandler("groupingAttribute")
+    public void onGroupingAttribute(final ValueChangeEvent<String> e) {
         fireChange();
     }
 

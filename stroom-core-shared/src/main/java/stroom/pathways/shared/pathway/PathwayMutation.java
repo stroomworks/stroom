@@ -19,6 +19,7 @@ package stroom.pathways.shared.pathway;
 import stroom.pathways.shared.otel.trace.NanoTime;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -37,10 +38,11 @@ import java.util.function.Function;
  * {@link ConstraintValue} already carries it.
  */
 @JsonInclude(Include.NON_NULL)
-public class PathwayMutation {
+public class PathwayMutation implements HistoryRow {
 
     // The names the grid sorts by, shared so the column clicked and the field ordered on cannot drift.
-    public static final String FIELD_TIME = "Time";
+    public static final String FIELD_TIME = "Applied Time";
+    public static final String FIELD_TRACE_TIME = "Trace Time";
     public static final String FIELD_TYPE = "Change";
     public static final String FIELD_PATH = "Node";
     public static final String FIELD_CONSTRAINT = "Constraint";
@@ -65,6 +67,7 @@ public class PathwayMutation {
      * beside the applied time rather than instead of it: the list is ordered by the order things were
      * learnt, and replay depends on that order, so what a row shows has to stay the applied time.
      */
+    @JsonProperty
     private final NanoTime traceTime;
     /**
      * Which trace store the trace came from, as a position in the source list on {@link Paths}, or
@@ -105,32 +108,55 @@ public class PathwayMutation {
     private final ConstraintValue newValue;
 
     @JsonCreator
-    public PathwayMutation(@JsonProperty("sequence") final long sequence,
+    public PathwayMutation(@JsonProperty("sequence") final Long sequence,
                            @JsonProperty("time") final NanoTime time,
                            @JsonProperty("traceTime") final NanoTime traceTime,
-                           @JsonProperty("source") final int source,
+                           @JsonProperty("source") final Integer source,
                            @JsonProperty("traceId") final String traceId,
                            @JsonProperty("spanId") final String spanId,
                            @JsonProperty("nodePath") final List<String> nodePath,
                            @JsonProperty("nodeUuid") final String nodeUuid,
                            @JsonProperty("constraint") final String constraint,
                            @JsonProperty("type") final MutationType type,
-                           @JsonProperty("optional") final boolean optional,
+                           @JsonProperty("optional") final Boolean optional,
                            @JsonProperty("oldValue") final ConstraintValue oldValue,
                            @JsonProperty("newValue") final ConstraintValue newValue) {
-        this.sequence = sequence;
+        this.sequence = Objects.requireNonNullElse(sequence, 0L);
         this.nodeUuid = nodeUuid;
         this.time = time;
         this.traceTime = traceTime;
-        this.source = source;
+        this.source = Objects.requireNonNullElse(source, 0);
         this.traceId = traceId;
         this.spanId = spanId;
         this.nodePath = nodePath;
         this.constraint = constraint;
         this.type = type;
-        this.optional = optional;
+        this.optional = Objects.requireNonNullElse(optional, false);
         this.oldValue = oldValue;
         this.newValue = newValue;
+    }
+
+    /**
+     * What ties a change to the thing that made it.
+     *
+     * <p>A trace writes everything it taught the model in one go, so its id names the group. The
+     * narrowing has no trace to name, and naming none would put every change it has ever made under
+     * one name: opening one run would open them all, and picking one out would pick out the lot.
+     * Every change a single run makes to a pathway is stamped with the same instant, so that names it
+     * instead.
+     *
+     * <p>Here rather than beside either caller because the view groups its rows by this and the
+     * reader counts the plot's bars by it, and two rules would have the bars disagree with the rows
+     * they stand over.
+     */
+    public static String groupOf(final PathwayMutation mutation) {
+        if (mutation.getTraceId() != null) {
+            return mutation.getTraceId();
+        }
+        final NanoTime time = mutation.getTime();
+        return "narrowed:" + (time == null
+                ? null
+                : time.toEpochNanos());
     }
 
     /**
@@ -142,7 +168,10 @@ public class PathwayMutation {
         final Comparator<PathwayMutation> comparator = switch (field == null
                 ? ""
                 : field) {
-            case FIELD_TIME -> Comparator.comparingLong(PathwayMutation::getSequence);
+            // Both order by the number rather than by the times themselves: every change one trace
+            // made shares a timestamp, so ordering on those alone would shuffle changes that happened
+            // in a definite order.
+            case FIELD_TIME, FIELD_TRACE_TIME -> Comparator.comparingLong(PathwayMutation::getSequence);
             case FIELD_TYPE -> text(m -> m.getType() == null
                     ? null
                     : m.getType().getDisplayValue());
@@ -200,24 +229,38 @@ public class PathwayMutation {
         return time;
     }
 
+    @Override
     public String getNodeUuid() {
         return nodeUuid;
     }
 
+    @Override
     public String getTraceId() {
         return traceId;
     }
 
+    @Override
     public String getSpanId() {
         return spanId;
     }
 
+    @Override
     public List<String> getNodePath() {
         return nodePath;
     }
 
+    @Override
     public String getConstraint() {
         return constraint;
+    }
+
+
+    @JsonIgnore
+    @Override
+    public String getTypeDisplayValue() {
+        return type == null
+                ? null
+                : type.getDisplayValue();
     }
 
     public MutationType getType() {
@@ -228,10 +271,12 @@ public class PathwayMutation {
         return optional;
     }
 
+    @Override
     public ConstraintValue getOldValue() {
         return oldValue;
     }
 
+    @Override
     public ConstraintValue getNewValue() {
         return newValue;
     }

@@ -19,6 +19,7 @@ package stroom.pathways.client.presenter;
 import stroom.docref.DocRef;
 import stroom.entity.client.presenter.DocPresenter;
 import stroom.pathways.client.presenter.PathwaysSplitPresenter.PathwaysSplitView;
+import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.util.shared.NullSafe;
@@ -68,8 +69,10 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
         // has to relay it or the save button never lights and the lock cannot be saved.
         registerHandler(pathwayListPresenter.addDirtyHandler(e -> setDirty(e.isDirty())));
         registerHandler(pathwayListPresenter.getSelectionModel().addSelectionHandler(e ->
-                pathwayListPresenter.withSelectedPathway(pathway ->
-                        pathwayTreePresenter.read(pathway))));
+                pathwayListPresenter.withSelectedPathway(asAt -> {
+                    pathwayTreePresenter.setFigures(asAt);
+                    pathwayTreePresenter.read(NullSafe.get(asAt, PathwayAsAt::getPathway));
+                })));
         // Which node is picked out on the drawing is what the panel beside it is about.
         registerHandler(pathwayTreePresenter.getSelectionModel()
                 .addSelectionChangeHandler(e -> showNode()));
@@ -96,25 +99,12 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
 
     private void showSettledNode() {
         final PathNode node = pathwayTreePresenter.getSelectionModel().getSelectedObject();
-        // The drawing may have been scrolled away from since the node was clicked, so the path says
-        // both what it is and where it sits.
-        getView().setNodePath(path(node));
         nodeInfoPresenter.setData(node,
-                pathwayTreePresenter.getChange(NullSafe.get(node, PathNode::getNodePath)));
-    }
-
-    // Where a node sits in the model, root first, written the way the changes list writes it.
-    private static String path(final PathNode node) {
-        return node == null
-                ? ""
-                : String.join(" / ", NullSafe.list(node.getNodePath()));
+                pathwayTreePresenter.getChange(node));
     }
 
     @Override
     protected void onRead(final DocRef docRef, final PathwaysDoc document, final boolean readOnly) {
-        // Nothing here holds the changes behind a model, so the tree is told where to ask for them.
-        // It only does so for the graph, which is the one drawing that needs them.
-        pathwayTreePresenter.setDocRef(docRef);
         // read() rather than onRead() so the list's own dirty flag is reset to false on every (re)load,
         // including the reload after a save. Calling the hook direct left it stuck true, and setDirty
         // only fires when the value changes — so a second lock toggle after a save marked nothing dirty.
@@ -131,9 +121,6 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
         void setTable(View view);
 
         void setTree(View view);
-
-        /** Which node the panel beside the drawing is about, or nothing where none is picked out. */
-        void setNodePath(String path);
 
         LinkTabBar getNodeTabBar();
 

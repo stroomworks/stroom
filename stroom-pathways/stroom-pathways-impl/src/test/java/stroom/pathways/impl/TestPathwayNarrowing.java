@@ -16,6 +16,7 @@
 
 package stroom.pathways.impl;
 
+import stroom.bytebuffer.ByteBufferUtils;
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.pathways.shared.PathwaysDoc;
@@ -35,6 +36,7 @@ import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
+import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.util.shared.time.SimpleDuration;
@@ -50,13 +52,19 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Holding a model to what it has been given lately.
@@ -66,6 +74,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * which is what makes the next widening worth being told about.
  */
 class TestPathwayNarrowing {
+
 
     private static final ByteBufferFactoryImpl BYTE_BUFFER_FACTORY = new ByteBufferFactoryImpl();
     private static final ByteBuffers BYTE_BUFFERS = new ByteBuffers(BYTE_BUFFER_FACTORY);
@@ -138,13 +147,18 @@ class TestPathwayNarrowing {
     }
 
     @Test
-    void aHoldThatMovedNothingWritesNothing(@TempDir final Path tempDir) {
+    void aTraceInsideWhatTheDayCoversStillMovesItsCounts(@TempDir final Path tempDir) {
+        // This used to write nothing: a trace that widened no value left the day as it was, and
+        // writing it back would have serialised the whole day to say so. A day now counts how many
+        // traces took each walk and how busy each node was, so every applied trace moves it and the
+        // saving is gone. What is still true is that the values do not move.
         applied(tempDir, List.of(trace(0, 20), trace(0, 900)));
+        final Object covered = duration(tempDir);
 
-        assertThat(recordsWritten(tempDir, List.of(trace(0, 500))))
-                .as("a trace inside what the day already covers leaves it exactly as it was, and"
-                    + " writing it back would serialise the whole day to say so")
-                .isZero();
+        assertThat(recordsWritten(tempDir, List.of(trace(0, 500)))).isEqualTo(1);
+        assertThat(duration(tempDir))
+                .as("a trace inside what the day already covers widens nothing")
+                .isEqualTo(covered);
     }
 
     @Test
@@ -425,9 +439,202 @@ class TestPathwayNarrowing {
         });
     }
 
+    @Test
+    void aDayThatFallsOutOfTheWindowIsHandedOverBeforeItIsDeleted(@TempDir final Path tempDir) {
+        // The row being deleted is the day's only copy. Handing it over first is what lets it be kept
+        // somewhere that can still answer for that day; handing it over afterwards would lose it.
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+
+        final Map<String, Integer> handedOver = new LinkedHashMap<>();
+        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) ->
+                handedOver.merge(dateLabel, dayRecords.size(), Integer::sum));
+
+        assertThat(handedOver.values().stream().mapToInt(Integer::intValue).sum())
+                .as("day zero fell out of the window, so its record was handed over")
+                .isEqualTo(1);
+        assertThat(handedOver.keySet())
+                .allSatisfy(label -> assertThat(label).startsWith("week-"));
+    }
+
+    @Test
+    void aDayIsKeptWhereItCouldNotBeHandedOver(@TempDir final Path tempDir) {
+        // Deleting it anyway would lose the only copy of a day nothing else can answer for, so a
+        // failure has to leave the shard as it was and let the next pass try again.
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+
+        assertThatThrownBy(() -> narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) -> {
+            throw new IllegalStateException("the shared store is unreachable");
+        })).isInstanceOf(IllegalStateException.class);
+
+        final Map<String, Integer> handedOver = new LinkedHashMap<>();
+        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) ->
+                handedOver.merge(dateLabel, dayRecords.size(), Integer::sum));
+        assertThat(handedOver.values().stream().mapToInt(Integer::intValue).sum())
+                .as("still there to be handed over on the next pass")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void aTraceThatFallsOutOfTheWindowTakesItsChangesAndNodesWithIt(@TempDir final Path tempDir) {
+        // A change row holds no time and no node name - both are resolved when it is read, from the
+        // trace row it points at and the node row it names. Moved without them it cannot be read.
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+
+        // Log rows leave on when the learner took them in, not on when their work ran, and this
+        // harness applies everything at the real clock. So the boundary has to be after that for any
+        // of them to have fallen out.
+        final Map<String, Integer> logRowsByWeek = new LinkedHashMap<>();
+        final Map<String, Integer> dayRecordsByWeek = new LinkedHashMap<>();
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) -> {
+            logRowsByWeek.merge(dateLabel, logRows.size(), Integer::sum);
+            dayRecordsByWeek.merge(dateLabel, dayRecords.size(), Integer::sum);
+        });
+
+        assertThat(logRowsByWeek.values().stream().mapToInt(Integer::intValue).sum())
+                .as("the traces that fell out, the changes they made, and the nodes those name")
+                .isGreaterThan(3);
+
+        // The two kinds are on two clocks, so they land in different weeks: these traces ran years
+        // before the moment this test applied them.
+        final String appliedWeek = weekWith(logRowsByWeek);
+        final String ranWeek = weekWith(dayRecordsByWeek);
+        assertThat(appliedWeek)
+                .as("log rows go to the week they were applied in")
+                .isNotEqualTo(ranWeek);
+        assertThat(dayRecordsByWeek.getOrDefault(appliedWeek, 0))
+                .as("and carry no day records with them")
+                .isZero();
+        assertThat(logRowsByWeek.getOrDefault(ranWeek, 0))
+                .as("nor the other way about")
+                .isZero();
+    }
+
+    @Test
+    void howBusyEachNodeWasSurvivesTheChainBeingSplit(@TempDir final Path tempDir) {
+        // A reading says only what moved since the one before it. Cut the chain and both halves are
+        // wrong unless the first reading on each side says where everything stood.
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+        final List<PathwayUsage> before = usage(tempDir);
+
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) -> {
+        });
+
+        assertThat(before).as("there were readings to split").isNotEmpty();
+        assertThat(usage(tempDir))
+                .as("everything was handed over, so nothing is left to read")
+                .isEmpty();
+    }
+
+    @Test
+    void theFirstReadingHandedOverSaysWhereEverythingStood(@TempDir final Path tempDir) {
+        // A reading says only what moved since the one before it. The first one in a bucket has
+        // nothing before it there, so it has to say where everything stood or the totals read low.
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+        final List<PathwayUsage> before = usage(tempDir);
+        assertThat(before).hasSizeGreaterThan(1);
+        final int everyNode = before.get(before.size() - 1).getNodes().size();
+
+        final List<PathwaySerde.StoredUsage> handedOver = new ArrayList<>();
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) ->
+                logRows.forEach(row -> {
+                    if (isUsage(row)) {
+                        handedOver.add(readUsage(row));
+                    }
+                }));
+
+        assertThat(handedOver).as("there were readings to hand over").isNotEmpty();
+        assertThat(handedOver.get(0).moved())
+                .as("the first names every node, not only the ones that moved in it")
+                .hasSize(everyNode);
+        assertThat(handedOver.get(0).moved())
+                .as("and each carries its own last used time rather than the flag meaning this one")
+                .allSatisfy(count -> assertThat(count.usedNow()).isFalse());
+    }
+
+    @Test
+    void theNodeRowsAreCopiedRatherThanMoved(@TempDir final Path tempDir) {
+        // A change row names its node by a number, and the node row is what turns that back into a
+        // path. Move those out and every change left behind loses the name of what it changed.
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+
+        final List<MutationLog.Row> handedOver = new ArrayList<>();
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) ->
+                handedOver.addAll(logRows));
+
+        assertThat(handedOver).as("something was handed over").isNotEmpty();
+        assertThat(handedOver.stream().filter(TestPathwayNarrowing::isNode).count())
+                .as("the bucket is given the node rows, because it cannot read its changes without them")
+                .isPositive();
+        assertThat(nodeRowsLeft(tempDir))
+                .as("and they are still here, because the changes left behind need them too")
+                .isPositive();
+    }
+
+    private static long nodeRowsLeft(final Path dir) {
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false)) {
+            final long[] count = {0};
+            db.getMutations().iterate((key, value) -> {
+                if (key.get(key.position() + OPERATION.getBytes(StandardCharsets.UTF_8).length) == 2) {
+                    count[0]++;
+                }
+            });
+            return count[0];
+        }
+    }
+
+    // A node row is marked 2.
+    private static boolean isNode(final MutationLog.Row row) {
+        return row.key()[OPERATION.getBytes(StandardCharsets.UTF_8).length] == 2;
+    }
+
+    // The marker sits straight after the pathway key, and a usage row is marked 1.
+    private static boolean isUsage(final MutationLog.Row row) {
+        return row.key()[OPERATION.getBytes(StandardCharsets.UTF_8).length] == 1;
+    }
+
+    private static PathwaySerde.StoredUsage readUsage(final MutationLog.Row row) {
+        final ByteBuffer buffer = ByteBuffer.allocateDirect(row.value().length);
+        buffer.put(row.value()).flip();
+        return serde().readUsage(buffer);
+    }
+
+    private static List<PathwayUsage> usage(final Path dir) {
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false)) {
+            return mutationLog().readUsage(db.getMutations(), OPERATION.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+
+    private static String weekWith(final Map<String, Integer> byWeek) {
+        return byWeek.entrySet().stream()
+                .filter(entry -> entry.getValue() > 0)
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    // A boundary past everything this test applied, since the harness applies at the real clock.
+    private static int tomorrow() {
+        return (int) ((System.currentTimeMillis() + DAY_MS) / DAY_MS);
+    }
+
+    private static MessageReceiver quiet() {
+        return (severity, message) -> {
+        };
+    }
+
     private static boolean narrow(final Path dir, final int oldestDay, final MessageReceiver messages) {
+        // Dropped rather than archived, which is what these are about: where a day goes once the
+        // window has passed it is a separate question from what the narrowing does to the model.
+        return narrow(dir, oldestDay, messages, PathwayNarrower.ExpiredArchiver.DISCARD);
+    }
+
+    private static boolean narrow(final Path dir,
+                                  final int oldestDay,
+                                  final MessageReceiver messages,
+                                  final PathwayNarrower.ExpiredArchiver archiver) {
         return new PathwayNarrower(serde(), mutationLog(), BYTE_BUFFERS)
-                .narrow(dir, oldestDay, messages);
+                .narrow(dir, oldestDay, messages, archiver);
     }
 
     // Applies each trace as the processor would, so the model and the day by day account are built the
@@ -445,23 +652,40 @@ class TestPathwayNarrowing {
     }
 
     private static int recordsWritten(final Path dir, final List<Trace> traces, final PathwaysDoc doc) {
+        return applying(dir, traces, doc, TraceLoader.WITHIN_THE_WINDOW).written;
+    }
+
+    private static TraceProcessor applyingWithBoundary(final Path dir,
+                                                       final List<Trace> traces,
+                                                       final int oldestDay) {
+        return applying(dir, traces, doc(), oldestDay).processor;
+    }
+
+    // One hold: every trace applied against the given boundary, then what the hold was given written
+    // once at the end of it, as the processor does.
+    private static Hold applying(final Path dir,
+                                 final List<Trace> traces,
+                                 final PathwaysDoc doc,
+                                 final int oldestDay) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
                 final TraceProcessor processor = new TraceProcessor(mutationLog(),
                         new ViolationLog(BYTE_BUFFERS, serde()), BYTE_BUFFERS, serde(),
                         new IgnoredAttributes(doc.getIgnoredAttributes()),
-                        new stroom.planb.impl.dao.trace.IgnoredSpans(List.of()));
+                        new IgnoredSpans(List.of()));
                 for (final Trace trace : traces) {
-                    processor.processTrace(writer, db, idBytes(trace), id -> java.util.Optional.of(trace),
-                            doc, (severity, message) -> {
-                            }, null);
+                    processor.processTrace(writer, db, idBytes(trace), id -> Optional.of(trace),
+                            doc, quiet(), null, oldestDay);
                 }
-                // What the hold was given is written once at the end of it, as the processor does.
                 final int written = processor.writeObservedValues(writer, db);
                 writer.commit();
-                return written;
+                return new Hold(processor, written);
             }
         }
+    }
+
+    private record Hold(TraceProcessor processor, int written) {
+
     }
 
     private static Object duration(final Path dir) {
@@ -613,6 +837,186 @@ class TestPathwayNarrowing {
         return count[0];
     }
 
+    @Test
+    void aDayRecordSaysWhichWalksWereTakenThatDay(@TempDir final Path tempDir) {
+        // One trace per day here: the fixture names a trace after the day it ran, so a second on the
+        // same day is taken as one already applied.
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+
+        final DayRecord record = onlyDayRecord(tempDir);
+
+        assertThat(record.paths().getPaths())
+                .as("the walk that day, recorded against the day itself rather than only the model")
+                .hasSize(1);
+        assertThat(record.paths().getNodes())
+                .as("named the way the model names them, which the nodes below resolve")
+                .isNotEmpty();
+        assertThat(record.nodes().keySet())
+                .as("nodes named by the path that reaches them")
+                .contains(List.of(OPERATION), List.of(OPERATION, "Ping"));
+        assertThat(record.nodes().get(List.of(OPERATION)).nodeUuid())
+                .as("and by what the model called them, which is how the walks resolve")
+                .isNotBlank();
+    }
+
+    @Test
+    void twoTracesGivingADayTheSameThingLeaveEverythingButTheCountsAlone(@TempDir final Path tempDir) {
+        // Everything in a day record is a union except the counts, which is what lets old history be
+        // loaded without a marker per trace saying it already has been. Two traces rather than one
+        // applied twice, because the same trace twice never reaches the record - the marker stops it,
+        // and a test that went that way would be testing the marker.
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final DayRecord first = onlyDayRecord(tempDir);
+
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final DayRecord second = onlyDayRecord(tempDir);
+
+        assertThat(second.paths().getNodes()).isEqualTo(first.paths().getNodes());
+        assertThat(second.paths().getSteps())
+                .as("the same walk, numbered the same way, because it is numbered from what it holds")
+                .isEqualTo(first.paths().getSteps());
+        assertThat(second.nodes().keySet()).isEqualTo(first.nodes().keySet());
+        assertThat(second.nodes().get(List.of(OPERATION)).constraints())
+                .as("and the same values, from the same traces")
+                .isEqualTo(first.nodes().get(List.of(OPERATION)).constraints());
+
+        assertThat(second.paths().getPaths().getFirst().getTimesUsed())
+                .as("the counts are the exemption: two traces took that walk, not one")
+                .isEqualTo(2L);
+        assertThat(second.nodes().get(List.of(OPERATION)).timesUsed())
+                .as("and so is how busy the node was")
+                .isEqualTo(2L);
+    }
+
+    @Test
+    void onlyTheTracesStillBehindAValueAreStored(@TempDir final Path tempDir) {
+        // A day record must not become a list of the day's traffic. Every trace that widened a bound
+        // once is superseded by the next one to widen it further, and a trace nothing names any more
+        // has no claim on anything - so it must not be in the record at all.
+        final List<Trace> busyDay = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            busyDay.add(trace(0, 20 + i));
+        }
+        applied(tempDir, busyDay);
+
+        final long traces = onlyDayRecord(tempDir).nodes().values().stream()
+                .flatMap(node -> node.constraints().values().stream())
+                .map(DayRecord.ObservedConstraint::traceId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count();
+
+        assertThat(traces)
+                .as("twenty five traces, and only the few that still justify a bound are named")
+                .isLessThan(10L);
+    }
+
+    @Test
+    void aNodeThatRanButTaughtNothingIsStillInTheDay(@TempDir final Path tempDir) {
+        // A day record is where the nodes of a derived model come from, so one that ran has to be in
+        // it whether or not it gave the model anything. With constraint creation off nothing on a new
+        // node is learnt from, which is the simplest way to reach that state; an attribute the model
+        // does not learn from reaches it too.
+        final PathwaysDoc noLearning = PathwaysDoc.builder()
+                .uuid(UUID.randomUUID().toString())
+                .name("Test Pathways")
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
+        applied(tempDir, List.of(withChildren(0, "Ping")), noLearning);
+
+        final DayRecord record = onlyDayRecord(tempDir);
+
+        assertThat(record.nodes().keySet())
+                .as("both nodes ran, so both are in the day")
+                .contains(List.of(OPERATION), List.of(OPERATION, "Ping"));
+        final DayRecord.ObservedNode ping = record.nodes().get(List.of(OPERATION, "Ping"));
+        assertThat(ping.constraints())
+                .as("and it gave the model nothing")
+                .isEmpty();
+        assertThat(ping.timesUsed())
+                .as("but it still ran once, which is what sizes its line")
+                .isEqualTo(1L);
+        assertThat(ping.nodeUuid())
+                .as("and the walks taken that day name it by this")
+                .isNotBlank();
+    }
+
+    @Test
+    void aTraceThatRanBeforeTheWindowTeachesTheModelNothing(@TempDir final Path tempDir) {
+        // It would be narrowed straight back out, so applying it would move the model and then move
+        // it back, leaving a pair of changes in the history saying nothing happened.
+        applyingWithBoundary(tempDir, List.of(withChildren(0, "Ping")), day(5));
+
+        assertThat(observedValueRecords(tempDir))
+                .as("no day record in the live shard - that day belongs in a bucket")
+                .isZero();
+        assertThat(mutations(tempDir))
+                .as("and no change row, because the model never moved")
+                .isEmpty();
+        assertThat(appliedTraceRecords(tempDir))
+                .as("nor a marker: nothing here was applied, and the bucket decides what it has seen")
+                .isZero();
+    }
+
+    @Test
+    void whatThatTraceGaveIsKeptForItsWeek(@TempDir final Path tempDir) {
+        final TraceProcessor processor = applyingWithBoundary(tempDir,
+                List.of(withChildren(0, "Ping", "Commit")), day(5));
+
+        final Map<String, Map<TraceProcessor.DayOfPathway, DayRecord>> kept =
+                processor.drainBeforeTheWindow();
+
+        assertThat(kept).containsOnlyKeys(PathwayNarrower.weekOf(day(0)));
+        final DayRecord record = kept.values().iterator().next().values().iterator().next();
+        assertThat(record.nodes().keySet())
+                .as("the same account a trace inside the window would have left")
+                .contains(List.of(OPERATION), List.of(OPERATION, "Ping"),
+                        List.of(OPERATION, "Commit"));
+        assertThat(record.paths().getPaths())
+                .as("including the path it took")
+                .hasSize(1);
+    }
+
+    @Test
+    void givingThoseTracesAgainLeavesTheirDayAsItWas(@TempDir final Path tempDir) {
+        // The rule the whole historic load rests on: no marker is written for these, so loading the
+        // same month twice must leave the records alone apart from the counts.
+        final DayRecord once = beforeTheWindow(tempDir, withChildren(0, "Ping", "Commit"));
+        final DayRecord twice = DayRecord.merge(once,
+                beforeTheWindow(tempDir, withChildren(0, "Ping", "Commit")));
+
+        assertThat(twice.nodes().keySet()).isEqualTo(once.nodes().keySet());
+        assertThat(twice.nodes().get(List.of(OPERATION)).constraints())
+                .as("the same values, from the same traces")
+                .isEqualTo(once.nodes().get(List.of(OPERATION)).constraints());
+        assertThat(twice.paths().getPaths())
+                .as("and one path, not two")
+                .hasSize(1);
+    }
+
+    private static DayRecord beforeTheWindow(final Path dir, final Trace trace) {
+        return applyingWithBoundary(dir, List.of(trace), day(5))
+                .drainBeforeTheWindow().values().iterator().next().values().iterator().next();
+    }
+
+    private static DayRecord onlyDayRecord(final Path dir) {
+        return readRecord(dayRecordBytes(dir));
+    }
+
+    private static DayRecord readRecord(final byte[] bytes) {
+        final Function<ByteBuffer, DayRecord> read = buffer -> serde().readObservedValues(buffer);
+        return BYTE_BUFFERS.useBytes(bytes, read);
+    }
+
+    private static byte[] dayRecordBytes(final Path dir) {
+        final List<byte[]> found = new ArrayList<>();
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, true)) {
+            db.getObservedValues().iterate((key, value) -> found.add(ByteBufferUtils.toBytes(value)));
+        }
+        assertThat(found).hasSize(1);
+        return found.getFirst();
+    }
+
     private static int observedValueRecords(final Path dir) {
         final int[] count = {0};
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false)) {
@@ -645,6 +1049,15 @@ class TestPathwayNarrowing {
                 .build();
     }
 
+    // Every trace built here gets its own id. The key is the id's first sixteen bytes, so the day
+    // leads it to keep ids readable, but a counter follows: two traces on one day sharing an id are
+    // taken as one already applied, and a test that means to apply both silently applies the first.
+    private static final AtomicInteger NEXT = new AtomicInteger();
+
+    private static String nextId(final int dayIndex) {
+        return String.format("%02d%014d", dayIndex, NEXT.incrementAndGet()) + "0".repeat(16);
+    }
+
     private static byte[] idBytes(final Trace trace) {
         final byte[] bytes = new byte[16];
         final byte[] id = trace.getTraceId().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -664,7 +1077,7 @@ class TestPathwayNarrowing {
         final Map<String, List<Span>> byParent = new HashMap<>();
         byParent.put("", List.of(root));
         byParent.put("r" + dayIndex, children);
-        return new Trace(dayIndex + "0".repeat(31), byParent);
+        return new Trace(nextId(dayIndex), byParent);
     }
 
     // A root on the given day running one child, which runs one of its own.
@@ -676,7 +1089,7 @@ class TestPathwayNarrowing {
                 start + NanoDuration.ofMillis(1L).getNanos(), 5)));
         byParent.put("c" + dayIndex, List.of(span(grandchildName, "g" + dayIndex, "c" + dayIndex,
                 start + NanoDuration.ofMillis(2L).getNanos(), 1)));
-        return new Trace(dayIndex + "0".repeat(31), byParent);
+        return new Trace(nextId(dayIndex), byParent);
     }
 
     private static Span span(final String name,
@@ -711,8 +1124,6 @@ class TestPathwayNarrowing {
                 .build();
         final Map<String, List<Span>> byParent = new HashMap<>();
         byParent.put("", List.of(root));
-        // The day leads the id: the key is its first sixteen bytes, so a trailing digit would
-        // make every day the same trace and only the first would be applied.
-        return new Trace(dayIndex + "0".repeat(31), byParent);
+        return new Trace(nextId(dayIndex), byParent);
     }
 }

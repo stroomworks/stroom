@@ -16,6 +16,7 @@
 
 package stroom.pathways.impl;
 
+import stroom.pathways.impl.CanonicalSpanOrder.SpanGroup;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.AnyValue;
 import stroom.pathways.shared.otel.trace.KeyValue;
@@ -43,15 +44,13 @@ import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
 import stroom.pathways.shared.pathway.PathKey;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.pathways.shared.pathway.Regex;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.pathways.shared.pathway.StringValue;
-import stroom.planb.impl.dao.trace.CanonicalSpanOrder;
-import stroom.planb.impl.dao.trace.CanonicalSpanOrder.SpanGroup;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 import stroom.planb.impl.dao.trace.NanoTimeUtil;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.Severity;
@@ -108,11 +107,33 @@ public class NodeMutatorImpl {
     // notice a constraint moving are several calls below the one that knows. Which node it happened to
     // is passed instead, so a constraint is never recorded against the wrong one.
     private NanoTime time;
-    private final Map<String, Map<String, ConstraintValue>> observations = new LinkedHashMap<>();
+    // What this trace saw of each node it reached, by the path that reaches it. One entry per node
+    // rather than three maps side by side: a node is reached before it is asked for values, and most
+    // of them give none, so anything keyed only by what gave a value would lose them.
+    private final Map<List<String>, Seen> seenNodes = new LinkedHashMap<>();
+
+    private static final class Seen {
+
+        // What the model calls this node. Held so a day record can resolve the walks taken, which
+        // name their nodes the way the model does, against its own nodes.
+        private String uuid;
+
+        // Spans folded into it by this trace, counted the way the learnt model counts them, so the
+        // day's figure and the model's mean the same thing.
+        private long spans;
+
+        private final Map<String, DayRecord.ObservedConstraint> constraints = new LinkedHashMap<>();
+    }
+
     // When the trace ran, which is not when this ran: a trace waits in a queue to be applied, and how
     // long it waited is anyone's guess. Taken off the root span, which is the one span of a trace that
     // stands for the whole of it.
     private NanoTime traceTime;
+    // The nodes this trace changed, so each one's count rises once however many of its constraints
+    // moved. Left empty where this trace is bringing the pathway into being: it taught the model
+    // everything it knows, and counting that would leave every node reading as changed at least once.
+    private final Set<List<String>> changedNodes = new LinkedHashSet<>();
+    private boolean creating;
     private String traceId;
     private String spanId;
     // Whether what is being recorded is a node this trace did not carry.
@@ -183,6 +204,51 @@ public class NodeMutatorImpl {
         // history nor where the trace came from is known here.
         mutations.add(new PathwayMutation(0L, time, traceTime, -1, traceId, spanId,
                 node.getNodePath(), node.getUuid(), constraint, type, optional, oldValue, newValue));
+        if (!creating && countsAsChange(type)) {
+            changedNodes.add(node.getNodePath());
+        }
+    }
+
+    // What the drawing counts, so a node's own tally and the figure counted from the changes agree.
+    // Something arriving is not the node changing the way a widening is, and a node the trace did not
+    // carry has not changed at all.
+    private static boolean countsAsChange(final MutationType type) {
+        return !MutationType.PATHWAY_ADDED.equals(type)
+               && !MutationType.NODE_ADDED.equals(type)
+               && !MutationType.CONSTRAINT_ADDED.equals(type)
+               && !MutationType.NODE_ABSENT.equals(type);
+    }
+
+    // Raises the tally, and says when, on every node this trace changed, leaving the rest of the tree
+    // as it stands.
+    // Rebuilt branch by branch rather than whole, because the walk above only rebuilds what the trace
+    // reached and a second pass over everything would undo that.
+    private PathNode counted(final PathNode node) {
+        final boolean changed = changedNodes.contains(node.getNodePath());
+        final List<PathNode> children = NullSafe.list(node.getChildren());
+        List<PathNode> rebuilt = null;
+        for (int i = 0; i < children.size(); i++) {
+            final PathNode was = children.get(i);
+            final PathNode now = counted(was);
+            if (now != was) {
+                if (rebuilt == null) {
+                    rebuilt = new ArrayList<>(children);
+                }
+                rebuilt.set(i, now);
+            }
+        }
+        if (!changed && rebuilt == null) {
+            return node;
+        }
+        final PathNode.Builder builder = node.copy();
+        if (rebuilt != null) {
+            builder.children(rebuilt);
+        }
+        if (changed) {
+            builder.timesChanged(node.getTimesChanged() + 1)
+                    .lastChangedTime(time);
+        }
+        return builder.build();
     }
 
     // A change to the node rather than to one of its constraints, so there is no flag to carry.
@@ -271,6 +337,7 @@ public class NodeMutatorImpl {
 
         final PathNode node;
         if (pathNode == null) {
+            creating = true;
             messages.log(Severity.INFO, () -> "Adding new root path: " + root.getName());
             node = new PathNode(root.getName());
             // Named like any other node, so a replay running forwards can put the root back as it was.
@@ -282,7 +349,10 @@ public class NodeMutatorImpl {
         }
 
         // The root has nothing above it to be measured against, so it starts with no parent time.
-        return walk(trace, root, node, null, messageReceiver, pathwaysDoc, inherited);
+        final PathNode built = walk(trace, root, node, null, messageReceiver, pathwaysDoc, inherited);
+        return built == null
+                ? null
+                : counted(built);
     }
 
     // parentStartTime is the start of the span enclosing parentSpan, not of parentSpan itself — the
@@ -685,6 +755,7 @@ public class NodeMutatorImpl {
                                             final PathwaysDoc pathwaysDoc,
                                             final EffectiveLocks effective) {
         // This runs once for every span folded into the node, so it counts spans rather than traces.
+        countSpan(pathNode);
         final PathNode.Builder pathNodeBuilder = pathNode.copy()
                 .timesUsed(pathNode.getTimesUsed() + 1)
                 .lastUsedTime(time);
@@ -814,9 +885,14 @@ public class NodeMutatorImpl {
 
         final Supplier<String> location = () -> pathNode.getNodePath() + " " + name;
         final Constraint constraint = constraints.get(name);
+        // What this constraint is, not what a new one on this node would be. The flag passed in says
+        // only that the node already has constraints, so taking it would mark every constraint of
+        // every node seen more than once optional, and a day record ors it so it would never come
+        // back.
+        final boolean opt = NullSafe.getOrElse(constraint, Constraint::isOptional, optional);
 
         if (isLearntFrom(value, constraint, pathwaysDoc)) {
-            observe(pathNode, name, value);
+            observe(pathNode, name, value, opt);
         }
 
         if (value == null) {
@@ -838,7 +914,6 @@ public class NodeMutatorImpl {
                 final EffectiveLocks ce = effective.and(constraint == null
                         ? null
                         : constraint.getLocks());
-                final boolean opt = NullSafe.getOrElse(constraint, Constraint::isOptional, optional);
                 final ConstraintValue currentValue = getConstraintValue(constraint);
                 // What the builder refused, turned into a violation here where the node and the value
                 // that was tried are in hand. The builder reports a refusal the same way it logs one,
@@ -930,13 +1005,32 @@ public class NodeMutatorImpl {
     // What this trace gave each constraint, kept beside the model change it caused so the day it
     // belongs to can be summarised once the trace has been applied. A node reached more than once in a
     // trace folds its values together here, the same way a day folds a trace's into the ones before it.
-    private void observe(final PathNode node, final String name, final Object value) {
+    private void observe(final PathNode node,
+                         final String name,
+                         final Object value,
+                         final boolean optional) {
         final ConstraintValue observed = asValue(value);
         if (observed != null) {
-            observations
-                    .computeIfAbsent(node.getUuid(), uuid -> new LinkedHashMap<>())
-                    .merge(name, observed, ObservedValues::add);
+            // The same fold a day uses on two traces' accounts, because a node reached twice in one
+            // trace is the same question asked over a shorter span.
+            seen(node).constraints
+                    .merge(name,
+                            new DayRecord.ObservedConstraint(observed, optional, traceId, traceTime,
+                                    spanId),
+                            DayRecord.ObservedConstraint::and);
         }
+    }
+
+    // Counted here because this is what runs per span folded into a node, which is what the learnt
+    // model's own timesUsed counts.
+    private void countSpan(final PathNode node) {
+        seen(node).spans++;
+    }
+
+    private Seen seen(final PathNode node) {
+        final Seen held = seenNodes.computeIfAbsent(node.getNodePath(), path -> new Seen());
+        held.uuid = node.getUuid();
+        return held;
     }
 
     private static ConstraintValue asValue(final Object value) {
@@ -966,12 +1060,19 @@ public class NodeMutatorImpl {
     }
 
     /**
-     * What this trace gave every constraint it touched, by node uuid then constraint name. Folded into
-     * the day's values once the trace has been applied, so the model can later be held to what it
-     * has been given lately rather than to everything it has ever been given.
+     * What this trace gave every constraint it touched, by the path that reaches the node and then
+     * by constraint name. Folded into the day's record once the trace has been applied, so the model
+     * can later be held to what it has been given lately rather than to everything it has ever been
+     * given.
      */
-    public Map<String, Map<String, ConstraintValue>> getObservations() {
-        return observations;
+    public DayRecord getObservations() {
+        final Map<List<String>, DayRecord.ObservedNode> nodes = new LinkedHashMap<>();
+        // Every node this trace reached, not only the ones that gave a value. A node whose values are
+        // all of a kind the model does not learn from still ran, and a day it is missing from is a
+        // day a model built from these records cannot draw it on.
+        seenNodes.forEach((path, seen) ->
+                nodes.put(path, new DayRecord.ObservedNode(seen.uuid, seen.spans, seen.constraints)));
+        return new DayRecord(nodes, Paths.empty());
     }
 
     // The name as the configuration spells it. An attribute is named without the prefix the model

@@ -20,6 +20,7 @@ import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.util.shared.AbstractBuilder;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -47,7 +48,11 @@ public class PathNode {
     @JsonProperty
     private final long timesUsed;
     @JsonProperty
+    private final long timesChanged;
+    @JsonProperty
     private final NanoTime lastUsedTime;
+    @JsonProperty
+    private final NanoTime lastChangedTime;
     /**
      * When this node stopped being part of the work, or null while it is still part of it.
      *
@@ -68,8 +73,10 @@ public class PathNode {
                     @JsonProperty("nodePath") final List<String> nodePath,
                     @JsonProperty("children") final List<PathNode> children,
                     @JsonProperty("constraints") final Map<String, Constraint> constraints,
-                    @JsonProperty("timesUsed") final long timesUsed,
+                    @JsonProperty("timesUsed") final Long timesUsed,
+                    @JsonProperty("timesChanged") final Long timesChanged,
                     @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
+                    @JsonProperty("lastChangedTime") final NanoTime lastChangedTime,
                     @JsonProperty("retiredTime") final NanoTime retiredTime,
                     @JsonProperty("locks") final PathwayLocks locks) {
         this.uuid = uuid;
@@ -79,8 +86,10 @@ public class PathNode {
                 ? new ArrayList<>()
                 : new ArrayList<>(children);
         this.constraints = constraints;
-        this.timesUsed = timesUsed;
+        this.timesUsed = Objects.requireNonNullElse(timesUsed, 0L);
+        this.timesChanged = Objects.requireNonNullElse(timesChanged, 0L);
         this.lastUsedTime = lastUsedTime;
+        this.lastChangedTime = lastChangedTime;
         this.retiredTime = retiredTime;
         this.locks = locks;
     }
@@ -93,7 +102,8 @@ public class PathNode {
                     final List<String> nodePath,
                     final List<PathNode> children,
                     final Map<String, Constraint> constraints) {
-        this(uuid, name, nodePath, children, constraints, 0L, null, null, PathwayLocks.builder().build());
+        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null, null,
+                PathwayLocks.builder().build());
     }
 
     public PathNode(final String name,
@@ -105,7 +115,9 @@ public class PathNode {
         this.constraints = null;
         this.retiredTime = null;
         this.timesUsed = 0L;
+        this.timesChanged = 0L;
         this.lastUsedTime = null;
+        this.lastChangedTime = null;
         this.locks = null;
     }
 
@@ -117,7 +129,9 @@ public class PathNode {
         this.constraints = null;
         this.retiredTime = null;
         this.timesUsed = 0L;
+        this.timesChanged = 0L;
         this.lastUsedTime = null;
+        this.lastChangedTime = null;
         this.locks = null;
     }
 
@@ -131,11 +145,40 @@ public class PathNode {
     }
 
     /**
-     * The last time a trace reached this node. When it last <em>changed</em> is not held here — that
-     * is what the stored changes say, and holding it twice would let the two differ.
+     * How many distinct traces have changed this node, over the whole of its life. Counted the way
+     * the drawing counts, so the two agree: the trace that brought the pathway into being is left
+     * out, and so are the changes that say something was added or was absent.
+     *
+     * <p>Held so that the scale the drawing measures node sizes against is a walk of the model rather
+     * than a read of every change ever made, and so that a node not changed since the moment being
+     * drawn can be sized from itself. Changes made by the narrowing are not counted here. How much a
+     * node had changed <em>by a moment before its last change</em> is not this, and is not held: that
+     * is counted from the changes being undone, because one trace can change a node many times and
+     * only the last of them coming off would lower this.
+     */
+    public long getTimesChanged() {
+        return timesChanged;
+    }
+
+    /**
+     * The last time a trace reached this node.
      */
     public NanoTime getLastUsedTime() {
         return lastUsedTime;
+    }
+
+    /**
+     * When the learner last took in a trace that changed this node, counted the way
+     * {@link #getTimesChanged()} is. Null for a node nothing has changed, and for one read from a
+     * stored format with no room for it.
+     *
+     * <p>Held so the model can be drawn as it stands from itself alone. The stored changes say the same
+     * thing, but those older than the narrowing window are moved out to the weekly buckets, and a
+     * pathway quiet for longer than the window would otherwise have nothing to say how long ago each
+     * node changed.
+     */
+    public NanoTime getLastChangedTime() {
+        return lastChangedTime;
     }
 
     /**
@@ -146,6 +189,7 @@ public class PathNode {
     }
 
     /** Whether no trace within the document's narrowing window has carried this node. */
+    @JsonIgnore
     public boolean isRetired() {
         return retiredTime != null;
     }
@@ -237,7 +281,9 @@ public class PathNode {
         private List<PathNode> children;
         private Map<String, Constraint> constraints;
         private long timesUsed;
+        private long timesChanged;
         private NanoTime lastUsedTime;
+        private NanoTime lastChangedTime;
         private NanoTime retiredTime;
         private PathwayLocks locks;
 
@@ -251,7 +297,9 @@ public class PathNode {
             this.children = pathNode.children;
             this.constraints = pathNode.constraints;
             this.timesUsed = pathNode.timesUsed;
+            this.timesChanged = pathNode.timesChanged;
             this.lastUsedTime = pathNode.lastUsedTime;
+            this.lastChangedTime = pathNode.lastChangedTime;
             this.retiredTime = pathNode.retiredTime;
             this.locks = pathNode.locks;
         }
@@ -286,8 +334,18 @@ public class PathNode {
             return self();
         }
 
+        public Builder timesChanged(final long timesChanged) {
+            this.timesChanged = timesChanged;
+            return self();
+        }
+
         public Builder lastUsedTime(final NanoTime lastUsedTime) {
             this.lastUsedTime = lastUsedTime;
+            return self();
+        }
+
+        public Builder lastChangedTime(final NanoTime lastChangedTime) {
+            this.lastChangedTime = lastChangedTime;
             return self();
         }
 
@@ -314,7 +372,9 @@ public class PathNode {
                     children,
                     constraints,
                     timesUsed,
+                    timesChanged,
                     lastUsedTime,
+                    lastChangedTime,
                     retiredTime,
                     locks);
         }

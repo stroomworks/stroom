@@ -20,6 +20,7 @@ import stroom.data.client.presenter.ColumnSizeConstants;
 import stroom.data.grid.client.MyDataGrid;
 import stroom.data.grid.client.PagerView;
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.util.client.DataGridUtil;
@@ -62,6 +63,9 @@ public class NodeInfoPresenter extends MyPresenterWidget<PagerView> {
         dataGrid.setTableName("Node Info");
         selectionModel = dataGrid.addDefaultSelectionModel(true);
         view.setDataWidget(dataGrid);
+        // What this shows is the node picked out on the drawing, so it has nothing of its own to fetch
+        // again. Refreshing is done where the model is fetched, and this follows.
+        view.getRefreshButton().setVisible(false);
 
         addColumn("Name", NAME_COL, Fact::name);
         addColumn("Value", ColumnSizeConstants.BIG_COL, Fact::value);
@@ -69,9 +73,9 @@ public class NodeInfoPresenter extends MyPresenterWidget<PagerView> {
 
     /**
      * @param node   the node picked out, or null where none is.
-     * @param change how often the model has been taught something about this node and when it last
-     *               was, which the node does not hold — the changes say it, and holding it twice
-     *               would let the two differ.
+     * @param change how often the model had been taught something about this node by the moment on
+     *               show, and when it last was. Not read off the node, which holds those as they
+     *               stand now rather than as they stood then.
      */
     public void setData(final PathNode node, final NodeChange change) {
         if (node == null) {

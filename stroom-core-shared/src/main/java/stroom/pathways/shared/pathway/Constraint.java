@@ -50,14 +50,14 @@ public class Constraint {
     @JsonCreator
     public Constraint(@JsonProperty("name") final String name,
                       @JsonProperty("value") final ConstraintValue value,
-                      @JsonProperty("optional") final boolean optional,
-                      @JsonProperty("timesUsed") final long timesUsed,
+                      @JsonProperty("optional") final Boolean optional,
+                      @JsonProperty("timesUsed") final Long timesUsed,
                       @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
                       @JsonProperty("locks") final PathwayLocks locks) {
         this.name = name;
         this.value = value;
-        this.optional = optional;
-        this.timesUsed = timesUsed;
+        this.optional = Objects.requireNonNullElse(optional, false);
+        this.timesUsed = Objects.requireNonNullElse(timesUsed, 0L);
         this.lastUsedTime = lastUsedTime;
         this.locks = locks;
     }

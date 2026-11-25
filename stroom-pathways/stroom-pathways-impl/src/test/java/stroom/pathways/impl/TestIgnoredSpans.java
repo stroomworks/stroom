@@ -23,8 +23,6 @@ import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathNode;
-import stroom.planb.impl.dao.trace.CanonicalSpanOrder;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 
 import org.junit.jupiter.api.Test;
 
@@ -133,7 +131,7 @@ class TestIgnoredSpans {
     }
 
     private static NodeMutatorImpl mutator(final List<String> ignored) {
-        return new NodeMutatorImpl(new CanonicalSpanOrder(doc().getTemporalOrderingTolerance()),
+        return new NodeMutatorImpl(new CanonicalSpanOrder(doc()),
                 NO_IGNORED, new IgnoredSpans(ignored));
     }
 

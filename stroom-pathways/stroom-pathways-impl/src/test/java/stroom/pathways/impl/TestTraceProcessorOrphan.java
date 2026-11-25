@@ -24,7 +24,6 @@ import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.planb.impl.dao.LmdbWriter;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.util.shared.Severity;
 
@@ -51,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * leaves the trace unmarked, because the job then picks it up again on every run, once a minute.
  */
 class TestTraceProcessorOrphan {
+
 
     /** Nothing ignored, which is the default. */
     private static final IgnoredAttributes NO_IGNORED = new IgnoredAttributes(List.of());
@@ -131,7 +131,8 @@ class TestTraceProcessorOrphan {
                             PathwaysDoc.builder().uuid(UUID.randomUUID().toString()).build(),
                             (severity, message) -> {
                             },
-                            null))
+                            null,
+                            TraceLoader.WITHIN_THE_WINDOW))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("the trace could not be read");
             writer.commit();
@@ -156,7 +157,8 @@ class TestTraceProcessorOrphan {
                                 warnings.add(message.get());
                             }
                         },
-                        null);
+                        null,
+                        TraceLoader.WITHIN_THE_WINDOW);
     }
 
     private static boolean isMarkedProcessed(final PathwaysDb pathwaysDb) {

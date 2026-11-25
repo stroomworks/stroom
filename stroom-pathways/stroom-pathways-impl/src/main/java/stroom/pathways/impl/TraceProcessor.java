@@ -17,18 +17,17 @@
 package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBuffers;
+import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.Trace;
-import stroom.pathways.shared.pathway.ConstraintValue;
+import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathKey;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.planb.impl.dao.LmdbWriter;
-import stroom.planb.impl.dao.trace.CanonicalSpanOrder;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 import stroom.planb.impl.dao.trace.NanoTimeUtil;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.planb.impl.dao.trace.PathwaysDb.SimpleDb;
@@ -41,9 +40,11 @@ import stroom.util.shared.Severity;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -101,6 +102,11 @@ public class TraceProcessor {
      * @throws RuntimeException where the trace could not be applied. Deliberately not absorbed: the
      * caller holds the only copy and decides whether to delete it, so a failure it cannot see is a
      * trace lost.
+     *
+     * @param oldestDayInWindow the oldest day the model is held to. A trace whose work ran before it
+     *                          would be narrowed straight back out, so it changes no model and
+     *                          writes no change row - all it leaves is an account of its day, kept
+     *                          until the end of the hold and then put in that week's bucket.
      */
     public ApplyOutcome processTrace(final LmdbWriter writer,
                                      final PathwaysDb pathwaysDb,
@@ -108,7 +114,8 @@ public class TraceProcessor {
                                      final Function<byte[], Optional<Trace>> traceFunction,
                                      final PathwaysDoc doc,
                                      final MessageReceiver messageReceiver,
-                                     final String sourceUuid) {
+                                     final String sourceUuid,
+                                     final int oldestDayInWindow) {
         return byteBuffers.useBytes(traceId, keyByteBuffer -> {
             final SimpleDb processingStatus = pathwaysDb.getProcessingStatus();
             final boolean processed = processingStatus
@@ -137,9 +144,31 @@ public class TraceProcessor {
                         messageReceiver.log(Severity.WARNING, () -> "Skipping trace "
                                 + HexStringUtil.encode(traceId) + " as it has no root span");
                         return ApplyOutcome.NOT_APPLICABLE;
+                    } else if (ranOn(trace) < oldestDayInWindow) {
+                        // It would be narrowed straight back out, so the model is left alone, no
+                        // change row is written and nothing is marked. What the day was given still
+                        // counts, and so does the fact that this pathway was given anything at all;
+                        // both are kept until the end of the hold.
+                        final NanoTime ranAt = ranAt(trace);
+                        keepForABucket(trace, dayOf(ranAt), doc, messageReceiver, sourceUuid);
+                        noteOldTrace(trace, ranAt);
+                        return ApplyOutcome.APPLIED;
                     } else {
-                        buildPathways(writer, trace, doc, messageReceiver, pathwaysDb, sourceUuid);
-                        markProcessed(writer, processingStatus, keyByteBuffer);
+                        // No commit falls inside one trace. Its changes, the marker saying it was
+                        // applied, and the day record that justifies what it taught all belong
+                        // together, and a commit between any two of them leaves a model holding
+                        // something nothing accounts for.
+                        //
+                        // This holds off a commit; it does not undo anything. A trace that throws
+                        // part way leaves what it had already written in the transaction, and the
+                        // hold goes on to commit it - so the trace is offered again and counted
+                        // twice. Covering that means the caller aborting the transaction, which it
+                        // does not do today.
+                        writer.withoutCommitting(() -> {
+                            buildPathways(writer, trace, doc, messageReceiver, pathwaysDb, sourceUuid);
+                            markProcessed(writer, processingStatus, keyByteBuffer);
+                        });
+                        wroteToTheShard = true;
                         writer.tryCommit();
                         return ApplyOutcome.APPLIED;
                     }
@@ -148,6 +177,221 @@ public class TraceProcessor {
             return ApplyOutcome.ALREADY_APPLIED;
         });
     }
+
+
+
+    /**
+     * What one model was given by a trace whose work ran before the window, without applying it to
+     * anything.
+     *
+     * <p>The ordinary reading of a trace, against no model at all. What it builds is thrown away;
+     * what it observed is the answer. That it gives the same account either way is what
+     * {@code TestRecordingWithoutAModel} is about - so an old trace and a live one cannot disagree
+     * about what a day contained.
+     *
+     * <p>Two things here do read the model, so the account is not quite the same either way.
+     *
+     * <p>A value is learnt from only where the constraint is already held or the document allows new
+     * ones. Every document allows new ones today, so that one does not bite. Turn it off and a trace
+     * taking this route would record nothing at all, because against no model every constraint is a
+     * new one.
+     *
+     * <p>Whether a constraint is optional is learnt across traces - it goes optional when a later
+     * trace arrives without the attribute - and that history lives in the model. A trace recorded on
+     * its own cannot know it, so it says required where the live route would say optional, and
+     * {@link DayRecord.ObservedConstraint#and} only ever ors optional upward.
+     * {@code TestRecordingWithoutAModel} holds that difference so it is not found by surprise.
+     */
+    private DayRecord observed(final Trace trace,
+                               final PathwaysDoc doc,
+                               final MessageReceiver messageReceiver,
+                               final String sourceUuid) {
+        final NodeMutatorImpl nodeMutator = mutatorFor(doc);
+        nodeMutator.process(trace, pathKeyOf(trace), null, messageReceiver, doc);
+        // The trace's own time where it has one, and the moment it was taken in where it does not -
+        // the same fallback the route into the live shard uses, so the two agree on which day a
+        // trace belongs to.
+        final NanoTime ranAt = NullSafe.getOrElse(nodeMutator.getTraceTime(), t -> t,
+                NanoTimeUtil.fromInstant(Instant.now()));
+        return new DayRecord(nodeMutator.getObservations().nodes(),
+                PathRecorder.add(Paths.empty(), nodeMutator.getPathShape(), ranAt, ranAt,
+                        trace.getTraceId(), sourceUuid));
+    }
+
+
+    // Gathered rather than written where they are found, so a week is opened once for the whole hold
+    // rather than once per trace. A bulk load is thousands of traces across a handful of weeks.
+    private final Map<String, Map<DayOfPathway, DayRecord>> beforeTheWindow = new LinkedHashMap<>();
+    private boolean wroteToTheShard;
+    private final Map<String, OldTraces> names = new LinkedHashMap<>();
+
+    // The day a trace's work ran, which is the day its evidence is filed under.
+    private static int ranOn(final Trace trace) {
+        return dayOf(ranAt(trace));
+    }
+
+    // When a trace's work ran, read off the root span, which is where the mutator reads it too. A
+    // root span carrying no start time counts as having run now, so that deciding which route a
+    // trace takes is never what breaks on one. Reading its spans still refuses such a trace, as it
+    // always has, and that is where it is reported from.
+    private static NanoTime ranAt(final Trace trace) {
+        final NanoTime ranAt = NanoTime.fromString(trace.root().getStartTimeUnixNano());
+        return ranAt == null
+                ? NanoTimeUtil.now()
+                : ranAt;
+    }
+
+    /**
+     * Notes that a pathway was given a trace whose work ran before the window.
+     *
+     * <p>Gathered rather than written where it is found, which is what every other thing this class
+     * writes per pathway does. Writing one means reading a row, decoding whatever model stands
+     * behind it and writing the whole of it back, and a bulk load of a year offers hundreds of
+     * thousands of these - so a hold gathers them and writes one row per pathway at the end.
+     */
+    private void noteOldTrace(final Trace trace, final NanoTime ranAt) {
+        names.merge(pathKeyOf(trace).toString(), new OldTraces(1L, ranAt), OldTraces::and);
+    }
+
+    /**
+     * Puts the names of pathways given only old traces into the live shard, with what those traces
+     * say about them.
+     *
+     * <p>Such a pathway teaches no model, so without a row of its own nothing lists it, nothing
+     * opens it, and none of what its days hold can be reached. The row carries its name and the key
+     * that finds its shard, and no create time, which is what says there is no model behind it.
+     *
+     * <p>Last used and times used do stand on it. They are about traces taking the path, which these
+     * did, whatever they taught.
+     *
+     * <p>A pathway that already has a model is left alone. Its counts are of traces that reached
+     * that model and these did not. Decided from the row's header, which stops before the model, so
+     * a back-filled trace for a busy pathway does not decode a tree of a thousand constraints to
+     * answer whether it has one.
+     */
+    void writeNames(final LmdbWriter writer, final PathwaysDb pathwaysDb) {
+        final SimpleDb pathways = pathwaysDb.getPathways();
+        names.forEach((name, seen) -> byteBuffers.useBytes(name.getBytes(StandardCharsets.UTF_8),
+                keyByteBuffer -> {
+                    final PathwaySummary header = pathways.get(writer.getWriteTxn(),
+                            keyByteBuffer.duplicate(), valueByteBuffer -> valueByteBuffer == null
+                                    ? null
+                                    : pathwaySerde.readSummary(valueByteBuffer));
+                    if (header != null && header.getCreateTime() != null) {
+                        return;
+                    }
+                    final Pathway named = header == null
+                            ? new Pathway.Builder()
+                                    .name(name)
+                                    .pathKey(new NamePathKey(name))
+                                    .root(new PathNode(name))
+                                    // The epoch on both, which is what says no model came into
+                                    // being. See Pathway.hasModel.
+                                    .createTime(NanoTime.ZERO)
+                                    .updateTime(NanoTime.ZERO)
+                                    .lastUsedTime(seen.ranAt())
+                                    .timesUsed(seen.count())
+                                    .build()
+                            : pathways.get(writer.getWriteTxn(), keyByteBuffer.duplicate(),
+                                    pathwaySerde::readPathway)
+                                    .copy()
+                                    .lastUsedTime(Times.compare(seen.ranAt(),
+                                            header.getLastUsedTime()) > 0
+                                            ? seen.ranAt()
+                                            : header.getLastUsedTime())
+                                    .timesUsed(header.getTimesUsed() + seen.count())
+                                    .build();
+                    pathwaySerde.writePathway(named, 0, valueByteBuffer ->
+                            pathways.insert(writer, keyByteBuffer.duplicate(), valueByteBuffer));
+                    wroteToTheShard = true;
+                }));
+        names.clear();
+    }
+
+    /** What a hold's old traces said about one pathway, before any of it is written. */
+    private record OldTraces(long count, NanoTime ranAt) {
+
+        private OldTraces and(final OldTraces arrived) {
+            return new OldTraces(count + arrived.count(),
+                    Times.compare(arrived.ranAt(), ranAt) > 0
+                            ? arrived.ranAt()
+                            : ranAt);
+        }
+    }
+
+    private void keepForABucket(final Trace trace,
+                                final int day,
+                                final PathwaysDoc doc,
+                                final MessageReceiver messageReceiver,
+                                final String sourceUuid) {
+        final byte[] pathwayKey = pathKeyOf(trace).toString().getBytes(StandardCharsets.UTF_8);
+        beforeTheWindow.computeIfAbsent(PathwayNarrower.weekOf(day), week -> new LinkedHashMap<>())
+                .merge(DayOfPathway.of(pathwayKey, day),
+                        observed(trace, doc, messageReceiver, sourceUuid),
+                        DayRecord::merge);
+    }
+
+    /**
+     * Marks the days gathered from traces whose work ran before the window.
+     *
+     * <p>Those day records go straight to a bucket and never reach the live shard, so nothing else
+     * would ever record that the pathway has them. This is the one case the index exists for.
+     *
+     * <p>Written into the hold's own transaction, which the caller commits before it writes the
+     * buckets. That order is the safe one: a failure in between leaves the index naming a day whose
+     * bucket was never written, and a reader opens it, finds nothing and carries on. The other way
+     * round leaves a day in a bucket that nothing points at, which is the same as losing it.
+     *
+     * @return whether any day was marked that was not marked already, which is whether the shard is
+     * worth pushing back for this.
+     */
+    boolean writeDayIndex(final LmdbWriter writer, final PathwaysDb pathwaysDb) {
+        // Gathered per pathway first. The index is a row apiece, so writing one means reading it,
+        // setting its bits and putting the whole row back - and a week of old history offers the
+        // same pathway a day at a time.
+        final Map<String, byte[]> keyOf = new LinkedHashMap<>();
+        final Map<String, List<Integer>> daysOf = new LinkedHashMap<>();
+        beforeTheWindow.values().forEach(days -> days.keySet().forEach(dayOfPathway -> {
+            final byte[] key = dayOfPathway.bytes();
+            final byte[] pathwayKey = Arrays.copyOf(key, key.length - 1 - Integer.BYTES);
+            final String owner = new String(pathwayKey, StandardCharsets.UTF_8);
+            keyOf.putIfAbsent(owner, pathwayKey);
+            daysOf.computeIfAbsent(owner, o -> new ArrayList<>())
+                    .add(dayOf(ByteBuffer.wrap(key)));
+        }));
+
+        boolean marked = false;
+        for (final Entry<String, List<Integer>> entry : daysOf.entrySet()) {
+            marked |= DayIndex.mark(writer, pathwaysDb.getDayIndex(), byteBuffers,
+                    keyOf.get(entry.getKey()), entry.getValue());
+        }
+        return marked;
+    }
+
+    /**
+     * The days gathered from traces whose work ran before the window, ready to go to their buckets.
+     *
+     * <p>Handed over rather than written here: what a bucket is and where it lives belongs to
+     * whoever owns the store, and this is holding a writer for the live shard, which these must
+     * never reach.
+     */
+    Map<String, Map<DayOfPathway, DayRecord>> drainBeforeTheWindow() {
+        final Map<String, Map<DayOfPathway, DayRecord>> byWeek = new LinkedHashMap<>(beforeTheWindow);
+        beforeTheWindow.clear();
+        return byWeek;
+    }
+
+    /**
+     * Whether anything was written to the live shard, which is the whole question the caller asks.
+     *
+     * <p>A model moving is one reason and naming a pathway that had no row is the other. A shard
+     * left unpushed throws away the local copy, so either is enough.
+     */
+    boolean wroteToTheShard() {
+        return wroteToTheShard;
+    }
+
+
 
     /**
      * What is written against a trace that has been applied: when it was applied, so the entry can be
@@ -161,18 +405,28 @@ public class TraceProcessor {
                 processingStatus.insert(writer, keyByteBuffer, valueByteBuffer));
     }
 
+    // What a pathway is called, however the trace reached us. A day written by a trace inside the
+    // window and a day written by one before it are the same record only if they are filed under the
+    // same name, so neither route may spell this out for itself.
+    private static PathKey pathKeyOf(final Trace trace) {
+        return new PathKeyFactoryImpl().create(Collections.singletonList(trace.root()));
+    }
+
+    private NodeMutatorImpl mutatorFor(final PathwaysDoc doc) {
+        return new NodeMutatorImpl(new CanonicalSpanOrder(doc),
+                ignoredAttributes, ignoredSpans);
+    }
+
     private void buildPathways(final LmdbWriter writer,
                                final Trace trace,
                                final PathwaysDoc doc,
                                final MessageReceiver messageReceiver,
                                final PathwaysDb pathwaysDb,
                                final String sourceUuid) {
-        final CanonicalSpanOrder spanOrder = new CanonicalSpanOrder(doc.getTemporalOrderingTolerance());
-        final PathKeyFactory pathKeyFactory = new PathKeyFactoryImpl();
-        final NodeMutatorImpl nodeMutator = new NodeMutatorImpl(spanOrder, ignoredAttributes, ignoredSpans);
+        final NodeMutatorImpl nodeMutator = mutatorFor(doc);
 
         final Span root = trace.root();
-        final PathKey pathKey = pathKeyFactory.create(Collections.singletonList(root));
+        final PathKey pathKey = pathKeyOf(trace);
         final MessageReceiver messages =
                 MessageReceiver.forSpan(messageReceiver, trace.getTraceId(), root.getSpanId());
 
@@ -204,6 +458,21 @@ public class TraceProcessor {
                 storedSize[0] = valueByteBuffer.remaining();
                 return pathwaySerde.readPathway(valueByteBuffer);
             });
+
+            // A row carrying a name and nothing else, written so a pathway given only old traces can
+            // be found at all. No create time is what says so. This trace is the one bringing the
+            // model into being, so it is treated exactly as it would have been had the row not been
+            // there: stamped, counted as a creation rather than an update, and handed no root, so
+            // the mutator builds one from nothing and records that as a change like any other.
+            if (!Pathway.hasModel(pathway)) {
+                created[0] = true;
+                final NanoTime stamp = NanoTimeUtil.fromInstant(Instant.now());
+                pathway = pathway.copy()
+                        .createTime(stamp)
+                        .lastUsedTime(stamp)
+                        .root(null)
+                        .build();
+            }
 
             final PathNode pathNode = nodeMutator.process(trace, pathKey, pathway.getRoot(),
                     messageReceiver, doc, pathway.getLocks());
@@ -282,84 +551,72 @@ public class TraceProcessor {
 
             // Held a day at a time, because that is the smallest step the narrowing moves the
             // window by. Gathered beside the model change it caused rather than in a pass of its own,
-            // and written and committed together at the end of the hold, so a widening cannot reach
-            // disk without the value that taught it: the narrowing would otherwise take that widening
+            // and written before any commit that follows the trace, so a widening cannot reach disk
+            // without the value that taught it: the narrowing would otherwise take that widening
             // straight back out as something the model holds but has not been given.
             // Filed under the day the trace ran, not the day it was applied. A queue that has been
             // held up hands over days of traces at once, and filing those under today would put
             // behaviour in the window that happened outside it and leave the days it did happen on
             // empty.
-            collectObservedValues(writer, pathwaysDb, keyBytes, nodeMutator.getObservations(),
-                    NullSafe.getOrElse(nodeMutator.getTraceTime(), t -> t, nanoTime));
+            final NanoTime ranAt = NullSafe.getOrElse(nodeMutator.getTraceTime(), t -> t, nanoTime);
+            given(writer, pathwaysDb, keyBytes, ranAt, nodeMutator.getObservations(),
+                    nodeMutator.getPathShape(), trace.getTraceId(), sourceUuid);
         });
     }
 
-
-
-
-
-
     // What each model has been given, by the day the traces ran, built up across a hold and written
-    // once at the end of it. Read, folded and written per trace would read and rewrite the whole of a
-    // model's day — every node and every constraint — for each trace applied, on a path that already
-    // reads and rewrites the model itself.
-    private final Map<DayOfPathway, Map<String, Map<String, ConstraintValue>>> observedValues =
-            new LinkedHashMap<>();
+    // at the end of it. Held here rather than written per trace because writing one is serialising
+    // the whole of a model's day — every node, every constraint and every path taken — which is not
+    // something to do once a trace on a path that already rewrites the model itself.
+    private final Map<DayOfPathway, DayRecord> observedValues = new LinkedHashMap<>();
 
     // What each model a hold touches needs for its history to be carried on: how its nodes are
     // numbered, and how busy they were when the last reading was taken. Read once per model rather
     // than once per trace, because neither moves except by this hold's own hand.
     private final Map<String, PathwayHistory> histories = new LinkedHashMap<>();
 
-    private void collectObservedValues(final LmdbWriter writer,
-                                       final PathwaysDb pathwaysDb,
-                                       final byte[] pathwayKey,
-                                       final Map<String, Map<String, ConstraintValue>> observations,
-                                       final NanoTime ranAt) {
-        if (observations.isEmpty()) {
-            return;
-        }
-
-        final Map<String, Map<String, ConstraintValue>> day = observedValues.computeIfAbsent(
-                new DayOfPathway(pathwayKey, dayOf(ranAt)),
-                key -> read(writer, pathwaysDb, key));
-
-        observations.forEach((nodeUuid, constraints) -> {
-            final Map<String, ConstraintValue> node =
-                    day.computeIfAbsent(nodeUuid, uuid -> new LinkedHashMap<>());
-            constraints.forEach((name, observed) -> node.merge(name, observed, ObservedValues::add));
-        });
+    // What the day holds now, plus what this trace gave it. Read from disk the first time the hold
+    // touches a day and kept in memory after that.
+    //
+    // The path the trace took is interned straight into the day's own account rather than into an
+    // account of its own that would then have to be folded in: folding re-numbers everything it is
+    // given, so doing it that way interns the same path twice and costs the size of the day rather
+    // than the size of the trace.
+    private void given(final LmdbWriter writer,
+                       final PathwaysDb pathwaysDb,
+                       final byte[] pathwayKey,
+                       final NanoTime ranAt,
+                       final DayRecord seen,
+                       final PathShape shape,
+                       final String traceId,
+                       final String sourceUuid) {
+        final DayOfPathway key = DayOfPathway.of(pathwayKey, dayOf(ranAt));
+        final DayRecord held = observedValues.computeIfAbsent(key, k -> read(writer, pathwaysDb, k));
+        final Map<List<String>, DayRecord.ObservedNode> nodes = new LinkedHashMap<>(held.nodes());
+        seen.nodes().forEach((path, arrived) -> nodes.merge(path, arrived,
+                DayRecord.ObservedNode::and));
+        // Both times are when the work ran, not when it was applied. A day record says what happened
+        // that day, and an applied time is the wall clock of whenever the queue got to it - so giving
+        // the same traces again would write a different record and the day would stop being a union.
+        observedValues.put(key, new DayRecord(nodes,
+                PathRecorder.add(held.paths(), shape, ranAt, ranAt, traceId, sourceUuid)));
     }
 
-    private Map<String, Map<String, ConstraintValue>> read(final LmdbWriter writer,
-                                                          final PathwaysDb pathwaysDb,
-                                                          final DayOfPathway key) {
+    private DayRecord read(final LmdbWriter writer,
+                           final PathwaysDb pathwaysDb,
+                           final DayOfPathway key) {
         // Typed up front because useBytes offers both a reading and a writing form, and a lambda alone
         // does not say which is wanted.
-        final Function<ByteBuffer, Map<String, Map<String, ConstraintValue>>> read = keyByteBuffer ->
+        final Function<ByteBuffer, DayRecord> read = keyByteBuffer ->
                 pathwaysDb.getObservedValues().get(writer.getWriteTxn(),
                         keyByteBuffer.duplicate(),
                         value -> value == null
-                                ? new LinkedHashMap<>()
+                                ? DayRecord.empty()
                                 : pathwaySerde.readObservedValues(value));
-        final Map<String, Map<String, ConstraintValue>> stored =
-                byteBuffers.useBytes(key.bytes(), read);
-        // Kept so the end of the hold can tell whether anything actually moved. Most traces fall inside
-        // what the day already covers and leave it exactly as it was, and writing it back to say so
-        // would serialise the whole day for nothing.
-        asStored.put(key, new LinkedHashMap<>(deepCopy(stored)));
-        return stored;
+        return byteBuffers.useBytes(key.bytes(), read);
     }
 
-    private final Map<DayOfPathway, Map<String, Map<String, ConstraintValue>>> asStored =
-            new LinkedHashMap<>();
 
-    private static Map<String, Map<String, ConstraintValue>> deepCopy(
-            final Map<String, Map<String, ConstraintValue>> source) {
-        final Map<String, Map<String, ConstraintValue>> copy = new LinkedHashMap<>(source.size());
-        source.forEach((nodeUuid, constraints) -> copy.put(nodeUuid, new LinkedHashMap<>(constraints)));
-        return copy;
-    }
 
     /**
      * How busy each model's nodes were when its last reading was taken. Written once here rather than
@@ -375,39 +632,34 @@ public class TraceProcessor {
     /**
      * Writes what the models have been given during this hold, for the days the traces ran on.
      *
-     * <p>Called once the hold's traces have been applied and before the transaction is committed, so
-     * that what a model was given and what it became are written together and a hold that fails leaves
-     * neither.
+     * <p>Registered with the writer as the work to do inside every commit, so that what a model was
+     * given and what it became are written together whichever commit lands - the one at the end of
+     * the hold, one a long hold takes when it crosses the threshold, or the one inside the writer's
+     * own close.
      *
-     * @return how many were actually written. A hold whose traces all fell inside what was already
-     * recorded writes none, which is the ordinary case once a day is a few traces old.
+     * @return how many were written, which is one per model per day the hold touched. A day record
+     * counts how many traces took each path and how busy each node was, so every applied trace moves
+     * the day it falls on and there is no longer a case where a hold writes none.
      */
     int writeObservedValues(final LmdbWriter writer, final PathwaysDb pathwaysDb) {
         int written = 0;
-        for (final Entry<DayOfPathway, Map<String, Map<String, ConstraintValue>>> entry
-                : observedValues.entrySet()) {
-            final Map<String, Map<String, ConstraintValue>> day = entry.getValue();
-            if (day.equals(asStored.get(entry.getKey()))) {
-                // Every trace of this day fell inside what was already recorded, so writing it back
-                // would serialise the whole of it to say nothing had changed.
-                continue;
-            }
+        for (final Entry<DayOfPathway, DayRecord> entry : observedValues.entrySet()) {
+            final DayRecord day = entry.getValue();
             byteBuffers.useBytes(entry.getKey().bytes(), (Consumer<ByteBuffer>) keyByteBuffer ->
                     pathwaySerde.writeObservedValues(day, valueByteBuffer ->
                             pathwaysDb.getObservedValues().insert(writer, keyByteBuffer, valueByteBuffer)));
             written++;
         }
         observedValues.clear();
-        asStored.clear();
         return written;
     }
 
-    // One model's values for one day. Holds the key bytes it is written under so the end of the hold
-    // does not have to work them out again.
-    private record DayOfPathway(byte[] bytes) {
+    // One model's values for one day, as the key bytes they are written under, worked out once when
+    // the day is first touched rather than again at the end of the hold.
+    record DayOfPathway(byte[] bytes) {
 
-        private DayOfPathway(final byte[] pathwayKey, final int day) {
-            this(observedValuesKey(pathwayKey, day));
+        static DayOfPathway of(final byte[] pathwayKey, final int day) {
+            return new DayOfPathway(observedValuesKey(pathwayKey, day));
         }
 
         @Override
@@ -425,6 +677,21 @@ public class TraceProcessor {
     // window moves a day at a time, and anything finer multiplies what is stored for no more answer.
     static int dayOf(final NanoTime time) {
         return (int) (time.toEpochMillis() / MILLIS_PER_DAY);
+    }
+
+    // The prefix every day of one model shares, for reading them back. The day sits at the end of
+    // the key in big endian, so one model's days are together and in order and a prefix covers all
+    // of them.
+    static ByteBuffer observedValuesPrefix(final byte[] pathwayKey) {
+        final ByteBuffer prefix = ByteBuffer.allocateDirect(pathwayKey.length + 1);
+        prefix.put(pathwayKey).put((byte) 0).flip();
+        return prefix;
+    }
+
+    // The day one of those keys names. Beside the method that writes them, so the layout is only
+    // ever described in one place.
+    static int dayOf(final ByteBuffer observedValuesKey) {
+        return observedValuesKey.getInt(observedValuesKey.limit() - Integer.BYTES);
     }
 
     private static byte[] observedValuesKey(final byte[] pathwayKey, final int day) {

@@ -71,6 +71,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -87,13 +88,20 @@ public class PathwaySerde {
      * Which shape a stored pathway has. Raise this whenever a field is added, removed or moved,
      * anywhere in the pathway, its nodes, or their constraints.
      */
-    private static final byte PATHWAY_VERSION = 2;
+    private static final byte PATHWAY_VERSION = 3;
+    /**
+     * The oldest layout still read: it carries neither a node's last-changed time nor any lock byte, so
+     * those nodes come back with none, which is what a node nothing has changed and nothing has locked
+     * carries anyway.
+     */
+    private static final byte PATHWAY_VERSION_WITHOUT_LAST_CHANGED = 1;
 
     // One bit per lock within a packed byte: set means the lock denies. A lock byte is written for the
     // pathway, for every node and for every constraint — one byte each, whether or not anything is
-    // locked. Simple rather than small; a later pass can skip the all-allow bytes. Nodes and the pathway
-    // use the three discovery/mutation bits; a constraint uses only the mutation bit, its discovery
-    // locks being meaningless and so neither consulted nor stored.
+    // locked. Written only from the current version on, so a legacy record carries none and is read
+    // without consuming one. Nodes and the pathway use the three discovery/mutation bits; a constraint
+    // uses only the mutation bit, its discovery locks being meaningless and so neither consulted nor
+    // stored.
     private static final int LOCK_NODE_DISCOVERY = 0x01;
     private static final int LOCK_CONSTRAINT_DISCOVERY = 0x02;
     private static final int LOCK_CONSTRAINT_MUTATION = 0x04;
@@ -130,8 +138,9 @@ public class PathwaySerde {
 
     public Pathway readPathway(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
-        checkVersion(input.readByte(), PATHWAY_VERSION, "pathway", "pathways");
-        return readPathway(input);
+        final byte version = input.readByte();
+        checkPathwayVersion(version);
+        return readPathway(input, version);
     }
 
     /**
@@ -148,7 +157,8 @@ public class PathwaySerde {
     public PathwaySummary readSummary(final ByteBuffer byteBuffer) {
         final long sizeBytes = byteBuffer.remaining();
         final Input input = new UnsafeByteBufferInput(byteBuffer);
-        checkVersion(input.readByte(), PATHWAY_VERSION, "pathway", "pathways");
+        final byte version = input.readByte();
+        checkPathwayVersion(version);
         final String name = input.readString();
         final NanoTime createTime = readNanoTime(input);
         final NanoTime updateTime = readNanoTime(input);
@@ -156,25 +166,36 @@ public class PathwaySerde {
         final long timesUsed = input.readLong();
         final long timesUpdated = input.readLong();
         final int nodes = input.readVarInt(true);
-        final int routes = input.readVarInt(true);
+        final int paths = input.readVarInt(true);
         // The pathway's lock byte, so the row can show whether it is locked without the model being
         // read. It sits right after the counts and before the model, so this is the last thing the
-        // summary reads.
-        final PathwayLocks locks = unpackLocks(input.readByte() & 0xFF);
+        // summary reads — and only from the current version on, a legacy record carrying none.
+        final PathwayLocks locks = version >= PATHWAY_VERSION
+                ? unpackLocks(input.readByte() & 0xFF)
+                : null;
+        // A row carrying a name and nothing else says so with the epoch, because these three are
+        // stored without a flag for their absence and changing that would make every row already
+        // written unreadable. Neither date is sent on, rather than sending a day in 1970 for a
+        // reader to draw. Last used stands: it is about traces taking the path, which these did.
+        final boolean named = !Pathway.hasModel(createTime);
         return new PathwaySummary(
                 name,
-                createTime,
-                updateTime,
+                named
+                        ? null
+                        : createTime,
+                named
+                        ? null
+                        : updateTime,
                 lastUsedTime,
                 timesUsed,
                 timesUpdated,
                 nodes,
-                routes,
+                paths,
                 sizeBytes,
                 locks);
     }
 
-    private Pathway readPathway(final Input input) {
+    private Pathway readPathway(final Input input, final byte version) {
         final Pathway.Builder builder = Pathway.builder()
                 .name(input.readString())
                 .createTime(readNanoTime(input))
@@ -189,12 +210,15 @@ public class PathwaySerde {
         input.readVarInt(true);
         input.readVarInt(true);
 
-        // The pathway's lock byte, after everything the summary reads and before the model.
-        builder.locks(unpackLocks(input.readByte() & 0xFF));
+        // The pathway's lock byte, after everything the summary reads and before the model, and only
+        // from the current version on — a legacy record has none and must not have one read off it.
+        if (version >= PATHWAY_VERSION) {
+            builder.locks(unpackLocks(input.readByte() & 0xFF));
+        }
 
         return builder
                 .pathKey(readPathKey(input))
-                .root(readPathNode(input))
+                .root(readPathNode(input, version))
                 .paths(readPaths(input))
                 .build();
     }
@@ -226,18 +250,26 @@ public class PathwaySerde {
         };
     }
 
-    private PathNode readPathNode(final Input input) {
-        return PathNode.builder()
+    private PathNode readPathNode(final Input input, final byte version) {
+        final PathNode.Builder builder = PathNode.builder()
                 .uuid(input.readString())
                 .name(input.readString())
                 .nodePath(readStrings(input))
-                .children(readList(input, this::readPathNode))
-                .constraints(readConstraints(input))
+                .children(readList(input, in -> readPathNode(in, version)))
+                .constraints(readConstraints(input, version))
                 .timesUsed(input.readLong())
-                .lastUsedTime(readNullableNanoTime(input))
-                .retiredTime(readNullableNanoTime(input))
-                .locks(unpackLocks(input.readByte() & 0xFF))
-                .build();
+                .timesChanged(input.readLong())
+                .lastUsedTime(readNullableNanoTime(input));
+        if (version != PATHWAY_VERSION_WITHOUT_LAST_CHANGED) {
+            builder.lastChangedTime(readNullableNanoTime(input));
+        }
+        builder.retiredTime(readNullableNanoTime(input));
+        // The node's lock byte, written only from the current version on, so a legacy record has none
+        // and must not have one read off it — doing so would shift every field that follows.
+        if (version >= PATHWAY_VERSION) {
+            builder.locks(unpackLocks(input.readByte() & 0xFF));
+        }
+        return builder.build();
     }
 
     private Paths readPaths(final Input input) {
@@ -289,25 +321,28 @@ public class PathwaySerde {
         return set;
     }
 
-    private Map<String, Constraint> readConstraints(final Input input) {
+    private Map<String, Constraint> readConstraints(final Input input, final byte version) {
         final int size = input.readInt();
         final Map<String, Constraint> map = new HashMap<>(size);
         for (int i = 0; i < size; i++) {
-            map.put(input.readString(), readConstraint(input));
+            map.put(input.readString(), readConstraint(input, version));
         }
         return map;
     }
 
-    private Constraint readConstraint(final Input input) {
-        return Constraint.builder()
+    private Constraint readConstraint(final Input input, final byte version) {
+        final Constraint.Builder builder = Constraint.builder()
                 .name(input.readString())
                 .value(readConstraintValue(input))
                 .optional(input.readBoolean())
                 .timesUsed(input.readLong())
-                .lastUsedTime(readNullableNanoTime(input))
-                // A constraint stores only its mutation lock, the discovery locks meaning nothing to it.
-                .locks(unpackConstraintLock(input.readByte() & 0xFF))
-                .build();
+                .lastUsedTime(readNullableNanoTime(input));
+        // A constraint stores only its mutation lock, the discovery locks meaning nothing to it, and
+        // only from the current version on — a legacy record has none and must not have one read off it.
+        if (version >= PATHWAY_VERSION) {
+            builder.locks(unpackConstraintLock(input.readByte() & 0xFF));
+        }
+        return builder.build();
     }
 
     private ConstraintValue readConstraintValue(final Input input) {
@@ -414,44 +449,127 @@ public class PathwaySerde {
     }
 
     /**
-     * A day's worth of what each of a model's constraints was given, by node uuid then constraint
-     * name. Written with the same constraint values the model holds, so the two can be compared
-     * without either being converted.
+     * A day's worth of what each of a model's constraints was given, by the path that reaches the
+     * node and then by constraint name. Written with the same constraint values the model holds, so
+     * the two can be compared without either being converted.
+     *
+     * <p>Both halves go out in an order taken from what they hold rather than from the order whoever
+     * built the record happened to meet them: the nodes and their constraints by name, the paths by
+     * renumbering. Otherwise two records holding the same day are different bytes, and old history
+     * could not be loaded without a marker per trace saying it already had been. Done here so that
+     * nothing writing one of these has to remember to do it.
      */
-    public void writeObservedValues(final Map<String, Map<String, ConstraintValue>> observed,
-                                    final Consumer<ByteBuffer> consumer) {
+    public void writeObservedValues(final DayRecord day, final Consumer<ByteBuffer> consumer) {
+        final DayRecord record = canonical(day);
         try (final ByteBufferPoolOutput output =
                 new ByteBufferPoolOutput(byteBufferFactory, MIN_BUFFER_SIZE, -1)) {
             output.writeByte(OBSERVED_VALUES_VERSION);
-            output.writeVarInt(observed.size(), true);
-            observed.forEach((nodeUuid, constraints) -> {
-                writeString(nodeUuid, output);
-                output.writeVarInt(constraints.size(), true);
-                constraints.forEach((name, value) -> {
+            // The traces the bounds name, once each and in the order they are first met, so a
+            // thirty-two character id is not written out beside every value. Gathered from the
+            // record as it stands, so a trace nothing names any more is not written at all.
+            final Map<String, NanoTime> traces = new LinkedHashMap<>();
+            record.nodes().values().forEach(node -> node.constraints().values().forEach(seen -> {
+                if (seen.traceId() != null) {
+                    traces.putIfAbsent(seen.traceId(), seen.ranAt());
+                }
+            }));
+            final Map<String, Integer> positions = new HashMap<>();
+            output.writeVarInt(traces.size(), true);
+            traces.forEach((id, ranAt) -> {
+                positions.put(id, positions.size());
+                writeString(id, output);
+                writeNullableNanoTime(ranAt, output);
+            });
+            output.writeVarInt(record.nodes().size(), true);
+            record.nodes().forEach((path, node) -> {
+                // The path that reaches the node, a name at a time, so a record means something
+                // without the model that minted the uuids.
+                output.writeVarInt(path.size(), true);
+                path.forEach(name -> writeString(name, output));
+                writeString(node.nodeUuid(), output);
+                output.writeVarLong(node.timesUsed(), true);
+                output.writeVarInt(node.constraints().size(), true);
+                node.constraints().forEach((name, seen) -> {
                     writeString(name, output);
-                    writeConstraintValue(value, output);
+                    writeConstraintValue(seen.value(), output);
+                    output.writeBoolean(seen.optional());
+                    output.writeVarInt(seen.traceId() == null
+                            ? 0
+                            : positions.get(seen.traceId()) + 1, true);
+                    writeString(seen.spanId(), output);
                 });
             });
+            writePaths(record.paths(), output);
             consumer.accept(output.getByteBuffer().flip());
         }
     }
 
-    public Map<String, Map<String, ConstraintValue>> readObservedValues(final ByteBuffer byteBuffer) {
+    private static DayRecord canonical(final DayRecord day) {
+        final Map<List<String>, DayRecord.ObservedNode> inOrder = new TreeMap<>(PathwaySerde::byPath);
+        day.nodes().forEach((path, node) -> inOrder.put(path,
+                new DayRecord.ObservedNode(node.nodeUuid(), node.timesUsed(),
+                        new TreeMap<>(node.constraints()))));
+        return new DayRecord(inOrder, PathRecorder.canonical(day.paths()));
+    }
+
+    // A path at a time, so a node sits next to the ones it shares a parent with and after that
+    // parent. The node order is also what a drawing is laid out by walking, which is why a fold
+    // orders its nodes by the same rule rather than by the order a merge happened to leave them in.
+    static int byPath(final List<String> first, final List<String> second) {
+        for (int i = 0; i < Math.min(first.size(), second.size()); i++) {
+            final int order = first.get(i).compareTo(second.get(i));
+            if (order != 0) {
+                return order;
+            }
+        }
+        return Integer.compare(first.size(), second.size());
+    }
+
+    public DayRecord readObservedValues(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
         checkVersion(input.readByte(), OBSERVED_VALUES_VERSION, "observed values", "observed-values");
 
-        final int nodes = input.readVarInt(true);
-        final Map<String, Map<String, ConstraintValue>> observed = new LinkedHashMap<>(nodes);
-        for (int i = 0; i < nodes; i++) {
-            final String nodeUuid = input.readString();
-            final int count = input.readVarInt(true);
-            final Map<String, ConstraintValue> constraints = new LinkedHashMap<>(count);
-            for (int j = 0; j < count; j++) {
-                constraints.put(input.readString(), readConstraintValue(input));
-            }
-            observed.put(nodeUuid, constraints);
+        final int traceCount = input.readVarInt(true);
+        final List<String> traceIds = new ArrayList<>(traceCount);
+        final List<NanoTime> traceTimes = new ArrayList<>(traceCount);
+        for (int i = 0; i < traceCount; i++) {
+            traceIds.add(input.readString());
+            traceTimes.add(readNullableNanoTime(input));
         }
-        return observed;
+
+        final int nodes = input.readVarInt(true);
+        // Insertion ordered, so the nodes come back in the order they were written, which is by
+        // path - whatever order a hash gives back would move a drawing about between readings.
+        final Map<List<String>, DayRecord.ObservedNode> observed = new LinkedHashMap<>(nodes);
+        for (int i = 0; i < nodes; i++) {
+            final int depth = input.readVarInt(true);
+            final List<String> path = new ArrayList<>(depth);
+            for (int step = 0; step < depth; step++) {
+                path.add(input.readString());
+            }
+            final String nodeUuid = input.readString();
+            final long timesUsed = input.readVarLong(true);
+            final int count = input.readVarInt(true);
+            final Map<String, DayRecord.ObservedConstraint> constraints = new LinkedHashMap<>(count);
+            for (int j = 0; j < count; j++) {
+                final String name = input.readString();
+                final ConstraintValue value = readConstraintValue(input);
+                final boolean optional = input.readBoolean();
+                final int trace = input.readVarInt(true) - 1;
+                final String spanId = input.readString();
+                constraints.put(name, new DayRecord.ObservedConstraint(value,
+                        optional,
+                        trace < 0
+                                ? null
+                                : traceIds.get(trace),
+                        trace < 0
+                                ? null
+                                : traceTimes.get(trace),
+                        spanId));
+            }
+            observed.put(path, new DayRecord.ObservedNode(nodeUuid, timesUsed, constraints));
+        }
+        return new DayRecord(observed, readPaths(input));
     }
 
     public StoredChange readMutation(final ByteBuffer byteBuffer) {
@@ -553,6 +671,12 @@ public class PathwaySerde {
     // sides carry a presence flag rather than a type byte that would have nothing to describe.
     // Read as though it were the current shape, a row laid out differently comes back as whatever its
     // bytes happened to mean. Refusing says what is wrong and which table to clear.
+    private static void checkPathwayVersion(final byte found) {
+        if (found != PATHWAY_VERSION_WITHOUT_LAST_CHANGED) {
+            checkVersion(found, PATHWAY_VERSION, "pathway", "pathways");
+        }
+    }
+
     private static void checkVersion(final byte found, final byte expected, final String what,
                                      final String table) {
         if (found != expected) {
@@ -711,7 +835,9 @@ public class PathwaySerde {
         writeList(pathNode.getChildren(), output, this::writePathNode);
         writeConstraints(pathNode.getConstraints(), output);
         output.writeLong(pathNode.getTimesUsed());
+        output.writeLong(pathNode.getTimesChanged());
         writeNullableNanoTime(pathNode.getLastUsedTime(), output);
+        writeNullableNanoTime(pathNode.getLastChangedTime(), output);
         writeNullableNanoTime(pathNode.getRetiredTime(), output);
         output.writeByte(packLocks(pathNode.getLocks()));
     }

@@ -25,13 +25,13 @@ import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.FindPathwayViolationCriteria;
+import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.UpdatePathway;
 import stroom.pathways.shared.pathway.Pathway;
-import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.ShardKeyRouter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
@@ -49,7 +49,6 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -113,24 +112,19 @@ public class PathwaysService {
         return shardedPathwayReader.findViolations(pathwaysDoc, criteria);
     }
 
-    public List<PathwayUsage> findUsage(final FindPathwayMutationCriteria criteria) {
-        final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(criteria.getPathwaysDocRef());
-        if (pathwaysDoc == null) {
-            throw new DocumentNotFoundException(criteria.getPathwaysDocRef());
-        }
-        return shardedPathwayReader.findUsage(pathwaysDoc, criteria);
-    }
-
     /**
      * One learnt pathway in full, for the tree. The list is served summaries instead, because a
      * pathway carries the whole model it has learnt and a page of them will not fit in memory.
      */
-    public Pathway fetchPathway(final FetchPathwayRequest request) {
+    public PathwayAsAt fetchPathway(final FetchPathwayRequest request) {
         final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(request.getPathwaysDocRef());
         if (pathwaysDoc == null) {
             throw new DocumentNotFoundException(request.getPathwaysDocRef());
         }
-        return shardedPathwayReader.fetchPathway(pathwaysDoc, request.getName()).orElse(null);
+        return shardedPathwayReader
+                .fetchPathwayAsAt(pathwaysDoc, request.getName(), request.getTimeRange(),
+                        request.getToSequence())
+                .orElse(null);
     }
 
     public Boolean addPathway(final AddPathway addPathway) {
@@ -179,7 +173,7 @@ public class PathwaysService {
     private boolean writeToShard(final Path localDir, final String name, final Pathway pathway) {
         try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
-                withKey(name, keyBuffer ->
+                withKey(name.getBytes(StandardCharsets.UTF_8), keyBuffer ->
                         pathwaySerde.writePathway(pathway, 0, valueBuffer ->
                                 db.getPathways().insert(writer, keyBuffer, valueBuffer)));
                 writer.commit();
@@ -198,7 +192,15 @@ public class PathwaysService {
      * aside for this rather than this queueing behind a whole cycle of it; waiting here is bounded by
      * the configured cluster lock timeout, after which the attempt fails and says who was holding it.
      *
-     * <p>A pathway is keyed on its name and the name decides its shard, so this is one shard, once.
+     * <p>A pathway is keyed on its name and the name decides its shard, so this is one shard. Its
+     * history is spread over that shard's live copy and every week bucket the narrowing has moved
+     * older records into, and nothing says which buckets hold this pathway, so every bucket of the
+     * shard is copied down and searched. Only the buckets that had something removed are published
+     * back.
+     *
+     * <p>The buckets are cleared before the live shard. If one fails, the model is still in the live
+     * shard, so the pathway is still listed and the delete can be asked for again; done the other way
+     * round, it would vanish from the list with its archived history left where nothing can reach it.
      *
      * <p>What is forgotten can be learnt again. The next trace down this path builds the pathway
      * afresh, which is the point: this is for a model that has learnt something wrong, not for
@@ -218,10 +220,15 @@ public class PathwaysService {
         }
 
         final int shard = ShardKeyRouter.computeShardIndex(name, Math.max(1, settings.getShardCount()));
+        final byte[] pathwayKey = name.getBytes(StandardCharsets.UTF_8);
         final AtomicBoolean removed = new AtomicBoolean();
         clusterLockService.lock(PathwaysProcessor.lockName(doc.getUuid(), shard), () -> {
             try {
-                shardStore.withShard(doc, shard, localDir -> removeFromShard(localDir, name, removed));
+                for (final String week : shardStore.archivedWeeks(doc, shard)) {
+                    shardStore.withBucket(doc, shard, week, db -> removeFromBucket(db, name, week, pathwayKey));
+                }
+                shardStore.withShard(doc, shard,
+                        localDir -> removeFromShard(localDir, name, pathwayKey, removed));
             } catch (final IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -229,19 +236,19 @@ public class PathwaysService {
         return removed.get();
     }
 
-    // Everything the shard holds about this pathway: what it learnt, every change that taught it, and
-    // every reading of how much had gone through it. Said to have changed the shard only where
-    // something was actually taken out, so a pathway that was not there does not have the model
-    // written back for nothing.
-    private boolean removeFromShard(final Path localDir, final String name, final AtomicBoolean removed) {
+    // Everything the live shard holds about this pathway: what it learnt and all of its history. Said
+    // to have changed the shard only where something was actually taken out, so a pathway that was
+    // not there does not have the model written back for nothing.
+    private boolean removeFromShard(final Path localDir,
+                                    final String name,
+                                    final byte[] pathwayKey,
+                                    final AtomicBoolean removed) {
         try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
                 final boolean[] went = {false};
-                withKey(name, key -> went[0] = db.getPathways().delete(writer, key));
-                final int history = mutationLog.removeAll(writer, db.getMutations(),
-                        name.getBytes(StandardCharsets.UTF_8));
-                final int violations = violationLog.removeAll(writer, db.getViolations(),
-                        name.getBytes(StandardCharsets.UTF_8));
+                withKey(pathwayKey, key -> went[0] = db.getPathways().delete(writer, key));
+                final int history = removeHistory(writer, db, pathwayKey);
+                final int violations = violationLog.removeAll(writer, db.getViolations(), pathwayKey);
                 writer.commit();
                 removed.set(went[0]);
                 LOGGER.info(() -> LogUtil.message(
@@ -252,8 +259,35 @@ public class PathwaysService {
         }
     }
 
-    private static void withKey(final String name, final Consumer<ByteBuffer> consumer) {
-        final byte[] keyBytes = name.getBytes(StandardCharsets.UTF_8);
+    private boolean removeFromBucket(final PathwaysDb db,
+                                     final String name,
+                                     final String week,
+                                     final byte[] pathwayKey) {
+        try (final LmdbWriter writer = db.createWriter()) {
+            final int history = removeHistory(writer, db, pathwayKey);
+            writer.commit();
+            if (history > 0) {
+                LOGGER.info(() -> LogUtil.message(
+                        "Removed pathway {} from the {} bucket: {} history row(s)", name, week, history));
+            }
+            return history > 0;
+        }
+    }
+
+    // Every row about one pathway other than its model: each change and usage reading, each day's
+    // record of what went through it, and the index of which of those days are in a bucket. A bucket
+    // has no index rows of its own, so there that delete finds nothing.
+    private int removeHistory(final LmdbWriter writer, final PathwaysDb db, final byte[] pathwayKey) {
+        int rows = mutationLog.removeAll(writer, db.getMutations(), pathwayKey);
+        rows += db.getObservedValues().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
+        final boolean[] indexed = {false};
+        withKey(pathwayKey, key -> indexed[0] = db.getDayIndex().delete(writer, key));
+        return indexed[0]
+                ? rows + 1
+                : rows;
+    }
+
+    private static void withKey(final byte[] keyBytes, final Consumer<ByteBuffer> consumer) {
         final ByteBuffer keyBuffer = ByteBuffer.allocateDirect(keyBytes.length);
         keyBuffer.put(keyBytes).flip();
         consumer.accept(keyBuffer);

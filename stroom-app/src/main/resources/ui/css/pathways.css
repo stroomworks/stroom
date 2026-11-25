@@ -24,28 +24,6 @@
     --pathway-step-ease: 0.6s;
 }
 
-/* Which node the constraints under it belong to. Inside the box rather than under the panel's label,
- * because anything put between a label and the thing it labels pushes that thing down — and this panel
- * is read beside the drawing, which would then no longer be level with it.
- *
- * The path, root first, which ends in the node's own name: one line saying both what it is and where
- * it sits. Held back, because it is there to say what the table below is about rather than to be read
- * in itself. */
-.pathway-node-path {
-    padding: 4px 4px 0px;
-    color: var(--text-color--disabled);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/* An empty path still makes a line, so the panel under it sits at the same height whether a node is
-   picked out or not. A zero width space rather than a height: the box is border-box here, so a height
-   would have to know what the padding above is and would be wrong the moment that changed. */
-.pathway-node-path:empty::before {
-    content: "\200b";
-}
-
 .pathway {
     position: relative;
     overflow: auto;
@@ -351,7 +329,7 @@
 .grid-lines {
     position: absolute;
     top: 0;
-    left: 400px;
+    left: 400px;              /* base; overridden by an inline left when the column is resized */
     right: 50px;
     bottom: 0;
     background-image:
@@ -462,6 +440,20 @@
     background-color: rgba(255, 140, 66, 0.4);
 }
 
+/* Drag handle on the right edge of the service and operation column; its left is set inline. */
+.operations-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: ew-resize;
+    z-index: 1;
+}
+
+.operations-resize:hover {
+    background-color: rgba(255, 140, 66, 0.4);
+}
+
 .span-info-header {
     flex: 0 0 auto;
     position: relative;       /* anchors the absolutely-positioned close button */
@@ -550,7 +542,7 @@
 .operation-content {
     display: flex;
     align-items: center;
-    width: 400px;
+    width: 400px;             /* base; overridden by an inline width when resized */
     position: relative;
     flex-shrink: 0;
 }
@@ -657,6 +649,15 @@
 
 /* Wrapper contributed to the doc tab's save-toolbar row (via HasToolbar); flex-grow fills the
    width right of the save buttons and pushes the TimeRangeSelector to the right edge. */
+/* The far end of the pathway tab's toolbar, level with Save, for the date being shown. */
+.pathway-toolbar-right {
+    display: flex;
+    flex-grow: 1;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 0 5px;
+}
+
 .traces-toolbar {
     display: flex;
     flex-grow: 1;
@@ -673,6 +674,21 @@
 .trace-row--error .dataGridCell,
 .trace-row--error .dataGridCell * {
     color: var(--text-color--red);
+}
+
+/* The Changes table's Applied Time heading, saying the rows are ordered by it, newest first. The
+   grid draws its own mark only on a heading it will also let the reader click, and this order cannot
+   be changed: the only order that means anything here is the one the changes were made in. So the
+   icon is written beside the name, laid out the way the grid lays out a sortable heading but without
+   the pointer cursor and the hover underline that would offer a click there is nothing behind. */
+.pathway-sorted-header {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.pathway-sorted-header .svgIcon {
+    opacity: 0.7;
 }
 
 /* ---- Trace histogram ---- */
@@ -746,6 +762,30 @@
 
 .histogram-bar--violation:hover {
     background-color: rgba(240, 120, 102, 1);
+}
+
+/* A bar covering a whole day, where the change history does not reach and the model for that day is
+   folded out of its records instead. Hatched because it counts something else: a change bar counts
+   the traces that taught the model in minutes or hours, and this counts what moved between one day
+   and the day before. The two are scaled separately and must never be read against each other. */
+.histogram-bar--day {
+    background-color: transparent;
+    background-image: repeating-linear-gradient(
+        45deg,
+        rgba(100, 181, 246, 0.95) 0 2px,
+        transparent 2px 5px
+    );
+    border-left: 1px solid rgba(100, 181, 246, 0.95);
+    border-right: 1px solid rgba(100, 181, 246, 0.95);
+}
+
+.histogram-bar--day:hover {
+    background-color: transparent;
+    background-image: repeating-linear-gradient(
+        45deg,
+        rgba(144, 202, 249, 1) 0 2px,
+        transparent 2px 5px
+    );
 }
 
 /* Where the row being looked at falls. A line across the bars rather than a bar painted differently,

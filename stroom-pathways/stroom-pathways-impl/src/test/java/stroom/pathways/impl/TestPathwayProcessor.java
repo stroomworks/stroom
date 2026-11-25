@@ -34,7 +34,6 @@ import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.otel.trace.TraceRoot;
 import stroom.planb.impl.dao.LmdbWriter;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.planb.impl.dao.trace.TraceDb;
 import stroom.planb.shared.PlanBDoc;
@@ -51,6 +50,7 @@ import java.util.List;
 import java.util.UUID;
 
 public class TestPathwayProcessor {
+
 
     /** Nothing ignored, which is the default. */
     private static final IgnoredAttributes NO_IGNORED = new IgnoredAttributes(List.of());
@@ -158,7 +158,8 @@ public class TestPathwayProcessor {
                             traceDb::findTrace,
                             PathwaysDoc.builder().uuid(UUID.randomUUID().toString()).build(),
                             messageReceiver,
-                            null));
+                            null,
+                            TraceLoader.WITHIN_THE_WINDOW));
             writer.commit();
         }
     }

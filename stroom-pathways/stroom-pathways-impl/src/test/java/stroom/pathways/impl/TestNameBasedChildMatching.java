@@ -27,8 +27,6 @@ import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.pathways.shared.pathway.StringValue;
-import stroom.planb.impl.dao.trace.CanonicalSpanOrder;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 
 import org.junit.jupiter.api.Test;
 
@@ -307,37 +305,6 @@ class TestNameBasedChildMatching {
                 .hasSize(60);
     }
 
-    @Test
-    void aTraceTheModelWasBuiltFromStillMatches() {
-        final PathwaysDoc doc = doc();
-        final Trace learnt = trace(PING, PREPARE, PREPARE);
-        final PathNode root = learn(null, learnt);
-
-        final TracePredicate predicate = new TracePredicate(
-                new CanonicalSpanOrder(doc.getTemporalOrderingTolerance()),
-                new IgnoredSpans(List.of()),
-                new PathKeyFactoryImpl(),
-                Map.of(new NamePathKey(OPERATION), root));
-
-        assertThat(predicate.test(learnt))
-                .as("the matcher lines children up by name the same way the writer does")
-                .isTrue();
-    }
-
-    @Test
-    void aTraceCarryingAnUnknownNameDoesNotMatch() {
-        final PathwaysDoc doc = doc();
-        final PathNode root = learn(null, trace(PING));
-
-        final TracePredicate predicate = new TracePredicate(
-                new CanonicalSpanOrder(doc.getTemporalOrderingTolerance()),
-                new IgnoredSpans(List.of()),
-                new PathKeyFactoryImpl(),
-                Map.of(new NamePathKey(OPERATION), root));
-
-        assertThat(predicate.test(trace(PING, PREPARE))).isFalse();
-    }
-
     // What one trace ran below the root, read off its shape: a run is recorded on the path now
     // rather than gathered onto the node it happened at.
     private static String stepsOf(final PathNode current, final Trace trace) {
@@ -377,7 +344,7 @@ class TestNameBasedChildMatching {
 
     private static NodeMutatorImpl mutator() {
         return new NodeMutatorImpl(
-                new CanonicalSpanOrder(doc().getTemporalOrderingTolerance()), NO_IGNORED,
+                new CanonicalSpanOrder(doc()), NO_IGNORED,
                 new IgnoredSpans(List.of()));
     }
 

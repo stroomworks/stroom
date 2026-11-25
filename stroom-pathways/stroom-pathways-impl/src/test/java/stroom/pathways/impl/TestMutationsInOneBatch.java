@@ -35,7 +35,6 @@ import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.planb.impl.dao.LmdbWriter;
-import stroom.planb.impl.dao.trace.IgnoredSpans;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 
 import org.junit.jupiter.api.Test;
@@ -63,6 +62,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TestMutationsInOneBatch {
 
+
     private static final ByteBufferFactoryImpl BYTE_BUFFER_FACTORY = new ByteBufferFactoryImpl();
     private static final ByteBuffers BYTE_BUFFERS = new ByteBuffers(BYTE_BUFFER_FACTORY);
     private static final IgnoredAttributes NO_IGNORED = new IgnoredAttributes(List.of());
@@ -76,6 +76,7 @@ class TestMutationsInOneBatch {
     private static final byte NODE_MARKER = 2;
     private static final byte TRACE_MARKER = 3;
     private static final byte COUNTS_MARKER = 4;
+    private static final byte HIGHEST_MARKER = 5;
 
     @Test
     void everyChangeIsKeptAndNumberedInOrder(@TempDir final Path dir) {
@@ -310,7 +311,7 @@ class TestMutationsInOneBatch {
     // Every marker counted on one pass, because each open of the environment maps a region of its own
     // and a test that opens it once per question runs the JVM out of room.
     private static long[] rowsByMarker(final Path dir) {
-        final long[] counts = new long[COUNTS_MARKER + 1];
+        final long[] counts = new long[HIGHEST_MARKER + 1];
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, true)) {
             db.getMutations().iterate((key, val) -> counts[key.get(key.limit() - Long.BYTES - 1)]++);
         }
@@ -457,7 +458,7 @@ class TestMutationsInOneBatch {
                         doc(),
                         (severity, message) -> {
                         },
-                        null);
+                        null, TraceLoader.WITHIN_THE_WINDOW);
             }
             // A reading says only what moved, so where things stood has to outlive the hold that
             // measured it. The processor does this at the end of every hold.

@@ -25,20 +25,18 @@ import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.FindPathwayViolationCriteria;
+import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
 import stroom.pathways.shared.UpdatePathway;
-import stroom.pathways.shared.pathway.Pathway;
-import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.util.shared.EntityServiceException;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
-import java.util.List;
 
 @AutoLogged
 class PathwaysResourceImpl implements PathwaysResource {
@@ -110,13 +108,7 @@ class PathwaysResourceImpl implements PathwaysResource {
 
     @AutoLogged(OperationType.UNLOGGED)
     @Override
-    public List<PathwayUsage> findUsage(final FindPathwayMutationCriteria criteria) {
-        return pathwaysServiceProvider.get().findUsage(criteria);
-    }
-
-    @AutoLogged(OperationType.UNLOGGED)
-    @Override
-    public Pathway fetchPathway(final FetchPathwayRequest request) {
+    public PathwayAsAt fetchPathway(final FetchPathwayRequest request) {
         return pathwaysServiceProvider.get().fetchPathway(request);
     }
 
