@@ -8,7 +8,7 @@
     <g:FlowPanel styleName="max form">
         <form:FormGroup identity="EmbeddingModel"
                         label="Embedding Model"
-                        helpText="The AI model used to turn this field's text into vectors, both when indexing and when building a query. Choose an OpenAI model document.">
+                        helpText="The AI model used to turn this field's text into vectors, both when indexing and when building a query. Choose an AI Model document.">
             <dd:DropDownBox ui:field="embeddingModel"/>
         </form:FormGroup>
         <form:FormGroup identity="vectorSimilarityFunctionType"
@@ -40,7 +40,7 @@
         </form:FormGroup>
         <form:FormGroup identity="RerankModel"
                         label="Reranking Model"
-                        helpText="The AI model used to rerank the results of a vector search by relevance. Reranking only happens when the query asks for the field's rerank score. Choose an OpenAI model document.">
+                        helpText="The AI model used to rerank the results of a vector search by relevance. Reranking only happens when the query asks for the field's rerank score. Choose an AI Model document.">
             <dd:DropDownBox ui:field="rerankModel"/>
         </form:FormGroup>
         <form:FormGroup identity="rerankModelType"

@@ -14637,6 +14637,7 @@ components:
           - DELETE
           - DEPENDENCIES
           - DISABLE
+          - DOCUMENT_AI_MODEL
           - DOCUMENT_ANALYTIC_OUTPUT_STORE
           - DOCUMENT_ANALYTIC_RULE
           - DOCUMENT_ANNOTATIONS_INDEX
@@ -14656,7 +14657,6 @@ components:
           - DOCUMENT_GIT_REPO_FOLDER
           - DOCUMENT_INDEX
           - DOCUMENT_KAFKA_CONFIG
-          - DOCUMENT_OPEN_AI
           - DOCUMENT_PATHWAYS
           - DOCUMENT_PIPELINE
           - DOCUMENT_PLAN_B
@@ -19750,6 +19750,7 @@ components:
           - DELETE
           - DEPENDENCIES
           - DISABLE
+          - DOCUMENT_AI_MODEL
           - DOCUMENT_ANALYTIC_OUTPUT_STORE
           - DOCUMENT_ANALYTIC_RULE
           - DOCUMENT_ANNOTATIONS_INDEX
@@ -19769,7 +19770,6 @@ components:
           - DOCUMENT_GIT_REPO_FOLDER
           - DOCUMENT_INDEX
           - DOCUMENT_KAFKA_CONFIG
-          - DOCUMENT_OPEN_AI
           - DOCUMENT_PATHWAYS
           - DOCUMENT_PIPELINE
           - DOCUMENT_PLAN_B

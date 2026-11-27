@@ -98,7 +98,7 @@ public interface EditorsScreenGinjector extends ScreenGinjector {
     /// @return A Git Repository's editor, as `GitRepoPlugin` opens it.
     GitRepoEditor getGitRepoEditor();
 
-    /// @return An OpenAI Model's editor, as `OpenAIModelPlugin` opens it.
+    /// @return An AI Model's editor, as `OpenAIModelPlugin` opens it.
     OpenAIModelEditor getOpenAIModelEditor();
 
     /// @return A Pathways document's editor, as `PathwaysPlugin` opens it.

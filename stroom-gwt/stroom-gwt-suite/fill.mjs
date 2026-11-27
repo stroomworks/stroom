@@ -46,7 +46,7 @@ const ONLY = env('ONLY') ? new Set(env('ONLY').split(',').map((s) => s.trim())) 
 const SEEDED = [
   ['Documentation', 'Seed Documentation'],
   ['Elastic Cluster', 'Seed Elastic Cluster'],
-  ['OpenAI Model', 'Seed OpenAI Model'],
+  ['AI Model', 'Seed AI Model'],
   ['S3 Configuration', 'Seed S3 Configuration'],
   ['Elastic Index', 'Seed Elastic Index'],
   ['Pathways', 'Seed Pathways'],

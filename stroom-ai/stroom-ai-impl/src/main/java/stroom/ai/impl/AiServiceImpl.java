@@ -352,7 +352,7 @@ public class AiServiceImpl implements AiService {
                 return byUuid;
             }
 
-            LOGGER.debug(() -> "Unable to find OpenAI model by UUID '" + nameOrUuid + "', trying by name");
+            LOGGER.debug(() -> "Unable to find AI Model by UUID '" + nameOrUuid + "', trying by name");
             final List<DocRef> byName = store.findByName(nameOrUuid);
             if (NullSafe.isEmptyCollection(byName)) {
                 return Optional.empty();
@@ -360,7 +360,7 @@ public class AiServiceImpl implements AiService {
             if (byName.size() > 1) {
                 // The store orders by UUID, which is random, so this says which one we used rather than
                 // implying a rule about which one it will be.
-                LOGGER.info(() -> "Multiple OpenAI models found with name '" + nameOrUuid
+                LOGGER.info(() -> "Multiple AI Models found with name '" + nameOrUuid
                                   + "' - using " + byName.getFirst());
             }
             return Optional.of(byName.getFirst());
@@ -375,7 +375,7 @@ public class AiServiceImpl implements AiService {
         // on every call, not just on a cache miss. The read is cheap as the doc store caches documents.
         final OpenAIModelDoc modelDoc = getOpenAIModelDoc(modelRef);
         if (modelDoc == null) {
-            throw new RuntimeException("Unable to read OpenAI model " + modelRef);
+            throw new RuntimeException("Unable to read AI Model " + modelRef);
         }
 
         // Key on the UUID rather than the whole doc so that a rename does not miss the cache. A change to

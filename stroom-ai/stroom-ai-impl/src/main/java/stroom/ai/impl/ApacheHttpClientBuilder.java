@@ -29,7 +29,7 @@ import dev.langchain4j.http.client.HttpClientBuilder;
 import java.time.Duration;
 
 /// A langchain4j [HttpClientBuilder] that creates [ApacheHttpClient] instances from the HTTP client
-/// configuration held on an OpenAI Model document.
+/// configuration held on an AI Model document.
 ///
 /// The document's configuration is the only source of the connection and read timeouts. langchain4j's
 /// model classes always push their own timeouts into the builder (e.g. `OpenAiChatModel` pushes 15s/60s
@@ -43,7 +43,7 @@ public class ApacheHttpClientBuilder implements HttpClientBuilder {
     private final HttpClientConfiguration httpClientConfiguration;
 
     /// @param httpClientProviderCache The cache to obtain the underlying Apache HTTP clients from.
-    /// @param httpClientConfiguration The HTTP client configuration resolved from the OpenAI Model
+    /// @param httpClientConfiguration The HTTP client configuration resolved from the AI Model
     ///                                document. Its timeouts are used as-is for every client built.
     public ApacheHttpClientBuilder(final HttpClientProviderCache httpClientProviderCache,
                                    final HttpClientConfiguration httpClientConfiguration) {

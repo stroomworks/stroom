@@ -253,7 +253,7 @@ const SPECS = [
   // @PUT /rename, @DELETE /delete.
   ...[
     [null, 'Folder'],
-    ...['Dictionary', 'Documentation', 'Elastic Cluster', 'Git Repo', 'Kafka Configuration', 'OpenAI Model',
+    ...['AI Model', 'Dictionary', 'Documentation', 'Elastic Cluster', 'Git Repo', 'Kafka Configuration',
       'S3 Configuration', 'Script', 'Visualisation'].map((t) => ['Configuration', t]),
     ...['Feed', 'Pipeline'].map((t) => ['Data Processing', t]),
     ...['Elastic Index', 'Lucene Index', 'Plan B', 'Solr Index', 'Statistic Store', 'Traces', 'View']

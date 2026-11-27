@@ -28,7 +28,7 @@ import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.web.bindery.event.shared.EventBus;
 
-/// An OpenAI model's editor: its Settings, Documentation and Permissions tabs (see
+/// An AI Model's editor: its Settings, Documentation and Permissions tabs (see
 /// [DocumentEditor]).
 public class OpenAIModelEditor extends DocumentEditor<OpenAIModelDoc> {
 

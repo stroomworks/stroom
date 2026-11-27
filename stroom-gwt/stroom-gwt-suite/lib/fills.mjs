@@ -233,7 +233,7 @@ export const FILLS = {
   },
 
   'Elastic Cluster': async (page) => {
-    // The API key is an Access Token credential chosen by name (filled as the OpenAI Model's is).
+    // The API key is an Access Token credential chosen by name (filled as the AI Model's is).
     // The timeouts, TLS and proxy are in the HTTP client configuration dialog (Set Http Client
     // Config), which isn't filled.
     const n = await setFields(page, [
@@ -244,7 +244,7 @@ export const FILLS = {
     return `${n} settings + documentation`;
   },
 
-  'OpenAI Model': async (page) => {
+  'AI Model': async (page) => {
     const n = await setFields(page, [
       ['Base URL (optional)', 'https://openai.seed.invalid/v1'],
       ['API Key (optional)', 'sk-seed-0000000000000000'],
@@ -252,7 +252,7 @@ export const FILLS = {
       ['Maximum context window tokens', '128000'],
       ['Embedding model dimensions', '1536'],
     ]);
-    await fillDocumentationTab(page, '# Seed OpenAI Model\n\nA fake model definition, for baselines only.');
+    await fillDocumentationTab(page, '# Seed AI Model\n\nA fake model definition, for baselines only.');
     return `${n} settings + documentation`;
   },
 

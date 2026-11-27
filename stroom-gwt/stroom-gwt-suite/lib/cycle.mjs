@@ -799,7 +799,7 @@ export async function runDocCycle(page, spec, { guard, settle, log = () => {} })
     const n = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
     return [...document.querySelectorAll('.explorer-cell')]
       // The name without the icon's own text: an inline SVG's <style> or <title> is in textContent
-      // (Elastic Index's `.st0{fill:…}`, OpenAI Model's "OpenAI icon"), so a name never matched.
+      // (Elastic Index's `.st0{fill:…}`, AI Model's "AI Model icon"), so a name never matched.
       .map((c) => `${n(c.querySelector('.explorer-cell__icon')?.getAttribute('title'))}|${n([...c.querySelectorAll('*:not(svg):not(svg *)')]
         .filter((e) => !e.children.length).map((e) => e.textContent).join(' '))}`);
   }).catch(() => []);

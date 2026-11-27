@@ -37,7 +37,7 @@ public class MockAiModule extends AbstractModule {
         // Backs the ai() StroomQL function, see ExpressionContextFactory.
         bind(AiProvider.class).to(AiProviderImpl.class);
 
-        // OpenAI Model
+        // AI Model
         bind(OpenAIModelStore.class).to(OpenAIModelStoreImpl.class);
     }
 }

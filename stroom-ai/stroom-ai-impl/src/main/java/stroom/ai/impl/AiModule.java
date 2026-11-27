@@ -38,7 +38,7 @@ public class AiModule extends AbstractModule {
         // Backs the ai() StroomQL function, see ExpressionContextFactory.
         bind(AiProvider.class).to(AiProviderImpl.class);
 
-        // OpenAI Model
+        // AI Model
         DocumentStoreBinder.create(binder())
                 .bind(OpenAIModelDoc.TYPE, OpenAIModelStore.class, OpenAIModelStoreImpl.class);
 

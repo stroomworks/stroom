@@ -83,7 +83,7 @@ public class OpenAIModelResourceImpl implements OpenAIModelResource, FetchWithUu
     }
 
     @Override
-    @AutoLogged(value = OperationType.PROCESS, verb = "Validate OpenAI model")
+    @AutoLogged(value = OperationType.PROCESS, verb = "Validate AI Model")
     public OpenAIModelTestResponse validateModel(final OpenAIModelDoc modelDoc) {
         if (NullSafe.isEmptyString(modelDoc.getModelId())) {
             return new OpenAIModelTestResponse(false, "Model ID must not be empty");

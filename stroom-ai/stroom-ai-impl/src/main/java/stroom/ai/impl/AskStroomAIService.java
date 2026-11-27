@@ -211,7 +211,7 @@ public class AskStroomAIService {
                     responseText = "The AI model took too long to respond and the request "
                                    + "timed out. This can happen with complex questions, large "
                                    + "context, or reasoning models. You can increase the timeout "
-                                   + "in the OpenAI Model document's HTTP Client Configuration "
+                                   + "in the AI Model document's HTTP Client Configuration "
                                    + "settings (timeout field).";
                 } else {
                     responseText = e.getMessage();
@@ -1317,13 +1317,13 @@ public class AskStroomAIService {
 
         final DocRef docRef = config.getModelRef();
         if (!OpenAIModelDoc.TYPE.equals(docRef.getType())) {
-            throw new RuntimeException("Default OpenAI API doc ref is incorrect");
+            throw new RuntimeException("Default AI Model doc ref is incorrect");
         }
 
         // User only needs Use perm on the model doc (and Use on any Credential in the model)
         final OpenAIModelDoc openAIModelDoc = securityContext.useAsReadResult(() ->
                 openAIModelStore.readDocument(docRef));
-        Objects.requireNonNull(openAIModelDoc, "Default OpenAI API doc cannot be found");
+        Objects.requireNonNull(openAIModelDoc, "Default AI Model doc cannot be found");
         return openAIModelDoc;
     }
 

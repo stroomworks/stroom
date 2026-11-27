@@ -40,7 +40,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-/// An OpenAI model's Settings tab ([OpenAIModelSettings]): how to reach the model and what it can
+/// An AI Model's Settings tab ([OpenAIModelSettings]): how to reach the model and what it can
 /// do, and a test of the model with them. Read only as its document is.
 public class OpenAIModelSettingsController extends Controller {
 

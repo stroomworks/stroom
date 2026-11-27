@@ -139,7 +139,7 @@ public final class StartupFixtures {
             {"INDEXING", "View", "View", "DOCUMENT_VIEW"},
             {"CONFIGURATION", "Dictionary", "Dictionary", "DOCUMENT_DICTIONARY"},
             {"CONFIGURATION", "GitRepo", "Git Repo", "DOCUMENT_GIT_REPO_FOLDER"},
-            {"CONFIGURATION", "OpenAIModel", "OpenAI Model", "DOCUMENT_OPEN_AI"},
+            {"CONFIGURATION", "OpenAIModel", "AI Model", "DOCUMENT_AI_MODEL"},
             {"CONFIGURATION", "S3Config", "S3 Configuration", "DOCUMENT_S3"},
             {"CONFIGURATION", "Script", "Script", "DOCUMENT_SCRIPT"},
             {"CONFIGURATION", "Documentation", "Documentation", "DOCUMENT_DOCUMENTATION"},

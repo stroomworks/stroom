@@ -63,7 +63,7 @@ public final class ElasticClusterEditorStories {
               "description": "# Cluster docs",
               "connection": {"connectionUrls": ["https://es-1:9200", "https://es-2:9200"]API_KEY}}""";
 
-    // ElasticClusterResource.getDefaultHttpClientConfig() (as the OpenAI model stories')
+    // ElasticClusterResource.getDefaultHttpClientConfig() (as the AI Model stories')
     private static final String DEFAULT_HTTP_CLIENT_CONFIG = """
             {"connectionRequestTimeout": {"time": 2, "timeUnit": "MINUTES"},
               "connectionTimeout": {"time": 2, "timeUnit": "MINUTES"}, "cookiesEnabled": false,

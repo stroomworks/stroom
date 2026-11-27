@@ -68,7 +68,7 @@ const ONLY = env('ONLY') ? new Set(env('ONLY').split(',').map((s) => s.trim())) 
 const SEEDS = [
   ['Configuration', 'Documentation', 'Seed Documentation'],
   ['Configuration', 'Elastic Cluster', 'Seed Elastic Cluster'],
-  ['Configuration', 'OpenAI Model', 'Seed OpenAI Model'],
+  ['Configuration', 'AI Model', 'Seed AI Model'],
   ['Configuration', 'S3 Configuration', 'Seed S3 Configuration'],
   ['Indexing', 'Elastic Index', 'Seed Elastic Index'],
   ['Indexing', 'Pathways', 'Seed Pathways'],
@@ -103,7 +103,7 @@ const readTree = () =>
     return [...document.querySelectorAll('.explorer-cell')].map((c) => ({
       type: norm(c.querySelector('.explorer-cell__icon')?.getAttribute('title')),
       // Not textContent: an inline SVG icon's <style> or <title> is text too (Elastic Index's
-      // `.st0{fill:…}`, OpenAI Model's "OpenAI icon"), so the name never matched for those types.
+      // `.st0{fill:…}`, AI Model's "AI Model icon"), so the name never matched for those types.
       label: norm([...c.querySelectorAll('*:not(svg):not(svg *)')].filter((e) => !e.children.length).map((e) => e.textContent).join(' ')),
     }));
   });

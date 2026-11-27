@@ -158,8 +158,8 @@ public class DocumentTypeRegistry {
     public static final DocumentType OPENAI_MODEL_DOCUMENT_TYPE = new DocumentType(
             DocumentTypeGroup.CONFIGURATION,
             "OpenAIModel",
-            "OpenAI Model",
-            SvgImage.DOCUMENT_OPEN_AI);
+            "AI Model",
+            SvgImage.DOCUMENT_AI_MODEL);
     public static final DocumentType PIPELINE_DOCUMENT_TYPE = new DocumentType(
             DocumentTypeGroup.DATA_PROCESSING,
             "Pipeline",

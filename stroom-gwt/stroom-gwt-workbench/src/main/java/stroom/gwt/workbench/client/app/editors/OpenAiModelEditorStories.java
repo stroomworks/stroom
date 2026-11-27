@@ -41,7 +41,7 @@ import java.util.List;
 import java.util.Map;
 
 /// The `App/Editors/OpenAiModelEditor` stories, showing Stroom's real [OpenAIModelEditor] (an
-/// OpenAI Model's tab: Settings, Documentation and Permissions) with fake REST replies.
+/// AI Model's tab: Settings, Documentation and Permissions) with fake REST replies.
 ///
 /// As `OpenAIModelPlugin` does, the story fetches the document (`GET /openAIModel/v1/{uuid}`) and
 /// reads it into the editor ([DocEditors#open]). The other routes:

@@ -30,7 +30,7 @@ import com.google.gwt.uibinder.client.UiBinder;
 import com.google.gwt.uibinder.client.UiField;
 import com.google.gwt.user.client.ui.Widget;
 
-/// An OpenAI model's Settings tab: the API's base URL, the API key credential, the model's id, its
+/// An AI Model's Settings tab: the API's base URL, the API key credential, the model's id, its
 /// context window, reasoning effort and embedding dimensions, and buttons to set the HTTP client
 /// configuration and to test the model.
 public class OpenAIModelSettings extends Component {

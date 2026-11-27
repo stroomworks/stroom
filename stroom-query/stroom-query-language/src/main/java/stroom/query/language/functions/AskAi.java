@@ -34,7 +34,7 @@ import java.util.function.Supplier;
                         args = {
                                 @FunctionArg(
                                         name = "model",
-                                        description = "The name or UUID of the OpenAI Model document to use.",
+                                        description = "The name or UUID of the AI Model document to use.",
                                         argType = ValString.class),
                                 @FunctionArg(
                                         name = "message",
@@ -44,7 +44,7 @@ import java.util.function.Supplier;
                         args = {
                                 @FunctionArg(
                                         name = "model",
-                                        description = "The name or UUID of the OpenAI Model document to use.",
+                                        description = "The name or UUID of the AI Model document to use.",
                                         argType = ValString.class),
                                 @FunctionArg(
                                         name = "message",

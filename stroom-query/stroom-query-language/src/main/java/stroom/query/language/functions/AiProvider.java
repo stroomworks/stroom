@@ -25,7 +25,7 @@ public interface AiProvider {
     /**
      * Ask the model identified by {@code modelNameOrUuid} the supplied question.
      *
-     * @param modelNameOrUuid The name or UUID of the OpenAI model document to use.
+     * @param modelNameOrUuid The name or UUID of the AI Model document to use.
      * @param systemPrompt    The system prompt to send ahead of the message. May be null.
      * @param message         The message to ask the model.
      * @return Never null. The model's answer, {@link ValNull#INSTANCE} if it had nothing to say, or a

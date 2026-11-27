@@ -91,7 +91,7 @@ class TestApacheHttpClientBuilder {
     @Test
     void testChatModelUsesConfiguredTimeouts() {
         // Regression test for gh-6017. OpenAiChatModel pushes a 60s read timeout into the builder,
-        // which used to replace the timeout configured on the OpenAI Model document.
+        // which used to replace the timeout configured on the AI Model document.
         when(httpClientProviderCache.get(any()))
                 .thenThrow(new IllegalStateException(STOP_MESSAGE));
 
