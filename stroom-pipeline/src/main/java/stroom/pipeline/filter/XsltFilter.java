@@ -69,7 +69,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
-import javax.xml.transform.ErrorListener;
 import javax.xml.transform.SourceLocator;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.sax.SAXResult;
@@ -108,7 +107,7 @@ public class XsltFilter extends AbstractXMLFilter implements SupportsCodeInjecti
     private final Provider<PipelineHolder> pipelineHolder;
     private final PipelineDocFinder<XsltDoc> pipelineDocFinder;
 
-    private ErrorListener errorListener;
+    private ErrorListenerAdaptor errorListener;
 
     private DocRef xsltRef;
     private String xsltNamePattern;
@@ -304,11 +303,7 @@ public class XsltFilter extends AbstractXMLFilter implements SupportsCodeInjecti
             }
             final Throwable throwable = unwrapException(e);
 
-            errorReceiverProxy.log(Severity.FATAL_ERROR,
-                    getLocation(throwable),
-                    getElementId(),
-                    throwable.toString(),
-                    throwable);
+            logFatal(throwable);
             // If we aren't stepping then throw an exception to terminate early.
             if (!pipelineContext.isStepping()) {
                 throw LoggedException.wrap(throwable);
@@ -336,11 +331,7 @@ public class XsltFilter extends AbstractXMLFilter implements SupportsCodeInjecti
                     }
                     final Throwable throwable = unwrapException(e);
 
-                    errorReceiverProxy.log(Severity.FATAL_ERROR,
-                            getLocation(throwable),
-                            getElementId(),
-                            throwable.toString(),
-                            throwable);
+                    logFatal(throwable);
                     // If we aren't stepping then throw an exception to terminate early.
                     if (!pipelineContext.isStepping()) {
                         throw LoggedException.wrap(throwable);
@@ -452,6 +443,21 @@ public class XsltFilter extends AbstractXMLFilter implements SupportsCodeInjecti
         }
 
         return null;
+    }
+
+    /// Logs what stopped the transform, unless the error listener has already logged it: Saxon reports a
+    /// fatal error to the listener and then throws the same exception, and logging both would put the one
+    /// failure on the error stream twice, in two wordings. The XSLT or XPath error code, where there is one,
+    /// goes in front of the message.
+    private void logFatal(final Throwable throwable) {
+        if (errorListener != null && errorListener.reported(throwable)) {
+            return;
+        }
+        errorReceiverProxy.log(Severity.FATAL_ERROR,
+                getLocation(throwable),
+                getElementId(),
+                ErrorListenerAdaptor.withCode(throwable, throwable.toString()),
+                throwable);
     }
 
     private Throwable unwrapException(final Throwable e) {

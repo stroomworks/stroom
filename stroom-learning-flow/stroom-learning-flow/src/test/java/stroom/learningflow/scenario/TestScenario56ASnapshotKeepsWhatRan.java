@@ -28,6 +28,7 @@ import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Snapshots.Snapshot;
 import stroom.learningflow.stage.Stage;
 import stroom.learningflow.stage.StageRun;
+import stroom.learningflow.transformation.TemplateTies;
 import stroom.meta.api.StandardHeaderArguments;
 import stroom.pipeline.shared.XsltDoc;
 import stroom.pipeline.shared.data.PipelineProperty;
@@ -78,7 +79,8 @@ class TestScenario56ASnapshotKeepsWhatRan {
                 .containsExactly(first);
         assertThat(scenarios.snapshots.byId(first).orElseThrow().code().values())
                 .describedAs("the code each element ran with")
-                .anySatisfy(code -> assertThat(code).isEqualTo(LOGON_ONLY))
+                // A learned stylesheet is stored, and so snapshotted, as it ran: set to fail on a tie
+                .anySatisfy(code -> assertThat(code).isEqualTo(TemplateTies.strict(LOGON_ONLY)))
                 .anySatisfy(code -> assertThat(code).isEqualTo(CSV.configuration()));
 
         // A stream falls short under the binding and is deferred against that snapshot.
@@ -98,7 +100,7 @@ class TestScenario56ASnapshotKeepsWhatRan {
         assertThat(rebound.getSnapshot()).describedAs("a new snapshot").isNotEqualTo(first);
         assertThat(scenarios.stores.pipelines.list()).describedAs("no new fragment was written").hasSize(1);
         assertThat(scenarios.stores.xslts.list()).describedAs("nor a new stylesheet").hasSize(1);
-        assertThat(stylesheet(scenarios, rebound.getPipeline())).isEqualTo(TRANSLATES_BOTH);
+        assertThat(stylesheet(scenarios, rebound.getPipeline())).isEqualTo(TemplateTies.strict(TRANSLATES_BOTH));
         assertThat(scenarios.snapshots.forBinding(learned.getUuid())).extracting(Snapshot::id)
                 .containsExactly(first, rebound.getSnapshot());
 
@@ -193,7 +195,7 @@ class TestScenario56ASnapshotKeepsWhatRan {
         final Script relearning = script(scenarios, TRANSLATES_BOTH);
         scenarios.worker(relearning).advance(10);
         relearning.verifyExhausted();
-        assertThat(stylesheet(scenarios, learned.getPipeline())).isEqualTo(TRANSLATES_BOTH);
+        assertThat(stylesheet(scenarios, learned.getPipeline())).isEqualTo(TemplateTies.strict(TRANSLATES_BOTH));
 
         // Reprocessed as processed, the first stream goes back through the code that produced its output (the
         // logon-only stylesheet), even though the fragment now translates both.

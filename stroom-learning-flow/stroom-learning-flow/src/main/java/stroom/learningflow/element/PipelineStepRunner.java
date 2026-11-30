@@ -21,6 +21,8 @@ import stroom.learningflow.fragment.PipelineRuns;
 import stroom.learningflow.learning.InputKind;
 import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.learning.StepRunner;
+import stroom.learningflow.transformation.TemplateTies;
+import stroom.learningflow.transformation.XsltStep;
 import stroom.pipeline.errorhandler.ErrorReceiver;
 import stroom.pipeline.errorhandler.ErrorReceiverProxy;
 import stroom.pipeline.errorhandler.LoggedException;
@@ -146,9 +148,14 @@ public final class PipelineStepRunner implements StepRunner {
         // asked for runs with that configuration.
         final InjectedCode injectedCode = injectedCodeProvider.get();
         final Map<String, String> borrowed = injectedCode.asMap();
-        final String code = configuration == null
+        final String given = configuration == null
                 ? fixedConfiguration().orElse(null)
                 : configuration;
+        // A learned stylesheet always runs set to fail on a record that matches two template rules of the
+        // same priority, as it will when served, so that the model is told of the tie (see TemplateTies)
+        final String code = XsltStep.ELEMENT_TYPE.equals(elementType())
+                ? TemplateTies.strict(given)
+                : given;
         injectedCode.set(code == null
                 ? Map.of()
                 : Map.of(id, code));

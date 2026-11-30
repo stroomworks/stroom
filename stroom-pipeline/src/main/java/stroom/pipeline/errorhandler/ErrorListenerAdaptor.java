@@ -21,6 +21,7 @@ import stroom.util.shared.ElementId;
 import stroom.util.shared.Location;
 import stroom.util.shared.Severity;
 
+import net.sf.saxon.trans.XPathException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.SAXParseException;
@@ -36,6 +37,9 @@ public class ErrorListenerAdaptor implements ErrorListener {
     private final ElementId elementId;
     private final LocationFactory locationFactory;
     private final ErrorReceiver errorReceiver;
+    /// The last exception reported as fatal, so that whoever catches it when the transform stops can tell
+    /// that it has already been logged (see [#reported]).
+    private TransformerException lastFatal;
 
     public ErrorListenerAdaptor(final ElementId elementId,
                                 final LocationFactory locationFactory,
@@ -57,7 +61,35 @@ public class ErrorListenerAdaptor implements ErrorListener {
 
     @Override
     public void fatalError(final TransformerException exception) throws TransformerException {
+        lastFatal = exception;
         log(Severity.FATAL_ERROR, exception);
+    }
+
+    /// Whether this listener has already logged a throwable as a fatal error. Saxon reports a fatal error
+    /// to the listener and then throws the same exception, so a caller that logs what it catches would
+    /// otherwise log each failure twice, in two different wordings.
+    ///
+    /// @param throwable What the caller caught, unwrapped to the transformer exception.
+    /// @return Whether it is the exception this listener last reported as fatal.
+    public boolean reported(final Throwable throwable) {
+        return throwable != null && throwable == lastFatal;
+    }
+
+    /// Describes an exception for the error stream, with the XSLT or XPath error code in front where it has
+    /// one (e.g. `XTDE0540: Ambiguous rule match for ...`), as Saxon itself writes it. The code is the
+    /// stable part of the message: the words after it can change between Saxon versions.
+    ///
+    /// @param exception The exception.
+    /// @param message   What to say about it.
+    /// @return The message, with the code in front where there is one and it is not already there.
+    public static String withCode(final Throwable exception, final String message) {
+        if (exception instanceof final XPathException xPathException) {
+            final String code = xPathException.getErrorCodeLocalPart();
+            if (code != null && !code.isBlank() && (message == null || !message.startsWith(code))) {
+                return code + ": " + message;
+            }
+        }
+        return message;
     }
 
     private void log(final Severity severity, final TransformerException exception) {
@@ -84,6 +116,6 @@ public class ErrorListenerAdaptor implements ErrorListener {
             location = locationFactory.create();
         }
 
-        errorReceiver.log(severity, location, elementId, exception.getMessage(), exception);
+        errorReceiver.log(severity, location, elementId, withCode(exception, exception.getMessage()), exception);
     }
 }

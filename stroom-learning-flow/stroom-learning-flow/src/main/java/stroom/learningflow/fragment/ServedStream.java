@@ -40,13 +40,17 @@ import java.util.Optional;
 ///                    and the bytes it read. Without this a run could only report what came out, and a
 ///                    stream the translation had stopped being able to read would look exactly like a
 ///                    stream with nothing in it.
+/// @param stopped     Where an element of the fragment logged a fatal error and the run ended before the end
+///                    of the stream, where and why. Without this, a run that stopped partway would look like
+///                    a stream that held only the records before the error.
 public record ServedStream(int records,
                            double meanTotal,
                            List<StoredError> diagnostics,
                            Optional<RecordShortfall> shortfall,
                            int skipped,
                            List<String> skipReasons,
-                           InputRead input) {
+                           InputRead input,
+                           Optional<StoppedRun> stopped) {
 
     public ServedStream {
         diagnostics = List.copyOf(diagnostics);
@@ -54,9 +58,32 @@ public record ServedStream(int records,
         input = input == null
                 ? InputRead.UNKNOWN
                 : input;
+        stopped = stopped == null
+                ? Optional.empty()
+                : stopped;
     }
 
-    /// Whether every record judged cleared the bar.
+    /// A run that was not stopped by a fatal error.
+    ///
+    /// @param records     How many records were judged, including the one that fell short.
+    /// @param meanTotal   The mean of the records' weighted totals over the per-record gates.
+    /// @param diagnostics What the fragment's elements logged over the run, with duplicates removed.
+    /// @param shortfall   The record that fell short, where one did.
+    /// @param skipped     How many records the translation declared it deliberately skipped.
+    /// @param skipReasons The reasons the translation gave for the skips.
+    /// @param input       What the parser made of the input.
+    public ServedStream(final int records,
+                        final double meanTotal,
+                        final List<StoredError> diagnostics,
+                        final Optional<RecordShortfall> shortfall,
+                        final int skipped,
+                        final List<String> skipReasons,
+                        final InputRead input) {
+        this(records, meanTotal, diagnostics, shortfall, skipped, skipReasons, input, Optional.empty());
+    }
+
+    /// Whether every record judged cleared the bar. A run that stopped on a fatal error may still be clear
+    /// in this sense; see [#stopped].
     public boolean clear() {
         return shortfall.isEmpty();
     }

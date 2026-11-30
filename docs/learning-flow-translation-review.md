@@ -1,6 +1,7 @@
 # Learning Flow: review of the translations it learned
 
-*Written 26 November 2026 · code changes proposed 27 November 2026 · branch `ai_translations_server`*
+*Written 26 November 2026 · code changes proposed 27 November 2026 · second run's csv-mixed faults added
+27 November 2026 · A2 checked against Stroom's Saxon, reviewed and revised 30 November 2026 · branch `ai_translations_server`*
 
 This report looks at the translations Learning Flow learned for the test data sets, and asks how good they
 are: does each event say what the source record says, and where it doesn't, why not. It ends with the
@@ -61,6 +62,13 @@ Nothing in Stroom or the repository was changed by the review.
 Every Poor result was **promoted**: Learning Flow judged it good enough to serve, and a person then
 approved it. That makes them the most important findings for the feature itself, more than for the data
 sets.
+
+A second run of the same data on 27 November learned csv-mixed differently, and that translation, also
+promoted and approved, is **Poor**: every event is dated six years late and the first row is lost. The
+checks did not just miss the date: one of them told the model to change it. In the same run
+gateway-audit lost the second batch's user again, and auditd-ausearch and netfilter were both given up
+after passing their samples. See
+[Second run: csv-mixed approved with two faults](#second-run-csv-mixed-approved-with-two-faults).
 
 ## The Poor results
 
@@ -543,6 +551,157 @@ file's size, for example to 16,384 bytes, then use **Learn again** on the pipeli
 and reprocess the errored stream from the pipeline's processor filter. Without a larger sample it will
 probably fail the same way.
 
+## Second run: csv-mixed approved with two faults
+
+On 27 November the data sets were loaded again into new feeds named `SMART-<DATA-SET>-EVENTS`, each with
+a pipeline `SMART-<DATA-SET>-EVENTS supervised`, in the Explorer folder **Smart Pipelines MCP**, under one
+Learning Flow document of the same name. That document uses the *Standard* check preset, and the model
+is the same. The pipelines have the same elements as in the first run.
+
+csv-mixed (`csv-mixed.csv`: a header and six rows) was learned in attempt 31, promoted with a score of
+0.984 and approved by a person. Its output, stream 2271, has two faults:
+
+| Source row | What was served |
+|---|---|
+| `2020-06-17T08:00:00.000Z,jim,warehouse,logon` | Nothing |
+| `2020-06-17T08:10:00.000Z,bob,office,logon` | `<TimeCreated>2026-06-17T08:10:00.000Z</TimeCreated>`, user bob |
+| … four more rows | … each dated 2026 rather than 2020 |
+
+The first run's csv-mixed translation was sound, so this one is an unlucky draw. But neither fault was
+caught by a check, and one of the checks caused the first fault.
+
+### Fault 1: the year is replaced, because the times check asked for it
+
+The learned XSLT (`SMART-CSV_MIXED-EVENTS supervised learned-xsltFilter`) writes:
+
+```xml
+<!-- the year is taken from the time the stream was received -->
+<xsl:value-of select="stroom:format-date(substring(@value, 6), 'MM-dd''T''HH:mm:ss.SSS''Z''', 'UTC')"/>
+```
+
+`substring(@value, 6)` cuts `2020-` off a timestamp that has a year, and `stroom:format-date` fills in
+the year the stream was received.
+
+The attempt's turns show where this came from. The XSLT's first candidate (turn 240) wrote the time
+correctly, `<xsl:value-of select="@value"/>`. It was refused by the permitted check (outcome
+`PERMITTED_SHORT`) because it used `xsl:message terminate="yes"`, and it was sent back with eight
+shortfalls. The second candidate (turn 242) made three changes, one for each kind of feedback:
+
+- it removed `xsl:message`, which answers the permitted check;
+- it wrote `stroom:feed-name()` in place of the feed name it had written in, which answers the literals
+  check;
+- it replaced the time as above, with a comment that repeats the times check's advice.
+
+The prompts are not recorded (`learning/Question.java`, `summary()`), so the feedback cannot be read
+back, but the times check is the only one that tells the model about `stroom:format-date`:
+
+- **It judges the time against when the stream arrived, not against the source.** `TimesScorer`
+  (`scoring/TimesScorer.java:118`) marks an event time as implausible if it is more than 365 days before
+  the stream was received or more than one day after it (`TimesParameters.java:50`, `:52`). The data is
+  from June 2020 and was received on 27 November 2026, so every correct time failed.
+- **Its message assumes why.** For every time out of the window it says "A timestamp that does not carry
+  its year must take it from the stream, with stroom:format-date(value, pattern), rather than being given
+  one" (`TimesScorer.java:147`). Written for the syslog-style case in
+  `docs/learning-flow-missing-year-hard-coded.md`, it is wrong advice for a timestamp that has a year, and
+  the model followed it.
+- **The wrong answer then passes.** The replaced times are in June 2026, inside the window, so the times
+  check scores the second candidate 1.0.
+- **Being advice did not make it harmless.** Under *Standard* the times check is advice, not a gate
+  (`CheckPreset.java:104`). It could not refuse the first candidate, but its feedback still goes back to
+  the model with the gate's feedback, and that was enough to change the translation.
+
+### Fault 2: the first row is lost, and the parser puts every row in one record
+
+The learned parser (`SMART-CSV_MIXED-EVENTS supervised learned-dsParser`) is:
+
+```xml
+<split delimiter="\n" maxMatch="1">                            <!-- reads the header -->
+  <group><split delimiter=","><var id="heading"/></split></group>
+</split>
+<regex pattern="^[^\n]*\n([\s\S]*?)\n*$" maxMatch="1">         <!-- skips a header again -->
+  <group value="$1"><split delimiter="\n">
+    <group value="$1"><split delimiter=","><data name="$heading$1" value="$1"/></split></group>
+  </split></group>
+</regex>
+```
+
+The first expression consumes the header. The regex then starts at jim's row, and its `^[^\n]*\n`
+discards it as if it were the header. Everything after it goes into **one** record of 20 `data`
+elements, and the XSLT recovers the rows by grouping the fields that follow each `dt`. The stored corpus
+(stream 2264) shows the single record, without jim.
+
+Four checks could have seen this, and none did:
+
+- **Input coverage measured the wrong lines.** It scored 0.936 against a threshold of 0.9: 250 of the
+  input's 267 characters, line breaks excluded. The 17 characters it counted as not consumed are the
+  header, `dt,who,where,what`, which the parser read correctly. jim's row counts as consumed, because
+  coverage marks every character inside a record's range (`extraction/InputCoverage.java:61`), and the
+  regex's match, which is that range, starts at jim's row. So coverage measures the span a match covered,
+  not what became data, and any feedback it gave would have named line 1, the wrong line.
+- **Completeness compared against the parser.** It checks that records in equals events out plus
+  declared skips (`scoring/CompletenessScorer.java`). One record went in and five events came out, and
+  "more out than in" passes, with the comment that this is for the yield check to judge.
+- **The yield check is off under *Standard*** (`CheckPreset.java:92`). Had it been on, it would have
+  scored the transform at 0.2 (five events from one record against an expected one-to-one), below its
+  0.5 threshold. That would have flagged the one-record parse, though not the lost row.
+- **Nothing compares the events with the source rows.** Six non-blank lines after a header, five events
+  and no declared skips is a shortfall that no check counts.
+
+### What the approver saw, and what is now stored
+
+The attempt's evidence lists four gates, all passed: compile 1.0, coverage 0.936, completeness 1.0 and
+conformance 1.0. Nothing in it points to the date or the row. The corpus stream stores the 2026-dated
+output as the expected result for the sample, so a regression check against it would now defend the
+wrong answer.
+
+### The other second-run translations
+
+Each feed had only its base file loaded (for otel-traces, only the two smallest files, each one span).
+The first nine below were promoted with a score of 1.0, approved by a person, and served with no
+errors. Each was checked for record count against the source, for the time
+of the first event against the source, and, for the later four, by reading the learned XSLT.
+
+| Data set | Events / source records | Times | Verdict and notes |
+|---|---|---|---|
+| apache-access | 35 / 35 | `+0100` converted to UTC | Good |
+| fixed-width | 30 / 30 | Correct | Good |
+| records-json | 12 / 12 | Correct | Good |
+| records-jsonl | 12 / 12 | Correct | Good. The first run skipped every record; this run does not |
+| nested-entries | 3 / 3 | 2020 kept | Good |
+| nested-audit | 8 / 8 | 2020 kept | Good. `open` becomes a `View` of the document; unknown actions are declared skipped |
+| csv-multiline | 20 / 20 | Correct | Good. Multi-line notes kept and `""` unescaped; actions other than VIEW and DELETE declared skipped |
+| syslog | 20 / 20 | BSD lines take the year from `stroom:format-date`; RFC 5424 lines kept as written | Good. The right use of `stroom:format-date`, for timestamps that have no year. Messages other than sshd password logons are declared skipped rather than lost |
+| auditd | 23 / 23 | Epoch converted correctly (2025-09-21) | Acceptable with gaps. Still one event per line, as in the first run, so a command and its user are in different events |
+
+**The times check's window does not explain csv-mixed on its own.** nested-entries and nested-audit
+(dated 2020) and auditd (dated about 430 days before the stream arrived) are all outside the times
+check's 365-day window, so by the code each should have been sent the same `stroom:format-date` advice.
+All three kept their correct times. The turns do not record the feedback, so this cannot be confirmed,
+but it suggests the model weighs the advice against the data and usually ignores it. csv-mixed shows
+that it does not always.
+
+The last five data sets finished later. For each, the learned XSLT (for windows-security, the draft in
+the attempt's last turn) was read, and a sample of the output was checked against the source.
+
+| Data set | State | Events / source records | Verdict and notes |
+|---|---|---|---|
+| gateway-audit | Promoted, approved | 24 events and 3 declared skips / 27 records | **Poor** for the second batch, the same fault as the first run. The user is read only from child elements (`user[1]/name`), so every record in batch B-1102, which puts the user in attributes, has `<User><Id/></User>` and a description reading "Logon success for  (, id , domain )". Session ends, the diagnostic and the two batch summaries fall through to a catch-all that writes them as a successful `View` of an object, so a logout is not an `Authenticate` with `Logoff`. `Environment` is the site (`LON`, `NYC`). Heartbeats are declared skipped. Times are right, including the policy change's local time, parsed in the batch's time zone |
+| otel-traces | Promoted, approved | 1 / 1 per stream | Acceptable with gaps, and barely tested: each stream held one span. Start time and duration are right (628 µs from the nanosecond times). `db.user` becomes the user and `db.statement` the command, but the trace, span, parent and link IDs and the duration are only in `Description`, and span status is not mapped |
+| windows-security | Learned, waiting for a person | 15 / 15 in the corpus | Acceptable with gaps. 4624, 4634 and 4688 are mapped properly, with the logon type named and the 7-digit `SystemTime` cut to milliseconds. But `EventSource/User` for a 4624 is the subject, here the machine account `WS01$`, rather than the person who logged on; the logon user is only in `Authenticate`. Any other event ID becomes an event with no action and no declared skip. `Environment` is the invented `Windows` |
+| auditd-ausearch | **Given up** | — | Passed every check on the sample, then failed schema conformance on the whole stream (0.653). The same way the first run's auditd-ausearch stopped; see [Why auditd-ausearch stopped](#why-auditd-ausearch-stopped) |
+| netfilter | **Given up** | — | The same: five transform candidates, the last admitted on the sample, then 0.933 for schema conformance on the whole stream |
+
+**Two of fifteen given up the same way.** Both learners stopped after a candidate that passed the sample
+failed a gate on records the model never saw, which is item 11 and
+[B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11). As before, the attempt
+keeps no evidence of which records failed (its `evidence` and `report` are empty;
+[B2](#b2-keep-the-evidence-of-every-attempt-item-11)). The only trace on the stream is one error line,
+"Given up: Candidate failed the gate Schema conformance (0.653… of 1.0)".
+
+**gateway-audit repeats item 3 and item 4.** Empty identity elements ([A3](#a3-score-elements-written-with-no-value-item-3))
+and sampling every record shape ([B3](#b3-sample-every-kind-of-record-item-4)) would each have caught it,
+in this run as in the first.
+
 ## What Learning Flow should change
 
 Most of the problems above are not one-offs. They are classes of error that a check during learning could
@@ -600,6 +759,23 @@ catch. In rough order of value:
 15. **Use the schema's identity and linkage elements.** None of the later three uses `EventSource/EventId`,
     `SessionId` or `EventChain`, although each source has natural values for them (Windows record and
     logon IDs, span and parent span IDs). A hint in the question text would improve all three.
+16. **Judge an event's time against the source before judging it against the arrival time.** The times
+    check failed csv-mixed's correct 2020 dates for being more than a year before arrival, then told the
+    model to take the year from the stream, and the model did. Before calling a time implausible, the
+    check should look for it in the input record: if the record's own text holds the same date, the
+    time is right however old it is. Only a time whose year is not in the record should get the
+    `stroom:format-date` advice. The message should not assume the cause, and advice that cannot refuse a
+    candidate should be just as careful as a gate, because the model acts on both.
+17. **Measure coverage by what became data, not by what a match spanned.** Coverage counted the header,
+    read correctly into a variable, as lost, and counted jim's row, swallowed by a regex, as consumed. A
+    line should count as consumed when some part of it is written as a `data` value or read into a
+    `var`, not when it falls inside a match.
+18. **Count source rows against events for line-based input.** csv-mixed lost a row while every gate
+    passed, because completeness counts from the parser's records and the parser made one record of the
+    whole file. For a line-oriented input, the non-blank lines (less a header the parser read) should be
+    compared with the events plus declared skips. A parser that makes one record from many lines of
+    line-oriented text should also be flagged, which the yield check would do if it were on in
+    *Standard*.
 
 ## Proposed code changes
 
@@ -647,7 +823,7 @@ unless they begin with a module name. Line numbers were checked again against co
 | Change | Items | Lines (main + tests) | Would have caught | Main risk |
 |---|---|---|---|---|
 | [A1](#a1-refuse-a-translation-that-skips-every-record-item-1) Refuse a translation that skips every record | 1 | 80 + 80 | records-jsonl; gateway-audit drift-3 while serving | The candidate flag set in the wrong place |
-| [A2](#a2-refuse-templates-whose-priorities-tie-item-2) Refuse templates whose priorities tie | 2 | 140 + 120 | records-jsonl | Ties the text scan cannot see |
+| [A2](#a2-refuse-templates-whose-priorities-tie-item-2) Refuse templates whose priorities tie | 2 | 330 + 380 | records-jsonl, while learning; any tie met while serving, by relearning | One record's tie defers a whole stream |
 | [A3](#a3-score-elements-written-with-no-value-item-3) Score elements written with no value | 3 | 280 + 200 | gateway-audit batch 2 | Misreading a schema's types; placeholders |
 | [B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) Park rather than give up when a candidate fails only on unseen records | 11 | Step 1: 25 + 120; step 2: 150 + 150 | auditd-ausearch giving up | More sessions waiting for a person; cost of extra rounds |
 | [B2](#b2-keep-the-evidence-of-every-attempt-item-11) Keep the evidence of parked and given-up attempts | 11 | 70 + 60 | (diagnosis of auditd-ausearch) | Reading rows stored before the change |
@@ -655,7 +831,7 @@ unless they begin with a module name. Line numbers were checked again against co
 | [C1](#c1-act-on-partial-parser-drops-when-serving-item-5) Act on partial parser drops when serving | 5 | 70 + 100 | None observed: a partial loss within the gate | Relearning noisy feeds over and over |
 | [D1](#d1-question-text) Question text | 7, 8, 9, 10, 12, 13, 15 | 25 + 20 | Unmeasured: events-fragments, windows-security, nested-entries, netfilter and others, if the model follows it | No measured effect; regressions elsewhere |
 | [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14) Show the approver what the numbers don't say | 1, 14 | 260 + 150 | records-jsonl (by a person), otel-traces, netfilter, windows-security | Notices nobody reads |
-| **All** | | **about 1,300 + 1,150** | | |
+| **All** | | **about 1,490 + 1,410** | | |
 
 **How the line counts were estimated.** Each count is new or changed lines, including the javadoc and
 comments the project requires, from the size of the code each change touches and of similar code
@@ -788,8 +964,49 @@ today.
 
 **In short.** When two templates match the same record and neither has a priority, XSLT does not say
 which one runs; Saxon picks the last one in the file and logs a warning nobody reads. That is how
-records-jsonl skipped every record. After this change, a stylesheet with such a tie fails its compile
-check, and the model is told how to fix it.
+records-jsonl skipped every record. After this change every learned stylesheet runs with an instruction to
+Saxon to stop with an error, rather than warn, when a record meets a tie, both while it is learned and
+while it is served. While learning, the model is told and asked again; while serving, the stream is
+deferred and the translation relearned from the record that met the tie. A scan of the stylesheet's text
+also finds the common shape before it runs, whatever the sample holds.
+
+**Decided (30 November 2026):** every AI-generated stylesheet includes `<xsl:mode
+on-multiple-match="fail"/>` during learning and at run time, so that a multiple match met while serving
+makes the system relearn the translation.
+
+**Reviewed (30 November 2026).** A Claude Fable model reviewed the first version of this proposal against
+the code and with Saxon. It found that the declaration as first proposed could be switched off by the
+model's own `xsl:mode`, missed `default-mode` and `xsl:catch`, and that the serving half would neither
+start the relearning from the right record nor stop the worker relearning in a loop. This version
+includes those findings. Code references were re-checked after the merge of `b4ba195a6e` (Test button
+and review before approve) on 30 November.
+
+**Built (30 November 2026, uncommitted).** All six steps are built. Where the code differs from the
+proposal below:
+
+- `ambiguities` and `strict` are in a class of their own, `transformation/TemplateTies.java`, rather than
+  in `LearnedStylesheetCheck`, which stays the safety check only. `transformation/StartTags.java` finds the
+  root's and its children's start tags in the text, for `strict` to edit.
+- Step 3's third place covers `PipelineFragmentRunner.run` as well as `serve`, so stepping, reprocessing and
+  the Test button run the stored stylesheet strict too. An as-processed reprocess runs its snapshot's code
+  strict.
+- Step 5 puts the error code in front of the message in `ErrorListenerAdaptor`, where Saxon reports the
+  error, so it applies to every Saxon error and warning in every pipeline, not only to the failure
+  `XsltFilter` catches. `XsltFilter` no longer logs an exception the listener has already logged as fatal.
+  The plain explanation is added by `PipelineRuns.explained`.
+- Step 6 stops only on a fatal error from an element **after** the parser. A parser's own failures stay
+  with the lost-input check, which was made for a parser that no longer reads its feed; treating them as
+  a stop would change its reasons and hold a half-read record. A stop is checked before lost input, in
+  `Stage.stream` and in `HeldPass`, because a stopped run never read the rest of its input. The stop is
+  `fragment/StoppedRun.java`, carried as `ServedStream.stopped`.
+- The test stand-in, `StandInFragmentRunner`, reports a stop too, without the record, because it runs the
+  whole stream at once.
+- Tests: `TestTemplateTies` (34, including real Saxon), `TestCompileScorer`, `TestHeldPass`, additions to
+  `TestPipelineRuns` and `TestFragmentWriter`, `TestErrorListenerAdaptor` in `stroom-pipeline`, the scenario
+  `TestATiedTranslationIsRelearned` (fails without the new `Stage.stream` case: the stream was deferred
+  for lost input instead), and `TestATieStopsTheServedRun` in `stroom-app`, through the real `XsltFilter`.
+  Not written: a test that runs a real processing task to show that the deferral discards the records
+  written before the stop.
 
 **Example.** records-jsonl's stylesheet has these three templates:
 
@@ -810,12 +1027,16 @@ ERROR: The templates matching '/map/map' and '/map/map[string[@key='kind'] = 'lo
 
 The fix is one attribute: `<xsl:template match="/map/map" priority="-1">`. Templates that do not tie
 are left alone: `Event` and `Event[EventID = 4624]` have default priorities 0 and 0.5, so the
-predicate already wins.
+predicate already wins. For the same reason the rule is "no ties", not "a catch-all must have
+`priority="-1"`": a catch-all such as `Event`, `*` or `node()` already has a lower default priority than
+anything more specific, and two templates that both have predicates can tie with no catch-all involved.
 
 **Now.** Saxon's "Ambiguous rule match" warning is captured, but nothing acts on it:
 
-- `CompileScorer.score` (`scoring/CompileScorer.java:39`) scores 1.0 whenever there is output and
+- `CompileScorer.score` (`scoring/CompileScorer.java:36`) scores 1.0 whenever there is output and
   attaches every diagnostic, warnings included.
+- `StepResult.passed` (`learning/StepResult.java:43`) fails a step only on a diagnostic of `ERROR` or
+  above, and Stroom's `ErrorListenerAdaptor` logs Saxon's warning as a `WARNING`, so the step passes.
 - `Verdict.feedback` (`scoring/Verdict.java:93`) only includes the diagnostics of checks that **fell
   short**, and `Verdict.notices` (line 79) only `INFO`. So a warning on a passing compile check is never
   shown to the model.
@@ -823,57 +1044,294 @@ predicate already wins.
   `xsl:message`s (`ErrorType.CODE`, and only when `includeTransformMessages` is on, line 91), not Saxon's
   warnings.
 
-**Change.** Fail the compile check of an XSLT step when templates tie. A compile failure is fed back to
-the model, and the compile check runs on every judgement, including relearning and improvement.
+**Checked against Stroom's Saxon (30 November 2026).** XSLT 3.0 lets a stylesheet say what happens when a
+record matches more than one template of the same priority: `<xsl:mode on-multiple-match="fail"/>` turns
+the tie from a warning into the dynamic error `XTDE0540`. Stroom uses Saxon HE 9.9.1-8
+(`gradle/libs.versions.toml:193`), which implements XSLT 3.0. Each case below was run with that jar,
+against records-jsonl's three templates and a sample holding one login record and one of another kind.
+The rows marked *review* were found or re-run by the review.
 
-1. `StylesheetScan` (`transformation/StylesheetScan.java`) records only each instruction's local name
-   (`record Instruction`, line 236). Add a `record Template(String match, String mode, String priority)`,
-   collected in `Handler.startElement` (line 119) for each `xsl:template` with a `match`. Expose it as
-   `templates()`.
-2. Add `LearnedStylesheetCheck.ambiguities(String stylesheet)`. It finds pairs of templates in the same
-   mode, both with no `priority`, where one match is a path of more than one step and the other is the
-   same path followed by a predicate. Both then have a default priority of 0.5 (XSLT 3.0 §6.5), and
-   Saxon gives a record that matches both to whichever comes last. A single name such as `Event` has a
-   default priority of 0, so it already loses to `Event[...]` and must not be reported. The message
-   should say: "The templates matching '/map/map' and '/map/map[...]' have the same default priority, so
-   a record that matches both is given to whichever comes last. Give the catch-all `priority="-1"`."
-3. Call it from `CompileScorer.score` for an XSLT step (`XsltStep.ELEMENT_TYPE`, as `LiteralsScorer`
-   tests), and score 0.0 when it finds any.
-4. As a backstop, also score 0.0 when any diagnostic's message begins `Ambiguous rule match`. The scan
-   in step 2 cannot see every tie: two different predicates that both match; the same path written
-   differently (`map/map`, `/*/map`); union patterns; `mode="#all"` or a list of modes; or an explicit
-   `priority="0.5"`. The backstop depends on Saxon's wording, which is why it is not the main check.
+| Stylesheet | Result |
+|---|---|
+| As learned, `version="2.0"` or `"3.0"`, no `xsl:mode` | Warning `XTDE0540`, then `<Skipped/><Skipped/>`: today's fault |
+| The same with `<xsl:mode on-multiple-match="fail"/>`, `version` 1.0, 2.0 or 3.0 | Error `XTDE0540`, no output |
+| The same with the catch-all at `priority="-1"` | `<Login/><Skipped/>`, no error: the fix passes |
+| Two predicates that both match (`[string[@key='kind']]` and `[… = 'login']`) | Error: a tie the text scan cannot see is caught |
+| The same path written two ways (`/*/map` and `map/map[…]`) | Error: likewise |
+| The tie in a named mode, with only the unnamed mode declared | Warning only: each mode needs its own declaration |
+| The named mode declared (`<xsl:mode name="ev" on-multiple-match="fail"/>`) | Error |
+| `default-mode="ev"` on the root, only the unnamed mode declared (*review*) | **No error and no warning**, `<Skipped/><Skipped/>` |
+| The model's `<xsl:mode on-no-match="shallow-skip"/>` **before** the added declaration | Error on the tie |
+| The model's `<xsl:mode on-no-match="shallow-skip"/>` **after** the added declaration (*review*, re-run) | **Warning only**, `<Skipped/><Skipped/>`: the later declaration for a mode wins, even one that does not set `on-multiple-match` |
+| The added declaration, then the model's `warning-on-multiple-match="no"` (*review*) | **No error and no warning** |
+| The model's own `<xsl:mode on-multiple-match="use-last"/>` beside the added one | Compile error `XTSE0545`, "conflicting values" |
+| Two identical `fail` declarations (*review*) | No conflict |
+| `xsl:apply-templates` inside `xsl:try` with an `xsl:catch` (*review*) | **No error**: the catch takes it, `<Caught/><Skipped/>` |
+| A sample with no login record | No error: the tie is never met |
 
-Do **not** put this in `LearnedStylesheetCheck.refusals` (line 76). That is the safety check behind
+So where the declaration is put matters, and a declaration of its own is not enough: it must be on every
+declaration of the mode, and every mode the stylesheet uses must have one.
+
+`xsl:mode`, `xsl:try` and `xsl:catch` are all on the allow-list
+(`transformation/HardCodedXsltAllowList.java:53–55`). `xsl:import`, `xsl:include` and packages are not,
+so a learned stylesheet is always one file.
+
+**How the error travels through Stroom.** Read in the code; not yet run.
+
+- *The message.* `XsltFilter.endDocument` (`stroom-pipeline/…/filter/XsltFilter.java:339–346`) logs the
+  exception as a `FATAL_ERROR` with `throwable.toString()`, which is
+  `net.sf.saxon.trans.XPathException: Ambiguous rule match for …`. The code `XTDE0540` is **not** in it,
+  though it is on the exception (`XPathException.getErrorCodeLocalPart()` returns it). The message quotes
+  Saxon's compiled form of each pattern (`document-node()/element(Q{…}map)/…`) but names the line of each
+  template. Saxon also calls `ErrorListener.fatalError`, so `ErrorListenerAdaptor` logs a second
+  `FATAL_ERROR` with different text.
+- *In the conversation.* A `FATAL_ERROR` makes `StepResult.passed` false, and the conversation treats the
+  step as failed (`learning/Conversation.java:629`, `Judged.failed` at line 1185) with the diagnostics
+  as its feedback. This holds when a candidate is run record by record (`extraction/PerRecord.java:86`):
+  the records without a tie still write their events, but the error fails the step.
+- *Everywhere else a candidate or binding is judged*, `StepResult.passed` is not asked. `Judging.rerun`
+  (used by `Learning.learnAndBind`, `relearnUnderClaim` at `stage/Learning.java:617`, and the corpus
+  check) and `Judging.judge` (used by stepping, reprocessing, and the new `Stage.rejudge` behind the Test
+  button, `stage/Stage.java:293`) go straight to the scorecard. There `CompileScorer` scores 1.0 whenever
+  some records wrote output, so a stylesheet whose tie hits only some records passes the compile check.
+  Completeness, a gate in every preset (`CheckPreset.java:82`), then fails it for the records that wrote
+  nothing, so it is refused, but under the wrong name, and a custom check set without Completeness would
+  let it through.
+- *While serving*, `XsltFilter` ends the run when not stepping. `PipelineFragmentRunner.serve` catches
+  the `LoggedException` (`fragment/PipelineFragmentRunner.java:352`) and returns a `ServedStream` with
+  the diagnostic but no shortfall; `gate.finish()` (line 341) is skipped, so the output's root is never
+  closed. `Stage.stream` (`stage/Stage.java:594`) defers and relearns only for a record that fell short
+  of the bar (line 605) or input the parser lost (line 621). The split filter is linked before the
+  record tap, so the record that met the error is not counted as lost. The stream is recorded as served,
+  with the events written before the error and none after.
+
+**Change.**
+
+1. **Read what the change needs from the stylesheet.** `StylesheetScan`
+   (`transformation/StylesheetScan.java`) records only each instruction's local name (`record
+   Instruction`, line 236). In `Handler.startElement` (line 119) also collect:
+   - each `xsl:template` with a `match`, as `record Template(String match, String mode, String
+     priority)`;
+   - every mode the stylesheet uses: the `mode` attributes of `xsl:template` and `xsl:apply-templates`,
+     the `default-mode` attribute of any XSLT element and `xsl:default-mode` on a literal result element,
+     split on spaces, leaving out `#all`, `#default`, `#current` and `#unnamed`, with the namespace URI of
+     any prefixed name;
+   - each `xsl:mode` declaration, with its name and whether it sets `on-multiple-match` or
+     `warning-on-multiple-match`;
+   - each `xsl:try` that contains `xsl:apply-templates`, `xsl:next-match` or `xsl:apply-imports`, and
+     the `errors` attribute of its `xsl:catch`;
+   - whether the root is `xsl:stylesheet` or `xsl:transform`, or a literal result element (a simplified
+     stylesheet).
+2. **Report what would defeat the error.** Add `LearnedStylesheetCheck.ambiguities(String stylesheet)`,
+   which returns one message per fault:
+   - *Ties.* Pairs of templates in the same mode, both with no `priority`, where one match is a path of
+     more than one step and the other is the same path followed by a predicate, compared after removing
+     white space. Both then have a default priority of 0.5 (XSLT 3.0 §6.5), and Saxon gives a record
+     that matches both to whichever comes last. A single name such as `Event` has a default priority of 0,
+     so it already loses to `Event[...]` and must not be reported. The message: "The templates matching
+     '/map/map' and '/map/map[...]' have the same default priority, so a record that matches both is
+     given to whichever comes last. Give the catch-all `priority="-1"`."
+   - *A mode setting that allows ties.* An `xsl:mode` whose `on-multiple-match` is anything but `fail`,
+     or that sets `warning-on-multiple-match`. The message says that Learning Flow requires
+     `on-multiple-match="fail"` and that the attribute should be left out. `fail` itself is not reported,
+     so a stylesheet that already carries what step 3 adds, including one read back from a stored
+     translation, is not refused for it.
+   - *A catch around template rules.* An `xsl:try` around `xsl:apply-templates`, `xsl:next-match` or
+     `xsl:apply-imports` whose `xsl:catch` has no `errors` attribute, or one that covers `XTDE0540`
+     (`*`, `err:*` or `err:XTDE0540`). It hides a tie, and, while serving, any other error that step 5
+     relies on. The message asks for the codes to be named. This is a stricter rule than any the
+     stylesheet needs today, and it is the one place where A2 refuses something that is not itself a
+     fault; see *Risks*.
+3. **Add the declaration to every learned stylesheet.** Add `LearnedStylesheetCheck.strict(String
+   stylesheet)`. For every mode the stylesheet uses, and for the unnamed mode:
+   - on every `xsl:mode` declaration of that mode the model wrote, set `on-multiple-match="fail"`,
+     replacing any value, and remove `warning-on-multiple-match`;
+   - where the mode has no declaration, add `<xsl:mode xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+     name="…" on-multiple-match="fail"/>` straight after the root's start tag, **on the same line**, so
+     that the line numbers in Saxon's messages still match the text the model wrote and is shown again
+     (`learning/QuestionText.java:300`). The element declares its own namespace, so a root that uses a
+     prefix other than `xsl` works, and it declares the prefix of a named mode where that prefix is
+     declared below the root (otherwise Saxon gives `XTSE0280`).
+
+   Setting the attribute on every declaration, rather than adding one declaration first or last, makes the
+   result the same whatever order Saxon reads declarations in. A simplified stylesheet is returned
+   unchanged: it has no template rules to tie, and an `xsl:mode` inside it is a compile error
+   (`XTSE0010`). Applying `strict` twice gives the same text as applying it once. Finding the start tag
+   must skip quoted attribute values, which may hold a `>`, and any comment or processing instruction
+   before the root. `strict` runs only on a stylesheet the scan has read, so a stylesheet that cannot be
+   read is already refused for that.
+
+   Learning Flow adds the declaration itself rather than asking the model to write it, so that no
+   stylesheet goes without it. Apply it in three places:
+   - **Where a candidate is judged:** `PipelineStepRunner.prepare` (`element/PipelineStepRunner.java:134`,
+     where the candidate is set as injected code at line 152), for an `XSLTFilter` step. This covers the
+     conversation and `Judging.rerun`. The test fixture `StandInXsltStep`, a separate Saxon runner, must
+     call the same method, or the scenario tests will judge candidates more leniently than a node does.
+   - **Where a learned stylesheet is stored:** `FragmentWriter` (`fragment/FragmentWriter.java`, the
+     `XsltDoc` cases at lines 180 and 303), the only writer of `XsltDoc` in the module, reached by
+     promotion, drafts and `copyInto`. What is stored is then the text that was judged, and a person who
+     opens it sees the declaration.
+   - **Where a fragment is served:** `PipelineFragmentRunner.serve` sets the injected code to nothing
+     (`fragment/PipelineFragmentRunner.java:327`). Set it instead to `strict` of the fragment's stored
+     stylesheet, as `run` already injects a snapshot's code for an as-processed reprocess (line 198). This
+     covers what the store cannot: a stylesheet learned before this change, and a person's hand edit in
+     the XSLT editor, which `Promotion.freshened` (`stage/Promotion.java:259`) snapshots as it is and which
+     may have removed the declaration. Without it, those would serve without the error, which the
+     decision above rules out. It needs the runner to read the XSLT document, which it does not today.
+
+   This takes the place of matching on the words "Ambiguous rule match", which the first version of this
+   proposal suggested: the error comes from the XSLT standard, not from Saxon's wording.
+4. **Fail the compile check on a fatal error and on the scan's findings.** In `CompileScorer.score`:
+   - score 0.0 when any of the step's diagnostics is a `FATAL_ERROR`. This makes `Judging.rerun`,
+     `Judging.judge` and the Test button report a tie, or any other error that stopped the transform, as
+     a compile failure under its own name, rather than leaving it to Completeness;
+   - for an XSLT step (`XsltStep.ELEMENT_TYPE`) whose `configuration()` is not null, score 0.0 when
+     `ambiguities` finds anything. `Attempted.configuration` is set only by the conversation's own
+     judging (`learning/Conversation.java:970`); it is null from `Judging.rerun` (`stage/Judging.java:118`),
+     `heldTo` (`Conversation.java:917`) and `PipelineFragmentRunner.run` (line 254). The null guard is
+     the one `LiteralsScorer` uses (`scoring/LiteralsScorer.java:84`). So the scan runs only in the
+     conversation, which is enough, since every learning, relearning and improvement goes through it;
+     the error from step 3 covers the other paths.
+5. **Name the error in what Stroom logs.** In `XsltFilter.endDocument`, when the exception is an
+   `XPathException` with an error code, put the code in front of the message (`XTDE0540: Ambiguous rule
+   match for …`), and log the failure once rather than twice (`ErrorListenerAdaptor` logs a second
+   `FATAL_ERROR` for it). This is a change to `stroom-pipeline`, so it shows in every pipeline's error stream, and it is
+   useful there too. Learning Flow can then add a plain explanation where a diagnostic starts with
+   `XTDE0540` (the sentence from step 2), in the feedback and in the reason for relearning. Nothing
+   *decides* on the code: step 4 and step 6 act on any fatal error.
+6. **Relearn when a served stream stops on a fatal error.** This is what makes the declaration useful
+   while serving, and it is missing today.
+   - *What `ServedStream` must carry.* Which element stopped the run, its diagnostic, and the record it
+     stopped on: `RecordTap.current()` (`fragment/RecordTap.java:81`) still holds the parser's record
+     after the run. A fragment that is given records has no tap, and then no record is carried.
+   - *A third case in `Stage.stream`*, after the shortfall (line 605) and lost-input (line 621) cases, so
+     that their reasons keep precedence: if the run stopped on a `FATAL_ERROR` from any element of the
+     fragment, defer it through `Stage.session` (line 673), with the diagnostic as the reason, as the
+     other two cases do. Any element, not only the transform: it needs no telling apart, and a parser that
+     stops partway gives partial output in the same way.
+   - *A new `Judged` factory*, `Judged.stoppedAt(served, record, reason)`. `Judged.lostFrom`
+     (`stage/Judged.java:84`), the model for the lost-input case, has no failing index and no
+     held records, and candidates are held only to `served.held()` (`stage/Learning.java:599`).
+     Without the record, the relearning would judge candidates on the stream's opening sample, which need
+     not contain the record that met the tie. `stoppedAt` sets `fellShort` to the record's index and
+     `held` to the record, so the session starts from it, and the model sees the error on it.
+   - *The worker's full pass.* `Learning.fullPass` (`stage/Learning.java:917`) runs the held stream through
+     a newly promoted binding with the same `serve`, and `HeldPass.clear()` (`stage/HeldPass.java:37`) is
+     `shortfalls.clear() && lostInput == null`. A binding that still stops on the stream would count as
+     clear: the worker wakes the stream, the task defers it again under the third case, and a new session
+     opens. `MOST_SESSIONS_PER_STREAM` (`Stage.java:816`) does not stop this, because it counts sessions
+     against the same stamp (line 707), and each promotion changes the stamp. Add the stop to `HeldPass`:
+     not clear when the run stopped, and `judged()` returns `stoppedAt`. The worker's own round limit
+     (`MOST_ROUNDS`) then parks the session if the stream will not clear.
+   - The deferral discards what the downstream wrote for the earlier records (`Stage.java:582`), which
+     also disposes of the unclosed root.
+
+   This is the serving half of bug 17 in `docs/learning-flow-possible-bugs.md` (a translation that fails
+   outright on a changed format is not treated as drift), so the two should be built together.
+
+The scan in step 2 and the error in step 3 cover each other's gaps. The scan does not depend on the
+sample, so it refuses records-jsonl even from a sample that holds no login, but it compares pattern text
+and cannot see two different predicates that both match, the same path written two ways, union patterns,
+`*[…]` catch-alls, `mode="#all"` or an explicit `priority="0.5"`. The error sees every tie, but while
+learning only for records the sample contains. Because the declaration is also served, a tie the sample
+did not hold is met on the first served record that has it, and step 6 relearns the translation from that
+record instead of writing the wrong event.
+
+**The Test button.** `Stage.rejudge` (`stage/Stage.java:293`), added on 30 November, judges a stored
+translation over a stream for a person reviewing a draft. It goes through `Judging.judge`, so after step 3
+it runs the stored text with the declaration, and after step 4 a tie shows there as a failed compile check
+with Saxon's message, which is what a reviewer needs to see before approving.
+
+Do **not** put any of this in `LearnedStylesheetCheck.refusals` (line 76). That is the safety check behind
 `PermittedScorer`, which `scoring/PermittedScorer.java:37` describes as "a safety check rather than a
 quality one". A tie refused there would be reported as "Uses only what it may", and would give the
 learner up with "The translation uses something a learned translation may not"
 (`learning/StopReports.java:339`).
 
-**Test.** Add to `TestLearnedStylesheetCheck`
-(`stroom-learning-flow/stroom-learning-flow/src/test/java/stroom/learningflow/transformation/`):
-records-jsonl's three templates (a tie), the same with `priority="-1"` on the catch-all (none), and
-`Event` beside `Event[...]` (none). Add a `CompileScorer` test with the records-jsonl stylesheet's
-output and warning. Both fail today.
+**Test.** Each fails today.
 
-**Size.** About 140 lines of main code and 120 of tests:
+- `TestLearnedStylesheetCheck`
+  (`stroom-learning-flow/stroom-learning-flow/src/test/java/stroom/learningflow/transformation/`):
+  - `ambiguities`: records-jsonl's three templates (a tie); the same with `priority="-1"` on the catch-all
+    (none); `Event` beside `Event[...]` (none); the same tie written with different white space (a tie);
+    `on-multiple-match="use-last"` and `warning-on-multiple-match` (reported); `on-multiple-match="fail"`
+    (not reported); an `xsl:try` around `xsl:apply-templates` with a catch-all `xsl:catch` (reported) and
+    with `errors` naming other codes (not reported).
+  - `strict`: a declaration added for the unnamed mode, for each named mode and for a `default-mode`;
+    `#all` and the other special values left out; the model's own `xsl:mode` given the attribute rather
+    than a second declaration added, in either position, and its `warning-on-multiple-match` removed; the
+    added text on the root's line, so every line keeps its number; an `x:transform` root and a mode prefix
+    declared below the root; a `>` inside an attribute value of the root and a comment before it; a
+    simplified stylesheet unchanged; applying it twice gives the same text.
+  - Run with real Saxon, so that a Saxon upgrade that changes the behaviour is caught: records-jsonl's
+    stylesheet after `strict` fails with `XTDE0540` over a sample with a login record, and the fixed one
+    does not; the two-predicate tie fails although `ambiguities` finds nothing; the model's
+    `on-no-match="shallow-skip"` placed after the root's first child still fails; a `default-mode` tie
+    fails.
+- `CompileScorer`: a step with a `FATAL_ERROR` diagnostic and some output scores 0.0; an XSLT step with
+  the records-jsonl stylesheet as its configuration scores 0.0; the same step with no configuration does
+  not throw.
+- `HeldPass`: a pass whose run stopped on a fatal error is not clear, and its `judged()` holds the record.
+- `XsltFilter` (in `stroom-pipeline`): the logged message starts with the error code, and one failure
+  logs one `FATAL_ERROR`.
+- Serving (in `stroom-app`, beside `TestTheJudgedRunIsTheServedRun`): a promoted fragment whose
+  catch-all ties, served a stream whose third record is a login, is deferred, its learner is marked for
+  relearning with the tie as the reason, and the session's held record is the third record. Today the
+  stream is recorded as served. That nothing from the first two records reaches the output cannot be
+  asserted at the level of `Stage.stream`, because the gate has already passed them downstream and the
+  processing task discards them on the deferral; it needs a test that runs a real processing task.
+- Serving a stylesheet stored without the declaration (as before this change, or after a hand edit)
+  still stops on the tie.
 
-- `StylesheetScan`: about 35 lines (the `Template` record and collecting it).
-- `LearnedStylesheetCheck.ambiguities`: about 70 lines (grouping by mode, comparing paths, the message).
-- `CompileScorer`: about 25 lines (calling it for XSLT steps, and the backstop).
-- `Templates`: 3 or 4 lines of question text (counted under D1 if done there).
+**Size.** About 330 lines of main code and 380 of tests:
+
+- `StylesheetScan`: about 70 lines (templates, modes in use including `default-mode`, mode declarations,
+  `xsl:try` around template rules, the kind of root).
+- `LearnedStylesheetCheck.ambiguities`: about 90 lines (ties after normalising white space, mode settings,
+  catches; the messages).
+- `LearnedStylesheetCheck.strict`: about 70 lines (finding the root's start tag and each `xsl:mode`,
+  setting the attribute, adding declarations with their namespaces).
+- `CompileScorer`: about 20 lines.
+- `PipelineStepRunner`, `FragmentWriter` and `StandInXsltStep`: a line or two each.
+- `PipelineFragmentRunner.serve`: about 20 lines (reading the stored stylesheet and injecting it strict).
+- `XsltFilter`: about 15 lines (the code in the message, one `FATAL_ERROR` per failure).
+- `ServedStream`, `Stage.stream`, `Judged.stoppedAt` and `HeldPass`: about 45 lines.
+- Tests: the serving tests need a promoted fragment and a stream, and one needs a real processing task,
+  as the `stroom-app` Learning Flow tests build them, which is most of the test lines.
 
 **Risks.**
 
-- *Misses.* The scan compares pattern text. Ties written differently (`map/map` against `/map/map`,
-  unions, `mode="#all"`) are not seen by it. The backstop on Saxon's own warning covers those, but only
-  for records the sample actually contains.
-- *The backstop depends on Saxon's wording.* If a Saxon upgrade changes "Ambiguous rule match", the
-  backstop stops working without any test failing, unless a test runs real Saxon on a tied stylesheet.
-  The A2 test should do so.
-- *A stricter compile check costs turns.* A compile failure sends the model round again. A tie is always
-  a fault, so this is the right outcome, but sessions that pass today with a harmless tie (one where both
-  templates write the same thing) will now take an extra turn.
+- *Misses while learning.* The scan misses ties written differently from the common shape, and the error
+  misses ties on records the sample does not hold. Such a tie is promoted, and caught only when a served
+  stream meets it.
+- *One record stops a stream.* A tie on a single record of a large stream defers the whole stream and
+  opens a relearning. That is the intent, since the alternative is a wrong event, but a feed with a rare
+  record kind will relearn when that kind first arrives. `MOST_SESSIONS_PER_STREAM` stops a stream that
+  keeps failing against the same translation from opening session after session, and with the `HeldPass`
+  change the worker's round limit stops it across promotions.
+- *Other fatal errors now relearn too.* Step 6 acts on any fatal error from the fragment. A learned
+  stylesheet that fails on some records today (a date it cannot cast, say) produces partial output
+  silently; after the change it relearns. That is right, but it may show how many such streams there are
+  in a burst after release.
+- *A stricter compile check.* Step 4 fails the compile check on any `FATAL_ERROR`, on every path. A
+  binding that today stops partway on a stream it is stepped or reprocessed over, and is passed by the
+  other checks, will now show as failed. That is the truth about it, but it will look like a regression to
+  someone who has been stepping it.
+- *Refusing catches.* Step 2 refuses an `xsl:try` around template rules that catches everything. A model
+  that uses one to keep going past a bad record will be asked to name the errors it means. If that proves
+  too strict, the alternative is to accept such stylesheets and record the hole: a tie inside a
+  catch-all is then neither reported nor relearned.
+- *Editing the stylesheet's text.* `strict` edits the model's text. If it puts something in the wrong
+  place, the candidate fails to compile for a reason the model cannot see. It runs only on stylesheets the
+  scan has read, keeps every line number, and the awkward roots listed under *Test* are tested.
+- *Stored and served text can differ.* After a hand edit that removes the declaration, the stored text
+  lacks it and the served run has it, because `serve` adds it. They differ only on a tie, where the
+  served run stops.
+- *The message from Saxon is hard to read.* It quotes compiled patterns with `Q{…}` namespaces. It names
+  the two lines, which is enough to act on, and step 5 lets Learning Flow add a plain sentence.
+- *A change to `stroom-pipeline`.* Step 5 changes what every pipeline logs for an XSLT error. The old
+  text is kept after the code, so a search for it still finds it, but anything that matches on how the
+  message starts will not. It should be checked with the people who own that module.
 - *The check must stay out of the safety check.* If it is later moved into `refusals` for tidiness, a tie
   would give the learner up as unsafe. The comment in `CompileScorer` should say why it is not there.
 
@@ -1502,8 +1960,11 @@ the stored attempt carries the skip notice. Today there is nowhere to store it.
   1. [A1](#a1-refuse-a-translation-that-skips-every-record-item-1),
      [A2](#a2-refuse-templates-whose-priorities-tie-item-2),
      [B1 step 1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and
-     [B2](#b2-keep-the-evidence-of-every-attempt-item-11). All are small. Together they would have refused
-     records-jsonl, and parked auditd-ausearch with its evidence instead of giving it up.
+     [B2](#b2-keep-the-evidence-of-every-attempt-item-11). All but A2 are small. Together they would have
+     refused records-jsonl, and parked auditd-ausearch with its evidence instead of giving it up. A2 is
+     now one of the larger changes, because it also relearns on a fatal error while serving; its steps 1
+     to 4 (the scan, `strict` and the compile check) can be built first, and steps 5 and 6 (the logged
+     error code and relearning) with bug 17.
   2. [C1](#c1-act-on-partial-parser-drops-when-serving-item-5), which is small. No stream here needed
      it, but it closes a gap that would let a partly drifted feed be served indefinitely.
   3. [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14), so that an approver sees skip
@@ -1513,6 +1974,16 @@ the stored attempt carries the skip notice. Today there is nowhere to store it.
      [B3](#b3-sample-every-kind-of-record-item-4). These are the larger changes; B3 needs sampling to
      move to the record boundary first.
 - **Recover auditd-ausearch** with a larger sample size, as described above, and review what it learns.
+- **Withdraw the second run's csv-mixed translation** (`SMART-CSV_MIXED-EVENTS`) and treat stream 2271 as
+  wrong. Fix the times check's message (item 16) first, or the model is likely to be told the same thing
+  again. Items 16 to 18 have no code proposal in this document yet.
+- **Decide the second run's windows-security draft**, which is waiting for a person. Approving it accepts
+  the machine account as the source user of a logon, and no handling of other event IDs.
+- **Recover the second run's auditd-ausearch and netfilter** as described in
+  [Why auditd-ausearch stopped](#why-auditd-ausearch-stopped), with a larger sample. Two give-ups in two
+  runs make [B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and
+  [B2](#b2-keep-the-evidence-of-every-attempt-item-11) more pressing than their place in the order above
+  suggests.
 - **Treat the served netfilter verdicts and otel outcomes as unreliable** until their translations are
   improved: netfilter's Permit is a guess, and otel cannot record a failed span.
 - **Re-run this review after changing the checks**, using the same data, to see whether the Poor and

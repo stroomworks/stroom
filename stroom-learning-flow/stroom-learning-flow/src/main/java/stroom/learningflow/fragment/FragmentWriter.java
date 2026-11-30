@@ -20,6 +20,7 @@ import stroom.docref.DocRef;
 import stroom.learningflow.learning.LearnedStep;
 import stroom.learningflow.learning.StepRunner.Configured;
 import stroom.learningflow.shared.RecordBoundary;
+import stroom.learningflow.transformation.TemplateTies;
 import stroom.pipeline.PipelineStore;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.pipeline.shared.TextConverterDoc;
@@ -177,9 +178,11 @@ public final class FragmentWriter {
                             : content.converterType())
                     .data(content.data())
                     .build());
+            // A learned stylesheet is stored as it was judged: set to fail on a record that matches two
+            // template rules of the same priority (see TemplateTies)
             case XsltDoc.TYPE -> xsltStore.writeDocument(xsltStore.readDocument(docRef)
                     .copy()
-                    .data(content.data())
+                    .data(TemplateTies.strict(content.data()))
                     .build());
             default -> throw new IllegalArgumentException("No store for configuration documents of type "
                                                           + docRef.getType());
@@ -304,7 +307,7 @@ public final class FragmentWriter {
                 final DocRef docRef = creator.create(folder, XsltDoc.TYPE, name);
                 xsltStore.writeDocument(xsltStore.readDocument(docRef)
                         .copy()
-                        .data(data)
+                        .data(TemplateTies.strict(data))
                         .build());
                 yield docRef;
             }

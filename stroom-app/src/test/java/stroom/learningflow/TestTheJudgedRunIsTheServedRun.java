@@ -39,6 +39,7 @@ import stroom.pipeline.factory.PipelineDataCache;
 import stroom.pipeline.factory.PipelineFactory;
 import stroom.pipeline.stepping.capture.HeadlessCapture;
 import stroom.pipeline.xml.event.EventList;
+import stroom.pipeline.xslt.XsltStore;
 import stroom.task.api.TaskContextFactory;
 import stroom.test.AbstractProcessIntegrationTest;
 import stroom.util.pipeline.scope.PipelineScopeRunnable;
@@ -79,6 +80,8 @@ class TestTheJudgedRunIsTheServedRun extends AbstractProcessIntegrationTest {
     @Inject
     private PipelineDataCache pipelineDataCache;
     @Inject
+    private XsltStore xsltStore;
+    @Inject
     private ElementRegistryFactory elementRegistryFactory;
     @Inject
     private Provider<PipelineFactory> pipelineFactoryProvider;
@@ -113,7 +116,7 @@ class TestTheJudgedRunIsTheServedRun extends AbstractProcessIntegrationTest {
 
             final FragmentRunner runner = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
                     elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider, errorReceiverProvider,
-                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory);
+                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory, xsltStore);
             final List<Attempted> steps = runner.run(fragment, DOCUMENT, boundary);
             judged.set(steps.get(steps.size() - 1).result().output());
             served.set(written(runner.lastOutput().orElseThrow()));

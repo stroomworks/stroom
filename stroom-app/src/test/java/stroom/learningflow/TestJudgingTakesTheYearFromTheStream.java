@@ -37,6 +37,7 @@ import stroom.pipeline.factory.PipelineDataCache;
 import stroom.pipeline.factory.PipelineFactory;
 import stroom.pipeline.state.MetaHolder;
 import stroom.pipeline.stepping.capture.HeadlessCapture;
+import stroom.pipeline.xslt.XsltStore;
 import stroom.task.api.TaskContextFactory;
 import stroom.test.AbstractProcessIntegrationTest;
 import stroom.util.pipeline.scope.PipelineScopeRunnable;
@@ -108,6 +109,8 @@ class TestJudgingTakesTheYearFromTheStream extends AbstractProcessIntegrationTes
     private PipelineStore pipelineStore;
     @Inject
     private PipelineDataCache pipelineDataCache;
+    @Inject
+    private XsltStore xsltStore;
     @Inject
     private ElementRegistryFactory elementRegistryFactory;
     @Inject
@@ -190,7 +193,7 @@ class TestJudgingTakesTheYearFromTheStream extends AbstractProcessIntegrationTes
         final FragmentRunner runner = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
                 elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider,
                 errorReceiverProvider, fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider,
-                taskContextFactory);
+                taskContextFactory, xsltStore);
         final List<Attempted> steps = runner.run(fragment, INPUT, (RecordBoundary) null);
         return steps.get(steps.size() - 1).result().output();
     }

@@ -28,13 +28,15 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/// A stylesheet broken down far enough for [LearnedStylesheetCheck] to check it: the XSLT elements it uses,
-/// every XPath expression in it with the namespace prefixes in scope where that expression sits, the
-/// functions it declares itself, and its literal text.
+/// A stylesheet broken down far enough for [LearnedStylesheetCheck] and [TemplateTies] to check it: the XSLT
+/// elements it uses, every XPath expression in it with the namespace prefixes in scope where that expression
+/// sits, the functions it declares itself, its literal text, its template rules and the modes they are in,
+/// its mode declarations, and the `xsl:catch` elements that could hide an error from a template rule.
 ///
 /// It is parsed with the restricted parser the rest of the module uses ([ConfinedXml]), so reading the
 /// stylesheet cannot itself fetch a DTD or an external entity.
@@ -44,15 +46,22 @@ final class StylesheetScan {
     private final List<Expression> expressions;
     private final Set<String> declaredFunctions;
     private final List<String> literals;
+    private final boolean stylesheetRoot;
+    private final List<Template> templates;
+    private final Set<Mode> modesUsed;
+    private final List<ModeDeclaration> modeDeclarations;
+    private final List<Catch> catches;
 
-    private StylesheetScan(final List<Instruction> instructions,
-                           final List<Expression> expressions,
-                           final Set<String> declaredFunctions,
-                           final List<String> literals) {
-        this.instructions = instructions;
-        this.expressions = expressions;
-        this.declaredFunctions = declaredFunctions;
-        this.literals = literals;
+    private StylesheetScan(final Handler handler) {
+        this.instructions = handler.instructions;
+        this.expressions = handler.expressions;
+        this.declaredFunctions = handler.declaredFunctions;
+        this.literals = handler.literals;
+        this.stylesheetRoot = handler.stylesheetRoot;
+        this.templates = handler.templates;
+        this.modesUsed = handler.modesUsed;
+        this.modeDeclarations = handler.modeDeclarations;
+        this.catches = handler.catches;
     }
 
     /// Reads a stylesheet.
@@ -70,8 +79,7 @@ final class StylesheetScan {
         } catch (final SAXException | java.io.IOException e) {
             throw new IllegalArgumentException(e.getMessage(), e);
         }
-        return new StylesheetScan(handler.instructions, handler.expressions, handler.declaredFunctions,
-                handler.literals);
+        return new StylesheetScan(handler);
     }
 
     List<Instruction> instructions() {
@@ -95,6 +103,45 @@ final class StylesheetScan {
         return literals;
     }
 
+    /// Whether the root element is `xsl:stylesheet` or `xsl:transform`. A simplified stylesheet, whose root
+    /// is a literal result element, has no template rules and no top-level declarations.
+    ///
+    /// @return Whether it is.
+    boolean stylesheetRoot() {
+        return stylesheetRoot;
+    }
+
+    /// Returns every template rule: each `xsl:template` with a `match`.
+    ///
+    /// @return The template rules, in the order they appear.
+    List<Template> templates() {
+        return templates;
+    }
+
+    /// Returns every named mode the stylesheet uses: in the `mode` of a template rule or an
+    /// `xsl:apply-templates`, and as a default mode. The unnamed mode and the special values (`#all`,
+    /// `#current`, `#default` and `#unnamed`) are not included.
+    ///
+    /// @return The named modes.
+    Set<Mode> modesUsed() {
+        return modesUsed;
+    }
+
+    /// Returns every `xsl:mode` declaration.
+    ///
+    /// @return The declarations, in the order they appear.
+    List<ModeDeclaration> modeDeclarations() {
+        return modeDeclarations;
+    }
+
+    /// Returns each `xsl:catch` of an `xsl:try` that contains `xsl:apply-templates`, `xsl:next-match` or
+    /// `xsl:apply-imports`, i.e. each catch that could take an error raised while a template rule is chosen.
+    ///
+    /// @return The catches, in the order their `xsl:try` elements end.
+    List<Catch> catches() {
+        return catches;
+    }
+
 
     // --------------------------------------------------------------------------------
 
@@ -109,6 +156,18 @@ final class StylesheetScan {
         private final List<String> literals = new ArrayList<>();
         private final Deque<Map<String, String>> scopes = new ArrayDeque<>();
         private Map<String, String> pending = new HashMap<>();
+        private boolean root = true;
+        private boolean stylesheetRoot;
+        private final List<Template> templates = new ArrayList<>();
+        private final Set<Mode> modesUsed = new LinkedHashSet<>();
+        private final List<ModeDeclaration> modeDeclarations = new ArrayList<>();
+        private final List<Catch> catches = new ArrayList<>();
+        // The default mode in force at each open element, innermost first
+        private final Deque<Mode> defaultModes = new ArrayDeque<>();
+        // The local name of each open element of the XSLT namespace, innermost first; empty for any other
+        private final Deque<String> open = new ArrayDeque<>();
+        // The xsl:try elements that are open, innermost first
+        private final Deque<TryFrame> tries = new ArrayDeque<>();
 
         @Override
         public void startPrefixMapping(final String prefix, final String uri) {
@@ -128,6 +187,19 @@ final class StylesheetScan {
             scopes.push(scope);
 
             final boolean xslt = AiXsltAllowList.XSLT_NAMESPACE.equals(uri);
+            if (root) {
+                root = false;
+                stylesheetRoot = xslt && ("stylesheet".equals(localName) || "transform".equals(localName));
+            }
+            final Mode defaultMode = defaultMode(xslt, attributes, scope);
+            defaultModes.push(defaultMode);
+            if (xslt) {
+                modes(localName, attributes, scope, defaultMode);
+                tryAndCatch(localName, attributes);
+            }
+            open.push(xslt
+                    ? localName
+                    : "");
             if (xslt) {
                 instructions.add(new Instruction(localName));
                 if ("function".equals(localName)) {
@@ -158,6 +230,103 @@ final class StylesheetScan {
         @Override
         public void endElement(final String uri, final String localName, final String qName) {
             scopes.pop();
+            defaultModes.pop();
+            open.pop();
+            if (AiXsltAllowList.XSLT_NAMESPACE.equals(uri) && "try".equals(localName)) {
+                final TryFrame frame = tries.pop();
+                if (frame.templateRules) {
+                    frame.catchErrors.forEach(errors -> catches.add(new Catch(errors)));
+                }
+            }
+        }
+
+        // The default mode in force at an element: its own `default-mode` (`xsl:default-mode` on a literal
+        // result element) where it has one, otherwise its parent's
+        private Mode defaultMode(final boolean xslt,
+                                 final Attributes attributes,
+                                 final Map<String, String> scope) {
+            final String value = xslt
+                    ? attributes.getValue("", "default-mode")
+                    : attributes.getValue(AiXsltAllowList.XSLT_NAMESPACE, "default-mode");
+            if (value == null || value.isBlank()) {
+                return defaultModes.isEmpty()
+                        ? Mode.UNNAMED
+                        : defaultModes.peek();
+            }
+            final Mode mode = Mode.of(value.strip(), scope, Mode.UNNAMED);
+            if (mode.named()) {
+                modesUsed.add(mode);
+            }
+            return mode;
+        }
+
+        // Records the template rules, the modes used and the mode declarations
+        private void modes(final String localName,
+                           final Attributes attributes,
+                           final Map<String, String> scope,
+                           final Mode defaultMode) {
+            switch (localName) {
+                case "template" -> {
+                    final List<Mode> modes = modeList(attributes.getValue("mode"), scope, defaultMode);
+                    final String match = attributes.getValue("match");
+                    if (match != null) {
+                        templates.add(new Template(match, modes, attributes.getValue("priority")));
+                    }
+                }
+                case "apply-templates" -> modeList(attributes.getValue("mode"), scope, defaultMode);
+                case "mode" -> {
+                    final String name = attributes.getValue("name");
+                    modeDeclarations.add(new ModeDeclaration(name == null || name.isBlank()
+                            ? Mode.UNNAMED
+                            : Mode.of(name.strip(), scope, defaultMode),
+                            attributes.getValue("on-multiple-match"),
+                            attributes.getValue("warning-on-multiple-match")));
+                }
+                default -> {
+                    // Nothing else names a mode a template rule is chosen in
+                }
+            }
+        }
+
+        // Reads a `mode` attribute's list of modes, adding the named ones to those used. No attribute means
+        // the default mode, as `#default` does.
+        private List<Mode> modeList(final String value,
+                                    final Map<String, String> scope,
+                                    final Mode defaultMode) {
+            if (value == null || value.isBlank()) {
+                return List.of(defaultMode);
+            }
+            final List<Mode> modes = new ArrayList<>();
+            for (final String token : value.strip().split("\\s+")) {
+                final Mode mode = Mode.of(token, scope, defaultMode);
+                if (mode != null) {
+                    modes.add(mode);
+                    if (mode.named()) {
+                        modesUsed.add(mode);
+                    }
+                }
+            }
+            return modes;
+        }
+
+        // Keeps track of xsl:try elements, whether a template rule is chosen inside one, and their catches
+        private void tryAndCatch(final String localName, final Attributes attributes) {
+            switch (localName) {
+                case "try" -> tries.push(new TryFrame());
+                case "catch" -> {
+                    if (!tries.isEmpty() && "try".equals(open.peek())) {
+                        tries.peek().catchErrors.add(attributes.getValue("errors"));
+                    }
+                }
+                case "apply-templates", "next-match", "apply-imports" -> {
+                    for (final TryFrame frame : tries) {
+                        frame.templateRules = true;
+                    }
+                }
+                default -> {
+                    // Nothing else bears on what a catch can take
+                }
+            }
         }
 
         @Override
@@ -258,5 +427,139 @@ final class StylesheetScan {
             }
             return scope.get(prefix);
         }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    // An open xsl:try: whether a template rule is chosen inside it, and the `errors` of each of its catches
+    // (null where a catch has none, which means every error)
+    private static final class TryFrame {
+
+        private boolean templateRules;
+        private final List<String> catchErrors = new ArrayList<>();
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A template rule.
+    ///
+    /// @param match    Its `match` pattern, as written.
+    /// @param modes    The modes it applies in; [Mode#ALL] for `#all`.
+    /// @param priority Its `priority`, as written, or null where it has none.
+    record Template(String match, List<Mode> modes, String priority) {
+
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A mode, by its expanded name.
+    ///
+    /// @param uri       Its namespace URI: empty for a name with no namespace, null for the unnamed mode, for
+    ///                  [#ALL], and for a name whose prefix the stylesheet does not declare.
+    /// @param localName Its local name, or the name as written where its prefix is not declared.
+    record Mode(String uri, String localName) {
+
+        /// The unnamed mode.
+        static final Mode UNNAMED = new Mode(null, "#unnamed");
+        /// Every mode, as `mode="#all"` on a template rule says.
+        static final Mode ALL = new Mode(null, "#all");
+
+        /// Reads one mode name as written in a `mode`, `name` or `default-mode` attribute.
+        ///
+        /// @param token       The name: an EQName (`Q{uri}local`), a prefixed or unprefixed name, or one of
+        ///                    `#all`, `#current`, `#default` and `#unnamed`.
+        /// @param scope       The namespace prefixes in scope where it is written.
+        /// @param defaultMode What `#default` stands for there.
+        /// @return The mode; null for `#current`, which names no mode of its own.
+        static Mode of(final String token, final Map<String, String> scope, final Mode defaultMode) {
+            switch (token) {
+                case "#all" -> {
+                    return ALL;
+                }
+                case "#unnamed" -> {
+                    return UNNAMED;
+                }
+                case "#default" -> {
+                    return defaultMode;
+                }
+                case "#current" -> {
+                    return null;
+                }
+                default -> {
+                    // A name
+                }
+            }
+            if (token.startsWith("Q{")) {
+                final int close = token.indexOf('}');
+                if (close > 0) {
+                    return new Mode(token.substring(2, close), token.substring(close + 1));
+                }
+            }
+            final int colon = token.indexOf(':');
+            if (colon < 0) {
+                return new Mode("", token);
+            }
+            final String uri = scope.get(token.substring(0, colon));
+            return uri == null
+                    ? new Mode(null, token)
+                    : new Mode(uri, token.substring(colon + 1));
+        }
+
+        /// Whether this is a named mode, rather than the unnamed mode or [#ALL].
+        ///
+        /// @return Whether it is.
+        boolean named() {
+            return !equals(UNNAMED) && !equals(ALL);
+        }
+
+        /// Returns the name as an `xsl:mode` declaration can be given it whatever prefixes are in scope:
+        /// the local name where it has no namespace, otherwise an EQName.
+        ///
+        /// @return The name.
+        String declaredName() {
+            return uri == null || uri.isEmpty()
+                    ? localName
+                    : "Q{" + uri + "}" + localName;
+        }
+
+        /// Returns the name to show a person or a model.
+        ///
+        /// @return The name.
+        @Override
+        public String toString() {
+            return named()
+                    ? declaredName()
+                    : localName;
+        }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// An `xsl:mode` declaration.
+    ///
+    /// @param mode                   The mode it declares.
+    /// @param onMultipleMatch        Its `on-multiple-match`, as written, or null where it has none.
+    /// @param warningOnMultipleMatch Its `warning-on-multiple-match`, as written, or null where it has none.
+    record ModeDeclaration(Mode mode, String onMultipleMatch, String warningOnMultipleMatch) {
+
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// An `xsl:catch` of an `xsl:try` inside which a template rule is chosen.
+    ///
+    /// @param errors Its `errors`, as written, or null where it has none, which means every error.
+    record Catch(String errors) {
+
     }
 }

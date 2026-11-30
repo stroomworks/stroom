@@ -19,6 +19,7 @@ package stroom.learningflow.stage;
 import stroom.learningflow.fragment.RecordShortfall;
 import stroom.learningflow.fragment.ServedStream;
 import stroom.learningflow.fragment.Shortfalls;
+import stroom.learningflow.fragment.StoppedRun;
 import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.Judgement;
 import stroom.learningflow.scoring.Scorecard;
@@ -88,6 +89,32 @@ record Judged(String output, List<Verdict> verdicts, double score, int records,
         return new Judged(null, List.of(), 0.0, served.input().counted()
                 ? served.input().records()
                 : served.records(), null, List.copyOf(evidence), Set.of());
+    }
+
+    /// Judges a served stream whose run stopped partway on a fatal error, for example a learned stylesheet
+    /// meeting a record that matches two of its template rules at the same priority. The record it stopped
+    /// on is the evidence, and is held, so that the next question's candidates are judged on it: the
+    /// stream's opening sample need not contain it. It scores zero, because the stream was not translated.
+    ///
+    /// @param served The result of the run.
+    /// @param stop   Where and why it stopped.
+    /// @return The judgement.
+    static Judged stoppedAt(final ServedStream served, final StoppedRun stop) {
+        final List<StoredError> evidence = new ArrayList<>();
+        evidence.add(new StoredError(Severity.ERROR, null, Stage.STAGE, stop.reason()
+                                                                        + (stop.record() == null
+                ? ""
+                : "\nThe record as the parser cut it:\n" + stop.record())));
+        evidence.addAll(served.diagnostics());
+        return new Judged(null, List.of(), 0.0, served.input().counted()
+                ? served.input().records()
+                : served.records(), null, List.copyOf(evidence),
+                stop.index() >= 0
+                        ? Set.of(stop.index())
+                        : Set.of(),
+                stop.record() == null
+                        ? List.of()
+                        : List.of(stop.record()));
     }
 
     /// Judges a held stream that a session ran in full, keeping the records that fell short as evidence:

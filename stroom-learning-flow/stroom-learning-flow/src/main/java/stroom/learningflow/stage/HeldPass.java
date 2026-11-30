@@ -18,6 +18,7 @@ package stroom.learningflow.stage;
 
 import stroom.learningflow.fragment.ServedStream;
 import stroom.learningflow.fragment.Shortfalls;
+import stroom.learningflow.fragment.StoppedRun;
 
 /// The result of running a candidate over the whole held stream: how each record fared against the bar,
 /// and how much of the input the parser accounted for.
@@ -32,18 +33,23 @@ import stroom.learningflow.fragment.Shortfalls;
 ///                   judge it; null if it accounted for all of it.
 record HeldPass(Shortfalls shortfalls, ServedStream served, String lostInput) {
 
-    /// Whether the stream came through whole: every record cleared the bar, **and** all of the input was
-    /// accounted for.
+    /// Whether the stream came through whole: every record cleared the bar, the run was not stopped by a
+    /// fatal error, **and** all of the input was accounted for. A binding that stops partway on the held
+    /// stream must not count as clear: the stream would be woken, deferred again when served, and a new
+    /// session opened, on every promotion.
     boolean clear() {
-        return shortfalls.clear() && lostInput == null;
+        return shortfalls.clear() && served.stopped().isEmpty() && lostInput == null;
     }
 
-    /// The pass as the session judges it: the records that fell short if any did, otherwise the input
-    /// that was lost.
+    /// The pass as the session judges it: the records that fell short if any did, otherwise the record
+    /// the run stopped on, otherwise the input that was lost.
     Judged judged() {
-        return shortfalls.clear()
-                ? Judged.lostFrom(served, lostInput)
-                : Judged.shortOf(shortfalls);
+        if (!shortfalls.clear()) {
+            return Judged.shortOf(shortfalls);
+        }
+        return served.stopped()
+                .map(stop -> Judged.stoppedAt(served, stop))
+                .orElseGet(() -> Judged.lostFrom(served, lostInput));
     }
 
     /// Describes why the stream did not come through, for the next question to the model and for the
@@ -52,10 +58,14 @@ record HeldPass(Shortfalls shortfalls, ServedStream served, String lostInput) {
     /// @param round Which round of the session this was.
     /// @return The reason.
     String reason(final int round) {
-        return (shortfalls.clear()
-                ? lostInput
-                : shortfalls.shortCount() + " of " + shortfalls.judged()
-                  + " record(s) fell short of the bar")
-               + " on the held stream, round " + round;
+        final String why;
+        if (!shortfalls.clear()) {
+            why = shortfalls.shortCount() + " of " + shortfalls.judged() + " record(s) fell short of the bar";
+        } else {
+            why = served.stopped()
+                    .map(StoppedRun::reason)
+                    .orElse(lostInput);
+        }
+        return why + " on the held stream, round " + round;
     }
 }

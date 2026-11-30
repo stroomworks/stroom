@@ -26,6 +26,7 @@ import stroom.learningflow.fragment.RecordJudge;
 import stroom.learningflow.fragment.RecordShortfall;
 import stroom.learningflow.fragment.ServedStream;
 import stroom.learningflow.fragment.Shortfalls;
+import stroom.learningflow.fragment.StoppedRun;
 import stroom.learningflow.learning.Advisor;
 import stroom.learningflow.learning.Advisors;
 import stroom.learningflow.learning.AskedWith;
@@ -580,7 +581,9 @@ public final class Stage {
     /// against the fragment in force, the learner marked for relearning, and a relearning session opened if
     /// none holds the claim), and a [DeferTaskException] is thrown so that the task ends deferred and
     /// whatever the downstream wrote for the earlier records is discarded. The stream is also deferred if
-    /// the parser did not account for all of its input.
+    /// an element of the fragment stopped the run with a fatal error (a learned stylesheet stops so on a
+    /// record that matches two of its template rules at the same priority, see `TemplateTies`), and if the
+    /// parser did not account for all of its input.
     ///
     /// A stream that clears in full is served: its deferral row is removed, the learner's rolling score is
     /// updated, and the output is recorded against the binding that produced it, with this run's score.
@@ -613,6 +616,16 @@ public final class Stage {
                     Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null)),
                     Judged.shortOf(served, short_), reason, stamp(binding),
                             1);
+            throw new DeferTaskException(((Deferred) deferred.decision()).reason());
+        }
+        // A run that stopped on a fatal error would otherwise be recorded as served, with the events written
+        // before the error and none after. It is checked before the input, because a stopped run never read
+        // the rest of its input, and the reason to give is the error, not the records that were not read.
+        if (served.stopped().isPresent()) {
+            final StoppedRun stop = served.stopped().get();
+            final StageRun deferred = session(doc, learner, binding, input,
+                    Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null)),
+                    Judged.stoppedAt(served, stop), stop.reason(), stamp(binding), 1);
             throw new DeferTaskException(((Deferred) deferred.decision()).reason());
         }
         // The output is only half of it. A record the parser could not read becomes no event, so no check
