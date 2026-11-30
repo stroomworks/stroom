@@ -34,6 +34,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import org.fusesource.restygwt.client.DirectRestService;
 
+
 @Tag(name = "Pathways")
 @Path(PathwaysResource.BASE_PATH)
 @Produces(MediaType.APPLICATION_JSON)
@@ -42,6 +43,8 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
 
     String BASE_PATH = "/pathways" + ResourcePaths.V2;
     String FIND_PATHWAYS_SUB_PATH = "/findPathways";
+    String FETCH_PATHWAY_SUB_PATH = "/fetchPathway";
+    String FIND_MUTATIONS_SUB_PATH = "/findMutations";
 
     @GET
     @Path("/{uuid}")
@@ -67,20 +70,28 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             @Parameter(description = "criteria", required = true) FindPathwayCriteria criteria);
 
     @POST
+    @Path(FETCH_PATHWAY_SUB_PATH)
+    @Operation(
+            summary = "Fetch one learnt pathway as it stood at a moment, with what a drawing needs",
+            operationId = "fetchPathway")
+    PathwayAsAt fetchPathway(
+            @Parameter(description = "request", required = true) FetchPathwayRequest request);
+
+    @POST
+    @Path(FIND_MUTATIONS_SUB_PATH)
+    @Operation(
+            summary = "Find the changes made to one learnt pathway",
+            operationId = "findPathwayMutations")
+    PathwayMutationResultPage findMutations(
+            @Parameter(description = "criteria", required = true) FindPathwayMutationCriteria criteria);
+
+    @POST
     @Path("/addPathway")
     @Operation(
             summary = "Add pathway",
             operationId = "addPathway")
     Boolean addPathway(
             @Parameter(description = "change", required = true) AddPathway addPathway);
-
-    @PUT
-    @Path("/updatePathway")
-    @Operation(
-            summary = "Update pathway",
-            operationId = "updatePathway")
-    Boolean updatePathway(
-            @Parameter(description = "change", required = true) UpdatePathway updatePathway);
 
     @DELETE
     @Path("/deletePathway")
@@ -89,4 +100,36 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             operationId = "deletePathway")
     Boolean deletePathway(
             @Parameter(description = "change", required = true) DeletePathway deletePathway);
+
+    @POST
+    @Path("/removeNode")
+    @Operation(
+            summary = "Remove a node and everything under it from a learnt pathway",
+            operationId = "removePathwayNode")
+    Boolean removeNode(
+            @Parameter(description = "change", required = true) RemoveNode removeNode);
+
+    @POST
+    @Path("/removeConstraints")
+    @Operation(
+            summary = "Remove constraints from a node of a learnt pathway",
+            operationId = "removePathwayConstraints")
+    Boolean removeConstraints(
+            @Parameter(description = "change", required = true) RemoveConstraints removeConstraints);
+
+    @POST
+    @Path("/editConstraint")
+    @Operation(
+            summary = "Add a constraint to a node of a learnt pathway, or change one it has",
+            operationId = "editPathwayConstraint")
+    Boolean editConstraint(
+            @Parameter(description = "change", required = true) EditConstraint editConstraint);
+
+    @POST
+    @Path("/rollbackNode")
+    @Operation(
+            summary = "Set the constraints of a node of a learnt pathway, restoring it if retired",
+            operationId = "rollbackPathwayNode")
+    Boolean rollbackNode(
+            @Parameter(description = "change", required = true) RollbackNode rollbackNode);
 }

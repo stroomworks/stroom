@@ -38,7 +38,6 @@ import stroom.planb.shared.StateType;
 import stroom.planb.shared.TraceSettings;
 import stroom.util.io.ByteSize;
 import stroom.util.shared.PageRequest;
-import stroom.util.shared.time.SimpleDuration;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,6 +48,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -107,7 +107,8 @@ class TestOrphanTraceVisibility {
 
         // pushArchive does not use NodeInfo, so null is fine here.
         final SharedFileStorePublisher publisher = new SharedFileStorePublisher(
-                null, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, new PlanBPaths(tempDir.resolve("local_state")));
+                null, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, new PlanBPaths(tempDir.resolve("local_state")),
+                Map.of());
         publisher.pushArchive(doc, 0, new StagedArchive(OLD_DAY, staged.getFirst()));
 
         final Path bucket = shared
@@ -115,7 +116,11 @@ class TestOrphanTraceVisibility {
                 .resolve(doc.getUuid())
                 .resolve(PlanBConstants.formatShardIndex(0))
                 .resolve(OLD_DAY);
-        try (final TraceDb archive = TraceDb.create(bucket, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, doc, true)) {
+        // A bucket is published compressed, so it is read the way the app reads one: copied down and
+        // decompressed into a local directory, and opened there.
+        final Path readBack = Files.createDirectory(tempDir.resolve("read_back"));
+        assertThat(publisher.copyArchiveDown(bucket, readBack.resolve(PlanBConstants.DATA_FILE_NAME))).isTrue();
+        try (final TraceDb archive = TraceDb.create(readBack, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, doc, true)) {
             final List<TraceRoot> found = roots(archive);
             assertThat(found).as("the published bucket must list the orphan").hasSize(1);
             assertThat(found.getFirst().getTraceId()).isEqualTo(TRACE_A);
@@ -143,7 +148,7 @@ class TestOrphanTraceVisibility {
 
     private static List<TraceRoot> roots(final TraceDb db) {
         final TracesResultPage page = db.findTraces(new FindTraceCriteria(
-                new PageRequest(0, 1000), null, null, SimpleDuration.ZERO));
+                new PageRequest(0, 1000), null, null));
         return page.getValues();
     }
 
