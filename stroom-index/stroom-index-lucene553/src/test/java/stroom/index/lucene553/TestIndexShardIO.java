@@ -22,6 +22,7 @@ import stroom.index.impl.IndexShardUtil;
 import stroom.index.impl.IndexShardWriter;
 import stroom.index.shared.IndexShard;
 import stroom.index.shared.IndexVolume;
+import stroom.index.shared.IndexVolume.VolumeType;
 import stroom.index.shared.LuceneIndexDoc;
 import stroom.index.shared.LuceneIndexField;
 import stroom.index.shared.LuceneVersionUtil;
@@ -33,8 +34,11 @@ import stroom.util.io.FileUtil;
 import stroom.util.io.PathCreator;
 import stroom.util.io.SimplePathCreator;
 
+import org.apache.lucene553.index.DirectoryReader;
 import org.apache.lucene553.search.IndexSearcher;
 import org.apache.lucene553.search.SearcherManager;
+import org.apache.lucene553.store.Directory;
+import org.apache.lucene553.store.NIOFSDirectory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -74,6 +78,76 @@ class TestIndexShardIO extends StroomUnitTest {
         pathCreator = new SimplePathCreator(
                 () -> tempDir.resolve("home"),
                 () -> tempDir);
+    }
+
+    @Test
+    void testPruneReplacedCommits() throws IOException {
+        final IndexShard indexShard = createShardOn(VolumeType.SHARED);
+        final Path dir = IndexShardUtil.getIndexPath(indexShard, pathCreator);
+        final IndexShardWriter writer = createWriter(indexShard);
+        writer.addDocument(buildDocument(1));
+        writer.flush();
+        writer.addDocument(buildDocument(2));
+        writer.close();
+
+        // The writer closed while still keeping the commit it had replaced.
+        assertThat(writer.hasReplacedCommits()).isTrue();
+        assertThat(countCommits(dir)).isEqualTo(2);
+
+        // Much later a writer is opened just to remove it.
+        final IndexShardWriter pruningWriter = createWriter(indexShard);
+        pruningWriter.pruneReplacedCommits();
+        pruningWriter.close();
+
+        assertThat(pruningWriter.hasReplacedCommits()).isFalse();
+        assertThat(countCommits(dir)).isEqualTo(1);
+        assertThat(countCommittedDocuments(indexShard)).isEqualTo(2);
+    }
+
+    @Test
+    void testLocalVolume_noReplacedCommitsToPrune() throws IOException {
+        final IndexShard indexShard = createShardOn(VolumeType.LOCAL);
+        final IndexShardWriter writer = createWriter(indexShard);
+        writer.addDocument(buildDocument(1));
+        writer.flush();
+        writer.addDocument(buildDocument(2));
+        writer.pruneReplacedCommits();
+        writer.close();
+
+        assertThat(writer.hasReplacedCommits()).isFalse();
+        assertThat(countCommittedDocuments(indexShard)).isEqualTo(2);
+    }
+
+    private IndexShard createShardOn(final VolumeType volumeType) throws IOException {
+        final IndexVolume volume = IndexVolume
+                .builder()
+                .path(FileUtil.getCanonicalPath(Files.createTempDirectory("stroom")))
+                .volumeType(volumeType)
+                .build();
+        final LuceneIndexDoc index = LuceneIndexDoc.builder()
+                .uuid(UUID.randomUUID().toString())
+                .name("Test")
+                .build();
+        return createShard(index, volume);
+    }
+
+    private IndexShardWriter createWriter(final IndexShard indexShard) {
+        return new Lucene553IndexShardWriter(
+                null, new IndexConfig(), indexShard, pathCreator, MAX_DOCS);
+    }
+
+    private int countCommittedDocuments(final IndexShard indexShard) throws IOException {
+        final Path dir = IndexShardUtil.getIndexPath(indexShard, pathCreator);
+        try (final Directory directory = new NIOFSDirectory(dir);
+                final DirectoryReader reader = DirectoryReader.open(directory)) {
+            return reader.numDocs();
+        }
+    }
+
+    private int countCommits(final Path dir) throws IOException {
+        try (final Directory directory = new NIOFSDirectory(dir)) {
+            return DirectoryReader.listCommits(directory).size();
+        }
     }
 
     @Test

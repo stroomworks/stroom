@@ -26,6 +26,7 @@ import stroom.index.impl.UncheckedLockObtainException;
 import stroom.index.lucene.analyser.AnalyzerFactory;
 import stroom.index.shared.IndexException;
 import stroom.index.shared.IndexShard;
+import stroom.index.shared.IndexVolume;
 import stroom.query.api.datasource.AnalyzerType;
 import stroom.query.api.datasource.IndexField;
 import stroom.search.extraction.FieldValue;
@@ -108,6 +109,8 @@ class LuceneIndexShardWriter implements IndexShardWriter {
     private volatile int maxDocumentCount;
 
     private final AtomicBoolean open = new AtomicBoolean();
+    // Null unless the shard is on a shared volume, where replaced commits are kept for readers on other nodes.
+    private final RetainReplacedCommitsDeletionPolicy replacedCommitsPolicy;
     private final AtomicInteger adding = new AtomicInteger();
     private final FieldFactory fieldFactory;
 
@@ -199,6 +202,25 @@ class LuceneIndexShardWriter implements IndexShardWriter {
                     loggerPrintStream.addWatchTerm(term);
                 }
                 luceneIndexWriterConfig.setInfoStream(loggerPrintStream);
+            }
+
+            // Other nodes may be reading a shard on a shared volume, so keep the commits this writer
+            // replaces for long enough that they can finish. A shard on a local volume is only read by this
+            // node, where a deleted file stays readable for as long as it is open.
+            final long replacedCommitRetentionMs = NullSafe.test(indexShard.getVolume(), IndexVolume::isShared)
+                    ? NullSafe.getOrElse(
+                            indexConfig,
+                            IndexConfig::getIndexWriterConfig,
+                            stroom.index.impl.IndexWriterConfig::getReplacedCommitRetention,
+                            StroomDuration.ZERO).toMillis()
+                    : 0;
+            if (replacedCommitRetentionMs > 0) {
+                replacedCommitsPolicy = new RetainReplacedCommitsDeletionPolicy(
+                        replacedCommitRetentionMs,
+                        System::currentTimeMillis);
+                luceneIndexWriterConfig.setIndexDeletionPolicy(replacedCommitsPolicy);
+            } else {
+                replacedCommitsPolicy = null;
             }
 
             // Create lucene directory object.
@@ -388,6 +410,24 @@ class LuceneIndexShardWriter implements IndexShardWriter {
                                ModelStringUtil.formatDurationString((System.currentTimeMillis() - startTime))
                                + ") "
                                + this);
+        }
+    }
+
+    @Override
+    public boolean hasReplacedCommits() {
+        return replacedCommitsPolicy != null && replacedCommitsPolicy.getRetainedCommitCount() > 0;
+    }
+
+    @Override
+    public synchronized void pruneReplacedCommits() {
+        if (open.get() && replacedCommitsPolicy != null) {
+            try {
+                replacedCommitsPolicy.expireAll();
+                // Makes Lucene ask the policy again which commits to keep.
+                indexWriter.deleteUnusedFiles();
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
     }
 

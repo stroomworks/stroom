@@ -25,6 +25,7 @@ import stroom.query.language.functions.FieldIndex;
 import stroom.query.language.functions.ValuesConsumer;
 import stroom.util.shared.ResultPage;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface IndexShardDao {
@@ -83,10 +84,32 @@ public interface IndexShardDao {
      */
     void logicalDelete(Long id);
 
-    /**
-     * Reset the status of node to `closed` on startup
-     */
+    /// Marks a shard that was open as closed. A shard that is deleted or corrupt keeps that status, and any
+    /// time recorded for removing the shard's replaced commits is kept.
+    ///
+    /// @param id The database ID of the shard.
     void reset(Long id);
+
+    /// Marks a shard that was open as closed, and records when the commits its writer had replaced, but was
+    /// still keeping for readers on other nodes, can be removed.
+    ///
+    /// @param id                  The database ID of the shard.
+    /// @param pruneCommitsDelayMs How long from now the shard's replaced commits must be kept for, or null
+    ///                            if the writer left none behind, which leaves any time already recorded.
+    void reset(Long id, Long pruneCommitsDelayMs);
+
+    /// Finds closed shards that a node owns on shared volumes whose replaced commits have been kept for long
+    /// enough and can now be removed.
+    ///
+    /// @param nodeName The name of the node that owns the shards.
+    /// @param limit    The most shards to return.
+    /// @return The shards.
+    List<IndexShard> findShardsWithCommitsToPrune(String nodeName, int limit);
+
+    /// Records that a shard's replaced commits have been removed.
+    ///
+    /// @param id The database ID of the shard.
+    void clearPruneCommitsTime(long id);
 
     /**
      * Update the details of the contents of a shard

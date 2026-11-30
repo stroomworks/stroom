@@ -21,6 +21,7 @@ import stroom.docref.DocRef;
 import stroom.docstore.api.AbstractDocumentStore;
 import stroom.docstore.api.DependencyRemapFunction;
 import stroom.docstore.api.DocumentNotFoundException;
+import stroom.docstore.api.DependencyRemapFunction;
 import stroom.docstore.api.StoreFactory;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.TracesDoc;
@@ -201,6 +202,15 @@ public class PathwaysStoreImpl
                 // Ignore lock deletion failures to avoid failing the document delete itself.
             }
         }
+    }
+
+    @Override
+    protected DependencyRemapFunction<PathwaysDoc> getDependencyRemapFunction() {
+        return (doc, dependencyRemapper) -> doc
+                .copy()
+                .tracesDocRef(dependencyRemapper.remap(doc.getTracesDocRef()))
+                .infoFeed(dependencyRemapper.remap(doc.getInfoFeed()))
+                .build();
     }
 
     // -------------------------------------------------------------------------

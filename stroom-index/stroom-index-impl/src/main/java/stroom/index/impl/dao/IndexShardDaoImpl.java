@@ -35,6 +35,7 @@ import stroom.index.shared.IndexShard.IndexShardStatus;
 import stroom.index.shared.IndexShardFields;
 import stroom.index.shared.IndexShardKey;
 import stroom.index.shared.IndexVolume;
+import stroom.index.shared.IndexVolume.VolumeType;
 import stroom.index.shared.LuceneIndexDoc;
 import stroom.index.shared.Partition;
 import stroom.query.api.ExpressionItem;
@@ -85,6 +86,11 @@ import static stroom.index.impl.db.jooq.tables.IndexVolumeGroup.INDEX_VOLUME_GRO
 class IndexShardDaoImpl implements IndexShardDao {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(IndexShardDaoImpl.class);
+
+    // The time now in the database, in milliseconds since the epoch.
+    private static final Field<Long> DB_TIME_MS = DSL.field(
+            "CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000 AS SIGNED)",
+            Long.class);
 
     private static final Function<Record, IndexShard> RECORD_TO_INDEX_SHARD_MAPPER = record -> IndexShard
             .builder()
@@ -179,12 +185,18 @@ class IndexShardDaoImpl implements IndexShardDao {
                         Selection.convert(criteria.getIndexShardStatusSet(),
                                 IndexShard.IndexShardStatus::getPrimitiveValue)),
                 JooqUtil.getStringCondition(INDEX_SHARD.PARTITION_NAME, criteria.getPartition()),
-                Optional.ofNullable(criteria.getPartitionTimeRange())
-                        .map(Range::getFrom)
-                        .map(INDEX_SHARD.PARTITION_FROM_MS::greaterOrEqual),
+                // A shard is found if its partition overlaps the time range. Shards keep the partitioning
+                // they were written with, which may be coarser than the index's current setting, and a
+                // shard written while its index had No partition has no partition times, as it may hold
+                // documents from any time.
                 Optional.ofNullable(criteria.getPartitionTimeRange())
                         .map(Range::getTo)
-                        .map(INDEX_SHARD.PARTITION_TO_MS::lessOrEqual)
+                        .map(to -> INDEX_SHARD.PARTITION_FROM_MS.isNull()
+                                .or(INDEX_SHARD.PARTITION_FROM_MS.lessOrEqual(to))),
+                Optional.ofNullable(criteria.getPartitionTimeRange())
+                        .map(Range::getFrom)
+                        .map(from -> INDEX_SHARD.PARTITION_TO_MS.isNull()
+                                .or(INDEX_SHARD.PARTITION_TO_MS.greaterThan(from)))
         );
 
         final Collection<OrderField<?>> orderFields = JooqUtil.getOrderFields(FIELD_MAP, criteria);
@@ -352,14 +364,51 @@ class IndexShardDaoImpl implements IndexShardDao {
 
     @Override
     public void reset(final Long id) {
+        reset(id, null);
+    }
+
+    @Override
+    public void reset(final Long id, final Long pruneCommitsDelayMs) {
+        final Field<Long> pruneCommitsAfterMs = pruneCommitsDelayMs == null
+                ? INDEX_SHARD.PRUNE_COMMITS_AFTER_MS
+                : DB_TIME_MS.plus(pruneCommitsDelayMs);
         JooqUtil.context(indexDbConnProvider, context -> context
                 .update(INDEX_SHARD)
                 .set(INDEX_SHARD.STATUS, IndexShardStatus.CLOSED.getPrimitiveValue())
+                .set(INDEX_SHARD.PRUNE_COMMITS_AFTER_MS, pruneCommitsAfterMs)
                 .where(INDEX_SHARD.ID.eq(id))
                 .and(INDEX_SHARD.STATUS.eq(IndexShardStatus.OPENING.getPrimitiveValue())
                         .or(INDEX_SHARD.STATUS.eq(IndexShardStatus.OPEN.getPrimitiveValue()))
                         .or(INDEX_SHARD.STATUS.eq(IndexShardStatus.CLOSING.getPrimitiveValue()))
                 )
+                .execute());
+    }
+
+    @Override
+    public List<IndexShard> findShardsWithCommitsToPrune(final String nodeName, final int limit) {
+        return JooqUtil.contextResult(indexDbConnProvider, context -> context
+                        .select()
+                        .from(INDEX_SHARD)
+                        .join(INDEX_VOLUME).on(INDEX_VOLUME.ID.eq(INDEX_SHARD.FK_VOLUME_ID))
+                        .where(INDEX_SHARD.PRUNE_COMMITS_AFTER_MS.le(DB_TIME_MS))
+                        .and(INDEX_SHARD.NODE_NAME.eq(nodeName))
+                        .and(INDEX_SHARD.STATUS.eq(IndexShardStatus.CLOSED.getPrimitiveValue()))
+                        .and(INDEX_VOLUME.VOLUME_TYPE.eq(VolumeType.SHARED.getPrimitiveValue()))
+                        .orderBy(INDEX_SHARD.ID)
+                        .limit(limit)
+                        .fetch())
+                .map(r -> {
+                    final IndexVolume indexVolume = IndexVolumeDaoImpl.RECORD_TO_INDEX_VOLUME_MAPPER.apply(r);
+                    return RECORD_TO_INDEX_SHARD_MAPPER.apply(r).copy().volume(indexVolume).build();
+                });
+    }
+
+    @Override
+    public void clearPruneCommitsTime(final long id) {
+        JooqUtil.context(indexDbConnProvider, context -> context
+                .update(INDEX_SHARD)
+                .setNull(INDEX_SHARD.PRUNE_COMMITS_AFTER_MS)
+                .where(INDEX_SHARD.ID.eq(id))
                 .execute());
     }
 

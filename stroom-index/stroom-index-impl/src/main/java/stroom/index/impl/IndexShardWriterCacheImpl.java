@@ -23,6 +23,7 @@ import stroom.index.shared.FindIndexShardCriteria;
 import stroom.index.shared.IndexException;
 import stroom.index.shared.IndexShard;
 import stroom.index.shared.IndexShard.IndexShardStatus;
+import stroom.index.shared.IndexVolume;
 import stroom.index.shared.LuceneIndexDoc;
 import stroom.index.shared.LuceneVersion;
 import stroom.index.shared.LuceneVersionUtil;
@@ -38,6 +39,7 @@ import stroom.util.concurrent.UncheckedInterruptedException;
 import stroom.util.io.PathCreator;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
+import stroom.util.shared.NullSafe;
 import stroom.util.shared.ResultPage;
 
 import jakarta.inject.Inject;
@@ -59,6 +61,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Singleton
 public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
@@ -66,6 +69,8 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(IndexShardWriterCacheImpl.class);
 
     private static final ThreadPool THREAD_POOL = new ThreadPoolImpl("Index Shard Writer Cache", 3);
+    // The most closed shards to remove replaced commits from in one run.
+    private static final int PRUNE_BATCH_SIZE = 100;
 
     private final NodeInfo nodeInfo;
     private final LuceneIndexDocCache luceneIndexDocCache;
@@ -77,6 +82,7 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
     private final SecurityContext securityContext;
     private final PathCreator pathCreator;
     private final Provider<LuceneProviderFactory> luceneProviderFactoryProvider;
+    private final Provider<IndexWriterConfig> indexWriterConfigProvider;
 
     @Inject
     public IndexShardWriterCacheImpl(final NodeInfo nodeInfo,
@@ -97,6 +103,7 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
         this.securityContext = securityContext;
         this.pathCreator = pathCreator;
         this.luceneProviderFactoryProvider = luceneProviderFactoryProvider;
+        this.indexWriterConfigProvider = indexWriterConfigProvider;
 
         cache = cacheManager.create(
                 "Index Shard Writer Cache",
@@ -120,12 +127,23 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
      * @return A writer for the index shard.
      */
     private IndexShardWriter open(final long indexShardId) {
-        return openShards.compute(indexShardId, (k, v) -> {
+        final AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        final IndexShardWriter writer = openShards.compute(indexShardId, (k, v) -> {
             if (v != null) {
                 closeWriter(v);
             }
-            return openWriter(indexShardId);
+            try {
+                return openWriter(indexShardId);
+            } catch (final RuntimeException e) {
+                // The old writer has been closed, so it must not stay in the map to be closed again later.
+                failure.set(e);
+                return null;
+            }
         });
+        if (failure.get() != null) {
+            throw failure.get();
+        }
+        return writer;
     }
 
     private IndexShardWriter openWriter(final long indexShardId) {
@@ -210,11 +228,77 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
 
                 } finally {
                     // Update the shard status.
-                    indexShardDao.reset(indexShardId);
+                    indexShardDao.reset(indexShardId, getPruneCommitsDelayMs(indexShardWriter));
                 }
             } catch (final RuntimeException e) {
                 LOGGER.error(e::getMessage, e);
             }
+        });
+    }
+
+    // A writer that closes while still keeping commits it has replaced leaves them in the shard. They must
+    // stay for as long as a reader on another node might be using them, after which they can be removed.
+    private Long getPruneCommitsDelayMs(final IndexShardWriter indexShardWriter) {
+        return indexShardWriter.hasReplacedCommits()
+                ? indexWriterConfigProvider.get().getReplacedCommitRetention().toMillis()
+                : null;
+    }
+
+    /// Removes the replaced commits left in the closed shards this node owns on shared volumes once they
+    /// have been kept for long enough. A closed shard has no writer to remove them, and a full shard may
+    /// never have one again, so without this their files would stay on disk for good.
+    void pruneReplacedCommits() {
+        securityContext.asProcessingUser(() -> {
+            try {
+                for (final IndexShard indexShard : indexShardDao.findShardsWithCommitsToPrune(
+                        nodeInfo.getThisNodeName(), PRUNE_BATCH_SIZE)) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        break;
+                    }
+                    pruneReplacedCommits(indexShard);
+                }
+            } catch (final RuntimeException e) {
+                LOGGER.error(e::getMessage, e);
+            }
+        });
+    }
+
+    private void pruneReplacedCommits(final IndexShard indexShard) {
+        final long indexShardId = indexShard.getId();
+        // Under the same lock as opening and closing a writer for the shard.
+        openShards.compute(indexShardId, (k, openWriter) -> {
+            // Not if the shard has been opened or deleted since it was found. A writer that has it open will
+            // see to its own commits.
+            if (openWriter == null && indexShardDao.setStatus(indexShardId, IndexShardStatus.OPENING)) {
+                Long pruneCommitsDelayMs = null;
+                try {
+                    final LuceneIndexDoc luceneIndexDoc = luceneIndexDocCache.get(
+                            new DocRef(LuceneIndexDoc.TYPE, indexShard.getIndexUuid()));
+                    final LuceneVersion luceneVersion = LuceneVersionUtil
+                            .getLuceneVersion(indexShard.getIndexVersion());
+                    final IndexShardWriter writer = luceneProviderFactoryProvider.get()
+                            .get(luceneVersion)
+                            .createIndexShardWriter(indexShard, luceneIndexDoc.getMaxDocsPerShard());
+                    try {
+                        writer.pruneReplacedCommits();
+                    } finally {
+                        writer.close();
+                        pruneCommitsDelayMs = getPruneCommitsDelayMs(writer);
+                    }
+                    if (pruneCommitsDelayMs == null) {
+                        indexShardDao.clearPruneCommitsTime(indexShardId);
+                    }
+                    LOGGER.debug(() -> "Pruned replaced commits of index shard " + indexShardId);
+                } catch (final RuntimeException e) {
+                    LOGGER.error(() -> "Error pruning replaced commits of index shard " + indexShardId, e);
+                    // Try again later rather than on every run, so that a shard that can't be pruned
+                    // does not hold up the others.
+                    pruneCommitsDelayMs = indexWriterConfigProvider.get().getReplacedCommitRetention().toMillis();
+                } finally {
+                    indexShardDao.reset(indexShardId, pruneCommitsDelayMs);
+                }
+            }
+            return openWriter;
         });
     }
 
@@ -266,6 +350,9 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
         LOGGER.logDurationIfDebugEnabled(
                 cache::evictExpiredElements,
                 "sweep()");
+        LOGGER.logDurationIfDebugEnabled(
+                (Runnable) this::pruneReplacedCommits,
+                "pruneReplacedCommits()");
     }
 
     @Override
@@ -394,7 +481,12 @@ public class IndexShardWriterCacheImpl implements IndexShardWriterCache {
     private void clean(final IndexShard indexShard) {
         try {
             LOGGER.info(() -> "Changing shard status to closed (" + indexShard + ")");
-            indexShardDao.reset(indexShard.getId());
+            // The writer that left the shard open may have been keeping commits it had replaced, which nothing
+            // will have recorded. Any time that is recorded is from an earlier close, so is too soon.
+            final Long pruneCommitsDelayMs = NullSafe.test(indexShard.getVolume(), IndexVolume::isShared)
+                    ? indexWriterConfigProvider.get().getReplacedCommitRetention().toMillis()
+                    : null;
+            indexShardDao.reset(indexShard.getId(), pruneCommitsDelayMs);
         } catch (final RuntimeException e) {
             LOGGER.error(e::getMessage, e);
         }
