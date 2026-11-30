@@ -52,13 +52,13 @@ public class RollbackNode {
                         @JsonProperty("name") final String name,
                         @JsonProperty("nodeUuid") final String nodeUuid,
                         @JsonProperty("previous") final Map<String, Constraint> previous,
-                        @JsonProperty("retired") final boolean retired,
+                        @JsonProperty("retired") final Boolean retired,
                         @JsonProperty("constraints") final Map<String, Constraint> constraints) {
         this.docRef = docRef;
         this.name = name;
         this.nodeUuid = nodeUuid;
         this.previous = previous;
-        this.retired = retired;
+        this.retired = Objects.requireNonNullElse(retired, false);
         this.constraints = constraints;
     }
 
