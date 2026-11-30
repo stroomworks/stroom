@@ -16,6 +16,7 @@
 
 package stroom.gwt.workbench.client.app.learningflow;
 
+import stroom.data.client.event.ShowDataEvent;
 import stroom.docref.DocRef;
 import stroom.document.client.editor.DocumentEditorHost;
 import stroom.document.client.event.OpenDocumentEvent;
@@ -31,6 +32,7 @@ import stroom.gwt.workbench.framework.client.story.StoryContext;
 import stroom.pipeline.client.component.PipelineEditor;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.pipeline.shared.PipelineResource;
+import stroom.pipeline.stepping.client.event.BeginPipelineSteppingEvent;
 import stroom.security.shared.DocumentPermission;
 
 import com.google.gwt.core.client.GWT;
@@ -57,6 +59,11 @@ final class AiPipelines {
     static final String ELEMENT = "learningFlow";
     /// The name of the spy that records the UUID of each document the tab asks Stroom to open.
     static final String OPENED = "openedDocument";
+    /// The name of the spy that records the UUID of each pipeline the tab asks Stroom to step through, with
+    /// the id of the stream it steps.
+    static final String STEPPED = "steppedPipeline";
+    /// The name of the spy that records the id of each stream the tab asks Stroom to show.
+    static final String SHOWN_DATA = "shownData";
 
     private static final String DOC_JSON = "{\"type\": \"LearningFlow\", \"uuid\": \"ss-1\", "
                                            + "\"name\": \"Firewall logs\"}";
@@ -139,6 +146,13 @@ final class AiPipelines {
         harness.fn(OPENED);
         harness.getEventBus().addHandler(OpenDocumentEvent.getType(), event ->
                 harness.spy(OPENED, event.getDocRef().getUuid()));
+        harness.fn(STEPPED);
+        harness.getEventBus().addHandler(BeginPipelineSteppingEvent.getType(), event ->
+                harness.spy(STEPPED, event.getPipelineRef().getUuid() + " "
+                                     + event.getStepLocation().getMetaId()));
+        harness.fn(SHOWN_DATA);
+        harness.getEventBus().addHandler(ShowDataEvent.getType(), event ->
+                harness.spy(SHOWN_DATA, String.valueOf(event.getSourceLocation().getMetaId())));
         harness.getSecurityContext().setDocumentPermission(readOnly
                 ? DocumentPermission.VIEW
                 : DocumentPermission.EDIT);

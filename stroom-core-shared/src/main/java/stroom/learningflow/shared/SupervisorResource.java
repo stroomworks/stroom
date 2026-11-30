@@ -201,6 +201,32 @@ public interface SupervisorResource extends RestResource, DirectRestService {
             operationId = "fetchLearningFlowTurnPrompt")
     RebuiltPrompt fetchPrompt(@PathParam("id") long id, @PathParam("number") int number);
 
+    /// Describes the translation an attempt wrote, for a person deciding whether to approve it: its fragment
+    /// pipeline, the documents that pipeline uses, and whether it can be stepped through on its own.
+    ///
+    /// @param id The attempt.
+    /// @return What the translation is made of; with no fragment where the attempt wrote none, or it has
+    ///         since been removed.
+    @GET
+    @Path("/attempts/{id}/draft")
+    @Operation(
+            summary = "Describe the translation an attempt wrote",
+            operationId = "fetchLearningFlowDraft")
+    DraftSummary fetchDraft(@PathParam("id") long id);
+
+    /// Judges the translation an attempt wrote again over the stream it learned from, and says what each
+    /// check found. Only someone with permission to view data may see it, since the findings quote the
+    /// stream. Nothing is recorded.
+    ///
+    /// @param id The attempt.
+    /// @return What each check found, or why it can't be shown.
+    @GET
+    @Path("/attempts/{id}/draft/findings")
+    @Operation(
+            summary = "Judge the translation an attempt wrote again and say what each check found",
+            operationId = "fetchLearningFlowDraftFindings")
+    DraftFindings fetchDraftFindings(@PathParam("id") long id);
+
     /// @param id      The attempt.
     /// @param number  The turn.
     /// @param request The answer to give instead.

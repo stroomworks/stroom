@@ -97,6 +97,9 @@ public final class OpenAiModelEditorStories {
     private static final String TLS_KEY_STORE = "#httpTlsConfigKeyStore";
 
     private static final String VALIDATE = "/openAIModel/v1/validate";
+    // What AiServiceImpl.testModel() says when the one-token test chat is answered
+    private static final String TEST_SUCCESS_MESSAGE =
+            "Model 'gpt-4o' answered a test chat at https://api.openai.com/v1/chat/completions.";
 
     // A FormGroup gives its control the group's identity as its id
     // (OpenAIModelSettings.ui.xml)
@@ -187,14 +190,14 @@ public final class OpenAiModelEditorStories {
                     DocEditors.expectNoProblems(play);
                 })
                 .story("TestModelSuccess", context -> render(context,
-                        "{\"ok\": true, \"message\": \"Model responded in 210ms.\"}", false))
+                        "{\"ok\": true, \"message\": \"" + TEST_SUCCESS_MESSAGE + "\"}", false))
                 .withPlay(play -> {
                     final Play screen = play.screen();
                     play.click(play.findByRole("button", StroomDom.button("Test Model")));
                     // Stroom's alert is a popup on the page's body
                     play.waitFor(() -> play.expect(screen.getByText("Model Validation Successful"))
                             .toBeInTheDocument());
-                    play.expect(screen.getByText("Model responded in 210ms.")).toBeInTheDocument();
+                    play.expect(screen.getByText(TEST_SUCCESS_MESSAGE)).toBeInTheDocument();
                     expectValidated(play);
                 })
                 .story("TestModelFailure", context -> render(context,

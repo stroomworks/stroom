@@ -352,6 +352,121 @@ public final class PipelineAiTranslationStories {
                     play.expect(play.queryByText(TextMatch.startingWith("Approved by"))).toBeNull();
                     DocEditors.expectNoProblems(play);
                 })
+                // Before approving, the draft can be stepped through with the stream it learned from, and the
+                // stream and every document the draft is made of opened, each from its own link.
+                .story("BeforeYouApproveLinks", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
+                .withPlay(play -> {
+                    final Play links = play.within(play.findByRole("list", "Before you approve"));
+                    play.click(links.findByRole("button", "Step through it with the stream it learned from"));
+                    play.waitFor(() -> play.expect(play.spy(AiPipelines.STEPPED)).toHaveBeenCalledWith("f-7 101"));
+                    play.click(links.getByRole("button", "Open the stream it learned from (101)"));
+                    play.waitFor(() -> play.expect(play.spy(AiPipelines.SHOWN_DATA)).toHaveBeenCalledWith("101"));
+                    play.click(links.getByRole("button", "Open the pipeline FIREWALL learned 2"));
+                    play.waitFor(() -> play.expect(play.spy(AiPipelines.OPENED)).toHaveBeenCalledWith("f-7"));
+                    play.click(links.getByRole("button", "Open the text converter FIREWALL learned 2-dsParser"));
+                    play.waitFor(() -> play.expect(play.spy(AiPipelines.OPENED)).toHaveBeenCalledWith("tc-7"));
+                    play.click(links.getByRole("button", "Open the XSLT FIREWALL learned 2-xsltFilter"));
+                    play.waitFor(() -> play.expect(play.spy(AiPipelines.OPENED)).toHaveBeenCalledWith("x-7"));
+                    DocEditors.expectNoProblems(play);
+                })
+                // A draft learned from XML input can't be stepped through on its own, which is said in place
+                // of the link; its stream and documents are still linked.
+                .story("BeforeYouApproveXmlDraft", context -> AiPipelines.render(context, false,
+                        AiPipelines.ONE_ELEMENT,
+                        LearningFlowFixtures.pipelineRoutes(RestFixtures.builder(), LearningFlowFixtures.DOC,
+                                LearningFlowFixtures.AWAITING_REVIEW,
+                                "[" + LearningFlowFixtures.FIREWALL_LEARNER + "]", LearningFlowFixtures.XML_DRAFT,
+                                LearningFlowFixtures.FINDINGS),
+                        AiPipelines.ELEMENT))
+                .withPlay(play -> {
+                    final Play links = play.within(play.findByRole("list", "Before you approve"));
+                    play.expect(links.findByText(TextMatch.startingWith("It can't be stepped through on its own")))
+                            .toBeInTheDocument();
+                    play.expect(links.queryByRole("button", "Step through it with the stream it learned from"))
+                            .toBeNull();
+                    play.expect(links.getByRole("button", "Open the XSLT FIREWALL learned 2-xsltFilter"))
+                            .toBeInTheDocument();
+                    DocEditors.expectNoProblems(play);
+                })
+                // What the checks found is judged again only when unfolded, and lists what fell short first,
+                // then what passed but still had something to say, with what isn't listed counted.
+                .story("ChecksFound", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
+                .withPlay(play -> {
+                    play.findByRole("list", "Before you approve");
+                    play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
+                            RequestMatcher.get("/learningFlowSupervisor/v1/attempts/7/draft/findings")
+                                    .toSpyMatcher());
+                    play.click(play.getByRole("button", "What the checks found"));
+                    final Play found = play.within(play.findByRole("list", "What the checks found"));
+                    play.expect(found.findByText("Event times are plausible: advice it fell short of"))
+                            .toBeInTheDocument();
+                    play.expect(found.getByText(TextMatch.startingWith("Record 3's EventTime/TimeCreated")))
+                            .toBeInTheDocument();
+                    play.expect(found.getByText("And 41 more.")).toBeInTheDocument();
+                    play.expect(found.getByText(
+                            "Every record becomes an event or a declared skip: a gate it passed"))
+                            .toBeInTheDocument();
+                    play.expect(found.queryByText(TextMatch.startingWith("Compiles"))).toBeNull();
+                    DocEditors.expectNoProblems(play);
+                })
+                // Someone who may not view data is told why, in place of what the checks found.
+                .story("ChecksFoundRefused", context -> AiPipelines.render(context, false,
+                        AiPipelines.ONE_ELEMENT,
+                        LearningFlowFixtures.pipelineRoutes(RestFixtures.builder(), LearningFlowFixtures.DOC,
+                                LearningFlowFixtures.AWAITING_REVIEW,
+                                "[" + LearningFlowFixtures.FIREWALL_LEARNER + "]", LearningFlowFixtures.DRAFT,
+                                LearningFlowFixtures.FINDINGS_REFUSED),
+                        AiPipelines.ELEMENT))
+                .withPlay(play -> {
+                    play.findByRole("list", "Before you approve");
+                    play.click(play.getByRole("button", "What the checks found"));
+                    play.expect(play.findByText(TextMatch.startingWith(
+                            "What the checks found quotes the stream's own text"))).toBeInTheDocument();
+                    play.expect(play.queryByText("Event times are plausible: advice it fell short of")).toBeNull();
+                    DocEditors.expectNoProblems(play);
+                })
+                // Someone who may only view the pipeline can still look at the draft, but isn't offered
+                // Approve.
+                .story("BeforeYouApproveReadOnly", context -> AiPipelines.render(context, true,
+                        AiPipelines.ONE_ELEMENT,
+                        LearningFlowFixtures.pipelineRoutes(RestFixtures.builder(), LearningFlowFixtures.DOC,
+                                LearningFlowFixtures.AWAITING_REVIEW,
+                                "[" + LearningFlowFixtures.FIREWALL_LEARNER + "]"),
+                        AiPipelines.ELEMENT))
+                .withPlay(play -> {
+                    final Play links = play.within(play.findByRole("list", "Before you approve"));
+                    play.expect(links.findByRole("button", "Step through it with the stream it learned from"))
+                            .toBeInTheDocument();
+                    play.expect(play.queryByRole("button", StroomDom.button("Approve and use it"))).toBeNull();
+                    DocEditors.expectNoProblems(play);
+                })
+                // The question before approving names the advice the draft fell short of, and OK approves it.
+                .story("ApproveDialogOk", context -> AiPipelines.render(context, false, AiPipelines.ONE_ELEMENT,
+                        LearningFlowFixtures.pipelineRoutes(RestFixtures.builder()
+                                        .post("/learningFlowSupervisor/v1/attempts/7/approve",
+                                                RestReply.json(LearningFlowFixtures.APPROVED)),
+                                LearningFlowFixtures.DOC, LearningFlowFixtures.AWAITING_REVIEW,
+                                "[" + LearningFlowFixtures.FIREWALL_LEARNER + "]"),
+                        AiPipelines.ELEMENT))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openApprove(play);
+                    play.click(screen.getByRole("button", StroomDom.button("OK")));
+                    play.waitFor(() -> play.expect(play.spy(ScreenHarness.REQUEST_SPY)).toHaveBeenCalledWith(
+                            RequestMatcher.post("/learningFlowSupervisor/v1/attempts/7/approve").toSpyMatcher()));
+                    DocEditors.expectNoProblems(play);
+                })
+                .story("ApproveDialogCancel", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openApprove(play);
+                    play.click(screen.getByRole("button", StroomDom.button("Cancel")));
+                    play.waitFor(() -> play.expect(screen.queryByText(TextMatch.startingWith(
+                            "Approve this translation?"))).toBeNull());
+                    play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
+                            RequestMatcher.post("/learningFlowSupervisor/v1/attempts/7/approve").toSpyMatcher());
+                    DocEditors.expectNoProblems(play);
+                })
                 // A learner held back by its Learning Flow's spending limit says which limit it is and that it
                 // clears by itself.
                 .story("SpendLimit", context -> AiPipelines.render(context, false, AiPipelines.ONE_ELEMENT,
@@ -383,6 +498,8 @@ public final class PipelineAiTranslationStories {
                 .withPlay(play -> {
                     play.expect(play.findByText(TextMatch.startingWith("Approved by jo, "))).toBeInTheDocument();
                     play.expect(play.getByRole("list", "How it was judged")).toBeInTheDocument();
+                    // Approving copies the draft into the serving translation, so there is no draft to look at
+                    play.expect(play.queryByRole("list", "Before you approve")).toBeNull();
                     DocEditors.expectNoProblems(play);
                 })
                 // When the pipeline is read only, the feed's status is shown, but nothing that would change its
@@ -436,6 +553,14 @@ public final class PipelineAiTranslationStories {
     private static void openGrant(final Play play) {
         play.click(play.findByRole("button", StroomDom.button("Give it more…")));
         play.expect(play.screen().findByText("Give this session more to spend", StroomDom.DIALOG_TITLE))
+                .toBeInTheDocument();
+    }
+
+    private static void openApprove(final Play play) {
+        play.click(play.findByRole("button", StroomDom.button("Approve and use it")));
+        play.expect(play.screen().findByText(TextMatch.startingWith("Approve this translation? It fell short of 1 "
+                                                                    + "piece of advice: Event times are "
+                                                                    + "plausible.")))
                 .toBeInTheDocument();
     }
 

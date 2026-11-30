@@ -16,10 +16,14 @@
 
 package stroom.learningflow.client.component;
 
+import stroom.docref.DocRef;
 import stroom.learningflow.client.component.ConversationList.Row;
 import stroom.learningflow.client.component.FeedProgress.Item;
 import stroom.learningflow.client.component.FeedProgress.State;
 import stroom.learningflow.client.component.FeedSituation.Tone;
+import stroom.learningflow.shared.CheckFinding;
+import stroom.learningflow.shared.DraftFindings;
+import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.Suggestion;
 import stroom.learningflow.shared.SuggestionAction;
 import stroom.learningflow.shared.SupervisorAttempt;
@@ -56,7 +60,9 @@ import java.util.function.Function;
 ///
 /// At the top are the pipeline's name and feed; its state as a chip and a sentence, with the actions that
 /// apply as buttons and the rest under More ([FeedSituation]); the learned translation it uses, as a link;
-/// how a new translation was judged and who reviewed it; and a box for leaving a note to the AI.
+/// how a new translation was judged and who reviewed it; for a draft waiting for review, links to step through
+/// it and to open the stream it learned from and the documents it is made of; and a box for leaving a note to
+/// the AI.
 ///
 /// Beneath, the collapsible **Learning history** section ([Disclosure]), which is expanded automatically while
 /// a run needs someone ([FeedSituation#needsHistory]), holds a choice of learning run, how far the chosen run
@@ -98,6 +104,16 @@ public class FeedDetail extends Component {
     AriaPanel evidence;
     @UiField
     Label reviewed;
+    @UiField
+    FlowPanel reviewPart;
+    @UiField
+    AriaPanel review;
+    @UiField
+    Disclosure findings;
+    @UiField
+    Label findingsNote;
+    @UiField
+    AriaPanel findingsList;
     @UiField
     AriaPanel details;
     @UiField
@@ -153,6 +169,14 @@ public class FeedDetail extends Component {
     };
     private Runnable onWaitingShown = () -> {
     };
+    private Runnable onStep = () -> {
+    };
+    private Runnable onOpenStream = () -> {
+    };
+    private Consumer<DocRef> onOpenDocument = document -> {
+    };
+    private Runnable onFindingsOpened = () -> {
+    };
     private String toneClass;
     private String chipClass;
 
@@ -166,6 +190,11 @@ public class FeedDetail extends Component {
         run.setOnChange(chosen -> onRun.accept(chosen));
         sendNote.setOnClick(() -> onSendNote.accept(note.getValue()));
         showNotes.setOnClick(() -> onShowNotes.run());
+        findings.setOnToggle(open -> {
+            if (open) {
+                onFindingsOpened.run();
+            }
+        });
         history.setOnToggle(open -> {
             if (open && isWaitingShown()) {
                 onWaitingShown.run();
@@ -256,6 +285,100 @@ public class FeedDetail extends Component {
                 : reviewedBy);
         reviewed.setVisible(reviewedBy != null);
         evidencePart.setVisible(!lines.isEmpty() || reviewedBy != null);
+    }
+
+    /// Shows the *Before you approve* links for a draft waiting for review: stepping through it with the
+    /// stream it learned from (or why it can't be), opening that stream, and opening each document the draft
+    /// is made of. Hidden where there is no draft to look at.
+    ///
+    /// @param draft    What the draft is made of, or null to hide the section.
+    /// @param streamId The stream the draft learned from, or null if it learned from none.
+    public void setDraft(final DraftSummary draft, final Long streamId) {
+        review.clear();
+        // What the checks found belongs to the draft shown, so another draft starts folded, with nothing
+        findings.setOpen(false);
+        findingsNote.setText("");
+        findingsList.clear();
+        final boolean shown = draft != null && draft.getFragment() != null;
+        reviewPart.setVisible(shown);
+        if (!shown) {
+            return;
+        }
+        if (streamId != null && draft.isSteppable()) {
+            review.add(item(link(DraftReview.STEP, () -> onStep.run())));
+        } else if (streamId != null) {
+            review.add(item(text(DraftReview.NOT_STEPPABLE)));
+        }
+        final String stream = DraftReview.stream(streamId);
+        if (stream != null) {
+            review.add(item(link(stream, () -> onOpenStream.run())));
+        }
+        review.add(item(link(DraftReview.openDocument(draft.getFragment()),
+                () -> onOpenDocument.accept(draft.getFragment()))));
+        for (final DocRef document : draft.getDocuments()) {
+            review.add(item(link(DraftReview.openDocument(document), () -> onOpenDocument.accept(document))));
+        }
+    }
+
+    /// Says the draft is being judged again, while what the checks found is fetched.
+    public void setFindingsJudging() {
+        findingsList.clear();
+        findingsNote.setText(DraftReview.JUDGING);
+    }
+
+    /// Shows what each check found when the draft was judged again, what fell short first, or why it can't be
+    /// shown.
+    ///
+    /// @param found What the checks found, or why it can't be shown.
+    public void setFindings(final DraftFindings found) {
+        findingsList.clear();
+        if (found.getRefusal() != null) {
+            findingsNote.setText(found.getRefusal());
+            return;
+        }
+        final List<CheckFinding> ordered = DraftReview.ordered(found.getChecks());
+        findingsNote.setText(ordered.isEmpty()
+                ? DraftReview.NOTHING_FOUND
+                : DraftReview.FINDINGS_NOTE);
+        for (final CheckFinding finding : ordered) {
+            final FlowPanel check = new FlowPanel();
+            final Label heading = new Label(DraftReview.findingHeading(finding));
+            heading.setStyleName("feed-detail__finding-heading");
+            check.add(heading);
+            final AriaPanel said = new AriaPanel();
+            said.setRole("list");
+            said.setAriaLabel(PlainWords.checkName(finding.getCheck()));
+            said.addStyleName("feed-detail__report-list");
+            for (final String line : finding.getFindings()) {
+                said.add(item(text(line)));
+            }
+            final String more = DraftReview.more(finding.getMore());
+            if (more != null) {
+                said.add(item(text(more)));
+            }
+            check.add(said);
+            findingsList.add(item(check));
+        }
+    }
+
+    /// @param onFindingsOpened Run when *What the checks found* is unfolded, to fetch what they found.
+    public void setOnFindingsOpened(final Runnable onFindingsOpened) {
+        this.onFindingsOpened = Objects.requireNonNull(onFindingsOpened, "onFindingsOpened");
+    }
+
+    /// @param onStep Run when the link that steps through the draft is pressed.
+    public void setOnStep(final Runnable onStep) {
+        this.onStep = Objects.requireNonNull(onStep, "onStep");
+    }
+
+    /// @param onOpenStream Run when the link that opens the stream the draft learned from is pressed.
+    public void setOnOpenStream(final Runnable onOpenStream) {
+        this.onOpenStream = Objects.requireNonNull(onOpenStream, "onOpenStream");
+    }
+
+    /// @param onOpenDocument Called with the draft's fragment or one of its documents when its link is pressed.
+    public void setOnOpenDocument(final Consumer<DocRef> onOpenDocument) {
+        this.onOpenDocument = Objects.requireNonNull(onOpenDocument, "onOpenDocument");
     }
 
     /// Shows the learned translation the feed uses, as a link that opens it, or hides the line if it has
@@ -502,6 +625,14 @@ public class FeedDetail extends Component {
         final Label text = new Label(line);
         text.setStyleName("feed-detail__report-text");
         return text;
+    }
+
+    // A link in a report's list, drawn as the link it is
+    private static LinkButton link(final String text, final Runnable onClick) {
+        final LinkButton link = new LinkButton(text);
+        link.addStyleName("feed-detail__review-link");
+        link.setOnClick(onClick);
+        return link;
     }
 
     // Wraps a widget as an item of an ARIA list

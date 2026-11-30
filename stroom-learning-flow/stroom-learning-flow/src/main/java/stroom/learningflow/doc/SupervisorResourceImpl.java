@@ -21,6 +21,8 @@ import stroom.event.logging.rs.api.AutoLogged.OperationType;
 import stroom.learningflow.shared.AmendTurnRequest;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.BacklogStream;
+import stroom.learningflow.shared.DraftFindings;
+import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.GrantRequest;
 import stroom.learningflow.shared.GuidanceRequest;
 import stroom.learningflow.shared.ImproveOutcome;
@@ -143,6 +145,18 @@ public class SupervisorResourceImpl implements SupervisorResource {
     @AutoLogged(OperationType.VIEW)
     public RebuiltPrompt fetchPrompt(final long id, final int number) {
         return serviceProvider.get().fetchPrompt(id, number);
+    }
+
+    @Override
+    @AutoLogged(OperationType.VIEW)
+    public DraftSummary fetchDraft(final long id) {
+        return serviceProvider.get().fetchDraft(id);
+    }
+
+    @Override
+    @AutoLogged(OperationType.VIEW)
+    public DraftFindings fetchDraftFindings(final long id) {
+        return serviceProvider.get().fetchDraftFindings(id);
     }
 
     @Override

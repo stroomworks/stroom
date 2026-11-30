@@ -5561,6 +5561,47 @@ paths:
       summary: Approve the translation an attempt drafted
       tags:
       - Learning Flow Supervisor
+  /learningFlowSupervisor/v1/attempts/{id}/draft:
+    get:
+      operationId: fetchLearningFlowDraft
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftSummary"
+          description: default response
+      summary: Describe the translation an attempt wrote
+      tags:
+      - Learning Flow Supervisor
+  /learningFlowSupervisor/v1/attempts/{id}/draft/findings:
+    get:
+      operationId: fetchLearningFlowDraftFindings
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftFindings"
+          description: default response
+      summary: Judge the translation an attempt wrote again and say what each check
+        found
+      tags:
+      - Learning Flow Supervisor
   /learningFlowSupervisor/v1/attempts/{id}/exhaust:
     post:
       operationId: exhaustLearningFlowAttempt
@@ -12962,6 +13003,41 @@ components:
           - EDIT
           - VIEW
           - USE
+    CheckFinding:
+      type: object
+      properties:
+        check:
+          type: string
+          enum:
+          - COMPILE
+          - COVERAGE
+          - COMPLETENESS
+          - YIELD
+          - WHOLENESS
+          - CONFORMANCE
+          - QUALITY
+          - RULES
+          - TIMES
+          - LITERALS
+          - PERMITTED
+          - PRESERVATION
+          - FIDELITY
+          - REGRESSION
+        findings:
+          type: array
+          items:
+            type: string
+        met:
+          type: boolean
+        more:
+          type: integer
+          format: int32
+        state:
+          type: string
+          enum:
+          - "OFF"
+          - ADVICE
+          - GATE
     CheckResult:
       type: object
       properties:
@@ -15017,6 +15093,26 @@ components:
           type: boolean
         searchRequest:
           $ref: "#/components/schemas/DashboardSearchRequest"
+    DraftFindings:
+      type: object
+      properties:
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/CheckFinding"
+        refusal:
+          type: string
+    DraftSummary:
+      type: object
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocRef"
+        fragment:
+          $ref: "#/components/schemas/DocRef"
+        steppable:
+          type: boolean
     DuplicateCheckRow:
       type: object
       properties:

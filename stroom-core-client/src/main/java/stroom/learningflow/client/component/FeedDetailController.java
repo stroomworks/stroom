@@ -18,6 +18,9 @@ package stroom.learningflow.client.component;
 
 import stroom.alert.client.event.AlertEvent;
 import stroom.alert.client.event.ConfirmEvent;
+import stroom.data.client.DataViewType;
+import stroom.data.client.DisplayMode;
+import stroom.data.client.event.ShowDataEvent;
 import stroom.dispatch.client.RestFactory;
 import stroom.docref.DocRef;
 import stroom.document.client.event.OpenDocumentEvent;
@@ -25,6 +28,8 @@ import stroom.learningflow.client.component.ConversationList.Row;
 import stroom.learningflow.client.component.FeedSituation.Tone;
 import stroom.learningflow.shared.AmendTurnRequest;
 import stroom.learningflow.shared.AttemptCriteria;
+import stroom.learningflow.shared.DraftFindings;
+import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.shared.FlowWords;
 import stroom.learningflow.shared.GuidanceRequest;
@@ -37,6 +42,10 @@ import stroom.learningflow.shared.SupervisorAttempt;
 import stroom.learningflow.shared.SupervisorLearner;
 import stroom.learningflow.shared.SupervisorResource;
 import stroom.learningflow.shared.SupervisorTurn;
+import stroom.pipeline.shared.SourceLocation;
+import stroom.pipeline.shared.stepping.StepLocation;
+import stroom.pipeline.shared.stepping.StepType;
+import stroom.pipeline.stepping.client.event.BeginPipelineSteppingEvent;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.PageRequest;
@@ -93,6 +102,17 @@ public class FeedDetailController extends Controller {
     private Long chosen;
     /// The run shown, with its turns, or null for none.
     private SupervisorAttempt run;
+    /// What the shown run's draft is made of, while it waits for review; null otherwise.
+    private DraftSummary draft;
+    /// The id of the run [#draft] was read for, so that it is read once per run rather than on every refresh.
+    private Long draftRun;
+    /// A counter identifying the latest request for a draft, so that a reply about an earlier run is ignored.
+    private int draftAsked;
+    /// The id of the run whose draft's findings were last asked for, so that unfolding *What the checks
+    /// found* again doesn't judge the draft again.
+    private Long findingsRun;
+    /// A counter identifying the latest request for findings, so that a reply about an earlier run is ignored.
+    private int findingsAsked;
     /// Whether the feed's Learning history needed to be expanded when it was last shown. It is expanded
     /// automatically only when this changes from false to true, so that otherwise it is left as the user set it.
     private boolean historyWanted;
@@ -169,6 +189,10 @@ public class FeedDetailController extends Controller {
             }
         });
         view.setOnWaitingShown(waitingList::refresh);
+        view.setOnStep(this::step);
+        view.setOnOpenStream(this::openStream);
+        view.setOnOpenDocument(document -> OpenDocumentEvent.fire(this, document, true));
+        view.setOnFindingsOpened(this::readFindings);
         // Read only when the user can't edit the pipeline, so that nothing is offered that the server would
         // refuse
         watch(Contexts.READ_ONLY, readOnly -> {
@@ -213,7 +237,12 @@ public class FeedDetailController extends Controller {
         learner = chosenLearner;
         if (learner == null) {
             asked++;
+            draftAsked++;
             run = null;
+            draft = null;
+            draftRun = null;
+            findingsRun = null;
+            findingsAsked++;
             runs = new ArrayList<>();
             view.showNothing();
             return;
@@ -272,6 +301,7 @@ public class FeedDetailController extends Controller {
                         : runs.get(0));
         if (row == null) {
             run = null;
+            readDraft();
             show(fresh);
             return;
         }
@@ -283,10 +313,75 @@ public class FeedDetailController extends Controller {
                     if (request == asked) {
                         final boolean another = run == null || run.getId() != detail.getId();
                         run = detail;
+                        readDraft();
                         show(fresh || another);
                     }
                 })
                 .onFailure(error -> {
+                })
+                .owner(this)
+                .taskMonitorFactory(taskMonitor())
+                .exec();
+    }
+
+    // Fetches what the shown run's draft is made of, if it has one waiting for review, for the Before you
+    // approve links; otherwise hides them
+    private void readDraft() {
+        if (DraftReview.isWanted(run) && draft != null && Objects.equals(draftRun, run.getId())) {
+            return;
+        }
+        final int request = ++draftAsked;
+        draft = null;
+        draftRun = null;
+        view.setDraft(null, null);
+        if (!DraftReview.isWanted(run)) {
+            return;
+        }
+        final SupervisorAttempt whose = run;
+        restFactory
+                .create(SUPERVISOR_RESOURCE)
+                .method(resource -> resource.fetchDraft(whose.getId()))
+                .onSuccess(summary -> {
+                    if (request == draftAsked) {
+                        draft = summary;
+                        draftRun = whose.getId();
+                        findingsRun = null;
+                        findingsAsked++;
+                        view.setDraft(summary, whose.getInputId());
+                    }
+                })
+                .onFailure(error -> {
+                })
+                .owner(this)
+                .taskMonitorFactory(taskMonitor())
+                .exec();
+    }
+
+    // Judges the shown run's draft again and shows what each check found. It is asked for only when
+    // unfolded, since it runs the draft over the whole stream, and once per draft shown
+    private void readFindings() {
+        if (run == null || draft == null || Objects.equals(findingsRun, run.getId())) {
+            return;
+        }
+        final SupervisorAttempt whose = run;
+        final int request = ++findingsAsked;
+        findingsRun = whose.getId();
+        view.setFindingsJudging();
+        restFactory
+                .create(SUPERVISOR_RESOURCE)
+                .method(resource -> resource.fetchDraftFindings(whose.getId()))
+                .onSuccess(found -> {
+                    if (request == findingsAsked) {
+                        view.setFindings(found);
+                    }
+                })
+                .onFailure(error -> {
+                    if (request == findingsAsked) {
+                        // Asked again on the next unfold, rather than left saying it is judging
+                        findingsRun = null;
+                        view.setFindings(DraftFindings.refused("It couldn't be judged again: "
+                                                               + error.getMessage()));
+                    }
                 })
                 .owner(this)
                 .taskMonitorFactory(taskMonitor())
@@ -374,6 +469,25 @@ public class FeedDetailController extends Controller {
         return FlowWords.stepName(turn.getKind(), null);
     }
 
+    // ---- Looking ----
+
+    /// Opens stepping on the draft, with the stream it learned from. Stepping asks which pipeline to step
+    /// with, offering the draft's fragment first.
+    private void step() {
+        if (run != null && run.getInputId() != null && draft != null && draft.getFragment() != null) {
+            BeginPipelineSteppingEvent.fire(this, null, null, StepType.FIRST,
+                    StepLocation.first(run.getInputId()), draft.getFragment());
+        }
+    }
+
+    /// Opens the stream the shown run learned from, in a tab of its own.
+    private void openStream() {
+        if (run != null && run.getInputId() != null) {
+            ShowDataEvent.fire(this, SourceLocation.builder(run.getInputId()).build(), DataViewType.PREVIEW,
+                    DisplayMode.STROOM_TAB);
+        }
+    }
+
     // ---- Acting ----
 
     private void showMore(final Element opener) {
@@ -444,13 +558,12 @@ public class FeedDetailController extends Controller {
     /// Approves a draft translation, after confirmation. The translation is put to use, and every stream that
     /// waited for it is processed again.
     private void approve() {
-        final SupervisorAttempt draft = run;
+        final SupervisorAttempt waiting = run;
         ConfirmEvent.fire(this,
-                "Approve this translation? It is put to use for this feed, and every stream that waited for it is "
-                + "tried again.",
+                Evidence.approveQuestion(waiting.getEvidence()),
                 ok -> {
                     if (ok) {
-                        callThenReread(resource -> resource.approve(draft.getId()));
+                        callThenReread(resource -> resource.approve(waiting.getId()));
                     }
                 });
     }
@@ -458,14 +571,14 @@ public class FeedDetailController extends Controller {
     /// Rejects a draft translation, asking for the reason. The draft is discarded, and the feed stops learning
     /// with that reason.
     private void reject() {
-        final SupervisorAttempt draft = run;
+        final SupervisorAttempt waiting = run;
         promptProvider.get().ask(this,
                 "Reject this translation",
                 "Why is it being rejected? The feed stops learning with this reason, and isn't learned again until "
                 + "someone says Learn again.",
                 reason -> {
                     if (!NullSafe.isBlankString(reason)) {
-                        callThenReread(resource -> resource.reject(draft.getId(), new ReasonRequest(reason)));
+                        callThenReread(resource -> resource.reject(waiting.getId(), new ReasonRequest(reason)));
                     }
                 });
     }

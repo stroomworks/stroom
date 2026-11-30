@@ -38,8 +38,6 @@ import stroom.util.shared.http.HttpClientConfig;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
-import java.util.NoSuchElementException;
-
 @AutoLogged
 public class OpenAIModelResourceImpl implements OpenAIModelResource, FetchWithUuid<OpenAIModelDoc> {
 
@@ -100,10 +98,7 @@ public class OpenAIModelResourceImpl implements OpenAIModelResource, FetchWithUu
         }
 
         try {
-            final String model = aiServiceProvider.get().getModel(modelDoc);
-            return new OpenAIModelTestResponse(model != null, model);
-        } catch (final NoSuchElementException e) {
-            return new OpenAIModelTestResponse(false, "Model " + modelDoc.getModelId() + " not found");
+            return new OpenAIModelTestResponse(true, aiServiceProvider.get().testModel(modelDoc));
         } catch (final RuntimeException e) {
             // Whatever went wrong, the user is testing a connection they are trying to get working, so tell
             // them what happened rather than letting this surface as an unexplained server error.

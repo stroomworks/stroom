@@ -324,6 +324,39 @@ final class LearningFlowFixtures {
     static final String AWAITING_REVIEW = firewallRun("Awaiting review", "Awaiting review, scored 0.88", "null")
             .replace("\"turns\": ", "\"score\": 0.88, \"bindingUuid\": \"b-7\", " + EVIDENCE + "\"turns\": ");
 
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft`: what the firewall's draft is made of, a
+    /// fragment for raw text that starts with its parser, so it can be stepped through.
+    static final String DRAFT = """
+            {"fragment": {"type": "Pipeline", "uuid": "f-7", "name": "FIREWALL learned 2"},
+              "documents": [
+                {"type": "TextConverter", "uuid": "tc-7", "name": "FIREWALL learned 2-dsParser"},
+                {"type": "XSLT", "uuid": "x-7", "name": "FIREWALL learned 2-xsltFilter"}],
+              "steppable": true}""";
+
+    /// The same draft learned from XML input, whose fragment gets its parser only while it runs, so it can't
+    /// be stepped through on its own.
+    static final String XML_DRAFT = """
+            {"fragment": {"type": "Pipeline", "uuid": "f-7", "name": "FIREWALL learned 2"},
+              "documents": [{"type": "XSLT", "uuid": "x-7", "name": "FIREWALL learned 2-xsltFilter"}],
+              "steppable": false}""";
+
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft/findings`: what the checks found when the
+    /// firewall's draft was judged again. The times advice fell short on more records than are listed,
+    /// completeness passed but says what was skipped, and compile had nothing to say.
+    static final String FINDINGS = """
+            {"checks": [
+              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
+              {"check": "COMPLETENESS", "state": "GATE", "met": true,
+                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
+              {"check": "TIMES", "state": "ADVICE", "met": false,
+                "findings": ["Record 3's EventTime/TimeCreated is 2025-01-04T09:12:00Z, a year before the \
+            stream was received."], "more": 41}]}""";
+
+    /// The reply to the same request from someone who may not view data.
+    static final String FINDINGS_REFUSED = """
+            {"refusal": "What the checks found quotes the stream's own text, so it is shown only to someone \
+            who may view data."}""";
+
     /// The same run after a person approved it, recording who approved it and when.
     static final String APPROVED = firewallRun("Promoted", "Approved", "null")
             .replace("\"turns\": ", "\"score\": 0.88, \"bindingUuid\": \"b-7\", " + EVIDENCE
@@ -460,7 +493,29 @@ final class LearningFlowFixtures {
                                                final String doc,
                                                final String firewall,
                                                final String firewallLearners) {
+        return pipelineRoutes(builder, doc, firewall, firewallLearners, DRAFT, FINDINGS);
+    }
+
+    /// As [#pipelineRoutes(RestFixtures.Builder, String, String, String)], but with the given reply about
+    /// what the firewall run's draft is made of.
+    ///
+    /// @param builder          The story's fixtures.
+    /// @param doc              The document they learn under, as JSON, e.g. [#DOC].
+    /// @param firewall         The firewall's learning run, as JSON, e.g. [#AWAITING_REVIEW].
+    /// @param firewallLearners The firewall's pipeline's learners, as JSON, e.g. `[FIREWALL_LEARNER]`.
+    /// @param draft            What the firewall run's draft is made of, as JSON, e.g. [#DRAFT] or [#XML_DRAFT].
+    /// @param findings         What the checks found when it was judged again, as JSON, e.g. [#FINDINGS] or
+    ///                         [#FINDINGS_REFUSED].
+    /// @return The builder.
+    static RestFixtures.Builder pipelineRoutes(final RestFixtures.Builder builder,
+                                               final String doc,
+                                               final String firewall,
+                                               final String firewallLearners,
+                                               final String draft,
+                                               final String findings) {
         return editorRoutes(builder, doc, firewall)
+                .get("/learningFlowSupervisor/v1/attempts/7/draft/findings", RestReply.json(findings))
+                .get("/learningFlowSupervisor/v1/attempts/7/draft", RestReply.json(draft))
                 .get("/learningFlowSupervisor/v1/pipelines/p-1/learners", RestReply.json(firewallLearners))
                 .get("/learningFlowSupervisor/v1/pipelines/p-3/learners",
                         RestReply.json("[" + PROXY_LEARNER + "]"))

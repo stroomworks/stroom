@@ -58,6 +58,32 @@ public final class Evidence {
         return lines;
     }
 
+    /// The question asked before a draft is approved. It names every check that fell short, gates before
+    /// advice, so that nothing that counted against the draft is approved without being seen.
+    ///
+    /// @param results The draft's result on each check, or null for none.
+    /// @return The question, e.g. "Approve this translation? It fell short of 1 piece of advice: Event times
+    ///         are plausible. It is put to use for this feed, ..."
+    public static String approveQuestion(final List<CheckResult> results) {
+        final List<String> gates = shortOf(results, true);
+        final List<String> advice = shortOf(results, false);
+        final StringBuilder question = new StringBuilder("Approve this translation?");
+        if (!gates.isEmpty()) {
+            question.append(" It fell short of ").append(count(gates.size(), "gate", "gates")).append(": ")
+                    .append(String.join(", ", gates)).append('.');
+        }
+        if (!advice.isEmpty()) {
+            question.append(gates.isEmpty()
+                            ? " It fell short of "
+                            : " It also fell short of ")
+                    .append(count(advice.size(), "piece of advice", "pieces of advice")).append(": ")
+                    .append(String.join(", ", advice)).append('.');
+        }
+        return question.append(" It is put to use for this feed, and every stream that waited for it is tried ")
+                .append("again.")
+                .toString();
+    }
+
     /// Describes who approved or rejected a run's translation, and when, e.g.
     /// "Approved by jo, 23 Nov 2026 10:12".
     ///
@@ -74,6 +100,26 @@ public final class Evidence {
         return decided + " by " + run.getReviewedBy() + (run.getReviewedTimeMs() == null
                 ? ""
                 : ", " + format.apply(run.getReviewedTimeMs()));
+    }
+
+    // The plain names of the gates, or of the advice, that fell short
+    private static List<String> shortOf(final List<CheckResult> results, final boolean gates) {
+        final List<String> names = new ArrayList<>();
+        if (results == null) {
+            return names;
+        }
+        for (final CheckResult result : results) {
+            if (!result.isMet() && (result.getState() == CheckState.GATE) == gates) {
+                names.add(PlainWords.checkName(result.getCheck()));
+            }
+        }
+        return names;
+    }
+
+    private static String count(final int count, final String one, final String many) {
+        return count == 1
+                ? "1 " + one
+                : count + " " + many;
     }
 
     private static String line(final CheckResult result) {

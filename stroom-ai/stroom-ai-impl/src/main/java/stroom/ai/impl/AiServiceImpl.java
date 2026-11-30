@@ -39,6 +39,7 @@ import stroom.util.http.HttpClientConfiguration;
 import stroom.util.http.HttpClientUtil;
 import stroom.util.jersey.HttpClientProvider;
 import stroom.util.jersey.HttpClientProviderCache;
+import stroom.util.json.JsonUtil;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.net.SsrfGuard;
@@ -68,13 +69,17 @@ import dev.langchain4j.model.scoring.ScoringModel;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
-import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.io.entity.StringEntity;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -98,6 +103,14 @@ public class AiServiceImpl implements AiService {
      * see what the endpoint objected to, not so much that an HTML error page fills the screen.
      */
     private static final int MAX_ERROR_BODY_LENGTH = 2_000;
+
+    // The test chat asks for a single token, so what it says matters only in that it must be a question
+    // any chat model will answer.
+    private static final String TEST_CHAT_MESSAGE = "Reply with OK.";
+    private static final String MAX_TOKENS_PARAM = "max_tokens";
+    private static final String MAX_COMPLETION_TOKENS_PARAM = "max_completion_tokens";
+    private static final String NOT_A_CHAT_MODEL_HINT = " The test asks the model for a chat reply, so a model "
+                                                        + "used only for embeddings or reranking will fail it.";
 
     /**
      * Sentinel model ID that activates the stub {@link ChatModel} for offline testing.
@@ -156,9 +169,11 @@ public class AiServiceImpl implements AiService {
     }
 
     @Override
-    public String getModel(final OpenAIModelDoc modelDoc) {
-        // curl https://api.openai.com/v1/models \
-        //   -H "Authorization: Bearer $OPENAI_API_KEY"
+    public String testModel(final OpenAIModelDoc modelDoc) {
+        // The stub answers without a connection, so there is nothing to reach.
+        if (STUB_MODEL_ID.equals(modelDoc.getModelId())) {
+            return "Model '" + STUB_MODEL_ID + "' is the built-in stub, which answers without a connection.";
+        }
 
         final HttpClientConfig httpClientConfig = NullSafe.getOrElse(
                 modelDoc,
@@ -166,35 +181,101 @@ public class AiServiceImpl implements AiService {
                 getDefaultHttpClientConfig());
         final HttpClientConfiguration httpClientConfiguration = httpConfigResolver.resolve(httpClientConfig);
         final HttpClientProviderCache httpClientProviderCache = httpClientCacheProvider.get();
-        final String url = getUrl(modelDoc, "models");
+        // Chat completions rather than the model list, as it is the one endpoint every OpenAI-compatible
+        // server has to offer, and it shows the model ID is one the endpoint will actually answer with.
+        final String url = getUrl(modelDoc, "chat/completions");
 
         try (final HttpClientProvider httpClientProvider = httpClientProviderCache.get(httpClientConfiguration)) {
             // Reject cloud-metadata/wildcard targets to prevent SSRF. Any redirect the client follows is
             // checked the same way, see ConfiguredRedirectStrategy.
             SsrfGuard.rejectMetadataAndWildcard(url);
 
-            final HttpGet httpGet = new HttpGet(url);
-            // A GET has no body, so it is `Accept` rather than `Content-Type` that tells the endpoint what
-            // we want back.
-            httpGet.addHeader(HttpHeaders.ACCEPT, ContentType.APPLICATION_JSON.getMimeType());
-
-            // Provide an API key
-            getApiKey(modelDoc).ifPresent(apiKey ->
-                    httpGet.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey));
-
-            final HttpResult result = httpClientProvider.get().execute(httpGet, this::readResponse);
-            LOGGER.debug(() -> "getModel: GET '" + url + "' returned " + result.code() + " " + result.reasonPhrase()
-                               + ", headers: " + result.headers() + ", body:\n" + result.body());
-
-            if (!result.isSuccess()) {
-                throw new RuntimeException(describeFailure(url, result, httpClientConfig));
+            HttpResult result = postTestChat(httpClientProvider, url, modelDoc, MAX_TOKENS_PARAM);
+            if (isAskingForMaxCompletionTokens(result)) {
+                // OpenAI's reasoning models refuse the older parameter that every other server takes.
+                LOGGER.debug(() -> "testModel: '" + url + "' refused " + MAX_TOKENS_PARAM + ", retrying with "
+                                   + MAX_COMPLETION_TOKENS_PARAM);
+                result = postTestChat(httpClientProvider, url, modelDoc, MAX_COMPLETION_TOKENS_PARAM);
             }
 
-            return result.body();
+            if (!result.isSuccess()) {
+                throw new RuntimeException(describeFailure("POST", url, result, httpClientConfig));
+            }
+            return describeSuccess(modelDoc, url, result);
 
         } catch (final IOException e) {
-            LOGGER.debug(() -> "getModel: GET '" + url + "' failed: " + e.getMessage(), e);
+            LOGGER.debug(() -> "testModel: POST '" + url + "' failed: " + e.getMessage(), e);
             throw new UncheckedIOException("Error requesting '" + url + "': " + e.getMessage(), e);
+        }
+    }
+
+    /// Asks the model for a chat reply of a single token, which is as cheap a request as a model can be
+    /// sent while still exercising the base URL, the API key and the model ID together.
+    private HttpResult postTestChat(final HttpClientProvider httpClientProvider,
+                                    final String url,
+                                    final OpenAIModelDoc modelDoc,
+                                    final String maxTokensParam) throws IOException {
+        final ObjectNode body = JsonUtil.getMapper().createObjectNode();
+        body.put("model", modelDoc.getModelId());
+        final ObjectNode message = body.putArray("messages").addObject();
+        message.put("role", "user");
+        message.put("content", TEST_CHAT_MESSAGE);
+        body.put(maxTokensParam, 1);
+        // Sent because real calls send it, so a model that rejects it fails the test as it would fail them.
+        if (NullSafe.isNonBlankString(modelDoc.getReasoningEffort())) {
+            body.put("reasoning_effort", modelDoc.getReasoningEffort());
+        }
+
+        final HttpPost httpPost = new HttpPost(url);
+        httpPost.addHeader(HttpHeaders.ACCEPT, ContentType.APPLICATION_JSON.getMimeType());
+        httpPost.setEntity(new StringEntity(body.toString(), ContentType.APPLICATION_JSON));
+        getApiKey(modelDoc).ifPresent(apiKey ->
+                httpPost.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey));
+
+        final HttpResult result = httpClientProvider.get().execute(httpPost, this::readResponse);
+        LOGGER.debug(() -> "testModel: POST '" + url + "' with " + maxTokensParam + " returned " + result.code()
+                           + " " + result.reasonPhrase() + ", headers: " + result.headers()
+                           + ", body:\n" + result.body());
+        return result;
+    }
+
+    private static boolean isAskingForMaxCompletionTokens(final HttpResult result) {
+        return result.code() == HttpStatus.SC_BAD_REQUEST
+               && NullSafe.contains(result.body(), MAX_COMPLETION_TOKENS_PARAM);
+    }
+
+    /// A 2xx is only a pass if it is a chat completion, as a base URL pointing at an ordinary web server or
+    /// a proxy's sign-in page can return a 200 too.
+    private String describeSuccess(final OpenAIModelDoc modelDoc, final String url, final HttpResult result) {
+        final JsonNode response = readJson(result.body());
+        if (response == null || !response.path("choices").isArray()) {
+            throw new RuntimeException("POST " + url + " returned " + result.code()
+                                       + " but not a chat completion, so the base URL does not look like an "
+                                       + "OpenAI-compatible API." + describeBody(result));
+        }
+
+        final String servedModel = response.path("model").asString("");
+        final StringBuilder sb = new StringBuilder()
+                .append("Model '")
+                .append(modelDoc.getModelId())
+                .append("' answered a test chat at ")
+                .append(url)
+                .append(".");
+        if (NullSafe.isNonBlankString(servedModel) && !servedModel.equals(modelDoc.getModelId())) {
+            sb.append(" The endpoint says it was answered by '").append(servedModel).append("'.");
+        }
+        return sb.toString();
+    }
+
+    private static JsonNode readJson(final String body) {
+        if (NullSafe.isBlankString(body)) {
+            return null;
+        }
+        try {
+            return JsonUtil.getMapper().readTree(body);
+        } catch (final JacksonException e) {
+            LOGGER.debug(() -> "readJson: response is not JSON: " + e.getMessage());
+            return null;
         }
     }
 
@@ -220,11 +301,13 @@ public class AiServiceImpl implements AiService {
      * Says what went wrong in terms the person editing the model document can act on, i.e. the status the
      * endpoint gave us and whatever it said about it, rather than just the fact that it was not a 200.
      */
-    private String describeFailure(final String url,
+    private String describeFailure(final String method,
+                                   final String url,
                                    final HttpResult result,
                                    final HttpClientConfig httpClientConfig) {
         final StringBuilder sb = new StringBuilder()
-                .append("GET ")
+                .append(method)
+                .append(" ")
                 .append(url)
                 .append(" returned ")
                 .append(result.code());
@@ -234,18 +317,21 @@ public class AiServiceImpl implements AiService {
         sb.append(".");
 
         explain(result, httpClientConfig).ifPresent(explanation -> sb.append(" ").append(explanation));
-
-        if (NullSafe.isNonBlankString(result.body())) {
-            final String body = result.body().strip();
-            sb.append("\nResponse:\n");
-            if (body.length() > MAX_ERROR_BODY_LENGTH) {
-                sb.append(body, 0, MAX_ERROR_BODY_LENGTH).append("...");
-            } else {
-                sb.append(body);
-            }
-        }
+        sb.append(describeBody(result));
 
         return sb.toString();
+    }
+
+    /// The response body, cut short if it is long, to append to a message, or an empty string if there was
+    /// no body.
+    private static String describeBody(final HttpResult result) {
+        if (NullSafe.isBlankString(result.body())) {
+            return "";
+        }
+        final String body = result.body().strip();
+        return "\nResponse:\n" + (body.length() > MAX_ERROR_BODY_LENGTH
+                ? body.substring(0, MAX_ERROR_BODY_LENGTH) + "..."
+                : body);
     }
 
     /**
@@ -271,7 +357,11 @@ public class AiServiceImpl implements AiService {
         }
 
         if (result.code() == HttpStatus.SC_NOT_FOUND) {
-            return Optional.of("Check the base URL set on this model.");
+            return Optional.of("Check the base URL and the model ID set on this model." + NOT_A_CHAT_MODEL_HINT);
+        }
+
+        if (result.code() == HttpStatus.SC_BAD_REQUEST) {
+            return Optional.of("Check the model ID set on this model." + NOT_A_CHAT_MODEL_HINT);
         }
 
         return Optional.empty();

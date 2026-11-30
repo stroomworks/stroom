@@ -66,7 +66,15 @@ public interface AiService {
      */
     String chat(DocRef modelRef, String systemPrompt, String message);
 
-    String getModel(OpenAIModelDoc modelDoc);
+    /// Tests a model by asking it for a one-token chat reply, using its base URL, API key, model ID,
+    /// reasoning effort and HTTP client configuration. Every OpenAI-compatible endpoint answers this, unlike
+    /// the model list, which many do not offer.
+    ///
+    /// @param modelDoc The model to test. It need not have been saved.
+    /// @return A description of the successful test, to show the user.
+    /// @throws RuntimeException If the model did not answer, with a message saying why in terms the user
+    ///                          can act on.
+    String testModel(OpenAIModelDoc modelDoc);
 
     ChatModel getChatModel(OpenAIModelDoc modelDoc);
 

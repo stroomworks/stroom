@@ -54,6 +54,38 @@ class TestEvidence {
         assertThat(Evidence.lines(List.of())).isEmpty();
     }
 
+    /// Everything that counted against a draft is named in the question before it is approved, gates before
+    /// advice, with the count spelled out.
+    @Test
+    void approvingNamesEveryCheckThatFellShort() {
+        final List<CheckResult> results = List.of(
+                new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0),
+                new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0),
+                new CheckResult(Check.QUALITY, CheckState.ADVICE, 0.6, 0.7),
+                new CheckResult(Check.CONFORMANCE, CheckState.GATE, 0.9, 1.0));
+
+        assertThat(Evidence.approveQuestion(results)).isEqualTo(
+                "Approve this translation? It fell short of 1 gate: Valid against the target schema. It also fell "
+                + "short of 2 pieces of advice: Event times are plausible, Events carry real content. It is put "
+                + "to use for this feed, and every stream that waited for it is tried again.");
+    }
+
+    @Test
+    void approvingADraftThatMetEveryCheckAsksPlainly() {
+        final String plain = "Approve this translation? It is put to use for this feed, and every stream that "
+                             + "waited for it is tried again.";
+
+        assertThat(Evidence.approveQuestion(List.of(
+                new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0))))
+                .isEqualTo(plain);
+        assertThat(Evidence.approveQuestion(null)).isEqualTo(plain);
+        assertThat(Evidence.approveQuestion(List.of(
+                new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0))))
+                .isEqualTo("Approve this translation? It fell short of 1 piece of advice: Event times are "
+                           + "plausible. It is put to use for this feed, and every stream that waited for it is "
+                           + "tried again.");
+    }
+
     @Test
     void whoDecidedIsSaidWithWhen() {
         assertThat(Evidence.reviewed(run(AttemptStatus.PROMOTED, "jo", 1_000L), ms -> "at " + ms))

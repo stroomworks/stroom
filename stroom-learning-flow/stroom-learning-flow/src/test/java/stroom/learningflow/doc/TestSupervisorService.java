@@ -19,12 +19,16 @@ package stroom.learningflow.doc;
 import stroom.docref.DocRef;
 import stroom.docstore.api.DocFinder;
 import stroom.learningflow.element.LearnerDocuments;
+import stroom.learningflow.element.PipelineStreamHeld;
 import stroom.learningflow.element.PipelineZones;
 import stroom.learningflow.element.StageFactory;
+import stroom.learningflow.fragment.FragmentParts;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.learning.TargetSchemas;
 import stroom.learningflow.shared.AttemptCriteria;
+import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
+import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.GrantRequest;
 import stroom.learningflow.shared.GuidanceRequest;
 import stroom.learningflow.shared.ImproveRequest;
@@ -103,6 +107,10 @@ class TestSupervisorService {
     // The streams that sessions learned from; none is readable unless a test says otherwise
     private final Inputs inputs = Mockito.mock(Inputs.class);
     private final InMemoryAttempts attempts = new InMemoryAttempts();
+    // Describes learned fragments; a test says what a fragment is made of when it needs one
+    private final FragmentParts fragmentParts = Mockito.mock(FragmentParts.class);
+    // Holds the stream a draft is judged over; nothing is held unless a draft is judged
+    private final PipelineStreamHeld streamHeld = Mockito.mock(PipelineStreamHeld.class);
     // No target schema resolves unless a test sets one
     private TargetSchemas targetSchemas = TargetSchemas.none();
     private final SupervisorService resource = resource(MockSecurityContext::new);
@@ -489,6 +497,75 @@ class TestSupervisorService {
         assertThatThrownBy(() -> resource.fetchPrompt(id, 9)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    /// A person deciding whether to approve a draft is told what it is made of, so that they can open and
+    /// step through it. Anyone who may view the pipeline may be told, as they may already read the session.
+    @Test
+    void aDraftIsDescribedToThePipelinesViewer() {
+        final DocRef fragment = new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2");
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(fragment)
+                .draft(true)
+                .build());
+        final long id = attemptWithATurn();
+        attempts.closed(id, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final DraftSummary described = new DraftSummary(fragment,
+                List.of(new DocRef("XSLT", "xslt-1", "FIREWALL learned 2-XSLTFilter")), true);
+        Mockito.when(fragmentParts.describe(fragment)).thenReturn(described);
+        final SupervisorService viewer = resource(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW))));
+
+        assertThat(viewer.fetchDraft(id)).isEqualTo(described);
+        assertThatThrownBy(() -> resource(grants(Map.of())).fetchDraft(id))
+                .describedAs("not to a stranger")
+                .isInstanceOf(PermissionException.class);
+    }
+
+    /// A session that wrote no translation, or whose draft has since been rejected, has nothing to open.
+    @Test
+    void aSessionWithNoTranslationLeftIsDescribedAsGone() {
+        // A learner has one open session at a time, so each is closed before the next is opened
+        final long rejected = attemptWithATurn();
+        attempts.closed(rejected, AttemptStatus.REJECTED, "Rejected", "draft-gone", 0.9, 0L);
+        final long none = attemptWithATurn();
+        attempts.closed(none, AttemptStatus.ABANDONED, "Gave up", null, null, 0L);
+
+        assertThat(resource.fetchDraft(none)).isEqualTo(DraftSummary.gone());
+        assertThat(resource.fetchDraft(rejected)).isEqualTo(DraftSummary.gone());
+        Mockito.verifyNoInteractions(fragmentParts);
+    }
+
+    /// What the checks found quotes the stream, so it is refused without permission to view data, as a
+    /// session's prompt is, and refused with the reason where there is nothing to judge or nothing to judge
+    /// it over. None of these judges anything.
+    @Test
+    void whatTheChecksFoundIsRefusedWithTheReason() {
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2"))
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final long none = attemptWithATurn();
+        attempts.closed(none, AttemptStatus.ABANDONED, "Gave up", null, null, 0L);
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+
+        assertThat(resource(() -> noData).fetchDraftFindings(drafted).getRefusal())
+                .contains("only to someone who may view data");
+        assertThat(resource.fetchDraftFindings(none).getRefusal())
+                .contains("no translation left to judge");
+        assertThat(resource.fetchDraftFindings(drafted).getRefusal())
+                .describedAs("the stream it learned from is gone")
+                .contains("has been deleted");
+        assertThatThrownBy(() -> resource(grants(Map.of())).fetchDraftFindings(drafted))
+                .describedAs("not to a stranger")
+                .isInstanceOf(PermissionException.class);
+        Mockito.verifyNoInteractions(streamHeld);
+    }
+
     /// Approving, retracting or giving up changes what serves a pipeline, so an auditor must see which it was,
     /// not an "Uncategorised remote API call".
     @Test
@@ -543,7 +620,9 @@ class TestSupervisorService {
                 () -> docFinder,
                 () -> targetSchemas,
                 () -> new PipelineZones(documents),
-                () -> inputs);
+                () -> inputs,
+                () -> fragmentParts,
+                () -> streamHeld);
     }
 
     // A user with these permissions on these documents (matched by type and UUID), and none on any other

@@ -165,8 +165,30 @@
     overflow-wrap: anywhere;
 }
 
-/* A suggestion the tab can act on, drawn as the link it is */
-.feed-detail .feed-detail__suggestion-link {
+/* The fold that shows what the checks found sits among the review's links, so its toggle is a target as
+   large as theirs */
+.feed-detail__checks-found .disclosure__toggle {
+    min-height: 24px;
+}
+
+/* What the checks found, unfolded under Before you approve: a note, then what each check found */
+.feed-detail__findings {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 4px;
+}
+
+/* Which check it was and how the draft did on it, above what the check found */
+.feed-detail__finding-heading {
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* A suggestion the tab can act on, or a link to look at a draft before approving it, drawn as the link it is */
+.feed-detail .feed-detail__suggestion-link,
+.feed-detail .feed-detail__review-link {
     /* A target large enough to tap, however many links are listed together */
     display: inline-flex;
     align-items: center;

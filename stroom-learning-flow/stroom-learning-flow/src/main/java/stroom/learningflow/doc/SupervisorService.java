@@ -18,13 +18,19 @@ package stroom.learningflow.doc;
 
 import stroom.docref.DocRef;
 import stroom.docstore.api.DocFinder;
+import stroom.learningflow.element.PipelineStreamHeld;
 import stroom.learningflow.element.PipelineZones;
 import stroom.learningflow.element.ResolvedZone;
 import stroom.learningflow.element.StageFactory;
+import stroom.learningflow.fragment.FragmentParts;
 import stroom.learningflow.learning.TargetSchemas;
+import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AmendTurnRequest;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.BacklogStream;
+import stroom.learningflow.shared.Binding;
+import stroom.learningflow.shared.DraftFindings;
+import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.GrantRequest;
 import stroom.learningflow.shared.GuidanceRequest;
 import stroom.learningflow.shared.ImproveOutcome;
@@ -47,6 +53,7 @@ import stroom.learningflow.stage.Decision;
 import stroom.learningflow.stage.Decision.Sentinel;
 import stroom.learningflow.stage.Deferrals;
 import stroom.learningflow.stage.DeletedPipelines;
+import stroom.learningflow.stage.Findings;
 import stroom.learningflow.stage.Guidance;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Inputs;
@@ -122,6 +129,8 @@ public class SupervisorService {
     private final Provider<TargetSchemas> targetSchemasProvider;
     private final Provider<PipelineZones> pipelineZonesProvider;
     private final Provider<Inputs> inputsProvider;
+    private final Provider<FragmentParts> fragmentPartsProvider;
+    private final Provider<PipelineStreamHeld> streamHeldProvider;
 
     @Inject
     public SupervisorService(final Provider<Attempts> attemptsProvider,
@@ -138,7 +147,9 @@ public class SupervisorService {
                              final Provider<DocFinder> docFinderProvider,
                              final Provider<TargetSchemas> targetSchemasProvider,
                              final Provider<PipelineZones> pipelineZonesProvider,
-                             final Provider<Inputs> inputsProvider) {
+                             final Provider<Inputs> inputsProvider,
+                             final Provider<FragmentParts> fragmentPartsProvider,
+                             final Provider<PipelineStreamHeld> streamHeldProvider) {
         this.attemptsProvider = attemptsProvider;
         this.storeProvider = storeProvider;
         this.stageFactoryProvider = stageFactoryProvider;
@@ -154,6 +165,8 @@ public class SupervisorService {
         this.targetSchemasProvider = targetSchemasProvider;
         this.pipelineZonesProvider = pipelineZonesProvider;
         this.inputsProvider = inputsProvider;
+        this.fragmentPartsProvider = fragmentPartsProvider;
+        this.streamHeldProvider = streamHeldProvider;
     }
 
     // --------------------------------------------------------------------------------
@@ -433,6 +446,67 @@ public class SupervisorService {
                       + "wording in it may differ from what was sent.");
         }
         return new RebuiltPrompt(prompt, notes, null);
+    }
+
+    /// Describes the translation a session wrote, for a person deciding whether to approve it: its fragment
+    /// pipeline, the documents that pipeline uses, and whether it can be stepped through on its own. Requires
+    /// VIEW on its pipeline. Opening the fragment or its documents is then held to their own permissions.
+    ///
+    /// @param id The session's id.
+    /// @return What the translation is made of; [DraftSummary#gone()] where the session wrote none, or it
+    ///         has since been rejected or retracted.
+    public DraftSummary fetchDraft(final long id) {
+        final Recorded attempt = read(id);
+        if (attempt.bindingUuid() == null) {
+            return DraftSummary.gone();
+        }
+        return learnerBindingsProvider.get().byUuid(attempt.bindingUuid())
+                .map(held -> fragmentPartsProvider.get().describe(held.binding().getPipeline()))
+                .orElseGet(DraftSummary::gone);
+    }
+
+    /// Works out what each check finds when the translation a session wrote is judged again over the stream
+    /// it learned from, for a person deciding whether to approve it. Requires VIEW on its pipeline, and
+    /// permission to view data, since the findings quote the stream.
+    ///
+    /// The findings are worked out again rather than stored, for the same reason as a session's prompts
+    /// ([#fetchPrompt]). The translation is judged by the Learning Flow's checks as they are now; nothing is
+    /// recorded.
+    ///
+    /// @param id The session's id.
+    /// @return What each check found, or why it can't be shown.
+    public DraftFindings fetchDraftFindings(final long id) {
+        final Recorded attempt = read(id);
+        if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
+            return DraftFindings.refused("What the checks found quotes the stream's own text, so it is shown "
+                                         + "only to someone who may view data.");
+        }
+        final Optional<Binding> binding = attempt.bindingUuid() == null
+                ? Optional.empty()
+                : learnerBindingsProvider.get().byUuid(attempt.bindingUuid()).map(LearnerBindings.Held::binding);
+        if (binding.isEmpty()) {
+            return DraftFindings.refused("This run has no translation left to judge: it wrote none, or it has "
+                                         + "since been approved, rejected or retracted.");
+        }
+        if (attempt.attempt().isImprovement() || attempt.attempt().inputId() == null) {
+            return DraftFindings.refused("This run improved a translation from the records it was accepted on "
+                                         + "rather than from a stream, so there is no stream to judge it over.");
+        }
+        final long inputId = attempt.attempt().inputId();
+        final Optional<Input> input = inputsProvider.get().byId(inputId);
+        if (input.isEmpty()) {
+            return DraftFindings.refused("The stream this run learned from has been deleted, or can't be read, "
+                                         + "so the translation can't be judged over it again.");
+        }
+        final LearningFlowDoc doc = documentOf(attempt);
+        // Run in a pipeline scope, because judging runs the translation as a pipeline, and hold the stream in
+        // it, so that the functions a stylesheet may use (the year a timestamp lacks, the stream's time zone)
+        // answer for this stream as they did when it was judged before
+        final List<Verdict> verdicts = pipelineScopeProvider.get().scopeResult(() -> {
+            streamHeldProvider.get().hold(inputId, attempt.attempt().learner());
+            return stageFactoryProvider.get().create().rejudge(doc, binding.get(), input.get());
+        });
+        return new DraftFindings(Findings.of(verdicts), null);
     }
 
     /// Records a person's answer in place of the model's for one turn, and leaves the session for the

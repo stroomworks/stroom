@@ -280,6 +280,22 @@ public final class Stage {
         return learning.rebuild(doc, attemptId, input);
     }
 
+    /// Judges a translation again over a stream, for a person to see what each check found, without
+    /// recording anything: nothing is learned, bound, scored or written.
+    ///
+    /// It is judged by the Learning Flow's checks as they are now, and the regression check against the
+    /// regression set as it is now, either of which may have changed since the translation was written.
+    ///
+    /// @param doc     The document.
+    /// @param binding The translation, usually a draft.
+    /// @param input   The stream to judge it over, usually the one it learned from.
+    /// @return One verdict per step judged.
+    public List<Verdict> rejudge(final LearningFlowDoc doc, final Binding binding, final Input input) {
+        final Scorecard scorecard = Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null));
+        return judging.judge(scorecard, binding.getPipeline(), input.data(), binding.getRecordBoundary())
+                .verdicts();
+    }
+
     /// Gets what each of the fragment's elements made of the stream on this stage's last run, a list per
     /// record, which the stepper shows beneath the Smart Pipeline element.
     ///

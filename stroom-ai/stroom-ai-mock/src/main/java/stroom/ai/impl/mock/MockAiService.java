@@ -113,8 +113,8 @@ public class MockAiService implements AiService {
     }
 
     @Override
-    public String getModel(final OpenAIModelDoc modelDoc) {
-        return aiService.getModel(modelDoc);
+    public String testModel(final OpenAIModelDoc modelDoc) {
+        return aiService.testModel(modelDoc);
     }
 
     @Override
