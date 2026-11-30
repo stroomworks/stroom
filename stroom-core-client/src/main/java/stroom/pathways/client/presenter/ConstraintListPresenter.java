@@ -154,19 +154,9 @@ public class ConstraintListPresenter
         editButton.setEnabled(enabled && selectionModel.getSelected() != null);
         removeButton.setEnabled(enabled && !selectionModel.getSelectedItems().isEmpty());
 
-        if (readOnly) {
-            newButton.setTitle("New constraint disabled as read only");
-            editButton.setTitle("Edit constraint disabled as read only");
-            removeButton.setTitle("Remove constraint disabled as read only");
-        } else if (editable) {
-            newButton.setTitle("New Constraint");
-            editButton.setTitle("Edit Constraint");
-            removeButton.setTitle("Remove Constraint");
-        } else {
-            newButton.setTitle("New constraint only works on the model as it stands now");
-            editButton.setTitle("Edit constraint only works on the model as it stands now");
-            removeButton.setTitle("Remove constraint only works on the model as it stands now");
-        }
+        newButton.setTitle("New Constraint");
+        editButton.setTitle("Edit Constraint");
+        removeButton.setTitle("Remove Constraint");
     }
 
     private void addColumns() {
