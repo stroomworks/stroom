@@ -95,6 +95,8 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
     private NanoDuration windowEnd = NanoDuration.ZERO;
     private boolean resizingPanel;
     private int spanInfoWidth = 340;
+    private boolean resizingOperations;
+    private int operationsWidth = 400;
 
     // ---- Large-trace (paged) mode ----------------------------------------------------------------
     // A trace too large to load whole is shown from a TraceRoot (extents + total count) with the detail
@@ -109,6 +111,7 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
     // vertically compressed to fill the strip so none are clipped.
     private static final int SPAN_INFO_MIN_WIDTH = 240;
     private static final int WATERFALL_MIN_WIDTH = 240;
+    private static final int OPERATIONS_MIN_WIDTH = 150;
     private static final int OVERVIEW_STRIP_PX = 40;
     private static final int OVERVIEW_ROW_PX = 3;   // fixed row stride when the set fits
     private static final int OVERVIEW_BAR_PX = 2;   // bar height at the fixed stride
@@ -247,6 +250,11 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
                 capture();
                 resizingPanel = true;
 
+            } else if ("operationsResize".equals(element.getId())) {
+                startX = e.getClientX();
+                capture();
+                resizingOperations = true;
+
             } else {
                 // An expander click toggles that span's open/closed state (checked before the generic
                 // span-row click so it doesn't also open the Span Info panel).
@@ -275,6 +283,7 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
             resizingStart = false;
             resizingEnd = false;
             resizingPanel = false;
+            resizingOperations = false;
         });
         panel.addMouseMoveHandler(e -> {
             if (resizingPanel) {
@@ -284,6 +293,17 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
                 final int max = Math.max(SPAN_INFO_MIN_WIDTH,
                         panel.getElement().getClientWidth() - WATERFALL_MIN_WIDTH);
                 spanInfoWidth = Math.max(SPAN_INFO_MIN_WIDTH, Math.min(max, spanInfoWidth + delta));
+                refresh();
+                return;
+            }
+            if (resizingOperations) {
+                final int delta = e.getClientX() - startX;
+                startX = e.getClientX();
+                final Element operations = ElementUtil.findChild(panel.getElement(), "service-operations");
+                final int max = operations == null
+                        ? operationsWidth
+                        : Math.max(OPERATIONS_MIN_WIDTH, operations.getClientWidth() - WATERFALL_MIN_WIDTH);
+                operationsWidth = Math.max(OPERATIONS_MIN_WIDTH, Math.min(max, operationsWidth + delta));
                 refresh();
                 return;
             }
@@ -511,9 +531,13 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
 
     private void onSelectionChanged() {
         if (largeMode) {
-            // The visible row set (and offsets) changes with the selection → refetch from the first page.
+            // Expanding or collapsing changes which rows are visible, so the saved resume cursors no
+            // longer point where they did and every page has to be found by offset again. The page
+            // number is kept, because the reader is still looking at the same part of the trace;
+            // where collapsing has removed enough rows for that page no longer to exist, the fetch
+            // below falls back to the last one that does.
             pageCursors.clear();
-            goToPage(0);
+            goToPage(pageIndex, true);
         } else {
             refresh();
         }
@@ -821,13 +845,20 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
             appendGridLines(div);
             appendSectionHeader(div);
             appendOperationList(div);
+            // Right-edge drag handle for resizing the service and operation column.
+            div.div("",
+                    Attribute.className("operations-resize"),
+                    Attribute.id("operationsResize"),
+                    Attribute.style("left: " + (operationsWidth - 2) + "px;"));
 
         }, Attribute.className("service-operations"));
     }
 
     private void appendGridLines(final HtmlBuilder hb) {
         final String style = computeGridStyle(windowStart.getNanos(), windowEnd.subtract(windowStart).getNanos());
-        hb.div("", Attribute.className("grid-lines"), Attribute.style(style));
+        hb.div("",
+                Attribute.className("grid-lines"),
+                Attribute.style("left: " + operationsWidth + "px;" + style));
     }
 
     private String computeGridStyle(final long start,
@@ -1023,7 +1054,7 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
             nameHtml.span(name, Attribute.className("operation-name"), Attribute.title(name));
             CopyTextUtil.render(name, nameHtml.toSafeHtml(), c, false);
         }, Attribute.className("operation-content"),
-                Attribute.style("padding-left: " + (depth * 30) + "px;"));
+                Attribute.style("width: " + operationsWidth + "px; padding-left: " + (depth * 30) + "px;"));
     }
 
     // The expander cell: a clickable +/- for a span with children (▾ open, ▸ collapsed), or a leaf spacer
@@ -1115,6 +1146,13 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
     // the cursor when present (cheap sequential next/prev) and the offset otherwise (live checkpoints, or
     // a merged checkpoint index for split traces), so first/prev/next/last/jump all work.
     private void goToPage(final int targetIndex) {
+        goToPage(targetIndex, false);
+    }
+
+    // keepScroll asks for the reader's place in the list to be kept, for a re-render of rows they are
+    // already looking at — expanding or collapsing a span part of the way down. It is honoured only
+    // where the page does not change, since a scroll offset means nothing against different rows.
+    private void goToPage(final int targetIndex, final boolean keepScroll) {
         if (fetcher == null || fetching) {
             return;
         }
@@ -1126,11 +1164,30 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
             if (!largeMode) {
                 return; // switched trace/mode while the request was in flight
             }
-            applyPage(targetIndex, page);
+            final int lastIndex = lastPageIndex(page, targetIndex);
+            if (targetIndex > lastIndex) {
+                // Past the end of what is now visible, so show the last page that is.
+                goToPage(lastIndex, keepScroll);
+                return;
+            }
+            applyPage(targetIndex, page, keepScroll);
         });
     }
 
-    private void applyPage(final int targetIndex, final TraceSpanPage page) {
+    // The last page that exists under the current expand/collapse state. The server counts the visible
+    // rows only when asked for one by offset, so where no count comes back an empty page is the only
+    // sign of having fallen off the end, and the first page is the one place known to exist.
+    private int lastPageIndex(final TraceSpanPage page, final int targetIndex) {
+        final Integer total = page == null ? null : page.getTotalSpans();
+        if (total != null) {
+            return Math.max(0, (total - 1) / SPANS_PER_PAGE);
+        }
+        final boolean empty = page == null || page.getRows() == null || page.getRows().isEmpty();
+        return empty ? 0 : targetIndex;
+    }
+
+    private void applyPage(final int targetIndex, final TraceSpanPage page, final boolean keepScroll) {
+        final boolean samePage = targetIndex == pageIndex;
         pageIndex = targetIndex;
         pageRows.clear();
         if (page != null && page.getRows() != null) {
@@ -1153,10 +1210,14 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
         windowEnd = extents.totalDuration;
 
         syncPager();
+        // Restores the scroll offset the reader was at.
         refresh();
-        // A new page starts at the top (refresh() otherwise restores the previous page's scroll offset,
-        // which is right for a span-click/slider re-render but not for navigating to a different page).
-        setOperationListScrollTop(0);
+        // A different page starts at the top: the offset restored above belongs to rows that are no
+        // longer on screen. The same page re-rendered keeps it, so expanding or collapsing a span
+        // leaves the reader looking at that span rather than at the top of the list.
+        if (!keepScroll || !samePage) {
+            setOperationListScrollTop(0);
+        }
     }
 
     // Pushes the current page state into the pager's HasRows adapter so its buttons/labels reflect it: the

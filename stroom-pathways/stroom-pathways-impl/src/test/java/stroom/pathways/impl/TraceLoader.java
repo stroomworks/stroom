@@ -24,7 +24,6 @@ import stroom.pathways.shared.TracePersistence;
 import stroom.pathways.shared.TraceWriter;
 import stroom.pathways.shared.TracesStore;
 import stroom.pathways.shared.otel.trace.ExportTraceServiceRequest;
-import stroom.pathways.shared.otel.trace.NanoDuration;
 import stroom.pathways.shared.otel.trace.ResourceSpans;
 import stroom.pathways.shared.otel.trace.ScopeSpans;
 import stroom.pathways.shared.otel.trace.Span;
@@ -38,6 +37,7 @@ import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.PageRequest;
 import stroom.util.shared.time.SimpleDuration;
+import stroom.util.shared.time.TimeUnit;
 import stroom.util.string.StringIdUtil;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -54,7 +54,6 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +61,14 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class TraceLoader {
+
+    // A boundary no trace can have run before, for tests that are about what a trace does to the
+    // model rather than about the window. Their traces carry fixed dates so they read the same every
+    // run, and a trace that ran before the window never reaches the model at all.
+    static final int WITHIN_THE_WINDOW = Integer.MIN_VALUE;
+
+    /** Nothing ignored, which is the default. */
+    private static final IgnoredAttributes NO_IGNORED = new IgnoredAttributes(List.of());
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(TraceLoader.class);
     private static final JsonMapper MAPPER = createMapper(true);
@@ -132,8 +139,7 @@ public class TraceLoader {
         final FindTraceCriteria findTraceCriteria = new FindTraceCriteria(
                 PageRequest.unlimited(),
                 Collections.emptyList(),
-                TRACE_STORE_DOC_REF,
-                SimpleDuration.ZERO);
+                TRACE_STORE_DOC_REF);
         final List<TraceRoot> traceRoots = tracesStore.findTraces(findTraceCriteria).getValues();
         final List<Trace> traces = new ArrayList<>(traceRoots.size());
         for (final TraceRoot traceRoot : traceRoots) {
@@ -142,7 +148,7 @@ public class TraceLoader {
                     : null;
             final Trace trace = tracesStore
                     .getTrace(new GetTraceRequest(
-                            TRACE_STORE_DOC_REF, traceRoot.getTraceId(), SimpleDuration.ZERO, startTimeMs));
+                            TRACE_STORE_DOC_REF, traceRoot.getTraceId(), startTimeMs));
             if (trace != null) {
                 traces.add(trace);
             }
@@ -152,9 +158,11 @@ public class TraceLoader {
 
     private Map<PathKey, PathNode> buildPathways(final Collection<Trace> traces,
                                                  final MessageReceiver messageReceiver) {
-        final Comparator<Span> spanComparator = new CloseSpanComparator(NanoDuration.ofMillis(10));
+        final CanonicalSpanOrder spanOrder = new CanonicalSpanOrder(PATHWAYS_DOC.copy()
+                .temporalOrderingTolerance(new SimpleDuration(10L, TimeUnit.MILLISECONDS))
+                .build());
         final PathKeyFactory pathKeyFactory = new PathKeyFactoryImpl();
-        final NodeMutatorImpl traceProcessor = new NodeMutatorImpl(spanComparator, pathKeyFactory);
+        final NodeMutatorImpl traceProcessor = new NodeMutatorImpl(spanOrder, NO_IGNORED, new IgnoredSpans(List.of()));
         final Map<PathKey, PathNode> pathRoots = new HashMap<>();
         for (final Trace trace : traces) {
             final Span root = trace.root();
