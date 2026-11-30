@@ -37,9 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(MockitoExtension.class)
 class TestPathwaysStoreImpl {
 
-    private static final DocRef TRACES = new DocRef("PlanB", "traces-uuid", "Traces");
-    private static final DocRef NEW_TRACES = new DocRef("PlanB", "new-traces-uuid", "New traces");
     private static final DocRef INFO_FEED = new DocRef("Feed", "feed-uuid", "INFO_FEED");
+    private static final DocRef NEW_INFO_FEED = new DocRef("Feed", "new-feed-uuid", "NEW_INFO_FEED");
 
     @Mock
     private StoreFactory storeFactory;
@@ -49,59 +48,57 @@ class TestPathwaysStoreImpl {
     private PathwaysSerialiser serialiser;
     @Mock
     private Provider<ClusterLockService> clusterLockServiceProvider;
+    @Mock
+    private Provider<TracesDocStore> tracesDocStoreProvider;
 
     private PathwaysStoreImpl pathwaysStore;
 
     @BeforeEach
     void setUp() {
-        pathwaysStore = new PathwaysStoreImpl(storeFactory, securityContext, serialiser, clusterLockServiceProvider);
+        pathwaysStore = new PathwaysStoreImpl(
+                storeFactory, securityContext, serialiser, clusterLockServiceProvider, tracesDocStoreProvider);
     }
 
     @Test
-    void testDependencyRemapFunction_recordsTracesAndInfoFeed() {
+    void testDependencyRemapFunction_recordsInfoFeed() {
         final DependencyRemapper dependencyRemapper = new DependencyRemapper();
 
-        pathwaysStore.getDependencyRemapFunction().remap(createDoc(TRACES, INFO_FEED), dependencyRemapper);
+        pathwaysStore.getDependencyRemapFunction().remap(createDoc(INFO_FEED), dependencyRemapper);
 
         assertThat(dependencyRemapper.getDependencies())
-                .containsExactlyInAnyOrder(TRACES, INFO_FEED);
+                .containsExactly(INFO_FEED);
     }
 
     @Test
-    void testDependencyRemapFunction_remapsTraces() {
-        final DependencyRemapper dependencyRemapper = new DependencyRemapper(Map.of(TRACES, NEW_TRACES));
+    void testDependencyRemapFunction_remapsInfoFeed() {
+        final DependencyRemapper dependencyRemapper = new DependencyRemapper(Map.of(INFO_FEED, NEW_INFO_FEED));
 
         final PathwaysDoc remapped = pathwaysStore.getDependencyRemapFunction()
-                .remap(createDoc(TRACES, INFO_FEED), dependencyRemapper);
+                .remap(createDoc(INFO_FEED), dependencyRemapper);
 
-        assertThat(remapped.getTracesDocRef())
-                .isEqualTo(NEW_TRACES);
         assertThat(remapped.getInfoFeed())
-                .isEqualTo(INFO_FEED);
+                .isEqualTo(NEW_INFO_FEED);
         assertThat(dependencyRemapper.isChanged())
                 .isTrue();
     }
 
     @Test
     void testDependencyRemapFunction_noReferences() {
-        final DependencyRemapper dependencyRemapper = new DependencyRemapper(Map.of(TRACES, NEW_TRACES));
+        final DependencyRemapper dependencyRemapper = new DependencyRemapper(Map.of(INFO_FEED, NEW_INFO_FEED));
 
         final PathwaysDoc remapped = pathwaysStore.getDependencyRemapFunction()
-                .remap(createDoc(null, null), dependencyRemapper);
+                .remap(createDoc(null), dependencyRemapper);
 
-        assertThat(remapped.getTracesDocRef())
-                .isNull();
         assertThat(remapped.getInfoFeed())
                 .isNull();
         assertThat(dependencyRemapper.getDependencies())
                 .isEmpty();
     }
 
-    private PathwaysDoc createDoc(final DocRef tracesDocRef, final DocRef infoFeed) {
+    private PathwaysDoc createDoc(final DocRef infoFeed) {
         return PathwaysDoc.builder()
                 .uuid("pathways-uuid")
                 .name("Pathways")
-                .tracesDocRef(tracesDocRef)
                 .infoFeed(infoFeed)
                 .build();
     }
