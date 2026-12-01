@@ -20,8 +20,11 @@ import stroom.learningflow.scoring.OutputRecords;
 import stroom.learningflow.scoring.Records;
 
 import org.junit.jupiter.api.Test;
+import org.xml.sax.InputSource;
 
+import java.io.StringReader;
 import java.util.List;
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -71,8 +74,53 @@ class TestRecordJoin {
     }
 
     @Test
+    void everySkipKeepsItsNamespaceWhenTheFirstRecordIsASkip() {
+        // Only the root's declarations in the first document are in scope for the whole joined document. The
+        // first record's skip marker declares its own default namespace on a nested element; were that taken as
+        // the document's, every later marker's declaration would be dropped as a repeat and the marker written
+        // in the events' namespace, counted as an event and refused by the schema. auditd-ausearch, whose
+        // first line is a separator, was given up three times for this.
+        final String skip = "<Events xmlns=\"event-logging:3\">"
+                            + "<Skipped xmlns=\"learningflow:skips\" reason=\"separator\"/></Events>";
+        final String joined = RecordJoin.join(List.of(
+                skip,
+                "<Events xmlns=\"event-logging:3\"><Event><Id>1</Id></Event></Events>",
+                skip,
+                skip));
+
+        assertThat(Records.parsed(joined)).describedAs("the one event, and none of the markers").isEqualTo(1);
+        assertThat(Records.skips(joined)).isEqualTo(3);
+        assertThat(Records.skipReasons(joined)).containsExactly("separator", "separator", "separator");
+        assertThat(OutputRecords.parse(joined).orElseThrow().records())
+                .allMatch(record -> "event-logging:3".equals(record.getNodeName().getNamespaceURI()));
+    }
+
+    @Test
+    void aPrefixDeclaredInsideTheFirstRecordIsDeclaredAgainWhereALaterRecordUsesIt() throws Exception {
+        // The same applies to a prefixed namespace: one declared below the first document's root is not in
+        // scope for the documents after it, so a later document that declares it must keep its declaration
+        final String joined = RecordJoin.join(List.of(
+                "<Events xmlns=\"event-logging:3\"><Event><x:Note xmlns:x=\"urn:note\">a</x:Note></Event></Events>",
+                "<Events xmlns=\"event-logging:3\"><Event><x:Note xmlns:x=\"urn:note\">b</x:Note></Event></Events>"));
+
+        assertThat(joined).describedAs("both pieces joined into one document").isNotNull();
+        assertThat(elementsIn(joined, "urn:note", "Note")).describedAs(joined).isEqualTo(2);
+    }
+
+    @Test
     void nothingToJoinIsNoDocument() {
         assertThat(RecordJoin.join(List.of())).isNull();
         assertThat(RecordJoin.join(List.of("not markup"))).isNull();
+    }
+
+    // Counts the elements of a name in a namespace, reading the document with a namespace-aware parser.
+    private static int elementsIn(final String xml, final String namespace, final String localName)
+            throws Exception {
+        final DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        return factory.newDocumentBuilder()
+                .parse(new InputSource(new StringReader(xml)))
+                .getElementsByTagNameNS(namespace, localName)
+                .getLength();
     }
 }

@@ -70,9 +70,10 @@ public final class RecordJoin {
             // expected output written for one matches the other.
             final TransformerHandler handler = ConfinedXml.serialiser(writing, true, false);
             handler.startDocument();
-            // The namespaces the first document declares stay in scope for all of them. A later document that
-            // declares one of its own (a skip marker's namespace, for example) must declare it itself, or its
-            // elements would be written with no binding and read back in whatever namespace was in scope.
+            // The namespaces the first document's root declares stay in scope for all of them. Any other
+            // declaration (a later document's own, or one below any root, such as a skip marker's namespace) is
+            // passed on where it is made, or its elements would be written with no binding and read back in
+            // whatever namespace was in scope.
             final Map<String, String> opened = new HashMap<>();
             for (int i = 0; i < written.size(); i++) {
                 final XMLReader reader = ConfinedXml.reader();
@@ -97,11 +98,13 @@ public final class RecordJoin {
         private final TransformerHandler joined;
         private final boolean first;
         private final boolean last;
-        // The prefix mappings the first document declared, which stay in scope for the whole joined document.
+        // The prefix mappings the first document's root declared, which stay in scope for the whole joined
+        // document.
         private final Map<String, String> opened;
-        // The prefixes this document declared that the first did not. Each is ended again when this document
-        // ends, because a prefix mapping started without its end would corrupt the joined document's
-        // namespace scoping.
+        // The prefixes this document declared that are not the first root's: those below its root, and those
+        // on its root that the first root did not declare. Each is ended again where it ends in this document,
+        // because a prefix mapping started without its end would corrupt the joined document's namespace
+        // scoping.
         private final Deque<String> ownPrefixes = new ArrayDeque<>();
         private int depth;
 
@@ -117,12 +120,17 @@ public final class RecordJoin {
 
         @Override
         public void startPrefixMapping(final String prefix, final String uri) throws SAXException {
-            if (first) {
+            // A mapping is reported before the start of the element that declares it, so at depth 0 it is the
+            // root's. Only the first document's root mappings are in scope for the whole joined document. One
+            // declared below a root (a skip marker's own namespace, for example) is in scope only for that
+            // element, so it is passed on with its end even in the first document; were it remembered, a later
+            // document declaring the same would have its declaration dropped as a repeat.
+            if (first && depth == 0) {
                 opened.put(prefix, uri);
                 joined.startPrefixMapping(prefix, uri);
                 return;
             }
-            if (!uri.equals(opened.get(prefix))) {
+            if (depth > 0 || !uri.equals(opened.get(prefix))) {
                 // A mapping of this document's own; without it the element would be written with no binding
                 ownPrefixes.addLast(prefix);
                 joined.startPrefixMapping(prefix, uri);

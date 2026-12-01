@@ -33,6 +33,7 @@ import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.learning.StepRunner;
 import stroom.learningflow.scenario.Scenarios;
 import stroom.learningflow.scoring.Attempted;
+import stroom.learningflow.scoring.Records;
 import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.RecordBoundary;
 import stroom.learningflow.transformation.StandInXsltStep;
@@ -95,6 +96,26 @@ class TestFragmentRunnersAgree extends AbstractProcessIntegrationTest {
             <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
                             xpath-default-namespace="records:2" version="2.0">
               <xsl:template match="/"><counted><xsl:value-of select="count(//record)"/></counted>
+              </xsl:template>
+            </xsl:stylesheet>""";
+    /// Three lines for [#FIELDS], of which the first and last are heartbeats.
+    private static final String HEARTBEAT_FIRST = """
+            2020-06-17T08:00:00.000Z,-,-,heartbeat
+            2020-06-17T08:01:00.000Z,user1,office,logon
+            2020-06-17T08:02:00.000Z,-,-,heartbeat
+            """;
+    /// A stylesheet that makes an event of each record and declares each heartbeat skipped.
+    private static final String SKIPS_HEARTBEATS = """
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                            xpath-default-namespace="records:2" version="2.0">
+              <xsl:template match="records">
+                <Events xmlns="event-logging:3"><xsl:apply-templates/></Events>
+              </xsl:template>
+              <xsl:template match="record[data[@name='what']/@value = 'heartbeat']">
+                <Skipped xmlns="learningflow:skips" reason="A heartbeat is not an event"/>
+              </xsl:template>
+              <xsl:template match="record">
+                <Event xmlns="event-logging:3"><Id><xsl:value-of select="data[@name='who']/@value"/></Id></Event>
               </xsl:template>
             </xsl:stylesheet>""";
     /// A stylesheet that does not compile, to check that a compile failure is reported rather than thrown.
@@ -289,6 +310,41 @@ class TestFragmentRunnersAgree extends AbstractProcessIntegrationTest {
                 .isEqualTo(read.get(0).errors())
                 .isEqualTo(2);
         assertThat(read.get(1).empty()).isEqualTo(read.get(0).empty()).isFalse();
+    }
+
+    /// Checks that a served stream whose first record is declared skipped keeps every later skip as a skip.
+    /// The pipeline runs the transform once per record and joins the outputs with `RecordJoin`. Before the
+    /// join kept only the first root's namespaces in scope, the first record's skip marker made its own
+    /// namespace the document's, every later marker was written in the events' namespace, and it was counted
+    /// as an event that the schema refuses.
+    @Test
+    void aStreamThatStartsWithASkipKeepsEveryLaterSkip() {
+        // A Data Splitter chain is given this boundary when it is learned, and it is what makes the fragment
+        // run the transform once per record
+        final RecordBoundary boundary = RecordBoundary.ofElement("record").atDepth(1);
+        final List<String> outputs = new ArrayList<>();
+        pipelineScopeRunnable.scopeRunnable(() -> {
+            final List<LearnedStep> chain = List.of(
+                    new LearnedStep(new DataSplitterStep(dataSplitterCompilerProvider.get()), FIELDS,
+                            new StepResult("<records/>", List.of()), UNSCORED),
+                    new LearnedStep(new StandInXsltStep(), SKIPS_HEARTBEATS,
+                            new StepResult("<Events/>", List.of()), UNSCORED));
+            final DocRef fragment = fragmentWriter.write(FOLDER, "skip-first-" + System.nanoTime(), chain,
+                    boundary);
+            final FragmentRunner standIn = new StandInFragmentRunner(pipelineStore, pipelineStackLoader,
+                    textConverterStore, xsltStore,
+                    List.of(new DataSplitterStep(dataSplitterCompilerProvider.get()), new StandInXsltStep()));
+            final FragmentRunner pipeline = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
+                    elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider, errorReceiverProvider,
+                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory, xsltStore);
+            outputs.add(last(standIn.run(fragment, HEARTBEAT_FIRST, boundary)));
+            outputs.add(last(pipeline.run(fragment, HEARTBEAT_FIRST, boundary)));
+        });
+
+        for (final String output : outputs) {
+            assertThat(Records.skips(output)).describedAs(output).isEqualTo(2);
+            assertThat(Records.parsed(output)).describedAs("the one event, and neither marker").isEqualTo(1);
+        }
     }
 
     /// @param runner   The fragment runner under test.

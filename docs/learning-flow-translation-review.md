@@ -796,7 +796,8 @@ So the fault needs a stream whose first record is declared skipped and which has
 Of everything loaded, only this file is like that. A CSV whose header row reaches the XSLT as a record
 and is skipped, with one more skipped row later, would be given up the same way. The fragment runner
 joins a real run's output with the same method (`fragment/PipelineFragmentRunner.java:649`), so the same
-miscount is to be expected when such a stream is served; that was not tested.
+miscount happens when such a stream is served. That was confirmed on 1 December, when the fault was fixed
+(see [What this run changes](#what-this-run-changes)).
 
 **What this corrects.** [Why auditd-ausearch stopped](#why-auditd-ausearch-stopped) gave unseen record
 types as the likely cause and said it could not be confirmed. It was wrong, and the recovery it suggests
@@ -976,6 +977,13 @@ splits on whitespace, not column positions. records-json is sound.
   by a fault of a few lines: only the root's namespace declarations of the first document should be
   remembered (`RecordJoin.java:120`), with a test for a skip first and a skip later. With that fixed,
   auditd-ausearch would not have been given up in this run, and probably not in the other two.
+  *Fixed on 1 December 2026.* `RecordJoin` now keeps only the first document's root declarations in
+  scope, and passes any declaration below a root on with its end. `TestRecordJoin` covers a skip first
+  with later skips, and a prefix declared inside the first record. `TestFragmentRunnersAgree` (in
+  `stroom-app`) runs a Data Splitter fragment whose first and last records are skipped through both the
+  stand-in and the real pipeline. It failed before the fix with the second marker written as
+  `<Skipped xmlns="event-logging:3">`, which confirms that serving was affected too. Streams served before
+  the fix with this shape will have been scored lower than they should, and may have been held back.
 - **[B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) loses its example but
   not its argument.** auditd-ausearch was never a candidate failing on unseen records. The second run's
   netfilter still may have been. Parking in place of giving up would have left all three ausearch
@@ -2314,8 +2322,7 @@ so they must say nothing for other target schemas.
 - **Fix records-jsonl** by adding `priority="-1"` to its catch-all template. A hand edit to a learned
   XSLT is snapshotted and served like a promotion, so this is a deliberate decision, not a tidy-up.
 - **Build the changes in this order**, each with its regression test first:
-  1. `RecordJoin`'s namespace fault (see [What this run changes](#what-this-run-changes)), which is a few
-     lines and has given auditd-ausearch up three times.
+  1. `RecordJoin`'s namespace fault (see [What this run changes](#what-this-run-changes)): fixed.
   2. [B1 step 1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and
      [B2](#b2-keep-the-evidence-of-every-attempt-item-11). A1 and A2 are built. A2's steps 5 and 6 (the
      logged error code and relearning) wait for bug 17, with the serving side of A1.
@@ -2329,14 +2336,17 @@ so they must say nothing for other target schemas.
   6. [A3](#a3-score-elements-written-with-no-value-item-3), B1 step 2 and
      [B3](#b3-sample-every-kind-of-record-item-4). These are the larger changes; B3 needs sampling to
      move to the record boundary first.
-- **Recover auditd-ausearch** with a larger sample size, as described above, and review what it learns.
+- **Recover auditd-ausearch** by asking it to **Learn again**, now that `RecordJoin` is fixed, and review
+  what it learns. A larger sample is not needed: the give-ups were the join, not unseen records. Watch for
+  the year being cut from its timestamps (item 16).
 - **Withdraw the second run's csv-mixed translation** (`SMART-CSV_MIXED-EVENTS`) and treat stream 2271 as
   wrong. Fix the times check's message (item 16) first, or the model is likely to be told the same thing
   again. Items 16 to 18 have no code proposal in this document yet.
 - **Decide the second run's windows-security draft**, which is waiting for a person. Approving it accepts
   the machine account as the source user of a logon, and no handling of other event IDs.
-- **Recover the second run's auditd-ausearch and netfilter** as described in
-  [Why auditd-ausearch stopped](#why-auditd-ausearch-stopped), with a larger sample. Two give-ups in two
+- **Recover the second run's netfilter** as described in
+  [Why auditd-ausearch stopped](#why-auditd-ausearch-stopped), with a larger sample; its 0.933 is not
+  explained by the `RecordJoin` fault. Two give-ups in two
   runs make [B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and
   [B2](#b2-keep-the-evidence-of-every-attempt-item-11) more pressing than their place in the order above
   suggests.
