@@ -124,7 +124,9 @@ public final class StandInXsltStep implements StepRunner {
         }
         final Templates templates;
         try {
-            templates = factory.newTemplates(ConfinedXml.source(configuration));
+            // Run as a node runs a learned stylesheet: set to fail on a record that matches two template
+            // rules of the same priority
+            templates = factory.newTemplates(ConfinedXml.source(TemplateTies.strict(configuration)));
         } catch (final TransformerException e) {
             if (compiling.errors.stream().noneMatch(error -> error.getSeverity() == Severity.FATAL_ERROR)) {
                 compiling.record(Severity.FATAL_ERROR, e);

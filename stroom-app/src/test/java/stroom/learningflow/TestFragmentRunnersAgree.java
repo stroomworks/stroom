@@ -151,7 +151,7 @@ class TestFragmentRunnersAgree extends AbstractProcessIntegrationTest {
                     textConverterStore, xsltStore, runners);
             final FragmentRunner pipeline = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
                     elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider, errorReceiverProvider,
-                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory);
+                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory, xsltStore);
 
             stood.addAll(standIn.run(fragment, DOCUMENT, boundary));
             ran.addAll(pipeline.run(fragment, DOCUMENT, boundary));
@@ -187,7 +187,7 @@ class TestFragmentRunnersAgree extends AbstractProcessIntegrationTest {
             final FragmentRunner runner = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
                     elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider,
                     errorReceiverProvider, fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider,
-                    taskContextFactory);
+                    taskContextFactory, xsltStore);
 
             assertThat(runner.takeRecords())
                     .describedAs("nothing has run, so there is nothing to take")
@@ -275,7 +275,7 @@ class TestFragmentRunnersAgree extends AbstractProcessIntegrationTest {
                     List.of(new DataSplitterStep(dataSplitterCompilerProvider.get()), new StandInXsltStep()));
             final FragmentRunner pipeline = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
                     elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider, errorReceiverProvider,
-                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory);
+                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory, xsltStore);
             read.add(served(standIn, fragment));
             read.add(served(pipeline, fragment));
         });
@@ -313,7 +313,7 @@ class TestFragmentRunnersAgree extends AbstractProcessIntegrationTest {
                     textConverterStore, xsltStore, steps);
             final FragmentRunner pipeline = new PipelineFragmentRunner(pipelineStore, pipelineDataCache,
                     elementRegistryFactory, pipelineFactoryProvider, headlessCaptureProvider, errorReceiverProvider,
-                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory);
+                    fragmentOutputProvider, fragmentTapProvider, injectedCodeProvider, taskContextFactory, xsltStore);
             stood.addAll(standIn.run(fragment, input, boundary));
             ran.addAll(pipeline.run(fragment, input, boundary));
         });

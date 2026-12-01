@@ -66,6 +66,7 @@ import stroom.pipeline.factory.InjectedCode;
 import stroom.pipeline.factory.PipelineDataCache;
 import stroom.pipeline.factory.PipelineFactory;
 import stroom.pipeline.stepping.capture.HeadlessCapture;
+import stroom.pipeline.xslt.XsltStore;
 import stroom.task.api.TaskContextFactory;
 import stroom.util.shared.BuildInfo;
 import stroom.util.shared.NullSafe;
@@ -122,6 +123,7 @@ public class StageFactory {
     private final Snapshots snapshots;
     private final FragmentCodes codes;
     private final Provider<LearningFlowConfig> configProvider;
+    private final XsltStore xsltStore;
 
     @Inject
     public StageFactory(final Advisors advisors,
@@ -154,7 +156,8 @@ public class StageFactory {
                         final TargetSchemas targetSchemas,
                         final Snapshots snapshots,
                         final FragmentCodes codes,
-                        final Provider<LearningFlowConfig> configProvider) {
+                        final Provider<LearningFlowConfig> configProvider,
+                        final XsltStore xsltStore) {
         this.advisors = advisors;
         this.dataSplitterCompilerProvider = dataSplitterCompilerProvider;
         this.schemaConformanceScorerProvider = schemaConformanceScorerProvider;
@@ -185,6 +188,7 @@ public class StageFactory {
         this.targetSchemas = targetSchemas;
         this.snapshots = snapshots;
         this.codes = codes;
+        this.xsltStore = xsltStore;
         this.configProvider = configProvider;
     }
 
@@ -247,7 +251,7 @@ public class StageFactory {
                 new PipelineFragmentRunner(pipelineStore, pipelineDataCache, elementRegistryFactory,
                         pipelineFactoryProvider,
                         headlessCaptureProvider, errorReceiverProvider, fragmentOutputProvider, fragmentTapProvider,
-                        injectedCodeProvider, taskContextFactory),
+                        injectedCodeProvider, taskContextFactory, xsltStore),
                 attempts,
                 learnerBindings,
                 states,

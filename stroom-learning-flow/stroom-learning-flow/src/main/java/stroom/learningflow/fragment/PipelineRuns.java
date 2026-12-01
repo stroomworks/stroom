@@ -17,6 +17,7 @@
 package stroom.learningflow.fragment;
 
 import stroom.learningflow.extraction.PerRecord;
+import stroom.learningflow.transformation.TemplateTies;
 import stroom.pipeline.errorhandler.LoggingErrorReceiver;
 import stroom.pipeline.stepping.capture.HeadlessCapture;
 import stroom.util.shared.ElementId;
@@ -84,6 +85,27 @@ public final class PipelineRuns {
             errors.add(new StoredError(Severity.FATAL_ERROR, null, new ElementId(elementIds.getFirst()),
                     failure));
         }
-        return PerRecord.told(errors);
+        return explained(PerRecord.told(errors));
+    }
+
+    /// Adds a plain explanation where a stylesheet stopped on a record that matched two template rules of
+    /// the same priority. Saxon's message for that quotes each pattern in its compiled form, which a model
+    /// or a person can act on only once they know what the error means.
+    ///
+    /// @param diagnostics What the elements logged.
+    /// @return The same, followed by the explanation where any of them is about such a tie.
+    public static List<StoredError> explained(final List<StoredError> diagnostics) {
+        final StoredError tie = diagnostics.stream()
+                .filter(error -> error.getMessage() != null
+                                 && error.getMessage().startsWith(TemplateTies.ERROR_CODE))
+                .findFirst()
+                .orElse(null);
+        if (tie == null || diagnostics.stream().anyMatch(error -> TemplateTies.EXPLANATION.equals(
+                error.getMessage()))) {
+            return diagnostics;
+        }
+        final List<StoredError> explained = new ArrayList<>(diagnostics);
+        explained.add(new StoredError(Severity.ERROR, null, tie.getElementId(), TemplateTies.EXPLANATION));
+        return List.copyOf(explained);
     }
 }

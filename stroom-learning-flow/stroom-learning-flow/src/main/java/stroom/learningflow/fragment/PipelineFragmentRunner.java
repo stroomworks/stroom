@@ -23,6 +23,8 @@ import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.learning.StepRunner;
 import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.shared.RecordBoundary;
+import stroom.learningflow.transformation.TemplateTies;
+import stroom.learningflow.transformation.XsltStep;
 import stroom.pipeline.PipelineStore;
 import stroom.pipeline.errorhandler.ErrorReceiver;
 import stroom.pipeline.errorhandler.ErrorReceiverProxy;
@@ -39,11 +41,13 @@ import stroom.pipeline.shared.data.PipelineData;
 import stroom.pipeline.shared.data.PipelineDataBuilder;
 import stroom.pipeline.shared.data.PipelineElement;
 import stroom.pipeline.shared.data.PipelineLink;
+import stroom.pipeline.shared.data.PipelineProperty;
 import stroom.pipeline.shared.stepping.NestedElementData;
 import stroom.pipeline.stepping.capture.HeadlessCapture;
 import stroom.pipeline.xml.event.EventList;
 import stroom.pipeline.xml.event.simple.SimpleEventList;
 import stroom.pipeline.xml.event.simple.SimpleEventListBuilder;
+import stroom.pipeline.xslt.XsltStore;
 import stroom.processor.api.DeferTaskException;
 import stroom.task.api.TaskContextFactory;
 import stroom.util.logging.LambdaLogger;
@@ -116,6 +120,7 @@ public final class PipelineFragmentRunner implements FragmentRunner {
     private final Provider<FragmentTap> fragmentTapProvider;
     private final Provider<InjectedCode> injectedCodeProvider;
     private final TaskContextFactory taskContextFactory;
+    private final XsltStore xsltStore;
 
     private SimpleEventList lastOutput;
     /// What the fragment's own elements were given and wrote on the latest run, for a caller that shows
@@ -132,7 +137,8 @@ public final class PipelineFragmentRunner implements FragmentRunner {
                                   final Provider<FragmentOutput> fragmentOutputProvider,
                                   final Provider<FragmentTap> fragmentTapProvider,
                                   final Provider<InjectedCode> injectedCodeProvider,
-                                  final TaskContextFactory taskContextFactory) {
+                                  final TaskContextFactory taskContextFactory,
+                                  final XsltStore xsltStore) {
         this.pipelineStore = pipelineStore;
         this.pipelineDataCache = pipelineDataCache;
         this.elementRegistryFactory = elementRegistryFactory;
@@ -143,6 +149,7 @@ public final class PipelineFragmentRunner implements FragmentRunner {
         this.fragmentTapProvider = fragmentTapProvider;
         this.injectedCodeProvider = injectedCodeProvider;
         this.taskContextFactory = taskContextFactory;
+        this.xsltStore = xsltStore;
     }
 
     @Override
@@ -195,7 +202,7 @@ public final class PipelineFragmentRunner implements FragmentRunner {
         final Map<String, String> borrowedCode = injectedCode.asMap();
         // Replace it with no code, or, for an as-processed reprocess, with the code from the snapshot
         // that originally produced the output, in place of what the fragment's documents say today.
-        injectedCode.set(code);
+        injectedCode.set(strict(merged, elements, code));
         String failure = null;
         try {
             final Pipeline pipeline = pipelineFactoryProvider.get()
@@ -324,7 +331,11 @@ public final class PipelineFragmentRunner implements FragmentRunner {
         errorReceiverProxy.setErrorReceiver(logging);
         final InjectedCode injectedCode = injectedCodeProvider.get();
         final Map<String, String> borrowedCode = injectedCode.asMap();
-        injectedCode.set(Map.of());
+        // A learned stylesheet is served set to fail on a record that matches two template rules of the
+        // same priority, whatever its document says (see TemplateTies#strict), so that a tie stops the run
+        // and the stream waits for the translation to be relearned, rather than being given to whichever
+        // template comes last
+        injectedCode.set(strict(merged, elements, Map.of()));
         RecordShortfall shortfall = null;
         String failure = null;
         // Count the content the run reads, so that a stream the parser made nothing of can be told apart
@@ -372,9 +383,76 @@ public final class PipelineFragmentRunner implements FragmentRunner {
             diagnostics.add(new StoredError(Severity.FATAL_ERROR, null, new ElementId(next.get(PipelineRuns.SOURCE)),
                     failure));
         }
-        return new ServedStream(gate.records(), gate.meanTotal(), PerRecord.told(diagnostics),
+        final List<StoredError> told = PipelineRuns.explained(PerRecord.told(diagnostics));
+        return new ServedStream(gate.records(), gate.meanTotal(), told,
                 Optional.ofNullable(shortfall), gate.skips(), gate.skipReasons(),
-                read(parsed, tap, logging, next.get(PipelineRuns.SOURCE), counted.content()));
+                read(parsed, tap, logging, next.get(PipelineRuns.SOURCE), counted.content()),
+                stopped(told, parsed
+                        ? next.get(PipelineRuns.SOURCE)
+                        : null, tap));
+    }
+
+    /// Where a run stopped early: the first fatal error logged by an element after the parser, and the
+    /// record the parser had given the chain when it happened. A serving run is not stepping, so a fatal
+    /// error ends it; it is looked for in what was logged rather than in how the run ended, because a parser
+    /// that is handed the exception from the transform below it may log it and return normally. A fatal
+    /// error from the parser itself (including the parser's copy of the transform's) is not a stop in this
+    /// sense: what the parser failed to read is judged as lost input
+    /// (`Judging.inputShortfall`), which was made for a parser that no longer reads its feed.
+    ///
+    /// @param parserId The id of the fragment's own parser, or null where it has none.
+    private static Optional<StoppedRun> stopped(final List<StoredError> diagnostics,
+                                                final String parserId,
+                                                final RecordTap tap) {
+        final boolean parsed = parserId != null;
+        return diagnostics.stream()
+                .filter(error -> error.getSeverity() == Severity.FATAL_ERROR)
+                .filter(error -> !parsed
+                                 || error.getElementId() == null
+                                 || !parserId.equals(error.getElementId().getId()))
+                .findFirst()
+                .map(error -> new StoppedRun(error,
+                        parsed
+                                ? tap.records() - 1
+                                : -1,
+                        parsed
+                                ? tap.current().orElse(null)
+                                : null));
+    }
+
+    /// The code each of a fragment's stylesheets is to run with: the code given for it, or what its
+    /// document holds, set to fail on a record that matches two template rules of the same priority
+    /// ([TemplateTies#strict]). Code given for any other element is passed on as it is.
+    ///
+    /// A stylesheet whose document cannot be read is left to run as the pipeline finds it, so that the run
+    /// reports the missing document rather than this method failing.
+    private Map<String, String> strict(final PipelineData merged,
+                                       final Map<String, PipelineElement> elements,
+                                       final Map<String, String> code) {
+        final Map<String, String> strict = new HashMap<>(code);
+        for (final PipelineProperty property : merged.getAddedProperties()) {
+            final PipelineElement element = elements.get(property.getElement());
+            if (element == null
+                || !XsltStep.ELEMENT_TYPE.equals(element.getType())
+                || !"xslt".equals(property.getName())) {
+                continue;
+            }
+            final String given = code.get(element.getId());
+            if (given != null) {
+                strict.put(element.getId(), TemplateTies.strict(given));
+            } else if (property.getValue() != null && property.getValue().getEntity() != null) {
+                try {
+                    final String stored = xsltStore.readDocument(property.getValue().getEntity()).getData();
+                    if (stored != null) {
+                        strict.put(element.getId(), TemplateTies.strict(stored));
+                    }
+                } catch (final RuntimeException e) {
+                    LOGGER.debug(() -> LogUtil.message("Stylesheet for {} could not be read: {}",
+                            element.getId(), e.getMessage()), e);
+                }
+            }
+        }
+        return strict;
     }
 
     /// Summarises what the parser made of the input.

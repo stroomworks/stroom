@@ -16,6 +16,7 @@
 
 package stroom.learningflow.fragment;
 
+import stroom.learningflow.transformation.TemplateTies;
 import stroom.pipeline.errorhandler.LoggingErrorReceiver;
 import stroom.pipeline.stepping.capture.HeadlessCapture;
 import stroom.util.shared.ElementId;
@@ -61,6 +62,30 @@ class TestPipelineRuns {
     void nothingSaidAndNothingFailedIsNothing() {
         assertThat(PipelineRuns.diagnostics(capture(), List.of("xsltFilter"), new LoggingErrorReceiver(), null))
                 .isEmpty();
+    }
+
+    @Test
+    void aTieIsExplainedInPlainWords() {
+        // Saxon's message quotes each pattern in its compiled form, which is hard to act on
+        final StoredError tie = new StoredError(Severity.FATAL_ERROR, null, new ElementId("xsltFilter"),
+                TemplateTies.ERROR_CODE + ": Ambiguous rule match for /map/map[1]");
+
+        final List<StoredError> explained = PipelineRuns.explained(List.of(tie));
+
+        assertThat(explained).hasSize(2);
+        assertThat(explained.getLast().getMessage()).isEqualTo(TemplateTies.EXPLANATION);
+        assertThat(explained.getLast().getElementId().getId()).isEqualTo("xsltFilter");
+        assertThat(PipelineRuns.explained(explained))
+                .describedAs("explained once")
+                .hasSize(2);
+    }
+
+    @Test
+    void otherErrorsAreNotExplained() {
+        final List<StoredError> errors = List.of(new StoredError(Severity.FATAL_ERROR, null,
+                new ElementId("xsltFilter"), "FORG0001: Invalid date"));
+
+        assertThat(PipelineRuns.explained(errors)).isEqualTo(errors);
     }
 
     private static HeadlessCapture capture() {

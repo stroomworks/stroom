@@ -25,6 +25,7 @@ import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.RecordBoundary;
 import stroom.learningflow.transformation.StandInXsltStep;
+import stroom.learningflow.transformation.TemplateTies;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.pipeline.shared.TextConverterDoc;
 import stroom.pipeline.shared.TextConverterDoc.TextConverterType;
@@ -197,6 +198,34 @@ class TestFragmentWriter {
         final DocRef xsltRef = properties.get(1).getValue().getEntity();
         assertThat(xsltRef.getType()).isEqualTo(XsltDoc.TYPE);
         assertThat(stores.xslts.readDocument(xsltRef).getData()).isEqualTo(XSLT);
+    }
+
+    /// Checks that a learned stylesheet is stored as it was judged: set to fail on a record that matches two
+    /// template rules of the same priority, so that a person opening it sees what it runs with.
+    @Test
+    void aStylesheetIsStoredSetToFailOnATie() {
+        final String stylesheet = """
+                <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+                  <xsl:template match="/"><Events/></xsl:template>
+                </xsl:stylesheet>""";
+        final ContentStores stores = new ContentStores();
+        final List<LearnedStep> chain = List.of(
+                new LearnedStep(new XmlFragmentStep(), null, new StepResult("<records/>", List.of()), UNSCORED),
+                new LearnedStep(new StandInXsltStep(), stylesheet, new StepResult("<Events/>", List.of()),
+                        UNSCORED));
+
+        final DocRef fragment = stores.writer().write(FOLDER, "strict-v1", chain, null);
+
+        final DocRef xsltRef = stores.pipelines.readDocument(fragment).getPipelineData().getProperties().getAdd()
+                .stream()
+                .filter(property -> "xslt".equals(property.getName()))
+                .findFirst()
+                .orElseThrow()
+                .getValue()
+                .getEntity();
+        final String stored = stores.xslts.readDocument(xsltRef).getData();
+        assertThat(stored).isEqualTo(TemplateTies.strict(stylesheet));
+        assertThat(stored).contains("on-multiple-match=\"fail\"");
     }
 
     /// Checks that a text converter is written with the converter type its step requires, not the type most

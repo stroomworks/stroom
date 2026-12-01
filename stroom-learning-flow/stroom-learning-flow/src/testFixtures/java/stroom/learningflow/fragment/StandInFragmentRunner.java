@@ -218,6 +218,17 @@ public final class StandInFragmentRunner implements FragmentRunner {
                 ? new InputRead(parsedRecords.size(), errors(steps.get(0)),
                         text.replaceAll("\\s", "").length())
                 : InputRead.UNKNOWN;
+        // A step after the parser that logged a fatal error stopped the run, as the real runner reports it.
+        // The stand-in runs the whole stream at once, so it cannot say which record it stopped on.
+        final Optional<StoppedRun> stopped = steps.stream()
+                .filter(step -> !step.parser())
+                .flatMap(step -> step.result().diagnostics().stream())
+                .filter(error -> Severity.FATAL_ERROR.equals(error.getSeverity()))
+                .findFirst()
+                .map(error -> new StoppedRun(error, -1, null));
+        if (stopped.isPresent()) {
+            return new ServedStream(0, 0.0, diagnostics, Optional.empty(), 0, List.of(), read, stopped);
+        }
         if (output == null || output.isBlank()) {
             return new ServedStream(0, 0.0, diagnostics, Optional.empty(), 0, List.of(), read);
         }

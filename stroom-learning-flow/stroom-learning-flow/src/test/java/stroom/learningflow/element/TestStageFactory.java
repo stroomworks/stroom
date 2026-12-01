@@ -41,6 +41,7 @@ import stroom.node.api.NodeInfo;
 import stroom.pipeline.PipelineStore;
 import stroom.pipeline.factory.ElementRegistryFactory;
 import stroom.pipeline.factory.PipelineDataCache;
+import stroom.pipeline.xslt.XsltStore;
 import stroom.task.api.TaskContextFactory;
 
 import com.google.inject.OutOfScopeException;
@@ -117,7 +118,8 @@ class TestStageFactory {
                 mock(TargetSchemas.class),
                 mock(Snapshots.class),
                 mock(FragmentCodes.class),
-                LearningFlowConfig::new);
+                LearningFlowConfig::new,
+                mock(XsltStore.class));
 
         assertThat(stageFactory.breaker()).isNotNull();
         assertThat(stageFactory.promotion()).isNotNull();
