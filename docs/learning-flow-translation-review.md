@@ -1,7 +1,8 @@
 # Learning Flow: review of the translations it learned
 
 *Written 26 November 2026 · code changes proposed 27 November 2026 · second run's csv-mixed faults added
-27 November 2026 · A2 checked against Stroom's Saxon, reviewed and revised 30 November 2026 · branch `ai_translations_server`*
+27 November 2026 · A2 checked against Stroom's Saxon, reviewed and revised 30 November 2026 · third run
+(after A2) reviewed 30 November 2026 · branch `ai_translations_server`*
 
 This report looks at the translations Learning Flow learned for the test data sets, and asks how good they
 are: does each event say what the source record says, and where it doesn't, why not. It ends with the
@@ -69,6 +70,9 @@ checks did not just miss the date: one of them told the model to change it. In t
 gateway-audit lost the second batch's user again, and auditd-ausearch and netfilter were both given up
 after passing their samples. See
 [Second run: csv-mixed approved with two faults](#second-run-csv-mixed-approved-with-two-faults).
+
+A third run on 30 November, after A2 was built, learned 14 of the 15 with gateway-audit still **Poor**
+and auditd-ausearch given up again; see [Third run (30 November): after A2](#third-run-30-november-after-a2).
 
 ## The Poor results
 
@@ -702,6 +706,311 @@ keeps no evidence of which records failed (its `evidence` and `report` are empty
 and sampling every record shape ([B3](#b3-sample-every-kind-of-record-item-4)) would each have caught it,
 in this run as in the first.
 
+## Third run (30 November): after A2
+
+On 30 November everything the Learning Flow document **Smart Pipelines MCP** had learned was wiped, and
+the same raw streams were learned again (attempts 66 to 81). The feeds, pipelines, model and
+*Standard* check preset are those of the second run. The one change to Learning Flow is that
+[A2](#a2-refuse-templates-whose-priorities-tie-item-2) is built: every stored stylesheet now carries
+`<xsl:mode on-multiple-match="fail"/>` on its root's line, put there by Learning Flow, not by the model.
+A person approved all 14 drafts, so 14 learners are serving, and auditd-ausearch was given up. The review
+was done as before: each learned parser and XSLT was read from the instance and compared with the source
+file and the reference answer, a sample of each Events stream was read, and the examples quoted below
+were re-read from the instance.
+
+| Data set | Verdict | Events / source records | Since the earlier runs |
+|---|---|---|---|
+| gateway-audit | **Poor** for the second batch | 24 and 3 declared skips / 27 | The same fault a third time: the user is read only from child elements |
+| auditd-ausearch | — | Given up | The same score a third time (0.653). The cause is now known, and it is a fault in Learning Flow, not in the translation |
+| netfilter | Acceptable with gaps | 30 / 30 | Learned this time; given up in the second run. Permit or Deny is still decided from the rule's name |
+| auditd | Acceptable with gaps | 23 / 23 | Still one event per line. The parser now reads key=value pairs generically |
+| syslog | Acceptable with gaps | 20 / 20 | Worse than the second run: an unrecognised message is no longer declared skipped |
+| windows-security | Acceptable with gaps | 15 / 15 | Better: other event IDs are declared skipped, and the person who logged on is the event's user |
+| otel-traces | Acceptable with gaps | 1 / 1 per stream | As the second run, and as little tested: one span in each stream |
+| apache-access | Good | 35 / 35 | A 401 with a claimed user is now a failed logon, though the claimed user is still the event's user |
+| csv-mixed | Good | 6 / 6 | Both second-run faults are gone |
+| records-jsonl | Good | 12 / 12 | The model gave its templates explicit priorities |
+| csv-multiline, fixed-width, nested-audit | Good for the sample | 20 / 20, 30 / 30, 8 / 8 | A value the sample did not hold now gives an invalid event; earlier runs declared a skip or wrote `Logon` |
+| nested-entries, records-json | Good | 3 / 3, 12 / 12 | nested-entries still turns any unknown action into `Logon` |
+
+Nothing was promoted this time that loses or misdates records, so the run is better than either before
+it. The two findings that matter are the two that have not moved: gateway-audit, and auditd-ausearch.
+
+### auditd-ausearch: given up a third time, and not because of unseen records
+
+Attempt 76 ended as attempt 17 and the second run's did. The parser passed first time (turn 442,
+coverage 1.0), the first XSLT fell short on schema conformance (turn 444, 0.432), the second passed
+on the sample (turn 446), and the whole stream then scored 0.653. Its one stream, 2259, was written as
+an error (stream 2335):
+
+```
+ERROR: Given up: Candidate failed the gate Schema conformance (0.6533333333333333 of 1.0)
+```
+
+The attempt spent 105,816 tokens, and its `evidence` and `report` are empty again.
+
+**The score is the same to sixteen places in all three runs, from three different translations.** That
+is not what records the model never saw would give. `auditd-ausearch.log` has 76 lines: 49 audit records
+and 27 `----` separator lines, of which the first line of the file is one. 0.6533… is 49 ÷ 75.
+
+**The translation is sound.** The learned parser makes a record of every line, and the learned XSLT
+declares each separator skipped:
+
+```xml
+<xsl:template match="record[data[@name='separator']]">
+  <Skipped xmlns="learningflow:skips" reason="ausearch event group separator line (----), carries no audit data"/>
+</xsl:template>
+```
+
+For this review the final candidate (turn 446) was run outside Stroom over all 76 lines, one record at
+a time, with Stroom's version of Saxon (9.9.1-8), and each result validated against the event-logging
+4.1.0 schema read from the instance. The parser was imitated with its own regular expressions and
+`stroom:format-date` replaced by a fixed time. All 49 events validated and all 27 separators were
+declared skipped. Record types the sample may not have held (`SOCKADDR`, `ANOM_ABEND`, `ADD_GROUP`,
+`ADD_USER`, `CONFIG_CHANGE`, `USER_LOGOUT`) all go through the stylesheet's `xsl:otherwise` and are
+valid.
+
+**The fault is in how Learning Flow joins the per-record outputs before scoring them.** A chain with a
+parser runs its XSLT once per record, and `RecordJoin` (`extraction/RecordJoin.java`) joins the outputs
+into one document for the scorers. It remembers the namespaces "the first document declares" so as not
+to repeat them (`RecordJoin.java:120`), but it records every declaration in the first document, not only
+the root's. When the first record's output is a declared skip, the marker's own
+`xmlns="learningflow:skips"` is remembered as the document's default namespace. Every later marker's
+declaration is then dropped as a repeat (`:125`), and the marker is written in the events' namespace
+instead. Calling `RecordJoin.join` with the outputs of a skip, an event and a skip gives:
+
+```xml
+<Events xmlns="event-logging:3" Version="4.1.0">
+   <Skipped xmlns="learningflow:skips" reason="separator"/>
+   <Event xmlns="event-logging:3"> … </Event>
+   <Skipped xmlns="event-logging:3" reason="separator"/>
+</Events>
+```
+
+The third line is no longer a skip marker. The conformance scorer counts it as a record
+(`scoring/SchemaConformanceScorer.java:123`) and the schema refuses it. For this file that is one marker
+kept, 26 markers counted as failing events and 49 good events: 49 of 75. With the event first, the same
+call writes every marker correctly, which is the case `TestRecordJoin` covers.
+
+So the fault needs a stream whose first record is declared skipped and which has another skip after it.
+Of everything loaded, only this file is like that. A CSV whose header row reaches the XSLT as a record
+and is skipped, with one more skipped row later, would be given up the same way. The fragment runner
+joins a real run's output with the same method (`fragment/PipelineFragmentRunner.java:649`), so the same
+miscount is to be expected when such a stream is served; that was not tested.
+
+**What this corrects.** [Why auditd-ausearch stopped](#why-auditd-ausearch-stopped) gave unseen record
+types as the likely cause and said it could not be confirmed. It was wrong, and the recovery it suggests
+(a larger sample, then **Learn again**) would not help: the whole-stream judgement would fail again at
+0.653. The second run's netfilter (0.933) is not explained by this, because that translation is gone and
+netfilter has no skipped lines.
+
+Two smaller points about the translation that would have been served:
+
+- *It tries to join lines by serial, and cannot.* The stylesheet declares an `xsl:key` named `grp` over
+  `record`, keyed on the node and serial, to give an `EXECVE` line the user from its `SYSCALL` line. The XSLT is run one record at a time, so the key only ever holds the
+  current record and the lookup finds nothing. It is one event per line, as auditd is.
+- *It takes the year from the stream although the record has one.* The timestamps read
+  `09/21/2025 23:58:02.114`. The first candidate (turn 444) parsed them whole, with
+  `'MM/dd/yyyy HH:mm:ss.SSS'`. The second cut the year off and wrote
+  `stroom:format-date(concat(substring(date, 1, 5), ' ', time), 'MM/dd HH:mm:ss.SSS')`, with the comment
+  "the year comes from the time the stream was received". That is the second run's csv-mixed fault
+  ([Fault 1](#fault-1-the-year-is-replaced-because-the-times-check-asked-for-it)) again. The data is
+  from September 2025, more than 365 days before the stream arrived, so the times check will have
+  advised it. Every event would have been dated 2026, and had the join been right, this translation
+  would have been promoted with that fault.
+
+### gateway-audit: the second batch's user is lost a third time
+
+Attempt 66 took three XSLT candidates (schema conformance 0.462, 0.923, then passed) and was promoted at
+1.0. Batch B-1101 is translated well, and better than before: `grantRole` is now an `Authorise` that
+adds the role as a group, where the first run wrote an `Update` with nothing in it. But the user is
+again read only as a child element (`user[1]/name`, `user/id`, `target/name`), and batch B-1102 has it
+in attributes. Every event in stream 2318 from a B-1102 record that names a user (nine of them) has
+`<User><Id/></User>`. Seq 51203, the failed logon for `administrator`:
+
+```xml
+<User><Id/></User>
+…
+<Description>Seq 51203 in batch B-1102 on node gw-nyc-02.dmz.example.org; User id , display name , domain ; Method password; User agent </Description>
+<Authenticate>
+  <Action>Logon</Action>
+  <User><Id/></User>
+  <Outcome><Success>false</Success> …
+```
+
+Seq 51207 (`revokeRole`) removes the group `Build Publisher` from a user with no ID, by an administrator
+with no ID. The denial reason on seq 51204 (`deniedBy rule="R-EXT-014"`) is dropped again; its `Outcome`
+says only "Reported outcome: denied". Session ends, the diagnostic and the batch summaries fall through
+to a catch-all (`match="*" priority="-1"`) that writes each as a `View` of an object whose type is the
+element's name, as in the second run. `Environment` is the site (`NYC`, `LON`), as in both earlier runs.
+
+The error stream (2317) says "24 event(s), 3 record(s) declared skipped by the translation" (the
+heartbeats), and the attempt's evidence lists three gates at 1.0. Nothing the approver saw points at the
+empty users.
+
+### netfilter: learned this time, with the same guess
+
+The second run gave netfilter up at 0.933 on the whole stream. Attempt 69 took four XSLT candidates
+(schema conformance 0, 0, 0.083, then passed), cleared the whole stream at 1.0 and was promoted; it
+spent 167,712 tokens. All 30 lines of stream 2260 become `Network` events (stream 2322).
+
+- *Permit or Deny is still read from the rule's name.* The test is now
+  `matches($rule, 'DROP|SCAN|LIMIT|REJECT|DENY', 'i')`, case-insensitive and with two more words, and
+  everything else is `Permit`. So 13 lines are `Deny` and 17 are `Permit`, among them `FW-IN-ICMP`,
+  `FW-IN-FRAG`, `FW-LAN-REDIRECT` and `FW-IN-VPN`, with nothing in the source to say they were let
+  through.
+- *The MAC addresses are now structured.* The 14-byte `MAC=` field is split into the destination's and
+  the source's address, upper-cased as the schema requires, and written as `Device/MACAddress`. The
+  first run left them in free text.
+- *The protocol is still free text.* It is in `Outcome/Description` only ("… protocol ICMP, in interface
+  eth0, out interface none; …"), with the rest of the line. `TransportProtocol` and `ICMPType` are not
+  used.
+- *The year and zone are still assumed.* `stroom:format-date($time, 'MMM d HH:mm:ss')` takes the year
+  from the stream, which is right for a timestamp with no year, and assumes UTC.
+  `Environment` is `Production`.
+- *The parser is no more tolerant.* Its regex needs `kernel: [uptime] PREFIX:`. Run over the drift
+  files it misses the same lines as the first run's: all 30 of drift-1 (ISO timestamps, no uptime), none
+  of drift-2, and the 4 `fw03` lines of drift-3 (no colon after the prefix).
+
+### records-jsonl and A2
+
+The first run's records-jsonl skipped every record because a catch-all template tied with the two
+specific ones. This run's stylesheet has the same three templates, and the model gave each a priority
+itself:
+
+```xml
+<xsl:template match="/map/map" priority="0"> … Skipped … </xsl:template>
+<xsl:template match="/map/map[string[@key='kind'] = 'login']" priority="1"> …
+<xsl:template match="/map/map[string[@key='kind'] = 'logout']" priority="1"> …
+```
+
+All 12 records translate (stream 2331), the two failed logins have `Success` false, and a logout's
+session ID is in `EventSource/SessionId`.
+
+This is not evidence that A2 works, only that it was not needed. The first candidate (turn 428) had one
+template and was sent back for schema conformance; the second (turn 430) is the one above. No turn in
+the run has a tie for A2 to refuse, the question text does not mention priorities, and none of the
+other 13 stylesheets has two templates that could match one record at the same priority. The
+declaration is present in all 14 stored stylesheets and did no harm to any of them.
+
+### csv-mixed: both second-run faults are gone
+
+The parser (attempt 80, turn 474) reads the header into a variable and then makes one record for each
+row; there is no regex to swallow the first row. The six rows give six events (stream 2342), the first
+of them jim's, dated as the source has it:
+
+```xml
+<TimeCreated>2020-06-17T08:00:00.000Z</TimeCreated>
+…
+<User><Id>jim</Id></User>
+```
+
+Two things from the second run are still visible, though neither did harm:
+
+- *The time was rewritten after feedback again.* The first XSLT candidate (turn 476) wrote
+  `<xsl:value-of select="$dt"/>` and was refused by the permitted check for `xsl:message
+  terminate="yes"`, as in the second run. The second (turn 478) writes
+  `stroom:format-date($dt, "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")`. The pattern includes the year, so the
+  result is the same time. The times check's advice has not changed, so the model was very probably
+  told again to use `stroom:format-date`; this time it kept the year.
+- *Coverage still reports 0.936.* That is the header's 17 characters counted as not consumed, as
+  before, on a parse that lost nothing (item 17).
+
+### A value the sample did not hold: skipped, asserted, or invalid
+
+What a translation does with an action, message or record type it was not shown varies from run to run
+for the same data. For this run each stylesheet was given one made-up record of that kind, outside
+Stroom, and the result validated against the schema:
+
+| Data set | Made-up record | This run | Earlier runs |
+|---|---|---|---|
+| windows-security | Event ID 4625 | Declared skipped: "Windows event id 4625 has no mapping defined" | Run 1: stray text. Run 2: an event with no action |
+| csv-mixed, records-json, records-jsonl | Another action or kind | Declared skipped | The same |
+| syslog | `Connection closed by 10.0.0.5 port 51022` | Invalid event: the whole message is written as the user and as the client's `IPAddress`, in a failed `Logon` | Run 1: no event. Run 2: declared skipped |
+| csv-multiline | Action `RENAME` | Invalid event: `EventDetail` is empty | Run 2: declared skipped |
+| nested-audit | Action `delete` | Invalid event: a `Process` holding only a `Description` | Runs 1 and 2: declared skipped |
+| fixed-width | Action `CHGPASS` | Invalid event: `<Action>Chgpass</Action>` is not in the schema's list | Run 1: `Logon` |
+| nested-entries | Any other action | `Logon` | The same in all three runs |
+| auditd | Type `CONFIG_CHANGE` | A valid `Process` with `Action` `Execute` and the type as the command | Run 1: no record (the parser was one regex per type) |
+
+An invalid event is better than a wrong one, because the pipeline's Schema Filter refuses it, but it is
+not what was meant, and for syslog it will happen on the first sshd message that is not a password
+logon. Five first candidates in this run stopped on an unknown value with `xsl:message terminate="yes"`
+(turns 428, 444, 458, 468 and 476). The permitted check refused two of them (csv-mixed and records-json),
+and both came back with a declared skip. The other three were sent back for schema conformance.
+records-jsonl's also came back with a skip, but csv-multiline's second candidate (turn 470) removed the
+`xsl:message` and put nothing in its place.
+
+### The other results with gaps
+
+- **auditd.** One event per line again: 23 events for 8 actions (stream 2328). The `EXECVE` event for
+  `grep -r secret` has the command and arguments and no user, and the `CWD` line is a `View` of the
+  resource `/home/frank`. `USER_START` after the failed `USER_LOGIN` of serial 20006 is again a
+  successful `Logon`. What is better is the parser: a header regex and then a generic
+  `(\w+)=…` regex over the rest, so a reordered or extra field no longer loses the line. `Environment`
+  is `Production`, and `Description` repeats every field.
+- **windows-security.** The event's user for a 4624 is now `TargetUserName` (`alice`), not the machine
+  account, and other event IDs are declared skipped. Against that, the domain is no longer written
+  (`alice`, where the first run wrote `CORP\alice`), only logon types 2 and 3 are named, there is still
+  no `Outcome`, and the record and logon IDs are still only in `Description`. `Environment` is
+  `corp.example.org`, cut from the computer's name.
+- **otel-traces.** Each stream held one span, so this is hardly a test. The start time and duration are
+  right (`durationMs=0.628632`), and the span's link is now in the text. But everything is in the text,
+  twice: `EventDetail/Description` and `View/Object/Description` both hold the same string of every
+  span and resource attribute, including the JVM's whole command line. The trace, span and parent IDs
+  have no element of their own, `kind=3` is a number, status is not read, and `db.user`
+  (`stroomuser`) is the event's user.
+- **apache-access.** A 401 with a claimed user (`- admin […] "GET /admin/ HTTP/1.1" 401`) is now an
+  `Authenticate` with `Logon` and `Success` false, which says what happened. `admin` is still also
+  written as `EventSource/User`. PUT, DELETE and POST become `Create`, `Delete` and `Update`, and the
+  TLS handshake sent to the HTTP port is described as "HTTP request that could not be parsed".
+  `+0100` is converted to UTC.
+
+csv-multiline's parser is better than the first run's (a quoted note may hold commas, and CRLF is
+accepted), though an empty field among the first five still matches nothing. fixed-width's parser still
+splits on whitespace, not column positions. records-json is sound.
+
+### What this run changes
+
+- **Fix `RecordJoin` before anything else under item 11.** auditd-ausearch has been given up three times
+  by a fault of a few lines: only the root's namespace declarations of the first document should be
+  remembered (`RecordJoin.java:120`), with a test for a skip first and a skip later. With that fixed,
+  auditd-ausearch would not have been given up in this run, and probably not in the other two.
+- **[B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) loses its example but
+  not its argument.** auditd-ausearch was never a candidate failing on unseen records. The second run's
+  netfilter still may have been. Parking in place of giving up would have left all three ausearch
+  sessions for a person to look at, where giving up left one error line.
+- **[B2](#b2-keep-the-evidence-of-every-attempt-item-11) is more pressing.** The 26 "failing" records
+  were skip markers. The first feedback line kept on the attempt would have shown that on 26 November.
+  Attempt 76 again has no evidence and no report, and the cause had to be found by running the
+  translation outside Stroom.
+- **Items 3 and 4 ([A3](#a3-score-elements-written-with-no-value-item-3),
+  [B3](#b3-sample-every-kind-of-record-item-4)) are now the most pressing unbuilt changes.**
+  gateway-audit has been promoted and approved with empty users in all three runs. A3 alone would have
+  refused each of them.
+- **Item 2 (A2): no evidence either way.** No candidate had a tie. The declaration is in every
+  stylesheet and broke none.
+- **Item 16 is not fixed by luck.** No promoted translation misdates its events this time, but
+  csv-mixed's time was rewritten after feedback again, and the ausearch candidate cut a year out of a
+  timestamp that had one. The times check still needs to look for the time in the record before
+  advising `stroom:format-date`.
+- **Items 8, 12 and 13 ([D1](#d1-question-text)): the same data gets a different fallback each run.**
+  windows-security went from stray text to a declared skip; syslog and nested-audit went from a declared
+  skip to an invalid event; nested-entries has written `Logon` three times, and netfilter's `Permit` is
+  unchanged. The permitted check's refusal of `xsl:message terminate` is the only thing that reliably
+  produced a declared skip. Question text saying that an unrecognised value must be declared skipped
+  would cost little, and a check that an `xsl:otherwise` neither asserts an action nor writes a partial
+  element would hold it.
+- **Item 9 is unchanged.** `Environment` is `Production` in seven stylesheets, `Unspecified` in three,
+  and otherwise `Syslog`, a site or a DNS domain.
+- **Items 7, 10, 14 and 15 are unchanged.** auditd is one event per line for the third time, and the
+  ausearch stylesheet shows the model trying to group in the XSLT, where it cannot. gateway-audit,
+  otel-traces and auditd still copy every field into `Description`. Only records-jsonl uses `SessionId`;
+  nothing uses `EventId` or `EventChain`. The approver still sees one number for each gate.
+- **Item 17 has one more example** (csv-mixed's 0.936 for a parse that lost nothing). **Items 1, 5, 6
+  and 18** have no new evidence: nothing skipped everything, no stream lost lines, and every count of
+  events matches its source.
+
 ## What Learning Flow should change
 
 Most of the problems above are not one-offs. They are classes of error that a check during learning could
@@ -780,7 +1089,8 @@ catch. In rough order of value:
 ## Proposed code changes
 
 This section takes the list above and says where in the code each change belongs, what the code does
-now, and what it should do instead. Nothing here has been implemented yet. A second reviewer checked every
+now, and what it should do instead. A2 has been built (commit `d7de070fbd`); nothing else here has been
+implemented yet. A1 was rewritten on 1 December 2026. A second reviewer checked every
 reference and claim in it against the code on 27 November 2026, and the section was corrected from that
 review.
 
@@ -802,14 +1112,16 @@ unless they begin with a module name. Line numbers were checked again against co
   [C1](#c1-act-on-partial-parser-drops-when-serving-item-5).
 - **Item 1 goes against a deliberate decision.** The class comment of `DeclaredSkips`
   (`scoring/DeclaredSkips.java:49`) says "there is deliberately no limit on how much of a stream may be
-  skipped", and relies on a person reading the count instead. records-jsonl shows that the count does
-  not reach the person: what the approver sees is one number per check
+  skipped", and relies on a person reading the count instead. records-jsonl shows that the count did
+  not reach the person. Since commit `b4ba195a6e` it does, but only in a fold that nothing points to when
+  every check passed
   ([D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14)).
-  [A1](#a1-refuse-a-translation-that-skips-every-record-item-1) keeps the decision for partial skips and
-  refuses only the case where nothing at all is translated.
+  [A1](#a1-refuse-a-translation-that-makes-too-few-events-by-configuration-item-1) keeps the decision: no amount of skipping
+  is refused by completeness. How many records a feed may skip is instead a setting on the yield check,
+  which is a gate under Strict.
 - **Related bugs.** `docs/learning-flow-possible-bugs.md` records the same faults from the serving side.
   Bug 17 (a translation that fails outright on a changed format is not treated as drift) is the serving
-  half of [A1](#a1-refuse-a-translation-that-skips-every-record-item-1) and the gateway-audit drift-2 and
+  half of [A1](#a1-refuse-a-translation-that-makes-too-few-events-by-configuration-item-1) and the gateway-audit drift-2 and
   drift-3 results. Bug 18 (a first candidate that fails only on unseen records gives the learner up) is
   [B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11). Their fixes should be
   designed once, together.
@@ -822,7 +1134,7 @@ unless they begin with a module name. Line numbers were checked again against co
 
 | Change | Items | Lines (main + tests) | Would have caught | Main risk |
 |---|---|---|---|---|
-| [A1](#a1-refuse-a-translation-that-skips-every-record-item-1) Refuse a translation that skips every record | 1 | 80 + 80 | records-jsonl; gateway-audit drift-3 while serving | The candidate flag set in the wrong place |
+| [A1](#a1-refuse-a-translation-that-makes-too-few-events-by-configuration-item-1) Refuse a translation that makes too few events, by configuration (built) | 1 | 30 + 60 | records-jsonl, under Strict (now also refused by A2); any other way of skipping most records | Strict refuses feeds with many headers or heartbeats until tuned |
 | [A2](#a2-refuse-templates-whose-priorities-tie-item-2) Refuse templates whose priorities tie | 2 | 330 + 380 | records-jsonl, while learning; any tie met while serving, by relearning | One record's tie defers a whole stream |
 | [A3](#a3-score-elements-written-with-no-value-item-3) Score elements written with no value | 3 | 280 + 200 | gateway-audit batch 2 | Misreading a schema's types; placeholders |
 | [B1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) Park rather than give up when a candidate fails only on unseen records | 11 | Step 1: 25 + 120; step 2: 150 + 150 | auditd-ausearch giving up | More sessions waiting for a person; cost of extra rounds |
@@ -830,8 +1142,8 @@ unless they begin with a module name. Line numbers were checked again against co
 | [B3](#b3-sample-every-kind-of-record-item-4) Sample every kind of record | 4 | 230 + 150 | gateway-audit, once sampling works at record depth | The sample changing between questions |
 | [C1](#c1-act-on-partial-parser-drops-when-serving-item-5) Act on partial parser drops when serving | 5 | 70 + 100 | None observed: a partial loss within the gate | Relearning noisy feeds over and over |
 | [D1](#d1-question-text) Question text | 7, 8, 9, 10, 12, 13, 15 | 25 + 20 | Unmeasured: events-fragments, windows-security, nested-entries, netfilter and others, if the model follows it | No measured effect; regressions elsewhere |
-| [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14) Show the approver what the numbers don't say | 1, 14 | 260 + 150 | records-jsonl (by a person), otel-traces, netfilter, windows-security | Notices nobody reads |
-| **All** | | **about 1,490 + 1,410** | | |
+| [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14) Show the approver what the numbers don't say | 1, 14 | 90 + 90 | gateway-audit's skips, folded away under a pass; improvement drafts with no findings | Notes on most drafts, so nobody reads them |
+| **All** | | **about 1,270 + 1,330** | | |
 
 **How the line counts were estimated.** Each count is new or changed lines, including the javadoc and
 comments the project requires, from the size of the code each change touches and of similar code
@@ -845,120 +1157,100 @@ fails before it, and the session tests need fixture streams and recorded model t
 become, with references. *Test* names the regression test. *Size* breaks down the line count, and
 *Risks* says what could go wrong.
 
-Only A1 and A2 refuse anything that the Poor results did. The fall-through and fallback problems (items
+Only A2, and A1 under Strict, refuse anything that the Poor results did. The fall-through and fallback problems (items
 8, 12 and 13) are covered only by new question text in D1. Nothing would refuse a stylesheet with no
 catch-all, or an `xsl:otherwise` that asserts `Logon`.
 
 ### A. Scoring
 
-#### A1. Refuse a translation that skips every record (item 1)
+#### A1. Refuse a translation that makes too few events, by configuration (item 1)
 
-**In short.** A translation that turns every record into "skipped" is not a translation. Today it passes
-every gate. After this change, the model is told so while it is still learning, and is asked again.
+*Rewritten a third time on 1 December 2026, and built the same day (not yet committed). Earlier versions
+were dropped for these reasons:*
 
-**Example.** The records-jsonl sample holds twelve JSON records like this one:
+- *The first version scored a translation that skips every record 0.0 in the completeness scorer. That
+  refused a correct stylesheet wherever a single heartbeat record is judged alone.*
+- *The second version gave the model a refinement turn on any advice after a pass. An independent review
+  found that warnings are already everywhere, that "keep the better" picks the wrong candidate, that
+  parking leads nowhere, and that replay and the token budget were not handled.*
+- *The third version held any translation that makes no events for a person. That works, but its line at
+  zero events is a rule built into the code: a translation that makes 1 event from 1,000 records has
+  almost as little behind it.*
 
-```json
-{"time": "2026-09-21T09:20:00.000Z", "host": "api01", "user": "alice",
- "client": {"ip": "10.0.2.10", "port": 40000}, "kind": "login", "outcome": "success"}
+*The decision is to use the yield check, which already measures events out per record in, and to set it in
+configuration rather than add a rule.*
+
+**In short.** Yield counts events, and a declared skip is not an event (`Records.parsed` leaves skip markers
+out, `scoring/Records.java:95`). A translation that declares most records skipped therefore scores low on
+yield. Under the **Strict** preset, yield is now a gate at 0.9, so such a translation is refused while it
+is still being learned, and the model is told why. Skips stay unlimited as far as completeness is concerned.
+How many a feed may have is now a setting for the feed, which a person lowers if they find that the feed
+really has fewer events than records and the system cannot learn it otherwise. Lenient and Standard are
+unchanged: yield is off in both.
+
+**Example.** records-jsonl's first-run candidate made 0 events from 12 records, every one declared skipped.
+Under Strict, yield scores 0.0 against a gate of 0.9, and the model is told:
+
+```
+ERROR: Yield scored 0.0 against a threshold of 0.9 (a gate)
+WARNING: 0 record(s) from 12 input record(s) is 0.0 per unit against an expected 1.0. 12 record(s) were
+         declared skipped, and a declared skip is not an event. Translate any skipped record that is an
+         event. Do not make up events for records that are not: the expected yield is set for this feed,
+         and a person can lower it.
 ```
 
-The learned stylesheet's catch-all wins every tie (see A2), so every record comes out as:
+A feed where a quarter of the records are legitimately headers or heartbeats scores 0.75, and is refused
+under Strict until a person lowers the threshold or sets the expected ratio to 0.75. That is intended.
 
-```xml
-<Skipped xmlns="learningflow:skips" reason="Record kind is neither login nor logout, so it cannot be translated"/>
-```
+**What was built.**
 
-Today the completeness check reads "12 in, 0 events, 12 skipped", finds nothing missing and scores
-1.0. After A1 it scores 0.0, and the model is told:
+1. **The Strict preset** (`stroom-core-shared/.../shared/CheckPreset.java`). Yield is a gate under Strict
+   (it was advice), with a threshold of 0.9 (it was 0.8). The preset's description now says that the
+   business rules and record counts are gates, and that nearly every record must become an event. A
+   document saved with the old Strict settings keeps them, and is shown as a set of its own, since its
+   settings no longer match the preset.
+2. **The yield message** (`scoring/YieldScorer.java`). Where too few events came out and records were
+   declared skipped, the message says how many, that a declared skip is not an event, and not to make up
+   events for records that are not, since a person can lower the expected yield. Without this, a model
+   told only a ratio is pushed to invent events to raise it.
+3. **Held records are not judged on yield** (`learning/Conversation.java`, `heldTo`). The conversation runs
+   a candidate over each record of the held stream that fell short, judging each one alone, with the step's
+   whole scorecard. Yield measures a whole stream, so a single held record rightly declared skipped would be
+   0 events from 1 record and refuse a correct stylesheet. `heldTo` now judges with every check but yield.
+   The serving bar (`Judging.recordBar`) and the corpus already leave yield out, because it does not judge
+   records one at a time (`Check.judgesRecords`).
 
-```
-ERROR: Every one of the 12 records was declared skipped, so the translation produces no events.
-       The reasons given were: "Record kind is neither login nor logout, so it cannot be translated".
-       Translate the records, or skip only those that are deliberately not events.
-```
+**Tests.**
 
-Placed beside a sample whose records say `"kind": "login"`, that reason contradicts itself, which
-gives the model what it needs to find the fault.
+- `TestConversation.aHeldRecordDeclaredSkippedIsNotFailedByTheYieldGate`: a stylesheet that declares a
+  heartbeat skipped, a held heartbeat record, and yield as a 0.9 gate. It failed before change 3 ("Yield
+  scored 0.0 against a threshold of 0.9 (a gate) … 0 record(s) from 1 input record(s)") and passes after.
+- `TestYieldScorer`: a step with 3 records in and 1 event and 2 skips out scores 1/3, and its message names
+  the skips. The skip words are added only where too few events came out and some were skipped.
+- `TestCheckPreset`: Strict's yield is a gate at 0.9.
 
-While serving, gateway-audit drift-3 gave "0 event(s), 27 record(s) declared skipped". Under A1 the
-stream is still served as it is today, but the learner is marked to learn again with the reason "every
-record of stream 2238 was declared skipped, although the translation made events when it was learned".
+**What A1 doesn't do.**
 
-**Now.** For records-jsonl, 12 records went in, no events came out and 12 skips were declared. Every
-check that judged it passed or did not apply:
-
-- `CompletenessScorer.score` (`scoring/CompletenessScorer.java:72`) tests `out + skipped >= in`, which
-  holds, so it scores 1.0 and adds only an `INFO` notice.
-- `SchemaConformanceScorer.score` (`scoring/SchemaConformanceScorer.java:118`) returns
-  `Optional.empty()` when the output holds no events, so conformance does not apply at all.
-- `YieldScorer` would score the shortfall, but yield is off in the Standard preset and advice only under
-  Strict (`stroom-core-shared/src/main/java/stroom/learningflow/shared/CheckPreset.java:92`).
-- The `INFO` notice does not reach the approver; see
-  [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14).
-
-**Change.** Score 0.0 when `out == 0 && skipped == in`, with an `ERROR` diagnostic that says every
-record was declared skipped, so the translation makes no events, and quotes the first two or three
-distinct reasons from the existing `Records.skipReasons(String)` (`scoring/Records.java:64`). Quoting
-the reasons matters: "neither login nor logout" next to a record whose kind is `login` is what shows the
-model its mistake.
-
-**Serving.** gateway-audit drift-3 (stream 2238) shows the same fault while serving: 27 of 27 records
-skipped, and no relearning. Holding a served stream back for it would be wrong, because a stream of only
-heartbeats is legitimate. But a binding that made events when it was learned and now skips every record
-of a stream is a sign of drift, so mark the learner for relearning
-(`LearnerStates.markForRelearning`), as C1 proposes for parser errors, without deferring the stream.
-
-**Where.** The candidate rule belongs to judging a *candidate*, not every stream. `CompletenessScorer` also judges
-served streams when they are stepped, reprocessed or used for a relearning (`Judging.judge`, called
-from `stage/Stage.java:398, 411, 550, 714` and `stage/Learning.java:285`). On those paths a stream that
-holds only heartbeats is legitimate and must not score 0.0. The scorer cannot tell the uses apart today.
-Two ways to do it:
-
-1. **Preferred.** Add a flag to `Attempted` (`scoring/Attempted.java`) saying the step is a candidate
-   being learned. Set it where the learning conversation and `Learning.learnAndBind` judge candidates
-   (`Judging.rerun`, `stage/Judging.java:96`, and the conversation's own judging in
-   `learning/Conversation.java`), and apply the new rule only when it is set. The model is then told
-   during the conversation, and can fix the stylesheet before a person sees it.
-2. Check `out == 0` in `learnAndBind` (`stage/Learning.java:562`), beside `judged.clearsGates()`. This is
-   simpler, but the model never hears about it, so it would give up or park instead of being asked
-   again.
-
-Update the class comments of `DeclaredSkips` (line 49) and `CompletenessScorer` to state the one
-exception to "no limit".
-
-**Test.** Add to `TestCompletenessScorer`
-(`stroom-learning-flow/stroom-learning-flow/src/test/java/stroom/learningflow/scoring/`) a candidate
-step shaped like records-jsonl: 12 records in, 12 `<Skipped>` markers out. It must score 0.0 and quote
-the reason. Add the same step without the candidate flag, which must still score 1.0. The first fails
-today.
-
-**Size.** About 80 lines of main code and 80 of tests:
-
-- `CompletenessScorer`: about 30 lines (the new case and its message).
-- The candidate flag on `Attempted`: about 10 lines, plus a line at each of the four places in main code
-  that build one (`Learning`, `Stage`, `TargetChecks`, `PipelineFragmentRunner`). The test classes that
-  build `Attempted` (about 30 calls) change only if the flag is added as a new constructor argument
-  rather than a new factory method.
-- Marking the learner when a served stream is all skips: about 30 lines in `Stage` beside the existing
-  input check.
-- Comments in `DeclaredSkips` and `CompletenessScorer`: about 10 lines.
+- **Lenient and Standard.** A document on either, with yield off, still accepts a translation that makes
+  no events, and on Automatic promotion it goes live. That gap is accepted: a document that wants
+  protection uses Strict, or turns yield on.
+- **Serving.** gateway-audit drift-3 (stream 2238), 27 of 27 records skipped while serving, is not
+  covered. Yield judges a candidate, not a served stream. That belongs with bug 17 and A2's steps 5 and 6.
+- **Telling the model about advice after a pass.** Advice reaches the model only beside a failed gate, or
+  where the flow step has a transition for it. A general turn to act on advice after a pass was considered
+  and held back (see the second version's reasons above). Item 16, the times message, should be fixed
+  first.
 
 **Risks.**
 
-- *The candidate flag set in the wrong places.* If a candidate path is missed, the rule silently does
-  nothing there. If a serving path sets it, a stream of heartbeats is refused. The tests must cover both
-  sides, as the A1 test does.
-- *A sample that really is all skips.* A stream that, on the day it is learned, holds only header lines
-  or heartbeats can no longer be learned from. That is arguably right, since there is nothing to learn
-  from, but the learner will wait for a better stream rather than learn, and a person may need to be
-  told why.
-- *Relearning churn while serving.* A feed that sometimes sends a stream of only heartbeats would be
-  relearned each time, at a cost in tokens. The condition "made events when it was learned" limits this,
-  but a feed whose quiet streams are common needs the rolling record (`LearnerStates.rolling`) to require
-  several such streams in a row.
-- *It changes a documented decision.* "No limit on skips" was deliberate. This keeps it for every case
-  but one; the class comments must say so, or the next reader will remove the exception as a mistake.
+- *Strict refuses more.* Feeds with many headers, heartbeats or separator lines (auditd-ausearch's `----`
+  lines, CSVs with banner rows) now fail Strict until a person tunes yield. The yield message, and the
+  learner giving up or parking with yield named, are how a person finds out. Whether that is clear enough
+  should be checked on the next review run.
+- *Two-sided.* Yield also falls for too many events: a translation that makes two events per record scores
+  0.5. That is no change, but under a gate it now refuses.
+- *A threshold is still a line.* 0.9 is a judgement. It is in configuration, shown with the preset, and
+  can be changed per document, which is the difference from the third version.
 
 #### A2. Refuse templates whose priorities tie (item 2)
 
@@ -1436,7 +1728,11 @@ A new check touches these places:
   it up by name.
 - A case in `CheckPreset.setting` (`CheckPreset.java:80`): advice in every preset, as `LiteralsScorer`
   is outside Strict. An empty `xs:string` is valid and a schema may mean something by it, so the check
-  should prove itself on real feeds before it can refuse anything.
+  should prove itself on real feeds before it can refuse anything. As advice, it does not reach the
+  model when the candidate passes its gates: advice is put to the model only beside a gate that failed,
+  or where the flow step has a transition for it. A general turn to act on advice after a pass was
+  considered for [A1](#a1-refuse-a-translation-that-makes-too-few-events-by-configuration-item-1) and held back (see the reasons given there).
+  A person sees A3's shortfall under **What the checks found**.
 - Its wording in `FlowWords` (line 122) and in the client's `PlainWords` (lines 113 and 149).
 - The scorer in the scorer list in `element/StageFactory.java:234`, and in the test fixture
   `src/testFixtures/java/stroom/learningflow/scenario/Scenarios.java:172`. Scorers are listed there, not
@@ -1884,93 +2180,153 @@ compare the rendered questions.
 
 #### D2. Show the approver what the numbers don't say (items 1 and 14)
 
-**In short.** A person approving a draft sees one line per check: "Completeness: 100%". Nothing tells them
-that every record was skipped, or that the sample held no failures, so the translation has never been
-tested on one. After this change a few plain-language notices are stored with the draft and shown beside
-those lines.
+*Rewritten on 1 December 2026 against the code after commit `b4ba195a6e` ("Test button and review before
+approve"), which built most of what the first version proposed, in a different way. The first version
+computed a few notices when a draft was written and stored them with the attempt. The code now works out
+what every check said when a person asks, and does not store it.*
 
-**Example.** The approver's "How it was judged" panel for records-jsonl:
+**D2 is being built by someone else.** It no longer depends on A1, which was built as a change to the
+yield check and the Strict preset. A yield shortfall shows under **What the checks found** like any other
+check.
+
+**In short.** A person approving a draft can now read everything the checks said, under **What the
+checks found**. But nothing tells them to look when every check passed, so a skip count or a warning
+stays folded away under "Completeness: 100%". After this change, the draft's scores say which checks had
+something to say, and the approve question mentions them. Where a draft waits for a person although the
+Learning Flow promotes automatically, because it learned from too few records, the reason is shown
+beside them. A draft learned by improving a translation, which today gets no findings, is
+judged again over the records it was accepted on.
+
+**Example.** gateway-audit's second batch, as a draft awaiting review. Its error stream (2317) later
+said "24 event(s), 3 record(s) declared skipped by the translation".
 
 ```
-Today                                   After D2
-─────────────────────────────────────   ─────────────────────────────────────────────────────
-Compiles: passed                        Compiles: passed
-Uses only what it may: passed           Uses only what it may: passed
-Completeness: 100%, a gate it passed    Completeness: 100%, a gate it passed
-                                        ⚠ 12 of 12 records were declared skipped
-                                        ⚠ No event records an unsuccessful outcome
+Today                                        After D2
+──────────────────────────────────────────   ─────────────────────────────────────────────────────────
+How it was judged                            How it was judged
+  Completeness: 100%, a gate it passed         Completeness: 100%, a gate it passed, with a note
+  Schema conformance: 100%, a gate it passed   Schema conformance: 100%, a gate it passed
+                                             Completeness passed, but said something. Open What the
+                                             checks found to read it.
+▸ What the checks found                      ▸ What the checks found
+
+Approve this translation? It is put to use   Approve this translation? Completeness passed with a
+for this feed, …                             note. It is put to use for this feed, …
 ```
 
-And for otel-traces: "No event records an unsuccessful outcome" and "66 of 66 events have the TypeId
-OTEL-TRACE-SPAN".
+Opening the fold shows, in both cases, "24 event(s), 3 of 27 record(s) declared skipped by the
+translation." under Completeness.
 
-**Now.** What the approver sees is the attempt's evidence (`Sessions.evidence`,
-`stage/Sessions.java:326`): one line per check, such as "Completeness: 100%, a gate it passed", rendered
-by the client's `Evidence` (`stroom-core-client/.../component/Evidence.java:79`). The `INFO` notices from
-`Verdict.notices` (`scoring/Verdict.java:79`, called only from `stage/Judged.java:130`) go into the
-judgement's diagnostics. A first learning in review mode returns its `Drafted` run with no diagnostics
-(`stage/Learning.java:730`), so they are dropped. The notices reach an error stream only once a stream is
-served, stepped or reprocessed (`element/Supervision.java:385`). That is where the "0 event(s), 12
-record(s) declared skipped" line quoted for records-jsonl came from: after approval.
+**Now.**
 
-**Change.** Compute a short list of notices about the sample once, where a draft is written, and store
-them with the attempt beside the evidence:
+- **What the approver is shown.** The **Before you approve** section on the Learning Status tab
+  (`DraftReview`, `stroom-core-client/.../component/DraftReview.java`) shows the draft's scores, one line
+  per check, from the evidence stored when it was learned (`Sessions.evidence`,
+  `stage/Sessions.java:326`). Beneath them is the **What the checks found** fold.
+- **What the checks found.** Unfolding it calls `SupervisorService.fetchFindings`
+  (`doc/SupervisorService.java:481`). That judges the draft again over the stream it learned from
+  (`Stage.rejudge`, `stage/Stage.java:294`), with the checks as they are now. `Findings.of`
+  (`stage/Findings.java`) lists every diagnostic of every check, including the `INFO` notices of checks
+  that passed, so the skip count is there. `DraftReview.ordered` puts what fell short first, then what
+  passed but still said something. The findings are worked out each time, not stored, because they quote
+  the stream. They are shown only to someone with permission to view data. They are fetched only when the
+  fold is opened (`FeedDetailController.readFindings`, line 364), because judging runs the translation
+  over the whole stream.
+- **What points to the fold.** The hint "Open What the checks found to read what the checks it fell short
+  of said" is shown only where a check fell short (`FeedDetail.setFindingsWanted`, line 326, from
+  `Evidence.fellShort`). The approve question (`Evidence.approveQuestion`, line 67) names only the gates
+  and advice that fell short. Neither can do more, because the stored evidence (`CheckResult`) holds
+  only a check's score and threshold, deliberately no text.
+- **Drafts from an improvement.** `fetchFindings` refuses a run that improved a translation from the
+  records it was accepted on (line 493), because there is no stream to judge it over. Such a draft has
+  scores and nothing else.
+- **What is no longer a gap.** The first version of D2 said the notices were dropped for a draft in review
+  mode. The `Drafted` run still carries no diagnostics (`stage/Learning.java:730`), and `Verdict.notices`
+  is still called only from `Judged` (`stage/Judged.java:157`). But that no longer matters to the
+  approver, since the fold works them out again.
 
-- Where: `Learning.bind`, and the draft branches of `relearnUnderClaim` and `improveUnderClaim`. Not in
-  `Judged.of`: it is also called for every dry run, reprocess and relearning judgement, and once per
-  corpus record (`stage/Learning.java:461, 637`), so a notice there would be repeated on served streams
-  and for single records.
-- Stored: a new field passed through `Attempts.evidence` (`stage/Attempts.java`) to `SupervisorAttempt`
-  and shown by `FeedDetailController` under "How it was judged". Like the evidence, notices must not
-  quote the stream.
-- What: the completeness count when any records were skipped ("12 of 12 records declared skipped");
-  "No event records an unsuccessful outcome", where no event has `Outcome/Success` false and there is no
-  `Deny`; and "N of M events have the same `TypeId`", where one value covers most events. Keep the list
-  short: only notices that tell the approver something the numbers don't.
+**Change.**
 
-**Test.** A session test in review mode, with a translation that declares some records skipped, in which
-the stored attempt carries the skip notice. Today there is nowhere to store it.
+1. **Count what each check said.** Add `said`, a count, to `CheckResult`
+   (`stroom-core-shared/.../shared/CheckResult.java`). `Sessions.evidence` sets it to the number of
+   distinct diagnostics the check gave, across the steps it judged, as `Findings.of` counts them. It is
+   a number, so the class's rule of storing no text holds. Rows stored before the change read it as 0,
+   which shows what they show today. Add it to the `@JsonCreator` as a nullable `Integer`, as `score` and
+   `threshold` are.
+2. **Point to the fold.** `Evidence.line` adds ", with a note" to a check that was met and said
+   something. `Evidence` gains `noted(List<CheckResult>)`, and `FeedDetail.setFindingsWanted` shows a
+   second hint, "*Check* passed, but said something. Open What the checks found to read it", where no
+   check fell short but one was noted. Where both happen, the fell-short hint is enough.
+3. **Say it in the approve question.** `Evidence.approveQuestion` adds "*Check* passed with a note" for
+   each noted check, after what fell short.
+4. **Say why a draft waits.** On an automatic Learning Flow, a first learning from fewer records than
+   the document's minimum is written as a draft that waits for a person (`stage/Learning.java:728`), but
+   the run records only "Awaiting review, scored *s*" (`stage/Sessions.java:312`). Give `Decision.Drafted`
+   (`stage/Decision.java:58`) an optional reason, add it in `Sessions.reason`, and show it in **Before you
+   approve**. It holds only counts, so it needs no permission beyond the tab's.
+5. **Findings for an improvement.** For a run that improved a translation, judge the draft over the
+   records it was accepted on, as `Learning.improveUnderClaim` judged it (`Judging.rerun` over each
+   accepted record, `stage/Learning.java:461`), in place of refusing. The findings note says what it was
+   judged over. A check that judges whole streams says nothing here, as when the improvement was judged.
 
-**Size.** About 260 lines of main code and 150 of tests:
+**Moved out of D2.** The first version also proposed two notices about content: "No event records an
+unsuccessful outcome", and "N of M events have the same `TypeId`". With the findings fold in place,
+these belong in advice checks, not notices. They would then be scored and shown in the findings, and
+would reach the model if a turn to act on advice is built later. They are not written up yet. Each is likely to be about the size of
+[A3](#a3-score-elements-written-with-no-value-item-3), and, like A3, they read event-logging's elements,
+so they must say nothing for other target schemas.
 
-- Computing the notices: a new class of about 100 lines.
-- Storing them: about 50 lines through `Attempts`, `AttemptsDao` (in the same JSON as the evidence, as
-  B2 proposes) and `SupervisorAttempt`.
-- Computing them where a draft is written: about 20 lines at `Learning.bind` and the two draft branches.
-- The client: about 50 lines in `FeedDetailController` and `Evidence`, and about 40 lines of workbench
-  stories, which the UI guide requires for any changed screen.
+**Test.**
+
+- `TestEvidence`: a passed check with `said` above zero gives ", with a note", is noted, and appears in
+  the approve question. A passed check with `said` of zero, and evidence stored before the change (no
+  `said`), give today's wording. The first fails today.
+- A new test of `Sessions.evidence` in `stage/` (it has none today): a completeness judgement with a skip notice
+  gives `said` of 1, and the count matches `Findings.of` for the same verdicts.
+- `TestDraftReview` and the Learning Status workbench stories: the noted hint, alone and with a check that
+  fell short, and a draft whose model kept its candidate, with the reason shown.
+- A service test for `fetchFindings` on an improvement: findings come back, judged over the accepted
+  records, where today it is refused.
+
+**Size.** About 90 lines of main code and 90 of tests:
+
+- `said` on `CheckResult` and counting it in `Sessions.evidence`: about 20 lines.
+- `Evidence`, `FeedDetail` and `FeedDetailController`: about 30 lines, plus about 30 lines of workbench
+  stories, which the UI guide requires for a changed screen.
+- Saying why a draft waits: about 20 lines.
+- Findings for an improvement: about 20 lines in `fetchFindings`, beside the refusal it replaces.
 
 **Risks.**
 
-- *Notices nobody reads.* If they are often wrong or always present, approvers will learn to ignore them,
-  which is the problem today. The list must stay short, and each notice must be rare enough to mean
-  something.
-- *Quoting the stream.* Evidence deliberately stores no stream text. A notice that quotes a value (a
-  `TypeId`, a reason) breaks that rule. Values must be left out, or limited to ones the translation itself
-  wrote.
-- *Target-specific notices.* "No unsuccessful outcome" reads event-logging's `Outcome/Success` and `Deny`.
-  For another target schema these notices do not apply, and must be left out rather than always shown.
-- *Stored format.* Shares the JSON change and its old-row risk with B2.
+- *Notes nobody reads.* If most drafts are noted, the hint means nothing. Completeness notes every skip,
+  however few, so it may be on most drafts of feeds with headers or heartbeats. If so, count only
+  warnings and advice in `said`, not `INFO`.
+- *The count and the fold disagree.* `said` is counted when the draft is judged, and the fold judges it
+  again with today's checks. The findings note already says so. A note can point to a fold that then says
+  nothing, if the checks changed in between.
+- *People who may not view data.* They see the note and the count, and cannot open the fold. That is the
+  same as today for checks that fell short, and the note still tells them to ask someone who can.
+- *Stored format.* `CheckResult` is written as JSON in `learning_flow_attempt.evidence`. A new optional
+  field reads back from old rows as absent; no migration is needed.
 
 ## Next steps
 
 - **Fix records-jsonl** by adding `priority="-1"` to its catch-all template. A hand edit to a learned
   XSLT is snapshotted and served like a promotion, so this is a deliberate decision, not a tidy-up.
 - **Build the changes in this order**, each with its regression test first:
-  1. [A1](#a1-refuse-a-translation-that-skips-every-record-item-1),
-     [A2](#a2-refuse-templates-whose-priorities-tie-item-2),
-     [B1 step 1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and
-     [B2](#b2-keep-the-evidence-of-every-attempt-item-11). All but A2 are small. Together they would have
-     refused records-jsonl, and parked auditd-ausearch with its evidence instead of giving it up. A2 is
-     now one of the larger changes, because it also relearns on a fatal error while serving; its steps 1
-     to 4 (the scan, `strict` and the compile check) can be built first, and steps 5 and 6 (the logged
-     error code and relearning) with bug 17.
-  2. [C1](#c1-act-on-partial-parser-drops-when-serving-item-5), which is small. No stream here needed
+  1. `RecordJoin`'s namespace fault (see [What this run changes](#what-this-run-changes)), which is a few
+     lines and has given auditd-ausearch up three times.
+  2. [B1 step 1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and
+     [B2](#b2-keep-the-evidence-of-every-attempt-item-11). A1 and A2 are built. A2's steps 5 and 6 (the
+     logged error code and relearning) wait for bug 17, with the serving side of A1.
+  3. [C1](#c1-act-on-partial-parser-drops-when-serving-item-5), which is small. No stream here needed
      it, but it closes a gap that would let a partly drifted feed be served indefinitely.
-  3. [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14), so that an approver sees skip
-     counts and missing failure paths before approving.
-  4. [D1](#d1-question-text), then re-run this review to measure it.
-  5. [A3](#a3-score-elements-written-with-no-value-item-3), B1 step 2 and
+  4. [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14), so that a draft's scores point
+     the approver to what a passing check said, and an improvement's draft has findings too. The
+     content checks it used to propose (no failure outcome, one `TypeId`) are to be written up as
+     advice checks.
+  5. [D1](#d1-question-text), then re-run this review to measure it.
+  6. [A3](#a3-score-elements-written-with-no-value-item-3), B1 step 2 and
      [B3](#b3-sample-every-kind-of-record-item-4). These are the larger changes; B3 needs sampling to
      move to the record boundary first.
 - **Recover auditd-ausearch** with a larger sample size, as described above, and review what it learns.
