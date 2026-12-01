@@ -171,9 +171,9 @@ public interface Attempts {
     /// @param reviewedBy Who approved or rejected the draft.
     void decided(String docUuid, String bindingUuid, AttemptStatus status, String decision, String reviewedBy);
 
-    /// Records how what a session learned scored on each check that ran, for a person deciding whether to
-    /// approve it. Only numbers are kept, because what a check said about a record may quote the stream's
-    /// data.
+    /// Records how the candidate a session learned scored on each check that ran: for a person deciding
+    /// whether to approve it, and for one finding out why a session that stopped, given up or parked, did
+    /// so. Only numbers are kept, because what a check said about a record may quote the stream's data.
     ///
     /// @param attemptId The session's id.
     /// @param evidence  One result per check.
@@ -436,7 +436,8 @@ public interface Attempts {
 
     /// What a person deciding about a session's draft is shown, and what they decided.
     ///
-    /// @param evidence       How what it learned scored on each check that ran; empty if it learned nothing.
+    /// @param evidence       How the candidate it learned scored on each check that ran, whether it was
+    ///                       written or the session stopped; empty if no candidate was judged.
     /// @param reviewedBy     Who approved or rejected it; null if nobody has.
     /// @param reviewedTimeMs When it was approved or rejected; null if nobody has.
     record Review(List<CheckResult> evidence, String reviewedBy, Long reviewedTimeMs) {

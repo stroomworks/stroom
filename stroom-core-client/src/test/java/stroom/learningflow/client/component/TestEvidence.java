@@ -48,6 +48,21 @@ class TestEvidence {
                 "Events carry real content: 80%, advice it met");
     }
 
+    /// A check that judged events one at a time names those that fell short by where they were in the output,
+    /// so that a person can find them in the stream; the rest are counted.
+    @Test
+    void aCheckNamesTheEventsThatFellShortOfIt() {
+        final List<CheckResult> results = List.of(
+                new CheckResult(Check.CONFORMANCE, CheckState.GATE, 0.65, 1.0, List.of(2, 4, 5), 26),
+                new CheckResult(Check.TIMES, CheckState.ADVICE, 0.9, 1.0, List.of(7), 1));
+
+        assertThat(Evidence.lines(results)).containsExactly(
+                "Valid against the target schema: 65%, a gate it fell short of, needing 100%; events 2, 4 and 5 "
+                + "of its output fell short, and 23 more",
+                "Event times are plausible: 90%, advice it fell short of, which asks for 100%; event 7 of its "
+                + "output fell short");
+    }
+
     @Test
     void noResultsSayNothing() {
         assertThat(Evidence.lines(null)).isEmpty();

@@ -242,6 +242,7 @@ public final class Sessions {
             // worker leaves it alone. It is not closed, because a person's action resumes it.
             Bookkeeping.record(LOGGER, () -> attempts.parked(attemptId, parked.reason(), parked.report(),
                     Math.max(0L, advisor.tokensUsed() - before)));
+            keepEvidence(attemptId, run);
             return run;
         }
         // The session is done and its binding is written, so a failure to record it must not fail the
@@ -249,12 +250,18 @@ public final class Sessions {
         Bookkeeping.record(LOGGER, () -> attempts.closed(attemptId, statusOf(run.decision()), reason(run.decision()),
                 bindingOf(run.decision()), scoreOf(run.decision()), reportOf(run.decision()),
                 Math.max(0L, advisor.tokensUsed() - before)));
-        // The approval evidence a person is shown. It is kept whenever a translation was written, draft or
-        // not, so that one that went live without review can be inspected in the same way
-        if (bindingOf(run.decision()) != null) {
+        keepEvidence(attemptId, run);
+        return run;
+    }
+
+    // Keeps how the session's candidate was judged, whenever it was judged: for a translation that was
+    // written, draft or not, so that one that went live without review can be inspected in the same way, and
+    // for one that stopped, given up or parked, so that a person can see afterwards which check stopped it
+    // and on which events
+    private void keepEvidence(final long attemptId, final StageRun run) {
+        if (!NullSafe.isEmptyCollection(run.verdicts())) {
             Bookkeeping.record(LOGGER, () -> attempts.evidence(attemptId, evidence(run.verdicts())));
         }
-        return run;
     }
 
     /// Words why a stream is waiting on the session that holds its learner's claim, according to what that
@@ -319,7 +326,10 @@ public final class Sessions {
 
     /// Summarises how a translation scored on each check that ran, across the steps it was judged on. A
     /// check that judged several steps is shown at its lowest score, since the lowest is what the gate was
-    /// held to. Only numbers are kept, because the diagnostics quote the stream.
+    /// held to. Only numbers are kept, because the diagnostics quote the stream: for a check that judges
+    /// records one at a time, that includes where in the step's output the events that fell short were,
+    /// counting from 1, so that a person can find them. They are output events, not the stream's records:
+    /// after a declared skip the two are out of step.
     ///
     /// @param verdicts One per step judged.
     /// @return One result per check, in the order the checks are declared.
@@ -328,8 +338,13 @@ public final class Sessions {
         for (final Verdict verdict : NullSafe.list(verdicts)) {
             for (final Judgement judgement : verdict.judgements()) {
                 final CheckSetting setting = judgement.setting();
+                final List<Integer> failing = judgement.score().failingRecords().stream()
+                        .sorted()
+                        .map(index -> index + 1)
+                        .toList();
                 final CheckResult result = new CheckResult(setting.getCheck(), setting.getState(),
-                        judgement.score().value(), setting.getPassingValue());
+                        judgement.score().value(), setting.getPassingValue(),
+                        failing.subList(0, Math.min(failing.size(), CheckResult.MOST_LISTED)), failing.size());
                 least.merge(setting.getCheck(), result, (was, now) -> now.getScore() < was.getScore()
                         ? now
                         : was);

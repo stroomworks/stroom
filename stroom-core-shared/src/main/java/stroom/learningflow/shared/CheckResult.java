@@ -21,13 +21,20 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
-/// How a new translation did on one check, kept with the session that learned it so that a person approving
-/// it can see why it passed: the gates it cleared and the advice it was given. Only the numbers are kept, never
-/// what the check said about a record, because that can quote the stream's own text.
+/// How a translation did on one check, kept with the session that learned it so that a person can see why it
+/// passed or why it stopped: the gates it cleared or fell short of and the advice it was given. Only numbers
+/// are kept, never what the check said about a record, because that can quote the stream's own text. For a
+/// check that judges records one at a time, that includes where in the translation's output the events that
+/// fell short were, so that a person can find them.
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class CheckResult {
+
+    /// The most positions of events that fell short kept for one check. The rest are counted, not listed.
+    public static final int MOST_LISTED = 20;
 
     @JsonProperty
     private final Check check;
@@ -37,20 +44,59 @@ public class CheckResult {
     private final double score;
     @JsonProperty
     private final double threshold;
+    @JsonProperty
+    private final List<Integer> failingRecords;
+    @JsonProperty
+    private final Integer failing;
 
+    /// Creates a result with no events listed as falling short.
+    ///
     /// @param check     The check.
     /// @param state     Whether it was advice or a gate.
     /// @param score     What the translation scored on it: the least of the steps it judged.
     /// @param threshold The score it had to reach.
+    public CheckResult(final Check check, final CheckState state, final Double score, final Double threshold) {
+        this(check, state, score, threshold, null, null);
+    }
+
+    /// Creates a result. A result stored before the events that fell short were kept has neither, and reads
+    /// as none.
+    ///
+    /// @param check          The check.
+    /// @param state          Whether it was advice or a gate.
+    /// @param score          What the translation scored on it: the least of the steps it judged.
+    /// @param threshold      The score it had to reach.
+    /// @param failingRecords Where in the translation's output the events that fell short were, counting
+    ///                       from 1, in order; at most [#MOST_LISTED] of them. Null or empty for none.
+    /// @param failing        How many events fell short in all, which may be more than are listed; null
+    ///                       for as many as are listed. Ignored where none are listed.
     @JsonCreator
     public CheckResult(@JsonProperty("check") final Check check,
                        @JsonProperty("state") final CheckState state,
                        @JsonProperty("score") final Double score,
-                       @JsonProperty("threshold") final Double threshold) {
+                       @JsonProperty("threshold") final Double threshold,
+                       @JsonProperty("failingRecords") final List<Integer> failingRecords,
+                       @JsonProperty("failing") final Integer failing) {
         this.check = check;
         this.state = state;
         this.score = Objects.requireNonNullElse(score, 0.0);
         this.threshold = Objects.requireNonNullElse(threshold, 0.0);
+        // Kept as null rather than empty, so that a result with none is written as it was before they were
+        // kept
+        this.failingRecords = failingRecords == null || failingRecords.isEmpty()
+                ? null
+                : new ArrayList<>(failingRecords);
+        final int listed = this.failingRecords == null
+                ? 0
+                : this.failingRecords.size();
+        // A count only means something beside the events it counts; with none listed, none fell short
+        if (listed == 0) {
+            this.failing = null;
+        } else {
+            this.failing = failing == null || failing < listed
+                    ? listed
+                    : failing;
+        }
     }
 
     /// @return The check.
@@ -73,6 +119,25 @@ public class CheckResult {
         return threshold;
     }
 
+    /// @return Where in the translation's output the events that fell short of this check were, counting
+    ///         from 1, in order; at most [#MOST_LISTED] of them, and empty for none or where the check
+    ///         measures the output as a whole.
+    @JsonIgnore
+    public List<Integer> getFailingRecords() {
+        return failingRecords == null
+                ? List.of()
+                : failingRecords;
+    }
+
+    /// @return How many events fell short of this check in all, which may be more than
+    ///         [#getFailingRecords] lists; zero for none.
+    @JsonIgnore
+    public int getFailing() {
+        return failing == null
+                ? 0
+                : failing;
+    }
+
     /// @return Whether the score reached the threshold.
     @JsonIgnore
     public boolean isMet() {
@@ -91,16 +156,20 @@ public class CheckResult {
         return Double.compare(score, that.score) == 0
                && Double.compare(threshold, that.threshold) == 0
                && check == that.check
-               && state == that.state;
+               && state == that.state
+               && Objects.equals(failingRecords, that.failingRecords)
+               && Objects.equals(failing, that.failing);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(check, state, score, threshold);
+        return Objects.hash(check, state, score, threshold, failingRecords, failing);
     }
 
     @Override
     public String toString() {
-        return check + " " + state + " " + score + "/" + threshold;
+        return check + " " + state + " " + score + "/" + threshold + (failing == null
+                ? ""
+                : " failing " + failing + " " + failingRecords);
     }
 }

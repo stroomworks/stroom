@@ -136,10 +136,37 @@ public final class Evidence {
         if (result.getState() == CheckState.GATE) {
             return scored + (result.isMet()
                     ? ", a gate it passed"
-                    : ", a gate it fell short of, needing " + PlainWords.percent(result.getThreshold()));
+                    : ", a gate it fell short of, needing " + PlainWords.percent(result.getThreshold()))
+                   + failingEvents(result);
         }
         return scored + (result.isMet()
                 ? ", advice it met"
-                : ", advice it fell short of, which asks for " + PlainWords.percent(result.getThreshold()));
+                : ", advice it fell short of, which asks for " + PlainWords.percent(result.getThreshold()))
+               + failingEvents(result);
+    }
+
+    /// Says which events fell short of a check, by where they were in the translation's output, so that a
+    /// person can find them in the stream, e.g. "; events 21, 22 and 30 of its output fell short, and 4
+    /// more". Only their positions are kept, never their text.
+    ///
+    /// @param result The translation's result on one check.
+    /// @return The words to add to the check's line, or an empty string where no event fell short.
+    static String failingEvents(final CheckResult result) {
+        final List<Integer> listed = result.getFailingRecords();
+        if (listed.isEmpty()) {
+            return "";
+        }
+        final List<String> positions = new ArrayList<>();
+        for (final Integer position : listed) {
+            positions.add(String.valueOf(position));
+        }
+        final String which = positions.size() == 1
+                ? "; event " + positions.get(0)
+                : "; events " + String.join(", ", positions.subList(0, positions.size() - 1)) + " and "
+                  + positions.get(positions.size() - 1);
+        final int more = result.getFailing() - listed.size();
+        return which + " of its output fell short" + (more > 0
+                ? ", and " + more + " more"
+                : "");
     }
 }

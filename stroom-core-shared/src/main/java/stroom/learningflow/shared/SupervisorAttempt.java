@@ -80,8 +80,8 @@ public class SupervisorAttempt {
     /// otherwise, and for a session that stopped before reports were kept.
     @JsonProperty
     private final StopReport report;
-    /// How the translation it learned did on each check that ran, as evidence for a person deciding whether
-    /// to approve it; empty for a session that learned nothing.
+    /// How the candidate it learned did on each check that ran, as evidence for a person deciding whether
+    /// to approve it, or finding out why the session stopped; empty for a session that judged no candidate.
     @JsonProperty
     private final List<CheckResult> evidence;
     /// Who approved or rejected what it learned, and when; null where nobody did.
@@ -284,8 +284,9 @@ public class SupervisorAttempt {
         return report;
     }
 
-    /// @return How the translation it learned did on each check that ran; empty where it learned nothing,
-    ///         or ran before the evidence was kept.
+    /// @return How the candidate it learned did on each check that ran, whether it was written or the
+    ///         session stopped; empty where no candidate was judged, or the session ran before the evidence
+    ///         was kept (before 1 December 2026, only for a session that wrote a translation).
     public List<CheckResult> getEvidence() {
         return evidence;
     }

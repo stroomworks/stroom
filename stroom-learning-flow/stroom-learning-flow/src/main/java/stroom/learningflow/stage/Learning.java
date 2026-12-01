@@ -560,6 +560,13 @@ public final class Learning {
         final Judged judged = Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)),
                 scorecard);
         if (!judged.clearsGates()) {
+            if (recorder.worker()) {
+                // The candidate passed on the sample, so it fell short on records of the stream the model was
+                // not shown. That is not a feed nothing can serve, so the session parks for a person, as an
+                // abandoned one does in the worker, and its streams go on waiting rather than erroring. The
+                // verdicts go with it, so that the attempt keeps the scores that explain why.
+                return parkedJudged(doc, learner, unseenShortfall(judged), judged.verdicts(), learned.transcript());
+            }
             // Woken, as for the flow's give-up, so that the streams waiting on the learner error with the
             // reason now rather than after the retry delay.
             final StageRun givenUp = givenUp(doc, learner, "A gate failed",
@@ -941,6 +948,30 @@ public final class Learning {
                             final List<Exchange> transcript) {
         return new StageRun(doc, new Parked(reason, report), learner, null, null, List.of(), transcript, null,
                 List.of());
+    }
+
+    /// Parks the session for a person with the verdicts on the candidate it learned, so that the attempt
+    /// keeps the scores that explain why it stopped.
+    private StageRun parkedJudged(final LearningFlowDoc doc,
+                                  final Learner learner,
+                                  final String reason,
+                                  final List<Verdict> verdicts,
+                                  final List<Exchange> transcript) {
+        return new StageRun(doc, new Parked(reason, null), learner, null, null, verdicts, transcript, null,
+                List.of());
+    }
+
+    /// Words why a candidate that passed on the sample stopped when it was judged over the whole stream, and
+    /// what a person can do about it. Resuming the session replays its recorded answers, so giving it more
+    /// budget reproduces the same candidate; a larger sample, then editing the translation turn and running
+    /// it again, is what changes the outcome.
+    ///
+    /// @param judged The candidate judged over the whole stream.
+    /// @return The reason the session is parked.
+    static String unseenShortfall(final Judged judged) {
+        return "The candidate passed on the sample but failed " + judged.failedGates()
+               + " over the whole stream, on records the model was not shown. Raise the sample size, then edit "
+               + "the translation turn and re-run.";
     }
 
     /// Gets the record boundary for a learned chain: the boundary the flow settled, or, for a chain that

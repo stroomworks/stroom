@@ -19,6 +19,7 @@ package stroom.learningflow.scenario;
 import stroom.learningflow.learning.FlowExamples;
 import stroom.learningflow.learning.Question;
 import stroom.learningflow.scoring.Judgement;
+import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.BusinessRulesParameters;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
@@ -30,11 +31,10 @@ import stroom.learningflow.shared.LearningMode;
 import stroom.learningflow.shared.XPathAssertion;
 import stroom.learningflow.shared.YieldBasis;
 import stroom.learningflow.shared.YieldParameters;
+import stroom.learningflow.stage.Attempts.Recorded;
 import stroom.learningflow.stage.Decision.Deferred;
-import stroom.learningflow.stage.Decision.GivenUp;
 import stroom.learningflow.stage.Decision.Parked;
 import stroom.learningflow.stage.Decision.Promoted;
-import stroom.learningflow.stage.Decision.Sentinel;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.StageRun;
 import stroom.util.shared.StoredError;
@@ -360,7 +360,7 @@ class TestScenariosScoring {
     }
 
     @Test
-    void scenario7ACandidateThatPassesAGateOnTheSampleButFailsItOverTheStreamIsGivenUp() {
+    void scenario7ACandidateThatPassesAGateOnTheSampleButFailsItOverTheStreamIsParkedForAPerson() {
         // Yield is a gate at 0.9. The model learns from the first five records; the sixth is held out. A
         // transform that drops only the sixth yields fully on the sample and five in six over the stream.
         final Scenarios scenarios = new Scenarios();
@@ -386,17 +386,29 @@ class TestScenariosScoring {
 
         script.verifyExhausted();
         assertThat(script.scripted()).hasSize(3);
-        assertThat(run.decision()).isInstanceOf(GivenUp.class);
-        assertThat(((GivenUp) run.decision()).reason()).isEqualTo("A gate failed");
-        assertThat(scenarios.states.reasonGivenUp(Scenarios.LEARNER).orElseThrow())
-                .contains("Candidate failed the gate Yield");
+        // The candidate failed only on a record the model was not shown, which is not a feed nothing can serve,
+        // so the worker parks the session for a person rather than giving the learner up for good
+        assertThat(run.decision()).isInstanceOf(Parked.class);
+        assertThat(((Parked) run.decision()).reason())
+                .contains("passed on the sample but failed the gate Yield")
+                .contains("Raise the sample size, then edit the translation turn and re-run");
+        assertThat(scenarios.states.reasonGivenUp(Scenarios.LEARNER)).isEmpty();
         assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).isEmpty();
         assertThat(scenarios.stores.pipelines.list()).describedAs("nothing written").isEmpty();
-        // The worker gave up on a stream it read back from the store, so it does not error the stream itself.
-        // Instead the stream's task is woken to error it, as for a give-up named by the flow.
-        assertThat(scenarios.wake.pipelines()).containsExactly(Scenarios.LEARNER.pipelineUuid());
-        final StageRun woken = scenarios.stage(Script.of()).decide(doc, Scenarios.LEARNER,
+        // The attempt keeps the scores that explain why it stopped
+        final Recorded attempt = scenarios.attempts.forDocument(doc.getUuid(), 1).getFirst();
+        assertThat(attempt.status()).isEqualTo(AttemptStatus.PARKED);
+        assertThat(attempt.review().evidence())
+                .filteredOn(result -> result.getCheck() == Check.YIELD)
+                .singleElement()
+                .satisfies(yield -> {
+                    assertThat(yield.getState()).isEqualTo(CheckState.GATE);
+                    assertThat(yield.isMet()).isFalse();
+                });
+        // Nothing is woken to error the stream: it waits for the parked session, as for any other park
+        assertThat(scenarios.wake.pipelines()).isEmpty();
+        final StageRun waiting = scenarios.stage(Script.of()).decide(doc, Scenarios.LEARNER,
                 stream(1, CsvLines.lines(6)));
-        assertThat(woken.decision()).isInstanceOf(Sentinel.class);
+        assertThat(waiting.decision()).isInstanceOf(Deferred.class);
     }
 }
