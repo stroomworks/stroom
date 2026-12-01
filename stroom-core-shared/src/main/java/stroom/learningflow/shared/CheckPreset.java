@@ -33,8 +33,8 @@ public enum CheckPreset implements HasDisplayValue {
             "As Lenient, and the parser must read nearly all the input and the events must match the agreed "
             + "targets. Record counts, content and business rules aren't checked."),
     STRICT("Strict",
-            "As Standard, with higher bars for reading the input and keeping records whole, the business rules as "
-            + "a gate, and record counts and content as advice.");
+            "As Standard, with higher bars for reading the input and keeping records whole, and the business rules "
+            + "and record counts as gates: nearly every record must become an event. Content is only advice.");
 
     private final String displayValue;
     private final String description;
@@ -89,9 +89,13 @@ public enum CheckPreset implements HasDisplayValue {
             case FIDELITY -> CheckSetting.of(check, this == LENIENT
                     ? CheckState.ADVICE
                     : CheckState.GATE);
+            // A gate under Strict, set high: a translation that declares most of a stream skipped, or every
+            // record of it, makes few or no events, and every check that judges events then has nothing to
+            // judge. A feed that really has fewer events per record than one needs its expected ratio or
+            // threshold lowered, which a person does once they have seen that it cannot learn otherwise
             case YIELD -> new CheckSetting(check, this == STRICT
-                    ? CheckState.ADVICE
-                    : CheckState.OFF, threshold(0.5, 0.5, 0.8), null);
+                    ? CheckState.GATE
+                    : CheckState.OFF, threshold(0.5, 0.5, 0.9), null);
             case QUALITY -> new CheckSetting(check, this == STRICT
                     ? CheckState.ADVICE
                     : CheckState.OFF, threshold(0.7, 0.7, 0.9), null);

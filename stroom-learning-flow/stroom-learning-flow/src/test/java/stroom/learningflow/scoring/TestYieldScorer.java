@@ -20,6 +20,7 @@ import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.shared.RecordBoundary;
 import stroom.learningflow.shared.YieldBasis;
 import stroom.learningflow.shared.YieldParameters;
+import stroom.util.shared.StoredError;
 
 import org.junit.jupiter.api.Test;
 
@@ -97,5 +98,32 @@ class TestYieldScorer {
         // record in is expected, whatever the basis.
         assertThat(scored(YieldBasis.LINES, 0.35, TWO_RECORDS)).isEqualTo(1.0);
         assertThat(scored(YieldBasis.RECORDS, 0.5, TWO_RECORDS)).isEqualTo(0.5);
+    }
+
+    @Test
+    void aTranslationThatSkipsRecordsIsToldThatASkipIsNotAnEvent() {
+        // Yield counts events, and a declared skip is not one, so a translation that skips most records falls
+        // short. The model is told how many it skipped, and not to make up events for records that are not
+        // events, since the expected yield is a setting a person can lower.
+        final String threeRecords = "<records xmlns=\"records:2\"><record/><record/><record/></records>";
+        final String oneEventTwoSkips = "<Events xmlns=\"event-logging:3\"><Event/>"
+                                        + "<Skipped xmlns=\"learningflow:skips\" reason=\"heartbeat\"/>"
+                                        + "<Skipped xmlns=\"learningflow:skips\" reason=\"heartbeat\"/></Events>";
+        final Score score = new YieldScorer().score(new YieldParameters(1.0, YieldBasis.RECORDS),
+                new Attempted("XSLTFilter", false, threeRecords, new StepResult(oneEventTwoSkips, List.of())),
+                null).orElseThrow();
+
+        assertThat(score.value()).isEqualTo(1.0 / 3);
+        assertThat(score.diagnostics()).singleElement().extracting(StoredError::getMessage).asString()
+                .startsWith("1 record(s) from 3 input record(s)")
+                .contains("2 record(s) were declared skipped, and a declared skip is not an event")
+                .contains("Do not make up events");
+    }
+
+    @Test
+    void theSkipWordsAreAddedOnlyWhereTooFewEventsCameOutAndSomeWereSkipped() {
+        assertThat(YieldScorer.skipped(true, 0)).describedAs("short, with nothing skipped").isEmpty();
+        assertThat(YieldScorer.skipped(false, 2)).describedAs("too many events, so skips are not why").isEmpty();
+        assertThat(YieldScorer.skipped(true, 2)).startsWith(". 2 record(s) were declared skipped");
     }
 }

@@ -92,9 +92,27 @@ public final class YieldScorer implements Scorer {
                 records + " record(s) from " + (long) units + " input " + unitName(recordsIn
                         ? YieldBasis.RECORDS
                         : yield.getBasis())
-                + " is " + actual + " per unit against an expected " + expected))
+                + " is " + actual + " per unit against an expected " + expected
+                + skipped(actual < expected, Records.skips(output))))
                 : List.of();
         return Optional.of(new Score(type(), value, diagnostics));
+    }
+
+    /// What the yield message adds where too few events came out and some records were declared skipped. A
+    /// declared skip is not an event, so it counts against yield. The model is told so, and told not to invent
+    /// events for records that are not events: the expected yield is a setting for the feed, and a person who
+    /// finds that the feed has fewer events can lower it.
+    ///
+    /// @param fellShort Whether fewer events came out than expected.
+    /// @param skips     The records declared skipped.
+    /// @return The words to add, or an empty string.
+    static String skipped(final boolean fellShort, final int skips) {
+        if (!fellShort || skips <= 0) {
+            return "";
+        }
+        return ". " + skips + " record(s) were declared skipped, and a declared skip is not an event. Translate "
+               + "any skipped record that is an event. Do not make up events for records that are not: the "
+               + "expected yield is set for this feed, and a person can lower it.";
     }
 
     /// Whether text looks like XML. A leading `<` is not enough: syslog's priority prefix, e.g. `<38>`,

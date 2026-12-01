@@ -29,6 +29,7 @@ import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.scenario.Scenarios;
 import stroom.learningflow.scoring.CompileScorer;
 import stroom.learningflow.scoring.Scorecard;
+import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
@@ -517,6 +518,35 @@ class TestConversation {
         assertThat(model.questions()).hasSize(3);
         assertThat(model.questions().get(2).feedback()).extracting(StoredError::getMessage)
                 .anyMatch(message -> message.contains("was not a single XSLT document"));
+    }
+
+    @Test
+    void aHeldRecordDeclaredSkippedIsNotFailedByTheYieldGate() {
+        // Yield measures a whole stream: events out per record in. A held record is judged alone, so one
+        // that is rightly declared skipped is 0 events from 1 record, and a yield gate judged on it would
+        // refuse a correct stylesheet. The sample makes one event per record, so yield passes there.
+        final String skipsHeartbeats = XSLT.replace("<xsl:template match=\"record\">",
+                "<xsl:template match=\"record[data[@name='what']/@value = 'heartbeat']\">\n"
+                + "    <Skipped xmlns=\"learningflow:skips\" reason=\"A heartbeat is not an event\"/>\n"
+                + "  </xsl:template>\n\n"
+                + "  <xsl:template match=\"record\">");
+        final String heartbeat = "<records xmlns=\"records:2\"><record><data name=\"what\" value=\"heartbeat\"/>"
+                                 + "</record></records>";
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(skipsHeartbeats));
+        final Conversation conversation = new Conversation(model,
+                List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
+                                new CheckSetting(Check.YIELD, CheckState.GATE, 0.9, null)),
+                        List.of(new CompileScorer(), new YieldScorer())), Clock.systemUTC())
+                .heldTo(List.of(heartbeat));
+
+        final Outcome outcome = conversation.run(policy(), SAMPLE);
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions()).describedAs("the chain, the parser and one transform").hasSize(3);
     }
 
     private static Golden golden(final String stem) {

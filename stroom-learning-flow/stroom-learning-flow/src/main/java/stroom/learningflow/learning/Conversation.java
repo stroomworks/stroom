@@ -902,6 +902,9 @@ public final class Conversation {
                           final String configuration,
                           final RecordBoundary boundary,
                           final boolean admitting) {
+        // Yield measures a whole stream, events out per record in, so it has nothing to say about one record:
+        // a record rightly declared skipped is 0 events from 1 record. The sample has been judged on it already.
+        final Scorecard onOneRecord = over.only(EnumSet.complementOf(EnumSet.of(Check.YIELD)));
         try (StepRunner.Prepared prepared = runner.prepare(configuration)) {
             for (int i = 0; i < held.size(); i++) {
                 final String record = held.get(i);
@@ -914,7 +917,7 @@ public final class Conversation {
                 if (!admitting && admitted(result.output())) {
                     return refusedAdmission();
                 }
-                final Verdict verdict = over.judge(Attempted.of(runner, record, result, boundary));
+                final Verdict verdict = onOneRecord.judge(Attempted.of(runner, record, result, boundary));
                 if (Scorecard.outcome(verdict, step) != StepOutcome.PASSED) {
                     final List<StoredError> feedback = new ArrayList<>();
                     feedback.add(new StoredError(Severity.ERROR, null, new ElementId(runner.elementId()),

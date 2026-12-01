@@ -43,12 +43,13 @@ class TestCheckPreset {
     }
 
     @Test
-    void strictTightensTheGatesAndAdvisesOnTheHeuristics() {
+    void strictTightensTheGatesAndGatesTheRecordCounts() {
         final List<CheckSetting> strict = CheckPreset.STRICT.settings();
         assertThat(CheckSettings.of(strict, Check.COVERAGE).getThreshold()).isEqualTo(0.95);
         assertThat(CheckSettings.of(strict, Check.WHOLENESS).getThreshold()).isEqualTo(0.95);
         assertThat(CheckSettings.of(strict, Check.YIELD))
-                .isEqualTo(new CheckSetting(Check.YIELD, CheckState.ADVICE, 0.8, null));
+                .describedAs("a translation that makes few or no events is refused under Strict")
+                .isEqualTo(new CheckSetting(Check.YIELD, CheckState.GATE, 0.9, null));
         assertThat(CheckSettings.of(strict, Check.QUALITY))
                 .isEqualTo(new CheckSetting(Check.QUALITY, CheckState.ADVICE, 0.9, null));
         assertThat(CheckSettings.of(strict, Check.RULES).getState()).isEqualTo(CheckState.GATE);
