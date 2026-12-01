@@ -2,7 +2,8 @@
 <!-- One pipeline's learning, on its Learning Status tab (feed-detail.css): where it stands and what to do about it,
      the learned translation it runs, which opens for editing by hand,
      with why its learning run stopped as details and suggestions where it stopped short, how a new translation
-     was judged and links to everything to look at before approving it, and a note to the AI;
+     was judged and what the checks found, links to everything to look at before approving it, and a note to
+     the AI;
      folded under Learning history, its learning runs, how far the one shown got and its conversation, and the
      streams that wait for it where any do -->
 <ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
@@ -45,13 +46,8 @@
                     <tx:Label styleName="feed-detail__report-heading" text="How it was judged"/>
                     <c:AriaPanel ui:field="evidence" styleName="feed-detail__report-list" role="list"
                                  ariaLabel="How it was judged"/>
-                    <tx:Label ui:field="reviewed" styleName="feed-detail__note" visible="false"/>
-                </g:FlowPanel>
-                <g:FlowPanel ui:field="reviewPart" styleName="feed-detail__report-part" visible="false">
-                    <tx:Label styleName="feed-detail__report-heading" text="Before you approve"/>
-                    <c:AriaPanel ui:field="review" styleName="feed-detail__report-list" role="list"
-                                 ariaLabel="Before you approve"/>
-                    <s:Disclosure ui:field="findings" text="What the checks found"
+                    <tx:Label ui:field="fellShort" styleName="feed-detail__note" visible="false"/>
+                    <s:Disclosure ui:field="findings" text="What the checks found" visible="false"
                                   addStyleNames="feed-detail__checks-found">
                         <g:FlowPanel styleName="feed-detail__findings">
                             <tx:Label ui:field="findingsNote" styleName="feed-detail__note"/>
@@ -59,6 +55,12 @@
                                          ariaLabel="What the checks found"/>
                         </g:FlowPanel>
                     </s:Disclosure>
+                    <tx:Label ui:field="reviewed" styleName="feed-detail__note" visible="false"/>
+                </g:FlowPanel>
+                <g:FlowPanel ui:field="reviewPart" styleName="feed-detail__report-part" visible="false">
+                    <tx:Label styleName="feed-detail__report-heading" text="Before you approve"/>
+                    <c:AriaPanel ui:field="review" styleName="feed-detail__report-list" role="list"
+                                 ariaLabel="Before you approve"/>
                 </g:FlowPanel>
                 <g:FlowPanel ui:field="suggestionsPart" styleName="feed-detail__report-part" visible="false">
                     <tx:Label styleName="feed-detail__report-heading" text="Suggestions"/>

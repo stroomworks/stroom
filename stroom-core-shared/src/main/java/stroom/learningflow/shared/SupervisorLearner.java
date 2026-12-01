@@ -101,6 +101,10 @@ public class SupervisorLearner {
     /// What is wrong with the pipeline's time zone, where something is; null where nothing is.
     @JsonProperty
     private final String timeZoneProblem;
+    /// Why it is to be learned again from its next stream, where a person has asked for that or it fell
+    /// short; null where it isn't.
+    @JsonProperty
+    private final String relearnReason;
 
     @JsonCreator
     public SupervisorLearner(@JsonProperty("learner") final LearnerRef learner,
@@ -125,7 +129,8 @@ public class SupervisorLearner {
                              @JsonProperty("spendPaused") final String spendPaused,
                              @JsonProperty("timeZone") final String timeZone,
                              @JsonProperty("timeZoneSource") final TimeZoneSource timeZoneSource,
-                             @JsonProperty("timeZoneProblem") final String timeZoneProblem) {
+                             @JsonProperty("timeZoneProblem") final String timeZoneProblem,
+                             @JsonProperty("relearnReason") final String relearnReason) {
         this.learner = learner;
         this.pipeline = pipeline;
         this.doc = doc;
@@ -149,6 +154,7 @@ public class SupervisorLearner {
         this.timeZone = timeZone;
         this.timeZoneSource = timeZoneSource;
         this.timeZoneProblem = timeZoneProblem;
+        this.relearnReason = relearnReason;
     }
 
     /// Creates a row as the database returns it, before the service adds what it knows about the document's
@@ -192,7 +198,7 @@ public class SupervisorLearner {
                              final boolean belowThreshold) {
         this(learner, pipeline, doc, state, givenUpReason, bindingUuid, fragment, promotedScore,
                 rollingScore, records, skips, waiting, oldestWaitMs, raised, lastSessionMs, guidanceCount,
-                pipelineDeleted, belowThreshold, false, null, null, null, null);
+                pipelineDeleted, belowThreshold, false, null, null, null, null, null);
     }
 
     /// Creates a row with no declared skips, as tests build it.
@@ -256,7 +262,7 @@ public class SupervisorLearner {
         return new SupervisorLearner(learner, pipeline, doc, state, givenUpReason, bindingUuid, fragment,
                 promotedScore, rollingScore, records, skips, waiting, oldestWaitMs, raised,
                 lastSessionMs, guidanceCount, pipelineDeleted, belowThreshold, fallbackUnavailable, spendPaused,
-                timeZone, timeZoneSource, timeZoneProblem);
+                timeZone, timeZoneSource, timeZoneProblem, relearnReason);
     }
 
     /// Adds the zone its pipeline reads timestamps in, which the service adds for a pipeline's Learning
@@ -270,7 +276,19 @@ public class SupervisorLearner {
         return new SupervisorLearner(learner, pipeline, doc, state, givenUpReason, bindingUuid, fragment,
                 promotedScore, rollingScore, records, skips, waiting, oldestWaitMs, raised,
                 lastSessionMs, guidanceCount, pipelineDeleted, belowThreshold, fallbackUnavailable, spendPaused,
-                zone, source, problem);
+                zone, source, problem, relearnReason);
+    }
+
+    /// Adds why it is to be learned again from its next stream, which the database knows but its row
+    /// constructors leave out.
+    ///
+    /// @param reason Why, or null where it isn't to be.
+    /// @return A copy of this row with the reason.
+    public SupervisorLearner relearning(final String reason) {
+        return new SupervisorLearner(learner, pipeline, doc, state, givenUpReason, bindingUuid, fragment,
+                promotedScore, rollingScore, records, skips, waiting, oldestWaitMs, raised,
+                lastSessionMs, guidanceCount, pipelineDeleted, belowThreshold, fallbackUnavailable, spendPaused,
+                timeZone, timeZoneSource, timeZoneProblem, reason);
     }
 
     public LearnerRef getLearner() {
@@ -372,6 +390,11 @@ public class SupervisorLearner {
     /// @return What is wrong with the pipeline's time zone, or null where nothing is.
     public String getTimeZoneProblem() {
         return timeZoneProblem;
+    }
+
+    /// @return Why it is to be learned again from its next stream, or null where it isn't to be.
+    public String getRelearnReason() {
+        return relearnReason;
     }
 
     @Override

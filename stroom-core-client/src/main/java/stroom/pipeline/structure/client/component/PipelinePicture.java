@@ -139,13 +139,11 @@ public abstract class PipelinePicture extends Component implements HasContextMen
         if (pipelineModel != null && pipelineTreeBuilder != null) {
             final DefaultTreeForTreeLayout<PipelineElement> tree = pipelineTreeBuilder.getTree(pipelineModel);
             final PipelineElement selectedElement = selectionModel.getSelectedObject();
-            if (selectedElement != null) {
-                // If the selected element no longer exists then deselect it.
-                if (tree.getParent(selectedElement) == null && tree.getChildren(selectedElement) == null) {
-                    selectionModel.clear();
-                } else {
-                    selectionModel.setSelected(selectedElement, false);
-                }
+            // Keep the selection unless its element has gone from the tree. The stepping screen asks for the
+            // tree again on every step, and the element whose panes are shown must stay selected for them to
+            // be refreshed.
+            if (selectedElement != null && !tree.hasNode(selectedElement)) {
+                selectionModel.clear();
             }
 
             showTree(tree);

@@ -159,6 +159,7 @@ public class LearningPipelinesDao implements LearningPipelines {
                         doc.as("doc"),
                         state.as("state"),
                         LEARNING_FLOW_LEARNER_STATE.GIVEN_UP_REASON.as("given_up"),
+                        LEARNING_FLOW_LEARNER_STATE.RELEARN_REASON.as("relearn"),
                         servingUuid.as("binding"),
                         serving.field(LEARNING_FLOW_BINDING.FRAGMENT_TYPE).as("fragment_type"),
                         serving.field(LEARNING_FLOW_BINDING.FRAGMENT_UUID).as("fragment_uuid"),
@@ -299,6 +300,7 @@ public class LearningPipelinesDao implements LearningPipelines {
                 row.get("last", Long.class),
                 row.get("said", Integer.class),
                 Boolean.TRUE.equals(row.get("deleted", Boolean.class)),
-                false);
+                false)
+                .relearning(row.get("relearn", String.class));
     }
 }

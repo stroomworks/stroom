@@ -20,6 +20,7 @@ import stroom.docref.DocRef;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckFinding;
+import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.LearnerRef;
 import stroom.learningflow.shared.PromotionMode;
@@ -42,6 +43,26 @@ class TestDraftReview {
         assertThat(DraftReview.isWanted(run(AttemptStatus.PROMOTED, "b-1"))).isFalse();
         assertThat(DraftReview.isWanted(run(AttemptStatus.IN_PROGRESS, null))).isFalse();
         assertThat(DraftReview.isWanted(null)).isFalse();
+    }
+
+    /// What the checks found is offered for a draft and for a translation a run put to use, so long as the
+    /// run learned from a stream to judge it over again and has scores to explain.
+    @Test
+    void findingsAreOfferedForADraftOrATranslationPutToUse() {
+        assertThat(DraftReview.findingsWanted(judged(AttemptStatus.AWAITING_REVIEW, "b-1", 1L))).isTrue();
+        assertThat(DraftReview.findingsWanted(judged(AttemptStatus.PROMOTED, "b-1", 1L))).isTrue();
+        assertThat(DraftReview.findingsWanted(judged(AttemptStatus.REJECTED, "b-1", 1L))).isFalse();
+        assertThat(DraftReview.findingsWanted(judged(AttemptStatus.RETRACTED, "b-1", 1L))).isFalse();
+        assertThat(DraftReview.findingsWanted(judged(AttemptStatus.PROMOTED, null, 1L)))
+                .describedAs("it wrote no translation")
+                .isFalse();
+        assertThat(DraftReview.findingsWanted(judged(AttemptStatus.PROMOTED, "b-1", null)))
+                .describedAs("an improvement learns from no stream")
+                .isFalse();
+        assertThat(DraftReview.findingsWanted(run(AttemptStatus.PROMOTED, "b-1")))
+                .describedAs("it has no scores")
+                .isFalse();
+        assertThat(DraftReview.findingsWanted(null)).isFalse();
     }
 
     @Test
@@ -110,6 +131,13 @@ class TestDraftReview {
                                         final boolean met,
                                         final String... said) {
         return new CheckFinding(check, state, met, List.of(said), 0);
+    }
+
+    private static SupervisorAttempt judged(final AttemptStatus status, final String bindingUuid, final Long inputId) {
+        return new SupervisorAttempt(7L, new DocRef("LearningFlow", "doc-1"),
+                new LearnerRef("p-1", "learningFlow"), "FIREWALL", "Raw Events", inputId, "node1a",
+                PromotionMode.REVIEW, status, null, bindingUuid, 0.9, 0L, 0L, 0L, false, 0L, 0L, List.of(), false,
+                null, List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0)), null, null);
     }
 
     private static SupervisorAttempt run(final AttemptStatus status, final String bindingUuid) {

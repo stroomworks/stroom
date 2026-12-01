@@ -192,6 +192,75 @@ class TestScenario22ReviewMode {
         assertThat(silent.asked()).isEmpty();
     }
 
+    /// Sending a draft back discards it as rejecting does, but marks the learner to learn again rather than
+    /// giving it up, so the next stream asks the model again without a person having to say Learn again.
+    @Test
+    void sendingADraftBackDiscardsItAndLearnsTheFeedAgain() {
+        final Scenarios scenarios = new Scenarios();
+        final StageRun waiting = drafted(scenarios);
+        final Binding draft = scenarios.learnerBindings.forLearner(Scenarios.LEARNER).get(0);
+
+        scenarios.promotion().sendBack(waiting.doc(), draft.getUuid(), "jo");
+
+        assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).isEmpty();
+        assertThat(scenarios.regressionSet.accepted(draft.getUuid())).isEmpty();
+        assertThat(scenarios.states.reasonGivenUp(Scenarios.LEARNER)).isEmpty();
+        assertThat(scenarios.states.draftAwaiting(Scenarios.LEARNER)).isEmpty();
+        assertThat(scenarios.states.relearnReason(Scenarios.LEARNER))
+                .contains("Sent back to be learned again by jo, who rejected the translation it last drafted");
+        final Recorded sentBack = scenarios.attempts.forDocument(DOC, 10).get(0);
+        assertThat(sentBack.status()).isEqualTo(AttemptStatus.REJECTED);
+        assertThat(sentBack.decision()).isEqualTo("Sent back to be learned again");
+        assertThat(sentBack.review().reviewedBy()).isEqualTo("jo");
+        assertThat(scenarios.wake.woken()).extracting(Deferral::inputId)
+                .describedAs("the stream that waited behind the draft is woken, to be learned from")
+                .contains(2L);
+
+        final Script again = learning(scenarios, FOUR_FIELDS);
+        final StageRun third = scenarios.process(again, waiting.doc(), stream(3, lines(7, 0))).learned();
+        again.verifyExhausted();
+        assertThat(third.decision()).isInstanceOf(Drafted.class);
+    }
+
+    @Test
+    void sendingARelearnedDraftBackLeavesTheIncumbentServingUntilTheNextStream() {
+        final Scenarios scenarios = new Scenarios();
+        final StageRun waiting = drafted(scenarios);
+        scenarios.promotion().approve(waiting.doc(),
+                scenarios.learnerBindings.forLearner(Scenarios.LEARNER).get(0).getUuid(), null);
+        final LearningFlowDoc bound = waiting.doc();
+        final Binding incumbent = scenarios.learnerBindings.forLearner(Scenarios.LEARNER).get(0);
+        final String withAlarms = lines(20, 3);
+        scenarios.states.markForRelearning(Scenarios.LEARNER, DOC, "Scored below the threshold: improve it");
+        final StageRun relearned = scenarios.process(learning(scenarios, FOUR_FIELDS_AND_ALARMS), bound, stream(3,
+                withAlarms)).learned();
+        final Binding draft = ((Drafted) relearned.decision()).binding();
+
+        scenarios.promotion().sendBack(relearned.doc(), draft.getUuid(), "jo");
+
+        assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).containsExactly(incumbent);
+        assertThat(scenarios.states.reasonGivenUp(Scenarios.LEARNER)).isEmpty();
+        assertThat(scenarios.states.relearnReason(Scenarios.LEARNER)).isPresent();
+        final StageRun next = scenarios.process(learning(scenarios, FOUR_FIELDS_AND_ALARMS), bound, stream(4,
+                withAlarms)).learned();
+        assertThat(next.decision())
+                .describedAs("the incumbent serves the stream, and the feed is learned again from it")
+                .isInstanceOf(Drafted.class);
+    }
+
+    /// Learn again would have no effect while a draft waits: no session opens for the learner, and deciding
+    /// the draft resets it, dropping the mark unseen. So it is refused, and sending the draft back is the way.
+    @Test
+    void learnAgainIsRefusedWhileADraftAwaitsReview() {
+        final Scenarios scenarios = new Scenarios();
+        final StageRun waiting = drafted(scenarios);
+
+        assertThatThrownBy(() -> scenarios.supervisorActions().relearn(waiting.doc(), Scenarios.LEARNER, "again"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("send it back");
+        assertThat(scenarios.states.relearnReason(Scenarios.LEARNER)).isEmpty();
+    }
+
     @Test
     void onlyADraftCanBeApprovedOrRejected() {
         final Scenarios scenarios = new Scenarios();

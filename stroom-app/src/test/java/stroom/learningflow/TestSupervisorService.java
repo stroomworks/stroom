@@ -58,7 +58,7 @@ class TestSupervisorService extends AbstractCoreIntegrationTest {
     void theLearnersOfANewDocumentCanBeListedOutsideAPipelineScope() {
         final DocRef docRef = learningFlowStore.createDocument("new-document");
 
-        final ResultPage<SupervisorLearner> learners = supervisorService.learners(
+        final ResultPage<SupervisorLearner> learners = supervisorService.findLearners(
                 new LearnerCriteria(null, null, docRef.getUuid(), null, false));
 
         assertThat(learners.getValues())

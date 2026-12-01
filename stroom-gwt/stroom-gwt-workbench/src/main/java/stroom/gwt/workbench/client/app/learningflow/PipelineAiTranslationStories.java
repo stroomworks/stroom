@@ -54,6 +54,10 @@ public final class PipelineAiTranslationStories {
     // The firewall pipeline's learner serving its translation, with no streams waiting.
     private static final String TRANSLATING_NOTHING_WAITING = LearningFlowFixtures.FIREWALL_TRANSLATING
             .replace("\"waiting\": 2", "\"waiting\": 0");
+    // Translating, and marked by a person to learn again from its next stream
+    private static final String MARKED_TO_LEARN_AGAIN = TRANSLATING_NOTHING_WAITING
+            .replace("\"belowThreshold\": false,",
+                    "\"belowThreshold\": false, \"relearnReason\": \"Sent back to be learned again by jo\",");
 
 
     private PipelineAiTranslationStories() {
@@ -394,7 +398,7 @@ public final class PipelineAiTranslationStories {
                 .withPlay(play -> {
                     play.findByRole("list", "Before you approve");
                     play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
-                            RequestMatcher.get("/learningFlowSupervisor/v1/attempts/7/draft/findings")
+                            RequestMatcher.get("/learningFlowSupervisor/v1/attempts/7/findings")
                                     .toSpyMatcher());
                     play.click(play.getByRole("button", "What the checks found"));
                     final Play found = play.within(play.findByRole("list", "What the checks found"));
@@ -438,6 +442,51 @@ public final class PipelineAiTranslationStories {
                     play.expect(links.findByRole("button", "Step through it with the stream it learned from"))
                             .toBeInTheDocument();
                     play.expect(play.queryByRole("button", StroomDom.button("Approve and use it"))).toBeNull();
+                    play.expect(play.queryByRole("button", StroomDom.button("Send back with notes…"))).toBeNull();
+                    DocEditors.expectNoProblems(play);
+                })
+                // Sending a draft back asks for notes for the AI, and OK sends the draft back with them.
+                .story("SendBackDialogOk", context -> AiPipelines.render(context, false, AiPipelines.ONE_ELEMENT,
+                        LearningFlowFixtures.pipelineRoutes(RestFixtures.builder()
+                                        .post("/learningFlowSupervisor/v1/attempts/7/sendBack",
+                                                RestReply.json(LearningFlowFixtures.AWAITING_REVIEW)),
+                                LearningFlowFixtures.DOC, LearningFlowFixtures.AWAITING_REVIEW,
+                                "[" + LearningFlowFixtures.FIREWALL_LEARNER + "]"),
+                        AiPipelines.ELEMENT))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openSendBack(play);
+                    play.type(screen.getByLabelText("Answer"), "The third field is the user's ID.");
+                    play.click(screen.getByRole("button", StroomDom.button("OK")));
+                    play.waitFor(() -> play.expect(play.spy(ScreenHarness.REQUEST_SPY)).toHaveBeenCalledWith(
+                            RequestMatcher.post("/learningFlowSupervisor/v1/attempts/7/sendBack")
+                                    .withJsonBodyContaining("{\"reason\": \"The third field is the user's ID.\"}")
+                                    .toSpyMatcher()));
+                    DocEditors.expectNoProblems(play);
+                })
+                .story("SendBackDialogCancel", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openSendBack(play);
+                    play.click(screen.getByRole("button", StroomDom.button("Cancel")));
+                    play.waitFor(() -> play.expect(screen.queryByText("Send this translation back",
+                            StroomDom.DIALOG_TITLE)).toBeNull());
+                    play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
+                            RequestMatcher.post("/learningFlowSupervisor/v1/attempts/7/sendBack").toSpyMatcher());
+                    DocEditors.expectNoProblems(play);
+                })
+                // A feed marked to learn again says so, and that it waits for its next stream, since nothing
+                // happens until then.
+                .story("MarkedToLearnAgain", context -> AiPipelines.render(context, false,
+                        AiPipelines.ONE_ELEMENT,
+                        LearningFlowFixtures.pipelineRoutes(RestFixtures.builder(), LearningFlowFixtures.DOC,
+                                LearningFlowFixtures.FIREWALL_PROMOTED, "[" + MARKED_TO_LEARN_AGAIN + "]"),
+                        AiPipelines.ELEMENT))
+                .withPlay(play -> {
+                    play.expect(play.findByText("Learning again from its next stream")).toBeInTheDocument();
+                    play.expect(play.getByText("Sent back to be learned again by jo. It goes on translating as it "
+                                               + "does now until a stream of at least 20 records comes in to "
+                                               + "learn from.")).toBeInTheDocument();
                     DocEditors.expectNoProblems(play);
                 })
                 // The question before approving names the advice the draft fell short of, and OK approves it.
@@ -502,6 +551,18 @@ public final class PipelineAiTranslationStories {
                     play.expect(play.queryByRole("list", "Before you approve")).toBeNull();
                     DocEditors.expectNoProblems(play);
                 })
+                // What the checks found is offered for a translation put to use too, since advice never stops
+                // one being put to use and is said nowhere else; where a check fell short, the tab says to look.
+                .story("ApprovedChecksFound", context -> runRender(context, LearningFlowFixtures.APPROVED))
+                .withPlay(play -> {
+                    play.expect(play.findByText(TextMatch.startingWith("Open What the checks found")))
+                            .toBeInTheDocument();
+                    play.click(play.getByRole("button", "What the checks found"));
+                    final Play found = play.within(play.findByRole("list", "What the checks found"));
+                    play.expect(found.findByText("Event times are plausible: advice it fell short of"))
+                            .toBeInTheDocument();
+                    DocEditors.expectNoProblems(play);
+                })
                 // When the pipeline is read only, the feed's status is shown, but nothing that would change its
                 // learning is offered, since the server would refuse it.
                 .story("ReadOnly", context -> render(context, true))
@@ -561,6 +622,12 @@ public final class PipelineAiTranslationStories {
         play.expect(play.screen().findByText(TextMatch.startingWith("Approve this translation? It fell short of 1 "
                                                                     + "piece of advice: Event times are "
                                                                     + "plausible.")))
+                .toBeInTheDocument();
+    }
+
+    private static void openSendBack(final Play play) {
+        play.click(play.findByRole("button", StroomDom.button("Send back with notes…")));
+        play.expect(play.screen().findByText("Send this translation back", StroomDom.DIALOG_TITLE))
                 .toBeInTheDocument();
     }
 

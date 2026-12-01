@@ -105,6 +105,8 @@ public class FeedDetail extends Component {
     @UiField
     Label reviewed;
     @UiField
+    Label fellShort;
+    @UiField
     FlowPanel reviewPart;
     @UiField
     AriaPanel review;
@@ -295,10 +297,6 @@ public class FeedDetail extends Component {
     /// @param streamId The stream the draft learned from, or null if it learned from none.
     public void setDraft(final DraftSummary draft, final Long streamId) {
         review.clear();
-        // What the checks found belongs to the draft shown, so another draft starts folded, with nothing
-        findings.setOpen(false);
-        findingsNote.setText("");
-        findingsList.clear();
         final boolean shown = draft != null && draft.getFragment() != null;
         reviewPart.setVisible(shown);
         if (!shown) {
@@ -318,6 +316,24 @@ public class FeedDetail extends Component {
         for (final DocRef document : draft.getDocuments()) {
             review.add(item(link(DraftReview.openDocument(document), () -> onOpenDocument.accept(document))));
         }
+    }
+
+    /// Offers *What the checks found* under the scores, or hides it, and says to open it where a check fell
+    /// short.
+    ///
+    /// @param wanted    Whether the run's translation can be judged again.
+    /// @param fellShort Whether it fell short of any check.
+    public void setFindingsWanted(final boolean wanted, final boolean fellShort) {
+        findings.setVisible(wanted);
+        this.fellShort.setText(DraftReview.FELL_SHORT);
+        this.fellShort.setVisible(wanted && fellShort);
+    }
+
+    /// Folds *What the checks found* and empties it, for another run's translation.
+    public void resetFindings() {
+        findings.setOpen(false);
+        findingsNote.setText("");
+        findingsList.clear();
     }
 
     /// Says the draft is being judged again, while what the checks found is fetched.

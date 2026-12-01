@@ -87,6 +87,17 @@ class TestEvidence {
     }
 
     @Test
+    void aTranslationFellShortWhereAnyCheckWasNotMet() {
+        assertThat(Evidence.fellShort(List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0),
+                new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0)))).isTrue();
+        assertThat(Evidence.fellShort(List.of(new CheckResult(Check.CONFORMANCE, CheckState.GATE, 0.9, 1.0))))
+                .isTrue();
+        assertThat(Evidence.fellShort(List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0))))
+                .isFalse();
+        assertThat(Evidence.fellShort(null)).isFalse();
+    }
+
+    @Test
     void whoDecidedIsSaidWithWhen() {
         assertThat(Evidence.reviewed(run(AttemptStatus.PROMOTED, "jo", 1_000L), ms -> "at " + ms))
                 .isEqualTo("Approved by jo, at 1000");

@@ -925,6 +925,7 @@ What is still open is server-side only:
 |---|---|---|
 | Watch | The list, *Where it stands*, *Learning history* | Nothing |
 | Approve, reject | *Approve and use it*, *Reject…* | Approval evidence and who approved (Track 2 step 4) |
+| Send back | *Send back with notes…* | Nothing (added 30 November 2026, see below) |
 | Retract | *Remove translation…* | Nothing |
 | Relearn, give up | *Learn again*, *Stop learning…* | Nothing |
 | Grant | *Give it more…* | Nothing |
@@ -935,6 +936,14 @@ What is still open is server-side only:
 | Accept | *Accept now* | Goes, with provisional bindings (SIM-3 option E; Track 2 step 1a) |
 
 **Affects:** Track 2 step 1 (Improve to the worker); supervisor-visibility items in Track 1 task 6.
+
+**Send back, added 30 November 2026.**
+A reviewer who pressed *Learn again* on a draft saw nothing happen, and nothing ever did: no session opens for a learner while its draft awaits review, and approving or rejecting the draft resets the learner, dropping the mark.
+*Learn again* is therefore refused while a draft awaits review (as *Stop learning* already was) and is not offered there.
+In its place a draft has *Send back with notes…* (`POST /learningFlowSupervisor/v1/attempts/{id}/sendBack`): the draft is discarded as rejecting discards it, but the learner is marked to learn again rather than given up, and any notes are kept as guidance for the feed.
+The attempt is recorded as rejected, with the decision "Sent back to be learned again".
+A feed marked to learn again now says so on its Learning Status tab, with how many records its next stream needs.
+See [review-before-approve-plan.html](smart-pipelines/review-before-approve-plan.html).
 
 ### 9. Pipeline creation: SIM-7, SIM-8 and SIM-9
 

@@ -117,6 +117,44 @@ public final class Promotion {
                        final String bindingUuid,
                        final String reason,
                        final String reviewedBy) {
+        final Learner learner = discard(doc, bindingUuid);
+        states.giveUp(learner, doc.getUuid(), "Rejected: " + reason);
+        Bookkeeping.record(LOGGER, () -> attempts.decided(doc.getUuid(), bindingUuid, AttemptStatus.REJECTED,
+                "Rejected: " + reason, reviewedBy));
+        // The streams waiting for the draft are woken so that they error, as a given-up learner's streams
+        // always do. Left waiting, they would wait for a review that is no longer coming.
+        wake(learner);
+    }
+
+    /// Sends a draft back to be learned again, recording who sent it back. The draft is discarded as
+    /// [#reject] discards it, but the learner is marked to learn again rather than given up, so that a
+    /// person who wants a better translation doesn't have to reject one and then ask for another. Whatever
+    /// serves the learner goes on serving until a new translation is approved.
+    ///
+    /// The learner learns again from its next stream. The streams that waited for the draft are woken, so
+    /// that a learner nothing serves learns again from the first of them now rather than after the retry
+    /// delay.
+    ///
+    /// @param doc         The document.
+    /// @param bindingUuid The UUID of the draft binding.
+    /// @param reviewedBy  Who sent it back; null if nobody is named.
+    public void sendBack(final LearningFlowDoc doc, final String bindingUuid, final String reviewedBy) {
+        final Learner learner = discard(doc, bindingUuid);
+        final String by = reviewedBy == null
+                ? "a person"
+                : reviewedBy;
+        states.markForRelearning(learner, doc.getUuid(),
+                "Sent back to be learned again by " + by + ", who rejected the translation it last drafted");
+        Bookkeeping.record(LOGGER, () -> attempts.decided(doc.getUuid(), bindingUuid, AttemptStatus.REJECTED,
+                "Sent back to be learned again", reviewedBy));
+        wake(learner);
+    }
+
+    /// Removes a draft awaiting review, with its corpus records and snapshots, and resets its learner; its
+    /// documents are left in place, as documents always are.
+    ///
+    /// @return The learner the draft was for.
+    private Learner discard(final LearningFlowDoc doc, final String bindingUuid) {
         final LearnerBindings.Held held = draft(doc, bindingUuid);
         final Binding draft = held.binding();
         final Learner learner = awaitingReview(doc, held);
@@ -124,12 +162,7 @@ public final class Promotion {
         regressionSet.discard(draft.getUuid());
         snapshots.discard(draft.getUuid());
         states.reset(learner);
-        states.giveUp(learner, doc.getUuid(), "Rejected: " + reason);
-        Bookkeeping.record(LOGGER, () -> attempts.decided(doc.getUuid(), bindingUuid, AttemptStatus.REJECTED,
-                "Rejected: " + reason, reviewedBy));
-        // The streams waiting for the draft are woken so that they error, as a given-up learner's streams
-        // always do. Left waiting, they would wait for a review that is no longer coming.
-        wake(learner);
+        return learner;
     }
 
     /// Retracts a serving binding at a person's request.

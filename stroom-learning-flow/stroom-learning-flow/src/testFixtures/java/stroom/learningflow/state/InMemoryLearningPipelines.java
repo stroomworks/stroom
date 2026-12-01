@@ -134,7 +134,8 @@ public final class InMemoryLearningPipelines implements LearningPipelines {
                     sessions.stream().map(Recorded::createTimeMs).max(Long::compare).orElse(null),
                     guidance.standing(learner).size(),
                     deleted,
-                    false));
+                    false)
+                    .relearning(states.relearnReason(learner).orElse(null)));
         }
         // The same order as the database query, with ties broken the same way, so that the order is
         // stable from page to page.

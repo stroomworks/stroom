@@ -215,17 +215,18 @@ public interface SupervisorResource extends RestResource, DirectRestService {
     DraftSummary fetchDraft(@PathParam("id") long id);
 
     /// Judges the translation an attempt wrote again over the stream it learned from, and says what each
-    /// check found. Only someone with permission to view data may see it, since the findings quote the
+    /// check found: its draft while that awaits review, or the translation it put to use while nothing later
+    /// has replaced it. Only someone with permission to view data may see it, since the findings quote the
     /// stream. Nothing is recorded.
     ///
     /// @param id The attempt.
     /// @return What each check found, or why it can't be shown.
     @GET
-    @Path("/attempts/{id}/draft/findings")
+    @Path("/attempts/{id}/findings")
     @Operation(
             summary = "Judge the translation an attempt wrote again and say what each check found",
-            operationId = "fetchLearningFlowDraftFindings")
-    DraftFindings fetchDraftFindings(@PathParam("id") long id);
+            operationId = "fetchLearningFlowAttemptFindings")
+    DraftFindings fetchFindings(@PathParam("id") long id);
 
     /// @param id      The attempt.
     /// @param number  The turn.
@@ -258,6 +259,17 @@ public interface SupervisorResource extends RestResource, DirectRestService {
             summary = "Reject the translation an attempt drafted, and give its learner up",
             operationId = "rejectLearningFlowAttempt")
     SupervisorAttempt reject(@PathParam("id") long id, ReasonRequest request);
+
+    /// @param id      The attempt, whose draft awaits review.
+    /// @param request Notes for the AI, optionally: kept as guidance for the learner, so that every question
+    ///                asked about it from now on carries them.
+    /// @return The attempt as it now stands.
+    @POST
+    @Path("/attempts/{id}/sendBack")
+    @Operation(
+            summary = "Discard the translation an attempt drafted, and learn its feed again",
+            operationId = "sendBackLearningFlowAttempt")
+    SupervisorAttempt sendBack(@PathParam("id") long id, ReasonRequest request);
 
     /// @param id      The attempt, which is parked.
     /// @param request How many more tokens and how much more time it may spend.

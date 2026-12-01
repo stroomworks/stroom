@@ -108,9 +108,12 @@ public class FeedDetailController extends Controller {
     private Long draftRun;
     /// A counter identifying the latest request for a draft, so that a reply about an earlier run is ignored.
     private int draftAsked;
-    /// The id of the run whose draft's findings were last asked for, so that unfolding *What the checks
-    /// found* again doesn't judge the draft again.
+    /// The id of the run whose translation's findings were last asked for, so that unfolding *What the checks
+    /// found* again doesn't judge it again.
     private Long findingsRun;
+    /// The id of the run *What the checks found* is shown for, so that it is folded and emptied when another
+    /// run is shown.
+    private Long findingsFor;
     /// A counter identifying the latest request for findings, so that a reply about an earlier run is ignored.
     private int findingsAsked;
     /// Whether the feed's Learning history needed to be expanded when it was last shown. It is expanded
@@ -242,6 +245,7 @@ public class FeedDetailController extends Controller {
             draft = null;
             draftRun = null;
             findingsRun = null;
+            findingsFor = null;
             findingsAsked++;
             runs = new ArrayList<>();
             view.showNothing();
@@ -345,8 +349,6 @@ public class FeedDetailController extends Controller {
                     if (request == draftAsked) {
                         draft = summary;
                         draftRun = whose.getId();
-                        findingsRun = null;
-                        findingsAsked++;
                         view.setDraft(summary, whose.getInputId());
                     }
                 })
@@ -357,10 +359,10 @@ public class FeedDetailController extends Controller {
                 .exec();
     }
 
-    // Judges the shown run's draft again and shows what each check found. It is asked for only when
-    // unfolded, since it runs the draft over the whole stream, and once per draft shown
+    // Judges the shown run's translation again and shows what each check found. It is asked for only when
+    // unfolded, since it runs the translation over the whole stream, and once per run shown
     private void readFindings() {
-        if (run == null || draft == null || Objects.equals(findingsRun, run.getId())) {
+        if (!DraftReview.findingsWanted(run) || Objects.equals(findingsRun, run.getId())) {
             return;
         }
         final SupervisorAttempt whose = run;
@@ -369,7 +371,7 @@ public class FeedDetailController extends Controller {
         view.setFindingsJudging();
         restFactory
                 .create(SUPERVISOR_RESOURCE)
-                .method(resource -> resource.fetchDraftFindings(whose.getId()))
+                .method(resource -> resource.fetchFindings(whose.getId()))
                 .onSuccess(found -> {
                     if (request == findingsAsked) {
                         view.setFindings(found);
@@ -388,6 +390,21 @@ public class FeedDetailController extends Controller {
                 .exec();
     }
 
+    // Offers What the checks found for the shown run's translation, folded and empty for a run not shown
+    // before
+    private void showFindings() {
+        final Long shown = run == null
+                ? null
+                : run.getId();
+        if (!Objects.equals(findingsFor, shown)) {
+            findingsFor = shown;
+            findingsRun = null;
+            findingsAsked++;
+            view.resetFindings();
+        }
+        view.setFindingsWanted(DraftReview.findingsWanted(run), run != null && Evidence.fellShort(run.getEvidence()));
+    }
+
     private void show(final boolean fresh) {
         final String feed = run == null
                 ? ""
@@ -402,6 +419,7 @@ public class FeedDetailController extends Controller {
                         ? List.of()
                         : Evidence.lines(run.getEvidence()),
                 Evidence.reviewed(run, dateTimeFormatter::format));
+        showFindings();
         view.setTranslation(learner.getFragment() == null
                 ? null
                 : NullSafe.getOrElse(learner.getFragment(), DocRef::getName, "Learned translation"));
@@ -537,6 +555,7 @@ public class FeedDetailController extends Controller {
         }
         switch (action) {
             case APPROVE -> approve();
+            case SEND_BACK -> sendBack();
             case REJECT -> reject();
             case GRANT -> grant();
             case EXHAUST -> exhaust();
@@ -568,6 +587,27 @@ public class FeedDetailController extends Controller {
                 });
     }
 
+    /// Sends a draft translation back to be learned again, asking for notes for the AI. The draft is discarded
+    /// and the feed is learned again from its next stream; the notes, if any, are kept for every question
+    /// asked about the feed from now on.
+    private void sendBack() {
+        final SupervisorAttempt waiting = run;
+        promptProvider.get().ask(this,
+                "Send this translation back",
+                "What should be different about it? It is discarded, and the feed is learned again from its next "
+                + "stream" + minRecords() + ". What you write is kept as a note for this feed, so every question "
+                + "asked about it from now on carries it. Leave it empty to learn again without a note.",
+                notes -> callThenReread(resource -> resource.sendBack(waiting.getId(), new ReasonRequest(notes))));
+    }
+
+    // Says how many records a stream needs for the feed to be learned from it, e.g. " of at least 10 records",
+    // since a smaller stream is translated (or waits) without being learned from
+    private String minRecords() {
+        return doc == null
+                ? ""
+                : " of at least " + PlainWords.count(doc.getMinRecordsToLearn(), "record");
+    }
+
     /// Rejects a draft translation, asking for the reason. The draft is discarded, and the feed stops learning
     /// with that reason.
     private void reject() {
@@ -575,7 +615,7 @@ public class FeedDetailController extends Controller {
         promptProvider.get().ask(this,
                 "Reject this translation",
                 "Why is it being rejected? The feed stops learning with this reason, and isn't learned again until "
-                + "someone says Learn again.",
+                + "someone says Learn again. To have it learned again now instead, Send back with notes.",
                 reason -> {
                     if (!NullSafe.isBlankString(reason)) {
                         callThenReread(resource -> resource.reject(waiting.getId(), new ReasonRequest(reason)));
@@ -659,9 +699,10 @@ public class FeedDetailController extends Controller {
     private void relearn() {
         final SupervisorLearner whose = learner;
         ConfirmEvent.fire(this,
-                "Learn this feed again? It is learned afresh from its next stream, and its translation, if it has "
-                + "one, goes on translating until then. Streams that errored while it was stopped are ordinary "
-                + "error streams: reprocess them from the pipeline's filter to put them through.",
+                "Learn this feed again? It is learned afresh from its next stream" + minRecords() + ", and its "
+                + "translation, if it has one, goes on translating until then. Streams that errored while it was "
+                + "stopped are ordinary error streams: reprocess them from the pipeline's filter to put them "
+                + "through.",
                 ok -> {
                     if (ok) {
                         callThenReread(resource -> resource.relearn(whose.getLearner().getPipelineUuid(),

@@ -5581,27 +5581,6 @@ paths:
       summary: Describe the translation an attempt wrote
       tags:
       - Learning Flow Supervisor
-  /learningFlowSupervisor/v1/attempts/{id}/draft/findings:
-    get:
-      operationId: fetchLearningFlowDraftFindings
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: integer
-          format: int64
-      responses:
-        default:
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DraftFindings"
-          description: default response
-      summary: Judge the translation an attempt wrote again and say what each check
-        found
-      tags:
-      - Learning Flow Supervisor
   /learningFlowSupervisor/v1/attempts/{id}/exhaust:
     post:
       operationId: exhaustLearningFlowAttempt
@@ -5620,6 +5599,27 @@ paths:
                 $ref: "#/components/schemas/SupervisorAttempt"
           description: default response
       summary: "Send a parked attempt to the exhaustion step, and carry it on"
+      tags:
+      - Learning Flow Supervisor
+  /learningFlowSupervisor/v1/attempts/{id}/findings:
+    get:
+      operationId: fetchLearningFlowAttemptFindings
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftFindings"
+          description: default response
+      summary: Judge the translation an attempt wrote again and say what each check
+        found
       tags:
       - Learning Flow Supervisor
   /learningFlowSupervisor/v1/attempts/{id}/grant:
@@ -5670,6 +5670,31 @@ paths:
                 $ref: "#/components/schemas/SupervisorAttempt"
           description: default response
       summary: "Reject the translation an attempt drafted, and give its learner up"
+      tags:
+      - Learning Flow Supervisor
+  /learningFlowSupervisor/v1/attempts/{id}/sendBack:
+    post:
+      operationId: sendBackLearningFlowAttempt
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReasonRequest"
+      responses:
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupervisorAttempt"
+          description: default response
+      summary: "Discard the translation an attempt drafted, and learn its feed again"
       tags:
       - Learning Flow Supervisor
   /learningFlowSupervisor/v1/attempts/{id}/turns/{number}:
@@ -24274,6 +24299,8 @@ components:
         records:
           type: integer
           format: int32
+        relearnReason:
+          type: string
         rollingScore:
           type: number
           format: double

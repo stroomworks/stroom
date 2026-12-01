@@ -155,8 +155,8 @@ public class SupervisorResourceImpl implements SupervisorResource {
 
     @Override
     @AutoLogged(OperationType.VIEW)
-    public DraftFindings fetchDraftFindings(final long id) {
-        return serviceProvider.get().fetchDraftFindings(id);
+    public DraftFindings fetchFindings(final long id) {
+        return serviceProvider.get().fetchFindings(id);
     }
 
     @Override
@@ -175,6 +175,12 @@ public class SupervisorResourceImpl implements SupervisorResource {
     @AutoLogged(value = OperationType.PROCESS, verb = "Rejecting a drafted translation")
     public SupervisorAttempt reject(final long id, final ReasonRequest request) {
         return serviceProvider.get().reject(id, request);
+    }
+
+    @Override
+    @AutoLogged(value = OperationType.PROCESS, verb = "Sending a drafted translation back to be learned again")
+    public SupervisorAttempt sendBack(final long id, final ReasonRequest request) {
+        return serviceProvider.get().sendBack(id, request);
     }
 
     @Override

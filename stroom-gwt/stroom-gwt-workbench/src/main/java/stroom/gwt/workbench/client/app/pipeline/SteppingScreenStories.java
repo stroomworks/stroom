@@ -214,6 +214,24 @@ public final class SteppingScreenStories {
                             .toBeGreaterThanOrEqual(3);
                     expectNoProblems(play);
                 })
+                // The selected element's panes follow the step: stepping on keeps it selected and shows its
+                // input and output for the new record, not the first record's
+                .story("SteppingRefreshesTheSelectedElement", context -> render(context, STEP_LAYERS, null))
+                .withPlay(play -> {
+                    play.waitFor(() -> play.expect(play.getAllByText("[1:1:1]").count()).toBeGreaterThan(0));
+                    play.click(play.getByText("xsltFilter"));
+                    play.findAllByText(TextMatch.containing("out record=\"0\""));
+                    play.click(play.getByTitle("Step Forward"));
+                    play.findAllByText("[1:1:2]");
+                    play.findAllByText(TextMatch.containing("out record=\"1\""));
+                    play.expect(play.getByRole("button", TextMatch.startingWith("xsltFilter")))
+                            .toHaveAttribute("aria-current", "true");
+                    play.click(play.getByTitle("Step Forward"));
+                    play.findAllByText("[1:1:3]");
+                    play.findAllByText(TextMatch.containing("out record=\"2\""));
+                    play.expect(play.queryByText(TextMatch.containing("out record=\"1\""))).toBeNull();
+                    expectNoProblems(play);
+                })
                 // The pipeline is a bar of chevrons, coloured by the elements' severities
                 .story("SteppingWithTree", context -> render(context, STEP_LAYERS, null))
                 .withPlay(play -> {

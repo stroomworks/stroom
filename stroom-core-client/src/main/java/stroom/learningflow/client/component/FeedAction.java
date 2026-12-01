@@ -23,6 +23,9 @@ package stroom.learningflow.client.component;
 public enum FeedAction {
     /// Approves the translation a run drafted, when the document requires new translations to be approved.
     APPROVE("Approve and use it"),
+    /// Discards the translation a run drafted and learns the feed again, keeping any notes for the AI as
+    /// guidance; asks for the notes.
+    SEND_BACK("Send back with notes…"),
     /// Rejects the translation a run drafted; asks why.
     REJECT("Reject…"),
     /// Gives a paused run more tokens or minutes. The extra applies to that run only, not to the document.
@@ -34,7 +37,8 @@ public enum FeedAction {
     ANSWER("Answer it myself"),
     /// Asks for the translation in use to be improved.
     IMPROVE("Improve…"),
-    /// Learns a new translation from scratch, starting from the next stream.
+    /// Learns a new translation from scratch, starting from the next stream. Not offered while a draft waits
+    /// for review, which [#SEND_BACK] sends back instead.
     RELEARN("Learn again"),
     /// Stops learning: the learner gives up, and streams nothing can translate fail with the reason given;
     /// asks why.

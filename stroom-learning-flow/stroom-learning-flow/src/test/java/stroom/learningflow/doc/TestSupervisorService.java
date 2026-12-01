@@ -49,6 +49,7 @@ import stroom.learningflow.stage.Guidance;
 import stroom.learningflow.stage.Inputs;
 import stroom.learningflow.stage.Learner;
 import stroom.learningflow.stage.LearningPipelines;
+import stroom.learningflow.stage.Promotion;
 import stroom.learningflow.stage.SpendBreaker;
 import stroom.learningflow.state.InMemoryAttempts;
 import stroom.learningflow.state.InMemoryDeletedPipelines;
@@ -553,17 +554,87 @@ class TestSupervisorService {
         Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
         Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
 
-        assertThat(resource(() -> noData).fetchDraftFindings(drafted).getRefusal())
+        assertThat(resource(() -> noData).fetchFindings(drafted).getRefusal())
                 .contains("only to someone who may view data");
-        assertThat(resource.fetchDraftFindings(none).getRefusal())
+        assertThat(resource.fetchFindings(none).getRefusal())
                 .contains("no translation left to judge");
-        assertThat(resource.fetchDraftFindings(drafted).getRefusal())
+        assertThat(resource.fetchFindings(drafted).getRefusal())
                 .describedAs("the stream it learned from is gone")
                 .contains("has been deleted");
-        assertThatThrownBy(() -> resource(grants(Map.of())).fetchDraftFindings(drafted))
+        assertThatThrownBy(() -> resource(grants(Map.of())).fetchFindings(drafted))
                 .describedAs("not to a stranger")
                 .isInstanceOf(PermissionException.class);
         Mockito.verifyNoInteractions(streamHeld);
+    }
+
+    /// What the checks found is offered for the translation a run put to use as well as for a draft, since
+    /// advice never stops a translation being put to use and is said nowhere else. It is judged only while
+    /// nothing later has replaced it, or a later run's translation would be passed off as this run's.
+    @Test
+    void whatTheChecksFoundIsJudgedForATranslationInUseUntilItIsReplaced() {
+        // Put to use long before the run's record was last touched
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("serving-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-1", "FIREWALL learned"))
+                .draft(false)
+                .promotedTimeMs(0L)
+                .build());
+        final long putToUse = attemptWithATurn();
+        attempts.closed(putToUse, AttemptStatus.PROMOTED, "Promoted", "serving-1", 0.9, 0L);
+        // Approved over the translation in use, which copies the draft into it and removes the draft's binding
+        final long approved = attemptWithATurn();
+        attempts.closed(approved, AttemptStatus.PROMOTED, "Approved", "draft-gone", 0.9, 0L);
+        final long retracted = attemptWithATurn();
+        attempts.closed(retracted, AttemptStatus.RETRACTED, "Retracted", "serving-1", 0.9, 0L);
+
+        // Each reaches the stream, which no test makes readable, so it is refused for that instead
+        assertThat(resource.fetchFindings(putToUse).getRefusal()).contains("has been deleted");
+        assertThat(resource.fetchFindings(approved).getRefusal())
+                .describedAs("the translation in use is what it was approved into")
+                .contains("has been deleted");
+        assertThat(resource.fetchFindings(retracted).getRefusal()).contains("no translation left to judge");
+
+        // A later run puts another translation to use in the same binding
+        learnerBindings.replace(learner(OURS), "doc-1", Binding.builder()
+                .uuid("serving-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-1", "FIREWALL learned"))
+                .draft(false)
+                .promotedTimeMs(Long.MAX_VALUE)
+                .build());
+
+        assertThat(resource.fetchFindings(putToUse).getRefusal()).contains("a later run has replaced it");
+        assertThat(resource.fetchFindings(approved).getRefusal()).contains("a later run has replaced it");
+    }
+
+    /// Sending a draft back keeps the person's notes as guidance, but only once the draft has been sent back:
+    /// a refusal leaves no note behind that nobody meant to give.
+    @Test
+    void aDraftIsSentBackWithItsNotesKeptAsGuidance() {
+        final Promotion promotion = Mockito.mock(Promotion.class);
+        Mockito.when(stageFactory.promotion()).thenReturn(promotion);
+        Mockito.when(store.readDocument(new DocRef(LearningFlowDoc.TYPE, "doc-1")))
+                .thenReturn(LearningFlowDoc.builder().uuid("doc-1").name("Firewall").build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+
+        resource.sendBack(drafted, new ReasonRequest("The third field is the user's ID."));
+        resource.sendBack(drafted, new ReasonRequest(" "));
+        resource.sendBack(drafted, null);
+
+        Mockito.verify(promotion, Mockito.times(3)).sendBack(Mockito.any(), Mockito.eq("draft-1"), Mockito.any());
+        assertThat(guidance.standing(learner(OURS))).extracting(Guidance.Given::message)
+                .describedAs("empty notes are not kept")
+                .containsExactly("The third field is the user's ID.");
+
+        Mockito.doThrow(new IllegalStateException("Nothing awaits review")).when(promotion)
+                .sendBack(Mockito.any(), Mockito.any(), Mockito.any());
+        assertThatThrownBy(() -> resource.sendBack(drafted, new ReasonRequest("Another note.")))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(guidance.standing(learner(OURS))).hasSize(1);
+        assertThatThrownBy(() -> resource(grants(Map.of(pipeline(OURS), Set.of(DocumentPermission.VIEW))))
+                .sendBack(drafted, new ReasonRequest("A note.")))
+                .describedAs("not by someone who may only view the pipeline")
+                .isInstanceOf(PermissionException.class);
     }
 
     /// Approving, retracting or giving up changes what serves a pipeline, so an auditor must see which it was,

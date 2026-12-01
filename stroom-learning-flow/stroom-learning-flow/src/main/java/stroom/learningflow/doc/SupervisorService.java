@@ -27,6 +27,7 @@ import stroom.learningflow.learning.TargetSchemas;
 import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AmendTurnRequest;
 import stroom.learningflow.shared.AttemptCriteria;
+import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.BacklogStream;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.DraftFindings;
@@ -84,6 +85,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -466,8 +468,9 @@ public class SupervisorService {
     }
 
     /// Works out what each check finds when the translation a session wrote is judged again over the stream
-    /// it learned from, for a person deciding whether to approve it. Requires VIEW on its pipeline, and
-    /// permission to view data, since the findings quote the stream.
+    /// it learned from, for a person deciding whether to approve it, or wanting to know what advice one put to
+    /// use fell short of. Advice never stops a translation being put to use, so this is the only place it is
+    /// said. Requires VIEW on its pipeline, and permission to view data, since the findings quote the stream.
     ///
     /// The findings are worked out again rather than stored, for the same reason as a session's prompts
     /// ([#fetchPrompt]). The translation is judged by the Learning Flow's checks as they are now; nothing is
@@ -475,18 +478,16 @@ public class SupervisorService {
     ///
     /// @param id The session's id.
     /// @return What each check found, or why it can't be shown.
-    public DraftFindings fetchDraftFindings(final long id) {
+    public DraftFindings fetchFindings(final long id) {
         final Recorded attempt = read(id);
         if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
             return DraftFindings.refused("What the checks found quotes the stream's own text, so it is shown "
                                          + "only to someone who may view data.");
         }
-        final Optional<Binding> binding = attempt.bindingUuid() == null
-                ? Optional.empty()
-                : learnerBindingsProvider.get().byUuid(attempt.bindingUuid()).map(LearnerBindings.Held::binding);
+        final Optional<Binding> binding = translationOf(attempt);
         if (binding.isEmpty()) {
-            return DraftFindings.refused("This run has no translation left to judge: it wrote none, or it has "
-                                         + "since been approved, rejected or retracted.");
+            return DraftFindings.refused("This run has no translation left to judge: it wrote none, what it "
+                                         + "wrote was rejected or removed, or a later run has replaced it.");
         }
         if (attempt.attempt().isImprovement() || attempt.attempt().inputId() == null) {
             return DraftFindings.refused("This run improved a translation from the records it was accepted on "
@@ -555,6 +556,31 @@ public class SupervisorService {
         final String by = securityContextProvider.get().getUserIdentityForAudit();
         stageFactoryProvider.get().promotion().reject(documentOf(attempt), bindingOf(attempt), request.getReason(),
                 by);
+        return detail(read(id));
+    }
+
+    /// Sends the draft a session wrote back to be learned again, recording who sent it back. The draft is
+    /// discarded and its learner learns again from its next stream, rather than being given up as a rejection
+    /// gives it up. Any notes are kept as guidance for the learner, which every question asked about it from
+    /// now on carries, the relearning's among them. Requires EDIT on its pipeline, and the pipeline must still
+    /// run under the session's document.
+    ///
+    /// @param id      The session's id.
+    /// @param request Notes for the AI, which may be empty.
+    /// @return The session as it now stands.
+    public SupervisorAttempt sendBack(final long id, final ReasonRequest request) {
+        final Recorded attempt = stillUnder(live(change(id)));
+        final String by = securityContextProvider.get().getUserIdentityForAudit();
+        final Learner learner = attempt.attempt().learner();
+        stageFactoryProvider.get().promotion().sendBack(documentOf(attempt), bindingOf(attempt), by);
+        // The notes are kept only once the draft has been sent back, so that a refusal (the draft decided by
+        // someone else meanwhile) leaves no guidance behind that nobody meant to give
+        final String notes = request == null
+                ? null
+                : request.getReason();
+        if (!NullSafe.isBlankString(notes)) {
+            guidanceProvider.get().given(learner, runningDocument(learner), notes, by);
+        }
         return detail(read(id));
     }
 
@@ -971,6 +997,33 @@ public class SupervisorService {
             throw new IllegalStateException("Attempt " + attempt.id() + " drafted no binding to decide about");
         }
         return attempt.bindingUuid();
+    }
+
+    /// The translation a session wrote, as it stands: its draft while that awaits review, or the translation
+    /// serving its learner once the session put it to use, itself or by being approved. Approving a draft
+    /// over a translation already in use copies it into that translation and removes the draft's binding,
+    /// which is why the serving binding is looked for. Empty where the session wrote none, where what it
+    /// wrote was rejected or retracted, or where a later session has put a translation to use since, which
+    /// judging would mistake for this one's.
+    private Optional<Binding> translationOf(final Recorded attempt) {
+        if (attempt.bindingUuid() == null
+            || (attempt.status() != AttemptStatus.AWAITING_REVIEW && attempt.status() != AttemptStatus.PROMOTED)) {
+            return Optional.empty();
+        }
+        final LearnerBindings bindings = learnerBindingsProvider.get();
+        final Optional<Binding> written = bindings.byUuid(attempt.bindingUuid()).map(LearnerBindings.Held::binding);
+        if (attempt.status() == AttemptStatus.AWAITING_REVIEW) {
+            return written.filter(Binding::isDraft);
+        }
+        // Put to use when the session closed, or when it was approved, whichever came later. A translation
+        // put to use after that was put to use by a later session
+        final long decidedMs = Math.max(attempt.updateTimeMs(),
+                Objects.requireNonNullElse(attempt.review().reviewedTimeMs(), 0L));
+        return written.or(() -> bindings.forLearner(attempt.attempt().learner()).stream()
+                        .filter(binding -> !binding.isDraft())
+                        .findFirst())
+                .filter(binding -> !binding.isDraft())
+                .filter(binding -> binding.getPromotedTimeMs() == null || binding.getPromotedTimeMs() <= decidedMs);
     }
 
     /// The Learning Flow a session ran under, which must still exist for anything to be done to it.

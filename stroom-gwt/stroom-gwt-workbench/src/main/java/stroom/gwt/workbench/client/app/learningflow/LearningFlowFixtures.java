@@ -310,7 +310,7 @@ final class LearningFlowFixtures {
     }
 
     // How the firewall's new translation was judged: two gates passed, one advice check met and one advice
-    // check fallen short of.
+    // check fallen short of. A run scores the average of its checks, so this one scores 0.825, shown as 83%.
     private static final String EVIDENCE = """
             "evidence": [
               {"check": "COMPILE", "state": "GATE", "score": 1.0, "threshold": 1.0},
@@ -321,8 +321,8 @@ final class LearningFlowFixtures {
 
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7`: the firewall's run, with its new translation
     /// waiting for a person to approve it, and how it was judged.
-    static final String AWAITING_REVIEW = firewallRun("Awaiting review", "Awaiting review, scored 0.88", "null")
-            .replace("\"turns\": ", "\"score\": 0.88, \"bindingUuid\": \"b-7\", " + EVIDENCE + "\"turns\": ");
+    static final String AWAITING_REVIEW = firewallRun("Awaiting review", "Awaiting review, scored 0.825", "null")
+            .replace("\"turns\": ", "\"score\": 0.825, \"bindingUuid\": \"b-7\", " + EVIDENCE + "\"turns\": ");
 
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft`: what the firewall's draft is made of, a
     /// fragment for raw text that starts with its parser, so it can be stepped through.
@@ -340,7 +340,7 @@ final class LearningFlowFixtures {
               "documents": [{"type": "XSLT", "uuid": "x-7", "name": "FIREWALL learned 2-xsltFilter"}],
               "steppable": false}""";
 
-    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft/findings`: what the checks found when the
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings`: what the checks found when the
     /// firewall's draft was judged again. The times advice fell short on more records than are listed,
     /// completeness passed but says what was skipped, and compile had nothing to say.
     static final String FINDINGS = """
@@ -359,7 +359,7 @@ final class LearningFlowFixtures {
 
     /// The same run after a person approved it, recording who approved it and when.
     static final String APPROVED = firewallRun("Promoted", "Approved", "null")
-            .replace("\"turns\": ", "\"score\": 0.88, \"bindingUuid\": \"b-7\", " + EVIDENCE
+            .replace("\"turns\": ", "\"score\": 0.825, \"bindingUuid\": \"b-7\", " + EVIDENCE
                                     + "\"reviewedBy\": \"jo\", \"reviewedTimeMs\": 1761900000000, \"turns\": ");
 
     /// Builds the firewall pipeline's learners ([#FIREWALL_LEARNER]) with the learner given up for the given
@@ -514,7 +514,7 @@ final class LearningFlowFixtures {
                                                final String draft,
                                                final String findings) {
         return editorRoutes(builder, doc, firewall)
-                .get("/learningFlowSupervisor/v1/attempts/7/draft/findings", RestReply.json(findings))
+                .get("/learningFlowSupervisor/v1/attempts/7/findings", RestReply.json(findings))
                 .get("/learningFlowSupervisor/v1/attempts/7/draft", RestReply.json(draft))
                 .get("/learningFlowSupervisor/v1/pipelines/p-1/learners", RestReply.json(firewallLearners))
                 .get("/learningFlowSupervisor/v1/pipelines/p-3/learners",

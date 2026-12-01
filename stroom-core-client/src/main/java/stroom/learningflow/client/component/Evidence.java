@@ -84,6 +84,14 @@ public final class Evidence {
                 .toString();
     }
 
+    /// Whether a translation fell short of any check, gate or advice.
+    ///
+    /// @param results The translation's result on each check, or null for none.
+    /// @return Whether any check wasn't met.
+    public static boolean fellShort(final List<CheckResult> results) {
+        return !shortOf(results, true).isEmpty() || !shortOf(results, false).isEmpty();
+    }
+
     /// Describes who approved or rejected a run's translation, and when, e.g.
     /// "Approved by jo, 23 Nov 2026 10:12".
     ///

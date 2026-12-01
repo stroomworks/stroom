@@ -166,9 +166,18 @@ public final class SupervisorActions {
     /// what they want and no particular turn is to blame. The learner's next stream starts a relearning,
     /// and the serving binding goes on serving until the relearning finishes.
     ///
+    /// A learner with a draft awaiting review is refused. No session opens for it while the draft waits, and
+    /// approving or rejecting the draft resets the learner, so the mark would be dropped unseen; sending the
+    /// draft back ([Promotion#sendBack]) is the way to have it learned again.
+    ///
     /// @param learner The learner to send back.
     /// @param reason  Why, in the person's words; the learner's next session opens with it.
     public void relearn(final LearningFlowDoc doc, final Learner learner, final String reason) {
+        final Optional<String> draft = states.draftAwaiting(learner);
+        if (draft.isPresent()) {
+            throw new IllegalStateException("Draft binding " + draft.get() + " awaits review: send it back, "
+                                            + "which discards it and learns the feed again");
+        }
         if (states.reasonGivenUp(learner).isPresent()) {
             // Marking alone would have no effect on a given-up learner, because every path checks for a
             // give-up first and errors the stream before it looks at the mark. Sending a learner back

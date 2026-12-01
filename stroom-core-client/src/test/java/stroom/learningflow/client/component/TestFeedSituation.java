@@ -68,9 +68,30 @@ class TestFeedSituation {
         assertThat(situation.getHeadline()).isEqualTo("A new translation is ready for you to check");
         assertThat(situation.getDetail()).isEqualTo("It scored 94%. Approving it puts it to "
                                                     + "use and tries the 2 waiting streams again.");
-        assertThat(situation.getPrimary()).containsExactly(FeedAction.APPROVE, FeedAction.REJECT);
-        // While a draft awaits review, Give up is not offered; rejecting the draft is the way to stop
-        assertThat(situation.getMore()).contains(FeedAction.RELEARN).doesNotContain(FeedAction.GIVE_UP);
+        assertThat(situation.getPrimary())
+                .containsExactly(FeedAction.APPROVE, FeedAction.SEND_BACK, FeedAction.REJECT);
+        // While a draft awaits review, neither Give up nor Learn again is offered: the server refuses both,
+        // and rejecting the draft or sending it back is the way to stop or to learn again
+        assertThat(situation.getMore()).doesNotContain(FeedAction.GIVE_UP, FeedAction.RELEARN);
+    }
+
+    /// Learn again only marks the feed, and nothing happens until its next stream; without this the tab
+    /// would look as if asking had done nothing.
+    @Test
+    void aTranslationMarkedToLearnAgainSaysItWillFromItsNextStream() {
+        final SupervisorLearner marked = learner(LearnerState.SERVING, "b-1", 0)
+                .relearning("Sent back to be learned again by jo");
+        final FeedSituation situation = FeedSituation.of(marked, run(AttemptStatus.PROMOTED, List.of()), DOC, NOW);
+        assertThat(situation.getChip()).isEqualTo("Learning");
+        assertThat(situation.getTone()).isEqualTo(Tone.INFO);
+        assertThat(situation.getHeadline()).isEqualTo("Learning again from its next stream");
+        assertThat(situation.getDetail()).isEqualTo("Sent back to be learned again by jo. It goes on translating "
+                                                    + "as it does now until a stream of at least 10 records comes "
+                                                    + "in to learn from.");
+        assertThat(FeedSituation.relearning(marked, null))
+                .describedAs("without its Learning Flow, the minimum isn't known")
+                .isEqualTo("Sent back to be learned again by jo. It goes on translating as it does now until its "
+                           + "next stream comes in to learn from.");
     }
 
     @Test

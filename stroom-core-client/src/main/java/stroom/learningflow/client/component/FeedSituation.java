@@ -123,7 +123,7 @@ public final class FeedSituation {
             return build(Tone.WARNING, "Approve",
                     "A new translation is ready for you to check",
                     said.toString(),
-                    available, List.of(FeedAction.APPROVE, FeedAction.REJECT));
+                    available, List.of(FeedAction.APPROVE, FeedAction.SEND_BACK, FeedAction.REJECT));
         }
         if (status == AttemptStatus.PARKED) {
             final String error = error(run);
@@ -200,6 +200,14 @@ public final class FeedSituation {
                             ? "Learning: waiting for a stream to learn from"
                             : "Learning again from its next stream",
                     waiting,
+                    available, List.of());
+        }
+        if (learner.getState() == LearnerState.SERVING && learner.getRelearnReason() != null) {
+            // Marked to learn again: nothing happens until the feed's next stream, so the tab says so, or
+            // asking for it would look as if it had done nothing
+            return build(Tone.INFO, "Learning",
+                    "Learning again from its next stream",
+                    relearning(learner, doc),
                     available, List.of());
         }
         if (learner.getState() == LearnerState.SERVING) {
@@ -401,6 +409,25 @@ public final class FeedSituation {
                 : run.getDecision();
     }
 
+    /// Says why a feed that translates is to be learned again, and when that will happen, e.g. "Sent back to
+    /// be learned again by jo. It goes on translating as it does now until a stream of at least 10 records
+    /// comes in to learn from."
+    ///
+    /// @param learner The feed's learner row, marked to learn again.
+    /// @param doc     Its Learning Flow, or null if it couldn't be read.
+    /// @return The sentences.
+    static String relearning(final SupervisorLearner learner, final LearningFlowDoc doc) {
+        final String reason = learner.getRelearnReason();
+        final String why = reason.endsWith(".")
+                ? reason
+                : reason + ".";
+        return why + " It goes on translating as it does now until "
+               + (doc == null
+                ? "its next stream comes in to learn from."
+                : "a stream of at least " + PlainWords.count(doc.getMinRecordsToLearn(), "record")
+                  + " comes in to learn from.");
+    }
+
     // Returns the actions the server would allow now
     private static Set<FeedAction> available(final SupervisorLearner learner, final SupervisorAttempt run) {
         final Set<FeedAction> available = EnumSet.noneOf(FeedAction.class);
@@ -411,6 +438,7 @@ public final class FeedSituation {
                 : run.getStatus();
         if (live && status == AttemptStatus.AWAITING_REVIEW) {
             available.add(FeedAction.APPROVE);
+            available.add(FeedAction.SEND_BACK);
             available.add(FeedAction.REJECT);
         }
         if (live && status == AttemptStatus.PARKED) {
@@ -427,7 +455,9 @@ public final class FeedSituation {
         if (serving) {
             available.add(FeedAction.IMPROVE);
         }
-        if (live) {
+        // The server refuses this while a draft awaits review, as the draft holds the learner until it is
+        // decided; sending the draft back is the way to learn again
+        if (live && status != AttemptStatus.AWAITING_REVIEW) {
             available.add(FeedAction.RELEARN);
         }
         // The server refuses this while a draft awaits review; rejecting the draft is the way to stop

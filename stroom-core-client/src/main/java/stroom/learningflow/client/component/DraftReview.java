@@ -48,6 +48,9 @@ public final class DraftReview {
                                                + "regression set, so it can differ from the scores above.";
     /// Said where no check had anything to say.
     public static final String NOTHING_FOUND = "None of the checks had anything to say about it.";
+    /// Said under the scores where a check fell short, since what it said is folded away.
+    public static final String FELL_SHORT = "Open What the checks found to read what the checks it fell short of "
+                                            + "said.";
 
     private DraftReview() {
         // Static utility
@@ -103,6 +106,21 @@ public final class DraftReview {
                 ordered.add(finding);
             }
         }
+    }
+
+    /// Whether what the checks found can be asked for about a run's translation: its draft while that waits
+    /// for review, or the translation it put to use. Either way it must have learned from a stream, to be
+    /// judged over it again, and been judged, for there to be scores to explain. The server may still refuse,
+    /// e.g. where a later run has replaced what this one put to use, and says why.
+    ///
+    /// @param run The run shown, or null.
+    /// @return Whether to offer *What the checks found*.
+    public static boolean findingsWanted(final SupervisorAttempt run) {
+        return run != null
+               && (run.getStatus() == AttemptStatus.AWAITING_REVIEW || run.getStatus() == AttemptStatus.PROMOTED)
+               && run.getBindingUuid() != null
+               && run.getInputId() != null
+               && !NullSafe.isEmptyCollection(run.getEvidence());
     }
 
     /// Whether a run has a draft waiting for someone to approve or reject it, which is when the section is

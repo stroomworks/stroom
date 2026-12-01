@@ -130,6 +130,10 @@ class TestLearningPipelinesDao {
         assertThat(servingRow.getRollingScore()).isEqualTo(0.9);
         assertThat(servingRow.getRecords()).isEqualTo(10);
         assertThat(servingRow.getGuidanceCount()).isEqualTo(1);
+        assertThat(servingRow.getRelearnReason())
+                .describedAs("marked to learn again, it goes on serving until its next stream")
+                .isEqualTo("Sent back to be learned again by jo");
+        assertThat(listed.getFirst().getRelearnReason()).isNull();
         assertThat(servingRow.getDoc().getUuid()).isEqualTo(doc);
         assertThat(listed.getFirst().getGivenUpReason()).isEqualTo("Unlearnable");
         assertThat(listed.get(1).getOldestWaitMs()).isNotNull();
@@ -218,6 +222,7 @@ class TestLearningPipelinesDao {
         bindings.append(serving, doc, binding("serving", false, 0.93));
         learnerStates.scored(serving, doc, 0.9, 10, 10);
         said.given(serving, doc, "Times are local.", "jo");
+        learnerStates.markForRelearning(serving, doc, "Sent back to be learned again by jo");
 
         sessions.opened(new Attempt(learning, doc, "DOOR", "Raw Events", 1L, "node-1",
                 PromotionMode.AUTOMATIC, Long.MAX_VALUE), 1_000L);
