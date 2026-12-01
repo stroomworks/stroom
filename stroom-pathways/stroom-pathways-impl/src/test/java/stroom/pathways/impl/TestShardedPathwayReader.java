@@ -20,12 +20,18 @@ import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.node.api.NodeInfo;
 import stroom.pathways.shared.FindPathwayCriteria;
+import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwaysDoc;
+import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.DeniedLock;
+import stroom.pathways.shared.pathway.HistoryBar;
+import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.planb.impl.PlanBConstants;
 import stroom.planb.impl.PlanBPaths;
 import stroom.planb.impl.dao.LmdbWriter;
@@ -360,6 +366,116 @@ class TestShardedPathwayReader {
                 // 0: nothing is stored under this name yet, so there is no size to go on.
                 new PathwaySerde(BYTE_BUFFER_FACTORY).writePathway(pathway, 0, value ->
                         db.getPathways().insert(writer, key, value));
+                writer.commit();
+            }
+            return true;
+        });
+    }
+
+    @Test
+    void refusedChangesStandInThePlotBesideTheOnesThatTook() throws IOException {
+        final String name = "GET /refused";
+        final long now = System.currentTimeMillis();
+        // Two refusals on one trace and one on another. A trace is refused all it is refused at the
+        // one moment it was processed, so the pair share a time and a slice; the bar counts distinct
+        // traces, so that pair counts once and the plot shows two refused where three refusals were.
+        writePathwayWithViolations(name, List.of(
+                violation("traceA", "nodeA", now),
+                violation("traceA", "nodeA", now),
+                violation("traceB", "nodeB", now)));
+
+        final List<HistoryBar> bars = changeBars(name, null);
+
+        assertThat(bars.stream().mapToLong(HistoryBar::getRefusedCount).sum())
+                .as("two distinct traces were refused, the pair on one trace counting once")
+                .isEqualTo(2L);
+        assertThat(bars.stream().mapToLong(HistoryBar::getCount).sum())
+                .as("nothing was applied, so the blue half of every bar is empty")
+                .isEqualTo(0L);
+    }
+
+    @Test
+    void theRefusedPlotCanBeCountedOverOneNode() throws IOException {
+        final String name = "GET /refused-node";
+        final long now = System.currentTimeMillis();
+        writePathwayWithViolations(name, List.of(
+                violation("traceA", "nodeA", now),
+                violation("traceB", "nodeB", now + 10)));
+
+        assertThat(refused(changeBars(name, "nodeA")))
+                .as("only the refusal on the node narrowed to")
+                .isEqualTo(1L);
+        assertThat(refused(changeBars(name, "not a node of this pathway")))
+                .as("a node nothing was refused on leaves the refused side empty")
+                .isEqualTo(0L);
+        assertThat(refused(changeBars(name, null)))
+                .as("and both when nothing is narrowed to")
+                .isEqualTo(2L);
+    }
+
+    private static long refused(final List<HistoryBar> bars) {
+        return bars.stream().mapToLong(HistoryBar::getRefusedCount).sum();
+    }
+
+    // The change side of the plot only, for one pathway narrowed to one node or to none. The day
+    // side is never narrowed and carries no refusals, so it is left out.
+    private List<HistoryBar> changeBars(final String name, final String plotNode) throws IOException {
+        return reader.findMutations(doc,
+                        new FindPathwayMutationCriteria(new PageRequest(0, 0), List.of(), null, name,
+                                null, plotNode))
+                .getBars().stream()
+                .filter(bar -> !bar.isWholeDay())
+                .toList();
+    }
+
+    // A refusal with no model behind it, which is all the plot needs of one: the trace it came from
+    // and when it happened. Both enums are set because the serde writes them as a byte each and will
+    // not take a gap, the way a real node-discovery refusal always carries them.
+    private static PathwayViolation violation(final String traceId,
+                                              final String nodeUuid,
+                                              final long ms) {
+        return new PathwayViolation(
+                0L,
+                NanoTime.ofMillis(ms),
+                NanoTime.ofMillis(ms),
+                -1,
+                traceId,
+                "span",
+                List.of("root", "node"),
+                nodeUuid,
+                null,
+                MutationType.NODE_ADDED,
+                false,
+                null,
+                null,
+                DeniedLock.NODE_DISCOVERY);
+    }
+
+    // Writes a pathway and a run of refusals through the shard store, so they go to the shared
+    // filesystem the way the consumer puts them there and the reader copies them back down.
+    private void writePathwayWithViolations(final String name,
+                                            final List<PathwayViolation> violations)
+            throws IOException {
+        shardStore.withShard(doc, shardOf(name), localDir -> {
+            try (final PathwaysDb db = PathwaysDb.create(localDir, BYTE_BUFFERS, false);
+                    final LmdbWriter writer = db.createWriter()) {
+                final Instant now = Instant.now();
+                final Pathway pathway = Pathway.builder()
+                        .name(name)
+                        .createTime(NanoTimeUtil.fromInstant(now))
+                        .updateTime(NanoTimeUtil.fromInstant(now))
+                        .lastUsedTime(NanoTimeUtil.fromInstant(now))
+                        .pathKey(new NamePathKey(name))
+                        .root(new PathNode(name))
+                        .build();
+                final byte[] keyBytes = name.getBytes(StandardCharsets.UTF_8);
+                final ByteBuffer key = ByteBuffer.allocateDirect(keyBytes.length);
+                key.put(keyBytes).flip();
+                final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
+                serde.writePathway(pathway, 0, value -> db.getPathways().insert(writer, key, value));
+                // modelSequence 0 and source -1: a refusal needs neither to stand in the plot, which
+                // reads it by trace and by time alone.
+                new ViolationLog(BYTE_BUFFERS, serde).append(writer, db, keyBytes, violations, 0L, -1);
                 writer.commit();
             }
             return true;

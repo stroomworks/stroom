@@ -251,6 +251,12 @@ public class ShardedPathwayReader {
         final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
         final byte[] keyBytes = name.getBytes(StandardCharsets.UTF_8);
         final List<PathwayMutation> live = new ArrayList<>();
+        // The refused changes, read here so the plot over the rows can stack them onto the ones that
+        // took. Read from the live shard alone because that is where all of them are: a refusal is
+        // never archived into a week bucket the way a change is, and never pruned, so the live shard
+        // holds the whole of a pathway's refusals however old. The list itself is shown by its own
+        // query — this read feeds the plot, not the table.
+        final List<PathwayViolation> violations = new ArrayList<>();
         // The model's own row as well as its changes, because where the range reaches back past the
         // moment it came into being there are no changes to list for those days and they have to be
         // worked out instead.
@@ -263,6 +269,7 @@ public class ShardedPathwayReader {
                 return null;
             }));
             live.addAll(mutationLog.read(db.getMutations(), keyBytes));
+            violations.addAll(violationLog.read(db.getViolations(), keyBytes));
             return null;
         });
 
@@ -286,6 +293,9 @@ public class ShardedPathwayReader {
         final List<PathwayMutation> mutations = new ArrayList<>(joinedChanges(live, archived));
         if (window != null) {
             mutations.removeIf(mutation -> outside(mutation, window));
+            // The same range the changes are held to, so a refusal only counts towards the plot where
+            // the slice it falls in is one the plot is drawing.
+            violations.removeIf(violation -> outside(violation, window));
         }
 
         final List<HistoryRow> rows = new ArrayList<>(
@@ -310,7 +320,7 @@ public class ShardedPathwayReader {
         return new PathwayMutationResultPage(page, pageResponse,
                 bound(window, TimeFilter::getFrom, 0L),
                 bound(window, TimeFilter::getTo, Long.MAX_VALUE),
-                bars(rows, window, found[0], criteria.getPlotNode()));
+                bars(rows, window, found[0], criteria.getPlotNode(), violations));
     }
 
     /**
@@ -508,12 +518,15 @@ public class ShardedPathwayReader {
     private static List<HistoryBar> bars(final List<HistoryRow> rows,
                                          final TimeFilter window,
                                          final Pathway pathway,
-                                         final String plotNode) {
+                                         final String plotNode,
+                                         final List<PathwayViolation> violations) {
         // The day side is not narrowed, because the table does not narrow it either: filtering to a
         // node takes changes out of the list and leaves the days alone, and a plot that answered
-        // differently from the rows under it would be the thing this was meant to fix.
+        // differently from the rows under it would be the thing this was meant to fix. It takes no
+        // refusals either: a refusal is made against a model that already exists, so it has no place
+        // in the days before the model came into being.
         final List<HistoryBar> bars = new ArrayList<>(dayBars(rows, pathway));
-        bars.addAll(changeBars(rows, window, plotNode));
+        bars.addAll(changeBars(rows, window, plotNode, violations));
         return bars;
     }
 
@@ -574,15 +587,24 @@ public class ShardedPathwayReader {
 
     private static List<HistoryBar> changeBars(final List<HistoryRow> rows,
                                                final TimeFilter window,
-                                               final String plotNode) {
+                                               final String plotNode,
+                                               final List<PathwayViolation> violations) {
         // Where the slices fall is worked out over every row, narrowed or not, so that turning the
         // filter on changes the heights and leaves the bars themselves where they were. Worked out
         // over the narrowed rows instead, the plot would rescale under the reader and the bar they
-        // were looking at would move.
+        // were looking at would move. The refusals go in the same reckoning: a slice exists wherever
+        // the model was taught or refused, so a window that caught only refusals still gets its bars.
         long first = Long.MAX_VALUE;
         long last = Long.MIN_VALUE;
         for (final HistoryRow row : rows) {
             final Long at = appliedAt(row);
+            if (at != null) {
+                first = Math.min(first, at);
+                last = Math.max(last, at);
+            }
+        }
+        for (final PathwayViolation violation : violations) {
+            final Long at = refusedAt(violation);
             if (at != null) {
                 first = Math.min(first, at);
                 last = Math.max(last, at);
@@ -614,12 +636,53 @@ public class ShardedPathwayReader {
                 counted.get(i).add(PathwayMutation.groupOf((PathwayMutation) row));
             }
         }
+        // The refused side, kept apart so each bar can stack the two. Counted by trace as well, so a
+        // trace refused many things in one slice still counts once - the same way a trace that taught
+        // many counts once on the applied side. A trace that both taught and was refused in a slice
+        // falls in both sets and stands in both halves of the bar, which is the "mixed" trace the
+        // table tints between the two.
+        final List<Set<String>> refused = new ArrayList<>(CHANGE_BARS);
+        for (int i = 0; i < CHANGE_BARS; i++) {
+            refused.add(new HashSet<>());
+        }
+        for (final PathwayViolation violation : violations) {
+            final Long at = refusedAt(violation);
+            if (at != null && touches(violation, plotNode)) {
+                final int i = (int) Math.min(CHANGE_BARS - 1, (at - first) / width);
+                refused.get(i).add(groupOf(violation));
+            }
+        }
         final List<HistoryBar> bars = new ArrayList<>(CHANGE_BARS);
         for (int i = 0; i < CHANGE_BARS; i++) {
             final long start = first + ((long) i * width);
-            bars.add(new HistoryBar(start, (start + width) - 1, (long) counted.get(i).size(), false));
+            bars.add(new HistoryBar(start, (start + width) - 1,
+                    (long) counted.get(i).size(), (long) refused.get(i).size(), false));
         }
         return bars;
+    }
+
+    // The trace a refusal groups under, which is its own trace id - the same id the trace's changes
+    // group under, so a trace that both taught and was refused stacks in one bar. A refusal with no
+    // trace (a node discovery that never reached a node) stands on its own by when it happened.
+    private static String groupOf(final PathwayViolation violation) {
+        return violation.getTraceId() != null
+                ? violation.getTraceId()
+                : "violation:" + NullSafe.get(violation.getTime(), NanoTime::toEpochNanos);
+    }
+
+    // The node filter for a refusal: shown where nothing is narrowed to, or where the refusal was on
+    // the node being narrowed to. A node-discovery refusal reached no node, so it has no uuid and
+    // drops out the moment anything is narrowed to - the same as the table's own filter.
+    private static boolean touches(final PathwayViolation violation, final String plotNode) {
+        return plotNode == null || plotNode.equals(violation.getNodeUuid());
+    }
+
+    // When the learner refused a change, or null where the refusal carries no time. The same clock
+    // the applied side runs on, so a refusal falls in the slice beside the changes it sat among.
+    private static Long refusedAt(final PathwayViolation violation) {
+        return violation.getTime() == null
+                ? null
+                : violation.getTime().toEpochMillis();
     }
 
     // When the learner took a change in, or null for anything that is not a change. The plot runs on
@@ -1426,6 +1489,15 @@ public class ShardedPathwayReader {
 
     private static boolean outside(final PathwayMutation mutation, final TimeFilter window) {
         final NanoTime time = mutation.getTime();
+        if (time == null) {
+            return false;
+        }
+        final long at = time.toEpochMillis();
+        return at < window.getFrom() || at > window.getTo();
+    }
+
+    private static boolean outside(final PathwayViolation violation, final TimeFilter window) {
+        final NanoTime time = violation.getTime();
         if (time == null) {
             return false;
         }

@@ -396,20 +396,36 @@ public class HistogramWidget extends Composite {
                 final long against = bar.isWholeDay()
                         ? dayMax
                         : changeMax;
-                final double heightPct = bar.getCount() == 0 || against <= 0
+                final double left = i * barWidthPct;
+                // The applied side: the blue bar, or the hatched day-wide one. It sits on the floor of
+                // the plot, which is where the stylesheet stands a bar unless it is told otherwise.
+                final double appliedPct = bar.getCount() == 0 || against <= 0
                         ? 0D
                         : (bar.getCount() * 100D) / against;
-                final String minHeight = bar.getCount() > 0
-                        ? " min-height: 3px;"
-                        : "";
                 plot.div("",
                         Attribute.className(bar.isWholeDay()
                                 ? "histogram-bar histogram-bar--day"
                                 : "histogram-bar"),
                         Attribute.title(titleOf(bar)),
                         new Attribute("data-bucket-index", String.valueOf(i)),
-                        Attribute.style("left: " + (i * barWidthPct) + "%; width: " + barWidthPct
-                                + "%; height: " + heightPct + "%;" + minHeight));
+                        Attribute.style("left: " + left + "%; width: " + barWidthPct
+                                + "%; height: " + appliedPct + "%;"
+                                + (bar.getCount() > 0 ? " min-height: 3px;" : "")));
+
+                // The refused side, stacked red on top. Its floor is lifted to the height of the blue
+                // bar below it, so the two touch and read as one bar. Only the change side carries one
+                // - a day-wide bar refuses nothing - and only where something was refused in the
+                // slice. The same bucket index as the blue half, so a click on either zooms the slice.
+                if (!bar.isWholeDay() && bar.getRefusedCount() > 0 && against > 0) {
+                    final double refusedPct = (bar.getRefusedCount() * 100D) / against;
+                    plot.div("",
+                            Attribute.className("histogram-bar histogram-bar--violation"),
+                            Attribute.title(titleOf(bar)),
+                            new Attribute("data-bucket-index", String.valueOf(i)),
+                            Attribute.style("left: " + left + "%; width: " + barWidthPct
+                                    + "%; bottom: " + appliedPct + "%; height: " + refusedPct
+                                    + "%; min-height: 3px;"));
+                }
             }
             // Last, so it stands over the bars rather than behind them. Always there, and put in its
             // place below once the plot exists.
@@ -437,8 +453,14 @@ public class HistogramWidget extends Composite {
     private long tallest(final boolean wholeDay) {
         long most = 0L;
         for (final HistoryBar bar : bars) {
-            if (bar.isWholeDay() == wholeDay && bar.getCount() > most) {
-                most = bar.getCount();
+            if (bar.isWholeDay() == wholeDay) {
+                // The stacked total, so the tallest stack fills the axis rather than its blue half
+                // alone leaving the red standing off the top. A day-wide bar refuses nothing, so on
+                // that side this is its plain count.
+                final long total = bar.getCount() + bar.getRefusedCount();
+                if (total > most) {
+                    most = total;
+                }
             }
         }
         return most;
@@ -450,8 +472,11 @@ public class HistogramWidget extends Composite {
         if (bar.isWholeDay()) {
             return days(bar) + ": " + bar.getCount();
         }
+        // Both counts named, because the bar stacks both: the traces the model learnt from in the
+        // slice and the traces it refused.
         return dateTimeFormatter.format(bar.getFromMs()) + " – "
-               + dateTimeFormatter.format(bar.getToMs()) + ": " + bar.getCount();
+               + dateTimeFormatter.format(bar.getToMs()) + ": "
+               + bar.getCount() + " applied, " + bar.getRefusedCount() + " refused";
     }
 
     // The date a day-wide bar stands for, or both of its dates where it stands for a stretch of

@@ -37,6 +37,12 @@ import java.util.Objects;
  * the number of rows opening that day shows. The plot therefore scales each side against its own
  * tallest bar rather than against one shared number, and {@link #isWholeDay()} is what tells it
  * which side a bar is on.
+ *
+ * <p>A change bar carries a second count beside the first: {@link #getCount()} is the distinct
+ * traces that taught the model in the bar, and {@link #getRefusedCount()} the distinct traces it
+ * refused. The plot stacks the refused count red over the applied count blue, so one bar says both
+ * what the model learnt in that slice and what it would not. A day bar refuses nothing - a refusal
+ * is made against a model that already exists - so its refused count is always zero.
  */
 @JsonInclude(Include.NON_NULL)
 public class HistoryBar {
@@ -48,6 +54,13 @@ public class HistoryBar {
     private final long toMs;
     @JsonProperty
     private final long count;
+    /**
+     * Distinct traces refused in this bar, stacked red over the applied {@link #count}. Always zero
+     * on a whole-day bar: a refusal is made against a model that already exists, so it has no place
+     * in the days before the model came into being.
+     */
+    @JsonProperty
+    private final long refusedCount;
     @JsonProperty
     private final boolean wholeDay;
 
@@ -55,11 +68,24 @@ public class HistoryBar {
     public HistoryBar(@JsonProperty("fromMs") final Long fromMs,
                       @JsonProperty("toMs") final Long toMs,
                       @JsonProperty("count") final Long count,
+                      @JsonProperty("refusedCount") final Long refusedCount,
                       @JsonProperty("wholeDay") final Boolean wholeDay) {
         this.fromMs = Objects.requireNonNullElse(fromMs, 0L);
         this.toMs = Objects.requireNonNullElse(toMs, 0L);
         this.count = Objects.requireNonNullElse(count, 0L);
+        this.refusedCount = Objects.requireNonNullElse(refusedCount, 0L);
         this.wholeDay = Objects.requireNonNullElse(wholeDay, false);
+    }
+
+    /**
+     * A bar that refuses nothing: the whole-day bars, and the equal-width buckets of the traces
+     * list, neither of which stacks a refused count.
+     */
+    public HistoryBar(final Long fromMs,
+                      final Long toMs,
+                      final Long count,
+                      final Boolean wholeDay) {
+        this(fromMs, toMs, count, 0L, wholeDay);
     }
 
     public long getFromMs() {
@@ -72,6 +98,14 @@ public class HistoryBar {
 
     public long getCount() {
         return count;
+    }
+
+    /**
+     * Distinct traces refused in this bar, stacked red over the applied {@link #getCount()}. Always
+     * zero on a whole-day bar.
+     */
+    public long getRefusedCount() {
+        return refusedCount;
     }
 
     /**
@@ -96,17 +130,18 @@ public class HistoryBar {
         return fromMs == other.fromMs
                && toMs == other.toMs
                && count == other.count
+               && refusedCount == other.refusedCount
                && wholeDay == other.wholeDay;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(fromMs, toMs, count, wholeDay);
+        return Objects.hash(fromMs, toMs, count, refusedCount, wholeDay);
     }
 
     @Override
     public String toString() {
         return "HistoryBar{fromMs=" + fromMs + ", toMs=" + toMs + ", count=" + count
-               + ", wholeDay=" + wholeDay + "}";
+               + ", refusedCount=" + refusedCount + ", wholeDay=" + wholeDay + "}";
     }
 }
