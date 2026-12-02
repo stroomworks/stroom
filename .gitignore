@@ -74,3 +74,6 @@ gradle-app.setting
 
 # Dev container config - local dev environment, keep local
 .devcontainer/
+
+# Local model endpoint and key for the Learning Flow live tests; never commit
+/.learning-flow-env.sh

@@ -1,0 +1,34 @@
+{
+  "input": "records:2",
+  "record": "record",
+  "values": {
+    "when": "data[@name='when']/@value",
+    "who": "normalize-space(data[@name='who']/@value)",
+    "event": "upper-case(normalize-space(data[@name='event']/@value))",
+    "status": "upper-case(normalize-space(data[@name='status']/@value))"
+  },
+  "tables": {
+    "action": {
+      "from": "$event",
+      "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" },
+      "otherwise": { "skip": "an event the sample did not hold" }
+    },
+    "success": {
+      "from": "$status",
+      "rows": { "OK": "true", "FAIL": "false" },
+      "otherwise": { "skip": "a status the sample did not hold" }
+    }
+  },
+  "event": {
+    "EventTime/TimeCreated": "stroom:format-date($when, 'yyyy-MM-dd HH:mm:ss')",
+    "EventSource/System/Name": "'Remote access'",
+    "EventSource/System/Environment": "'Production'",
+    "EventSource/Generator": "'VPN gateway log'",
+    "EventSource/Device/Name": "data[@name='gateway']/@value",
+    "EventSource/User/Id": "$who",
+    "EventDetail/TypeId": "$event",
+    "EventDetail/Authenticate/Action": "$action",
+    "EventDetail/Authenticate/User/Id": "$who",
+    "EventDetail/Authenticate/Outcome/Success": "$success"
+  }
+}

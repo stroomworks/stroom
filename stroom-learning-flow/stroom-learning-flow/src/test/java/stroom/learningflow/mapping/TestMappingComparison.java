@@ -1,0 +1,222 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.mapping;
+
+import stroom.learningflow.mapping.ComparisonHarness.Arm;
+import stroom.learningflow.mapping.ComparisonHarness.Feed;
+import stroom.learningflow.mapping.ComparisonHarness.Judged;
+import stroom.learningflow.scenario.LiveAdvisor;
+import stroom.learningflow.scoring.Score;
+
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Phase 0.6 of the mapping language's plan: the same feeds, model and number of candidates given to an
+/// XSLT question and to a mapping question, to see which a model writes better.
+///
+/// Each attempt is a short conversation: the question, the model's candidate, and, while the candidate fails
+/// and candidates remain, the feedback and another candidate. The result is a report under
+/// `build/live/mapping-comparison`, not a pass or fail: the test fails only if the harness breaks. It runs
+/// only when the environment names a model endpoint (see [LiveAdvisor]).
+///
+/// - `LEARNING_FLOW_COMPARISON_ATTEMPTS`: attempts per feed per arm (default 5).
+/// - `LEARNING_FLOW_COMPARISON_FEEDS`: a regular expression over feed names (default all).
+/// - `LEARNING_FLOW_COMPARISON_THREADS`: conversations held at once (default 6).
+@EnabledIfEnvironmentVariable(named = LiveAdvisor.BASE_URL, matches = ".+")
+class TestMappingComparison {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TestMappingComparison.class);
+    private static final int CANDIDATES = 3;
+    private static final Path OUT = Paths.get("build", "live", "mapping-comparison");
+    private static final String SYSTEM = "You write translations for Stroom, which turns security logs into "
+                                         + "event-logging XML. Reply with exactly what is asked for, in one "
+                                         + "fenced block, and nothing else.";
+
+    @Test
+    void compareTheTwoArms() throws Exception {
+        final ChatModel model = LiveAdvisor.modelFromEnvironment().orElseThrow();
+        final int attempts = number("LEARNING_FLOW_COMPARISON_ATTEMPTS", 5);
+        final int threads = number("LEARNING_FLOW_COMPARISON_THREADS", 6);
+        final Pattern feeds = Pattern.compile(Optional.ofNullable(System.getenv("LEARNING_FLOW_COMPARISON_FEEDS"))
+                .filter(text -> !text.isBlank())
+                .orElse(".*"));
+        Files.createDirectories(OUT);
+        final ExecutorService pool = Executors.newFixedThreadPool(threads);
+        final List<Future<Attempt>> futures = new ArrayList<>();
+        for (final Feed feed : ComparisonHarness.feeds()) {
+            if (!feeds.matcher(feed.name()).matches()) {
+                continue;
+            }
+            for (final Arm arm : Arm.values()) {
+                for (int i = 1; i <= attempts; i++) {
+                    final int number = i;
+                    futures.add(pool.submit(() -> attempt(model, arm, feed, number)));
+                }
+            }
+        }
+        final List<Attempt> results = new ArrayList<>();
+        for (final Future<Attempt> future : futures) {
+            results.add(future.get());
+        }
+        pool.shutdown();
+        results.sort(Comparator.comparing(Attempt::feed).thenComparing(Attempt::arm).thenComparing(Attempt::number));
+        final String report = report(results);
+        Files.writeString(OUT.resolve("report.md"), report, StandardCharsets.UTF_8);
+        LOGGER.info("\n{}", report);
+        assertThat(results).isNotEmpty();
+    }
+
+    private static Attempt attempt(final ChatModel model, final Arm arm, final Feed feed, final int number) {
+        final List<ChatMessage> messages = new ArrayList<>();
+        messages.add(SystemMessage.from(SYSTEM));
+        messages.add(UserMessage.from(ComparisonHarness.question(arm, feed)));
+        final StringBuilder transcript = new StringBuilder();
+        long tokens = 0;
+        int invented = 0;
+        Judged judged = null;
+        int candidates = 0;
+        String error = null;
+        try {
+            while (candidates < CANDIDATES) {
+                candidates++;
+                final ChatResponse response = model.chat(messages);
+                tokens += response.tokenUsage() == null
+                        ? 0
+                        : response.tokenUsage().totalTokenCount();
+                final String reply = response.aiMessage().text();
+                judged = ComparisonHarness.judge(arm, feed, reply);
+                invented += judged.invented().size();
+                transcript.append("## Candidate ").append(candidates).append("\n\n").append(reply).append("\n\n");
+                if (judged.valid()) {
+                    break;
+                }
+                transcript.append("### Feedback\n\n- ").append(String.join("\n- ", judged.feedback())).append("\n\n");
+                messages.add(AiMessage.from(reply));
+                messages.add(UserMessage.from("That candidate failed:\n- " + String.join("\n- ", judged.feedback())
+                                              + "\n\nWrite it again, putting all of these right."));
+            }
+        } catch (final RuntimeException e) {
+            error = e.getMessage();
+            transcript.append("## Error\n\n").append(error).append("\n");
+        }
+        final boolean valid = judged != null && judged.valid();
+        Score markers = null;
+        Optional<Boolean> reference = Optional.empty();
+        if (valid) {
+            markers = ComparisonHarness.markers(feed, judged.stylesheet());
+            reference = ComparisonHarness.matchesReference(feed, judged.stylesheet());
+            transcript.append("## Marker check\n\n").append(markers.value()).append("\n\n");
+            markers.diagnostics().forEach(diagnostic -> transcript.append("- ").append(diagnostic.getMessage())
+                    .append('\n'));
+        }
+        write(feed.name() + "-" + arm.name().toLowerCase() + "-" + number + ".md", transcript.toString());
+        return new Attempt(feed.name(), arm, number, valid, candidates, tokens, invented,
+                markers == null
+                        ? -1
+                        : markers.diagnostics().size(),
+                reference.orElse(null), error);
+    }
+
+    private static String report(final List<Attempt> results) {
+        final StringBuilder report = new StringBuilder("# Mapping or XSLT: phase 0.6\n\n")
+                .append("| Feed | Arm | Valid in ").append(CANDIDATES).append(" | Mean candidates | Marker findings "
+                        + "(valid only) | Matches reference | Median tokens | Invented constructs | Errors |\n")
+                .append("|---|---|---|---|---|---|---|---|---|\n");
+        final List<String> feeds = results.stream().map(Attempt::feed).distinct().toList();
+        for (final String feed : feeds) {
+            for (final Arm arm : Arm.values()) {
+                final List<Attempt> rows = results.stream()
+                        .filter(attempt -> attempt.feed().equals(feed) && attempt.arm() == arm)
+                        .toList();
+                if (rows.isEmpty()) {
+                    continue;
+                }
+                final List<Attempt> valid = rows.stream().filter(Attempt::valid).toList();
+                final List<Long> tokens = rows.stream().map(Attempt::tokens).sorted().toList();
+                report.append("| ").append(feed).append(" | ").append(arm)
+                        .append(" | ").append(valid.size()).append('/').append(rows.size())
+                        .append(" | ").append(String.format("%.1f", rows.stream()
+                                .mapToInt(Attempt::candidates).average().orElse(0)))
+                        .append(" | ").append(valid.stream().mapToInt(Attempt::markerFindings).sum())
+                        .append(" in ").append(valid.stream().filter(attempt -> attempt.markerFindings() > 0)
+                                .count()).append('/').append(valid.size())
+                        .append(" | ").append(valid.stream().anyMatch(attempt -> attempt.reference() != null)
+                                ? valid.stream().filter(attempt -> Boolean.TRUE.equals(attempt.reference())).count()
+                                  + "/" + valid.size()
+                                : "n/a")
+                        .append(" | ").append(tokens.get(tokens.size() / 2))
+                        .append(" | ").append(rows.stream().mapToInt(Attempt::invented).sum())
+                        .append(" | ").append(rows.stream().filter(attempt -> attempt.error() != null).count())
+                        .append(" |\n");
+            }
+        }
+        return report.toString();
+    }
+
+    private static void write(final String name, final String text) {
+        try {
+            Files.writeString(OUT.resolve(name), text, StandardCharsets.UTF_8);
+        } catch (final IOException e) {
+            LOGGER.warn("Could not write {}: {}", name, e.getMessage());
+        }
+    }
+
+    private static int number(final String variable, final int fallback) {
+        return Optional.ofNullable(System.getenv(variable))
+                .filter(text -> !text.isBlank())
+                .map(Integer::parseInt)
+                .orElse(fallback);
+    }
+
+    /// One attempt's result.
+    private record Attempt(String feed,
+                           Arm arm,
+                           int number,
+                           boolean valid,
+                           int candidates,
+                           long tokens,
+                           int invented,
+                           int markerFindings,
+                           Boolean reference,
+                           String error) {
+
+    }
+}

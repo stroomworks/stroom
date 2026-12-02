@@ -45,7 +45,33 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 0.3 The profile | Done, simplified | One class, `TargetProfile`, built from any `TargetSchema`'s XSD through `ContentModels` (which gained `requiredChildrenOf`), instead of an interface and an `EventLoggingProfile`. Paths, child order and required children all come from the schema the document names |
 | 0.4 The validator and the compiler | Done | `MappingValidator` (references, unused tables, required children, `{$table}` choices, values run over the sample with Stroom's functions stood in for), `MappingCompiler`, `EmbeddedMapping` (digest for hand edits). The compiled stylesheet passes `LearnedStylesheetCheck`, `TemplateTies` and `MarkerScorer` |
 | 0.5 Mappings against the reference events | Partly done | fixed-width and csv-multiline match their `*.events.xml` and pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl, windows-security |
-| 0.6 The comparison with XSLT | Not started | Calls the model: needs a go-ahead for the spend |
+| 0.6 The comparison with XSLT | Run once; not yet decisive | See [Phase 0.6 results](#phase-06-results) |
+
+### Phase 0.6 results
+
+*2 December 2026. `claude-sonnet-5-5`, 7 feeds × 2 arms × 5 attempts, up to 3 candidates each
+(`TestMappingComparison`). records-jsonl was rerun after a harness fault split it into one-field records.*
+
+| Feed | XSLT valid | Mapping valid | XSLT median tokens | Mapping median tokens | Reference match (XSLT / mapping) |
+|---|---|---|---|---|---|
+| fixed-width | 5/5 | 5/5 | 5,231 | 4,421 | 5/5 / 5/5 |
+| csv-multiline | 5/5 | 5/5 | 23,312 | 10,677 | 5/5 / 5/5 |
+| nested-entries | 5/5 | 5/5 | 4,141 | 3,175 | n/a |
+| records-json | 5/5 | 5/5 | 14,575 | 10,898 | 5/5 / 5/5 |
+| records-jsonl | 5/5 | 5/5 | 13,981 | 10,664 | 5/5 / 5/5 |
+| nested-audit | 5/5 | **0/5** | 11,915 | 17,446 | n/a |
+| windows-security | 5/5 | **0/5** | 17,769 | 28,764 | 3/5 / n/a |
+
+What it shows:
+
+1. **Where a feed's records all become one shape of event, the mapping is as reliable as XSLT and cheaper.** On those five feeds both arms were valid 25/25 and matched the reference wherever there is one, and the mapping used fewer tokens on all five (a third to a half fewer on csv-multiline). The model invented no construct in any candidate.
+2. **windows-security and nested-audit need record kinds.** They turn some records into `Authenticate` and others into `Process` or `View`, each with its own required children. A tier-1 mapping has one event shape, so every candidate failed schema validation. These two feeds were wrongly put in tier 1: kinds (feature 6) are needed for them, and the validator should also check required choices such as `Device`/`Door`, which it does not yet.
+3. **The marker check found nothing in either arm, and the question's rules are why.** Both arms were told "do not give a value you have not seen the meaning of one you have", and every final draft in both declares skips. The production question has no such sentence, and run 6's drafts made the silent decisions the marker check catches. So the run does not separate the arms on semantic faults, and suggests that the sentence alone may fix much of the fallback lottery for XSLT.
+
+Next, before deciding M10:
+
+- Run the XSLT arm with the production rules (without the sentence), to measure how much the sentence does on its own.
+- Bring kinds forward from phase 2, and rerun windows-security and nested-audit in the mapping arm.
 
 ## Ground rules
 
