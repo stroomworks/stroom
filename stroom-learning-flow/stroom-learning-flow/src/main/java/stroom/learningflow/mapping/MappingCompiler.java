@@ -1,0 +1,318 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.mapping;
+
+import stroom.learningflow.mapping.Mapping.Slot;
+import stroom.learningflow.mapping.Mapping.Table;
+import stroom.learningflow.scoring.DeclaredSkips;
+import stroom.learningflow.transformation.AiXsltAllowList;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/// Writes the XSLT 2.0 stylesheet a validated [Mapping] means.
+///
+/// The stylesheet has one template for the record. In it, each value and each table becomes a variable, in
+/// the order the mapping wrote them, so the XPath the model wrote is copied in unchanged and reads as a
+/// person's would. A table becomes the `if … else if … else` chain the model is not allowed to write
+/// itself, ending in the table's `otherwise`. Where a table's `otherwise` skips, a record whose value no row
+/// matches is declared skipped ([DeclaredSkips]) with the table's reason, instead of becoming an event.
+///
+/// The event is written in the order its schema requires, whatever order the mapping listed its paths in,
+/// and an element whose value is empty is left out rather than written empty.
+///
+/// The compiler trusts its input: a mapping must have passed [MappingValidator] first. The stylesheet
+/// declares no `xsl:mode`, because every learned stylesheet is made strict about template ties when it is
+/// run (`TemplateTies`).
+public final class MappingCompiler {
+
+    /// The namespace of the compiler's own names (its internal variables, and the embedded mapping), so that
+    /// none of them can clash with a name the mapping chose.
+    public static final String NAMESPACE = "learningflow:mapping";
+
+    private static final String XSI = "http://www.w3.org/2001/XMLSchema-instance";
+    private static final String INDENT = "  ";
+    /// A field a record names with `[@name='…']` or `[@key='…']`, which "remaining" leaves out.
+    private static final Pattern NAMED = Pattern.compile("@(?:name|key)\\s*=\\s*(['\"])(.*?)\\1");
+
+    private MappingCompiler() {
+    }
+
+    /// Compiles a mapping.
+    ///
+    /// @param mapping The mapping, validated.
+    /// @param profile The target schema's profile.
+    /// @return The stylesheet.
+    public static String compile(final Mapping mapping, final TargetProfile profile) {
+        final StringBuilder out = new StringBuilder();
+        final String target = profile.schema().namespaceURI();
+        out.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+                .append("<xsl:stylesheet version=\"2.0\"\n")
+                .append("                xmlns:xsl=\"").append(AiXsltAllowList.XSLT_NAMESPACE).append("\"\n")
+                .append("                xmlns=\"").append(attribute(target)).append("\"\n")
+                .append("                xmlns:xsi=\"").append(XSI).append("\"\n")
+                .append("                xmlns:xs=\"").append(AiXsltAllowList.SCHEMA_NAMESPACE).append("\"\n")
+                .append("                xmlns:stroom=\"").append(AiXsltAllowList.STROOM_NAMESPACE).append("\"\n")
+                .append("                xmlns:lfm=\"").append(NAMESPACE).append("\"\n")
+                .append("                xpath-default-namespace=\"").append(attribute(mapping.input().namespace()))
+                .append("\"\n")
+                .append("                exclude-result-prefixes=\"xs stroom lfm\">\n\n");
+        root(mapping, profile, out);
+        record(mapping, profile, out);
+        out.append("</xsl:stylesheet>\n");
+        return out.toString();
+    }
+
+    private static void root(final Mapping mapping, final TargetProfile profile, final StringBuilder out) {
+        final String select = mapping.record().startsWith("/")
+                ? mapping.record()
+                : "//" + mapping.record();
+        out.append(INDENT).append("<xsl:template match=\"/\">\n")
+                .append(INDENT.repeat(2)).append('<').append(profile.schema().rootElement());
+        if (profile.schema().isEventLogging()) {
+            out.append(" xsi:schemaLocation=\"").append(attribute(profile.schema().schemaLocation()))
+                    .append("\" Version=\"").append(attribute(profile.schema().version())).append('"');
+        }
+        out.append(">\n")
+                .append(INDENT.repeat(3)).append("<xsl:apply-templates select=\"").append(attribute(select))
+                .append("\"/>\n")
+                .append(INDENT.repeat(2)).append("</").append(profile.schema().rootElement()).append(">\n")
+                .append(INDENT).append("</xsl:template>\n\n");
+    }
+
+    private static void record(final Mapping mapping, final TargetProfile profile, final StringBuilder out) {
+        out.append(INDENT).append("<xsl:template match=\"").append(attribute(mapping.record())).append("\">\n");
+        final String in = INDENT.repeat(2);
+        mapping.values().forEach((name, expression) -> variable(in, name, expression, out));
+        final Set<String> skipping = new LinkedHashSet<>();
+        mapping.tables().forEach((name, table) -> {
+            variable(in, "lfm:from." + name, joined(table.from()), out);
+            variable(in, name, chain(name, table), out);
+            if (table.otherwise().skips()) {
+                skipping.add(name);
+            }
+        });
+        final Node event = tree(mapping, profile);
+        final Map<String, String> slots = new LinkedHashMap<>();
+        int index = 0;
+        for (final Map.Entry<String, Slot> slot : mapping.event().entrySet()) {
+            final String variable = "lfm:slot." + index++;
+            slots.put(slot.getKey(), variable);
+            variable(in, variable, slot.getValue().isRemaining()
+                    ? remaining(slot.getValue().remaining(), mapping)
+                    : joined(slot.getValue().expression()), out);
+        }
+        if (skipping.isEmpty()) {
+            write(event, slots, in, out);
+        } else {
+            out.append(in).append("<xsl:choose>\n");
+            for (final String name : skipping) {
+                final Table table = mapping.tables().get(name);
+                out.append(in).append(INDENT).append("<xsl:when test=\"empty($").append(name).append(")\">\n")
+                        .append(in).append(INDENT.repeat(2)).append("<Skipped xmlns=\"").append(DeclaredSkips.NAMESPACE)
+                        .append("\" reason=\"").append(attribute(template("table " + name + ": "
+                                                                          + table.otherwise().skip() + " (")))
+                        .append("{$lfm:from.").append(name).append("})\"/>\n")
+                        .append(in).append(INDENT).append("</xsl:when>\n");
+            }
+            out.append(in).append(INDENT).append("<xsl:otherwise>\n");
+            write(event, slots, in + INDENT.repeat(2), out);
+            out.append(in).append(INDENT).append("</xsl:otherwise>\n")
+                    .append(in).append("</xsl:choose>\n");
+        }
+        out.append(INDENT).append("</xsl:template>\n\n");
+    }
+
+    /// Writes an element and everything below it, leaving out each leaf whose value is empty.
+    private static void write(final Node node,
+                              final Map<String, String> slots,
+                              final String in,
+                              final StringBuilder out) {
+        final boolean chosen = TargetProfile.isChosen(node.name);
+        if (chosen) {
+            out.append(in).append("<xsl:element name=\"").append(node.name).append("\">\n");
+        } else {
+            out.append(in).append('<').append(node.name).append(">\n");
+        }
+        for (final Map.Entry<String, String> attribute : node.attributes.entrySet()) {
+            final String variable = slots.get(attribute.getValue());
+            out.append(in).append(INDENT).append("<xsl:if test=\"$").append(variable).append(" != ''\">")
+                    .append("<xsl:attribute name=\"").append(attribute.getKey()).append("\" select=\"$")
+                    .append(variable).append("\"/></xsl:if>\n");
+        }
+        for (final Node child : node.children.values()) {
+            if (child.path != null && child.children.isEmpty() && child.attributes.isEmpty()) {
+                final String variable = slots.get(child.path);
+                out.append(in).append(INDENT).append("<xsl:if test=\"$").append(variable).append(" != ''\">");
+                if (TargetProfile.isChosen(child.name)) {
+                    out.append("<xsl:element name=\"").append(child.name).append("\"><xsl:value-of select=\"$")
+                            .append(variable).append("\"/></xsl:element>");
+                } else {
+                    out.append('<').append(child.name).append("><xsl:value-of select=\"$").append(variable)
+                            .append("\"/></").append(child.name).append('>');
+                }
+                out.append("</xsl:if>\n");
+            } else {
+                write(child, slots, in + INDENT, out);
+            }
+        }
+        if (node.path != null) {
+            out.append(in).append(INDENT).append("<xsl:value-of select=\"$").append(slots.get(node.path))
+                    .append("\"/>\n");
+        }
+        out.append(in).append(chosen
+                ? "</xsl:element>\n"
+                : "</" + node.name + ">\n");
+    }
+
+    /// Builds the event's elements from the mapping's paths, each element's children in schema order.
+    private static Node tree(final Mapping mapping, final TargetProfile profile) {
+        final Node event = new Node(profile.record(), null);
+        for (final String path : mapping.event().keySet()) {
+            Node node = event;
+            final String[] steps = path.split("/");
+            for (int i = 0; i < steps.length; i++) {
+                final String step = steps[i];
+                final boolean last = i == steps.length - 1;
+                if (last && step.startsWith("@")) {
+                    node.attributes.put(step.substring(1), path);
+                } else {
+                    node = node.children.computeIfAbsent(step, name -> new Node(name, null));
+                    if (last) {
+                        node.path = path;
+                    }
+                }
+            }
+        }
+        order(event, profile);
+        return event;
+    }
+
+    /// Puts each element's children in the order its schema requires; an element chosen by a table, whose
+    /// name is not known until it runs, keeps the place it was written in after the others.
+    private static void order(final Node node, final TargetProfile profile) {
+        if (!TargetProfile.isChosen(node.name)) {
+            final List<String> order = profile.childOrder(node.name);
+            final List<Map.Entry<String, Node>> children = new ArrayList<>(node.children.entrySet());
+            children.sort((a, b) -> Integer.compare(position(order, a.getKey()), position(order, b.getKey())));
+            node.children.clear();
+            children.forEach(child -> node.children.put(child.getKey(), child.getValue()));
+        }
+        node.children.values().forEach(child -> order(child, profile));
+    }
+
+    private static int position(final List<String> order, final String name) {
+        final int at = order.indexOf(name);
+        return at < 0
+                ? Integer.MAX_VALUE
+                : at;
+    }
+
+    /// The `if … else if … else` a table means.
+    private static String chain(final String name, final Table table) {
+        final String from = "$lfm:from." + name;
+        final StringBuilder chain = new StringBuilder();
+        for (final Map.Entry<String, String> row : table.rows().entrySet()) {
+            final String test = switch (table.match()) {
+                case EQUALS -> from + " = " + literal(row.getKey());
+                case CONTAINS -> "contains(" + from + ", " + literal(row.getKey()) + ")";
+            };
+            chain.append("if (").append(test).append(") then ").append(literal(row.getValue())).append(" else ");
+        }
+        chain.append(table.otherwise().skips()
+                ? "()"
+                : literal(table.otherwise().value()));
+        return chain.toString();
+    }
+
+    /// The record's fields that no value reads, as `name=value` pairs.
+    private static String remaining(final String element, final Mapping mapping) {
+        final Set<String> named = new LinkedHashSet<>();
+        final List<String> expressions = new ArrayList<>(mapping.values().values());
+        mapping.tables().values().forEach(table -> expressions.add(table.from()));
+        mapping.event().values().stream()
+                .filter(slot -> !slot.isRemaining())
+                .forEach(slot -> expressions.add(slot.expression()));
+        for (final String expression : expressions) {
+            final Matcher matcher = NAMED.matcher(expression);
+            while (matcher.find()) {
+                named.add(matcher.group(2));
+            }
+        }
+        final String not = named.isEmpty()
+                ? ""
+                : "[not((@name, @key) = (" + String.join(", ", named.stream().map(MappingCompiler::literal).toList())
+                  + "))]";
+        return "string-join(for $lfm:field in " + element + not + " return concat(($lfm:field/@name, "
+               + "$lfm:field/@key)[1], '=', ($lfm:field/@value, string($lfm:field))[1]), ' ')";
+    }
+
+    /// Wraps an expression so that its value is one string, whatever it yields.
+    private static String joined(final String expression) {
+        return "string-join(for $lfm:item in (" + expression + ") return string($lfm:item), ' ')";
+    }
+
+    private static void variable(final String in, final String name, final String select, final StringBuilder out) {
+        out.append(in).append("<xsl:variable name=\"").append(name).append("\" select=\"").append(attribute(select))
+                .append("\"/>\n");
+    }
+
+    /// @return A value as an XPath string literal.
+    static String literal(final String value) {
+        return "'" + value.replace("'", "''") + "'";
+    }
+
+    /// @return Text escaped for an attribute value.
+    static String attribute(final String text) {
+        return text.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("\n", "&#10;")
+                .replace("\r", "&#13;")
+                .replace("\t", "&#9;");
+    }
+
+    /// @return Text escaped for an attribute value template, so that its braces are not read as XPath.
+    private static String template(final String text) {
+        return text.replace("{", "{{").replace("}", "}}");
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// One element of the event being built.
+    private static final class Node {
+
+        private final String name;
+        private final Map<String, Node> children = new LinkedHashMap<>();
+        private final Map<String, String> attributes = new LinkedHashMap<>();
+        private String path;
+
+        private Node(final String name, final String path) {
+            this.name = name;
+            this.path = path;
+        }
+    }
+}

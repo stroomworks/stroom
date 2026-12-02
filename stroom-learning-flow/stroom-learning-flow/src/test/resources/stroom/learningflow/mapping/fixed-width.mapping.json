@@ -1,0 +1,37 @@
+{
+  "input": "records:2",
+  "record": "record",
+  "values": {
+    "time": "data[@name='time']/@value",
+    "user": "normalize-space(data[@name='user']/@value)",
+    "terminal": "normalize-space(data[@name='terminal']/@value)",
+    "action": "normalize-space(data[@name='action']/@value)",
+    "result": "normalize-space(data[@name='result']/@value)",
+    "reason": "normalize-space(data[@name='reason']/@value)"
+  },
+  "tables": {
+    "authAction": {
+      "from": "$action",
+      "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" },
+      "otherwise": { "skip": "an action the sample did not hold" }
+    },
+    "granted": {
+      "from": "$result",
+      "rows": { "GRANTED": "true", "DENIED": "false" },
+      "otherwise": { "skip": "a result the sample did not hold" }
+    }
+  },
+  "event": {
+    "EventTime/TimeCreated": "stroom:format-date($time, 'yyyyMMddHHmmss')",
+    "EventSource/System/Name": "'Mainframe security'",
+    "EventSource/System/Environment": "'Test'",
+    "EventSource/Generator": "'Sign-on log'",
+    "EventSource/Device/Name": "$terminal",
+    "EventSource/User/Id": "$user",
+    "EventDetail/TypeId": "$action",
+    "EventDetail/Authenticate/Action": "$authAction",
+    "EventDetail/Authenticate/User/Id": "$user",
+    "EventDetail/Authenticate/Outcome/Success": "$granted",
+    "EventDetail/Authenticate/Outcome/Description": "$reason"
+  }
+}

@@ -1,0 +1,432 @@
+# Learning Flow: implementation plan for learned mappings
+
+*2 December 2026 · branch `ai_translations_server` · implements the design note
+[Learned mappings, compiled to XSLT](learning-flow-mapping-language.html)*
+
+## Summary
+
+Today the model writes the transform's XSLT.
+This plan changes that: the model writes a **mapping**, a small JSON structure.
+
+- Its **values** are XPath expressions.
+- Its **target slots** are event-logging paths.
+- Its **times** use `stroom:format-date` patterns.
+- Only the structure around them is new: tables with a required `otherwise`, record kinds, repeats and patterns.
+
+Stroom validates the mapping against the sample and compiles it into XSLT 2.0.
+Everything after the compile step is unchanged: the scorers, the stand-in and real runners, `FragmentWriter`, promotion and serving all still receive XSLT.
+
+The approach depends on one open question: will a model trained on XSLT write a new language as well?
+So phase 0 answers it first, measuring the mapping against an XSLT control.
+Phase 0 also delivers a check that helps today's drafts whatever the answer: the **marker test**.
+If the mapping loses the comparison, the work continues with plan B, a constrained XSLT profile, which reaches the same review view another way.
+
+| Phase | What | Feeds it serves | Size | Ends with |
+|---|---|---|---|---|
+| [0](#phase-0-the-language-offline-and-the-comparison) | The language offline: reader, XPath rules, validator, compiler and the event-logging profile for tier 1. The marker test on today's XSLT. Then the mapping is compared with XSLT on the same feeds | 8 simple feeds, offline | M–L | **Go** (mapping) or **plan B** (constrained XSLT) |
+| [1](#phase-1-learning-with-mappings-tier-1) | Learning with mappings, tier 1: the document setting, the question, the reply, compiling in `Conversation`, the embedded mapping, declared unseen-value tests | the 8 simple feeds | L | Three live runs, XSLT against mapping. **Decision point** |
+| [2](#phase-2-tier-2-features) | Tier 2: kinds, patterns, multi-column tables, "no value" markers, address slots, all-present blocks | syslog, apache-access, netfilter, auditd, auditd-ausearch, otel-traces | L | The same measures, over three runs |
+| [3](#phase-3-tier-3-features) | Tier 3: repeats, embedded JSON, hashing | gateway-audit | M | The same, once sampling covers every record kind |
+| [4](#phase-4-the-review-view) | The review view: tables with fallbacks first, comparison with the last run, detecting a hand edit, then editing rows | all | L | A reviewer can approve without opening the XSLT |
+| [B](#plan-b-a-constrained-xslt-profile) | Only if phase 0 says no-go: a constrained XSLT profile, checked statically and lifted into the same review view | all | L | Replaces phases 1–3; phase 4 is unchanged |
+
+Sizes are relative: S is a few days, M about a week, L two or more weeks.
+Everything is behind a per-document setting that defaults to XSLT, so the existing behaviour remains available throughout.
+Other modes, such as index fields, statistics and reference data, are listed in [Later](#later-other-modes).
+
+## Progress
+
+*Updated 2 December 2026, branch `ai_translations_server_mapping_language`.*
+
+| Task | State | Notes |
+|---|---|---|
+| 0.1 The marker test | Done | `MarkerScorer`, `Leaves`, `Rerun`; `Check.MARKERS` (advice in every preset) with its words. `Attempted` carries an optional `Rerun`, which `Conversation.judge` supplies for a configured transform. A *causation* step was added: a field only counts as deciding a part of the event if changing it to another value the sample held moves that part. Without it, fixed-width's `reason` and `terminal`, which merely go with the outcome, were taken for decisions. Finds fixed-width's and netfilter's run-6 faults; leaves numeric fields alone |
+| 0.2 The reader and the expressions | Done | `Mapping`, `MappingReader`, `MappingProblem`, `MappingExpressions`. Kinds, patterns, `noValue` and `unmatched` are refused as "not yet part of the language" until phase 2. Numeric comparisons are allowed in values (a range is a rule); string comparisons and string tests with a literal are not |
+| 0.3 The profile | Done, simplified | One class, `TargetProfile`, built from any `TargetSchema`'s XSD through `ContentModels` (which gained `requiredChildrenOf`), instead of an interface and an `EventLoggingProfile`. Paths, child order and required children all come from the schema the document names |
+| 0.4 The validator and the compiler | Done | `MappingValidator` (references, unused tables, required children, `{$table}` choices, values run over the sample with Stroom's functions stood in for), `MappingCompiler`, `EmbeddedMapping` (digest for hand edits). The compiled stylesheet passes `LearnedStylesheetCheck`, `TemplateTies` and `MarkerScorer` |
+| 0.5 Mappings against the reference events | Partly done | fixed-width and csv-multiline match their `*.events.xml` and pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl, windows-security |
+| 0.6 The comparison with XSLT | Not started | Calls the model: needs a go-ahead for the spend |
+
+## Ground rules
+
+These come from `AGENTS.md` and the memory of earlier work on this branch.
+
+- **No new dependencies.** Jackson (`libs.jackson.databind`) and Saxon are already on the module's classpath. There is no JSON Schema validator in the build, so validation is written in Java ([Validation](#validation)).
+- **Layering.** Resource, then service, then DAO. The mapping code is pure, sitting under `stroom.learningflow.mapping`, and has no database access.
+- **Java style.**
+  - Every new non-private method gets complete `///` Javadoc.
+  - Use `final` everywhere it can go, and explicit types, not `var`.
+  - Inner records and enums go at the bottom of the class.
+  - Use `NullSafe` and `LogUtil` from `stroom-util`, and `LambdaLogger` for logging.
+  - Every new file gets the Crown Copyright header for 2026.
+  - Use British English.
+- **Tests.**
+  - JUnit 5 with AssertJ only, and Mockito only.
+  - Test class names are prefixed `Test`.
+  - Edge cases and invalid input are covered for every feature.
+  - Nothing relies on timing (see `concurrency-tests-must-not-rely-on-timing`).
+- **GWT.** Read `stroom-gwt/UI-GUIDE.md` first. Every screen is a component plus a controller, uses Stroom's widgets, and wires its handlers in Java. Each screen gets workbench stories (default, read-only, dialog OK and Cancel) run with the leak check.
+- **Changelog.** Use `./log_change.sh Feature 0 "…"`: the team uses its own numbers, not GitHub issue numbers.
+- **Commits.** Commit only when asked. Messages are one imperative line with no AI attribution.
+
+## Where it fits
+
+The transform is configured in `Conversation.configure` (`learning/Conversation.java`, around line 773).
+For each candidate it asks the configuration question, extracts the reply with `ConfigurationReply.configuration`, runs the candidate through the `StepRunner`, and judges it with the scorecard.
+The mapping slots in between extracting the reply and running it:
+
+```mermaid
+flowchart LR
+    ask["Ask the configuration question<br/><small>QuestionText, Templates:<br/>CONFIGURATION_MAPPING</small>"] --> reply["Extract the reply<br/><small>ConfigurationReply:<br/>fenced JSON or bare {</small>"]
+    reply --> read["Read and validate<br/><small>MappingReader, MappingExpressions,<br/>MappingValidator</small>"]
+    read -- "problems" --> refuse["Judged.refused<br/><small>every problem listed as feedback</small>"]
+    read -- "valid" --> compile["Compile<br/><small>MappingCompiler, EventLoggingProfile<br/>mapping embedded in the XSLT</small>"]
+    compile --> run["Run and judge as today<br/><small>StepRunner, Scorecard<br/>+ the marker and unseen-value checks</small>"]
+    run --> write["Draft and promote as today<br/><small>FragmentWriter, Promotion</small>"]
+```
+
+Three design choices keep the change small.
+
+1. **Compile inside `Conversation`, not in a new `StepRunner`.**
+   Once the mapping is compiled, `LearnedStep.configuration()` holds XSLT. So `PermittedScorer`, `LiteralsScorer`, `TemplateTies`, `PipelineStepRunner` and `FragmentWriter` need no changes.
+2. **Embed the mapping in the compiled XSLT.**
+   It goes in as a top-level element in a foreign namespace, `<lfm:mapping xmlns:lfm="learningflow:mapping">{json}</lfm:mapping>`, which XSLT processors ignore.
+   This means no Flyway migration and no new column, and the mapping travels with the XSLT document through drafts, snapshots, the corpus and import/export.
+   `EmbeddedMapping` reads it back for the scorers and the review view.
+3. **One setting per Learning Flow document, defaulting to XSLT.**
+   This lets the same streams be learned by two documents side by side, one writing XSLT and one writing mappings. That comparison is how phase 1 is judged.
+
+### The language, in brief
+
+The design note's [section 4](learning-flow-mapping-language.html#language) and [worked examples](learning-flow-mapping-language.html#examples) are the reference. In short:
+
+```json
+{
+  "input": "records:2",
+  "record": "record",
+  "noValue": ["", "-"],
+  "values":  { "action": "upper-case(normalize-space(data[@name='action']/@value))" },
+  "tables":  { "authAction": { "from": "$action",
+                               "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" },
+                               "otherwise": { "skip": "an action the sample did not hold" } } },
+  "kinds":   [ { "when": "self::heartbeat", "skip": "health metric, not an action" } ],
+  "event":   { "EventDetail/Authenticate/Action": "$authAction" },
+  "unmatched": { "skip": "a record kind the sample did not hold" }
+}
+```
+
+| Part | Written as | Checked by |
+|---|---|---|
+| `values`, and every expression in `event` | XPath. A value named `x` becomes `$x` | `MappingExpressions`: allow-listed functions, permitted axes, no decisions |
+| `tables` | Structure: `from`, `rows`, an optional `match` (`equals` or `contains`), a required `otherwise` | `MappingValidator` |
+| `kinds`, `unmatched` | Structure, with an XPath `when` test, or `matches` naming a pattern | `MappingValidator`; `MappingExpressions` for `when` |
+| `event` keys | event-logging paths, with `{$table}` for an element chosen by a table, and `(IPAddress\|HostName)` for an address slot | `EventLoggingProfile` |
+| `patterns` (tier 2), `each` (tier 3), `noValue`, `remaining` | Structure | `MappingValidator` |
+
+### New package: `stroom.learningflow.mapping`
+
+| Class | Purpose |
+|---|---|
+| `Mapping` | The model as records: `Values`, `Table`, `Kind`, `Slot`, `Pattern`, `Repeat`, `Fallback`. An expression is kept as its XPath text; the language has no expression model of its own |
+| `MappingReader` | Parses JSON with Jackson set to `FAIL_ON_UNKNOWN_PROPERTIES`. Turns Jackson's errors into `MappingProblem`s that carry a JSON pointer |
+| `MappingProblem` | One problem: where it is (a JSON pointer, such as `/tables/authAction`), what is wrong, and what to write instead. Its text is written for the model |
+| `MappingExpressions` | Reads each XPath with Saxon's parser, as `transformation/XPathCalls` already does, and walks the expression tree. It refuses functions not on `HardCodedXsltAllowList`, the sibling, preceding and following axes, and **decisions**: `if`/`then`/`else`, `some`/`every`, and comparisons with a literal. Each refusal says where the decision belongs: a table, or a kind's `when` |
+| `MappingValidator` | The structural checks. Every table has an `otherwise`. `$names` refer to values, tables or captures in scope. Captures are used only inside a kind that `matches` their pattern. Slots exist in the profile. Every path matches something in the sample |
+| `TargetProfile` (interface), `EventLoggingProfile` | The slots of a target schema: element path, required or not, child order and type (text, boolean, time, address). The child order is read from the 4.1.0 XSD the module already loads (`TargetSchemas`, `ContentModels`) |
+| `MappingCompiler` | Writes XSLT 2.0 from a validated mapping and a profile: the preamble (namespaces, `xsl:mode on-multiple-match="fail"`, `exclude-result-prefixes`), one template for `record` or one per kind, a variable for each value and table, a `choose` for the skips, and the event in schema order. The XPath is copied into the stylesheet unchanged |
+| `EmbeddedMapping` | Puts the mapping into the compiled XSLT and reads it back, and says whether a stylesheet is still what its mapping compiles to (that is, not edited by hand) |
+| `MappingDiff` | Compares two mappings row by row, for the review view and the run reports |
+
+Two classes go in `scoring` because they serve both languages:
+
+| Class | Purpose |
+|---|---|
+| `MarkerScorer` | The behavioural unseen-value test, which needs no mapping. For each input field of a sample record, set the value to a marker (`UNSEEN_7F3A`), run the candidate, and flag any valid event that doesn't carry the marker anywhere. It works on any XSLT, learned or compiled |
+| `UnseenValuesScorer` | The declared test, for mappings only. For each table, set its input to the marker and expect exactly the declared `otherwise`: a `DeclaredSkips` marker naming the table, or the stated value in the slot |
+
+### Validation
+
+The build has no JSON Schema validator, and the rules that matter most are semantic anyway, so validation is Java, done in four passes:
+
+1. **Shape.** Jackson's strict reading catches unknown properties, wrong types and missing required fields.
+2. **Expressions** (`MappingExpressions`). Every XPath must parse, and may use only allow-listed functions and permitted axes, with no decisions.
+3. **Structure** (`MappingValidator`). References resolve, every table and the mapping as a whole have an `otherwise`, slots exist, and required slots are filled by the mapping or by the compiler's defaults.
+4. **Sample.** Every path selects at least one node in at least one record of the walk's sample. A path that matches nothing is a typo or a guess. The demo bugs in the design note (`lorum`, `number[@key='traceState']`) are both of this kind.
+
+Every problem is returned at once, not just the first, so that the model can fix all of them in one candidate.
+
+A hand-written JSON Schema (`src/main/resources/stroom/learningflow/mapping/mapping-schema.json`) is used only to show the model the shape of the language in the prompt.
+`TestMappingSchema` keeps it in step with the records: every example mapping in the test resources must both validate against the schema and read without error.
+
+## Phase 0: the language offline, and the comparison
+
+No change to learning. Everything is tested through unit tests, the scenario fixtures and the model client, offline.
+
+### 0.1 The marker test on today's XSLT (S)
+
+Do this first, because it helps whatever the comparison decides.
+
+- Write `MarkerScorer` and add `Check.MARKERS` ("Values the sample did not hold don't become confident events") to the shared `Check` enum, with its words in `PlainWords` and its presets. It is advice under every preset until it has been measured.
+- A record whose output is still a valid event that doesn't carry the marker is reported with the field and the event it became. Example: "`action` = UNSEEN_7F3A became a successful Logon".
+- **Tests (`TestMarkerScorer`):**
+  - fixed-width's run-6 draft (`otherwise → Logon`) is flagged;
+  - a draft that skips unknown actions passes;
+  - a draft that copies the value into `TypeId` passes, because the marker appears in the output;
+  - records-jsonl's and netfilter's run-6 drafts are flagged.
+
+### 0.2 The reader and the expressions (M)
+
+- Write `Mapping`, `MappingReader` and `MappingProblem` for the tier 1 parts: values, tables (one input column), `event`, constants as XPath literals, `stroom:format-date`, `stroom:meta` and `remaining`.
+- Write `MappingExpressions` on Saxon's parser, building on `XPathCalls`.
+- **Tests:**
+  - `TestMappingReader`: each part reads correctly. Unknown properties, wrong types, a missing `otherwise`, an empty table, duplicate names and malformed JSON each produce a problem with the right pointer.
+  - `TestMappingExpressions`: allowed and refused functions; refused axes; refused decisions (`if`, `some`, `every`, `$action = 'LOGON'`), each with its suggestion; and an XSLT element written where an expression belongs (`<xsl:value-of …>`), refused with a pointer.
+
+### 0.3 The event-logging profile (M)
+
+- Write `TargetProfile` and `EventLoggingProfile`, covering EventTime, EventSource (System, Generator, Device, Client, User), EventDetail (TypeId, Description) and the detail elements tier 1 needs: Authenticate, View, Delete and Update, with File or Object and Outcome.
+- **Tests (`TestEventLoggingProfile`):** paths resolve, the child order matches the XSD, required slots are reported, and an unknown path is refused with the nearest real paths.
+
+### 0.4 The validator and the compiler (M)
+
+- Write `MappingValidator`, `MappingCompiler` and `EmbeddedMapping` for tier 1.
+- **Tests:**
+  - `TestMappingValidator`: each rule, given a sample.
+  - `TestMappingCompiler`:
+    - the compiled XSLT compiles in Saxon;
+    - `HardCodedXsltAllowList` and `LearnedStylesheetCheck` accept it;
+    - `TemplateTies` finds no ties;
+    - `LiteralsScorer` finds no header values (they compile to `stroom:meta`);
+    - a table's `otherwise: skip` produces the `DeclaredSkips` marker.
+  - `TestEmbeddedMapping`: the mapping round-trips through the XSLT; a hand edit is detected.
+
+### 0.5 Hand-written mappings against the reference events (S)
+
+- Write mappings for the scenario feeds that have reference events: fixed-width, csv-multiline, csv-logon, records-json, records-jsonl and windows-security (`*.events.xml` in `src/testFixtures/resources/stroom/learningflow/scenario/`).
+- Write syslog's, netfilter's and gateway-audit's mappings too, as documents only, to check the tier 2 and 3 syntax on paper.
+- **Test (`TestMappingsAgainstReferenceEvents`):** each mapping compiles, runs through the stand-in `XsltStep` over the fixture's parsed records, matches the reference events, passes `MarkerScorer`, and skips the unseen-value records that the review's toolkit used.
+
+### 0.6 The comparison with XSLT (M)
+
+This is the go or no-go for the whole approach.
+
+- **Prompt material:**
+  - a schema summary;
+  - the profile's slot list;
+  - two worked mappings (fixed-width and windows-security);
+  - the most common problems, with their fixes.
+- **Arms.** Two arms, identical apart from the language:
+  - the current XSLT configuration question;
+  - the mapping question.
+  - Both use `claude-sonnet-5-5` through the same `Advisor` path `TestLiveScenarios` uses, with three candidates and the same sample.
+- **Feeds.** The eight simple feeds, five attempts per feed per arm.
+- **Measures, per arm:**
+
+  | Measure | How |
+  |---|---|
+  | Valid within three candidates | For XSLT, compiles and passes the schema. For a mapping, validates, compiles and passes the schema |
+  | Semantic faults | `MarkerScorer` on the final candidate; for mappings, also `UnseenValuesScorer` |
+  | Reference match | Against `*.events.xml`, where a feed has them |
+  | Tokens and turns | From the transcript |
+  | Invented constructs | Mapping arm only: the share of problems of the kinds "unknown property", "refused function", "decision in an expression" and "XSLT in an expression" |
+
+- **Go** if the mapping arm:
+  - is valid within three candidates on at least as many attempts as the XSLT arm;
+  - has fewer semantic faults;
+  - uses no more tokens at the median;
+  - has invented constructs in under one candidate in five after the first.
+- **Plan B** if the mapping arm loses on validity or tokens and doesn't make up for it on semantic faults.
+- **Change and retry once** if it is close: adjust the language or the prompt for the problems that occur most often, then run again before deciding.
+- Record the results in this document and in `learning-flow-translation-review.md`.
+
+## Phase 1: learning with mappings, tier 1
+
+### 1.1 The document setting (M, shared and client)
+
+- Add a `TransformLanguage` enum (`XSLT`, `MAPPING`) to `stroom.learningflow.shared`, and a `transformLanguage` field on `LearningFlowDoc`. A missing value reads as `XSLT`, so existing documents are unchanged.
+- In the Setup tab, add a choice under the approach section ("The model writes: a stylesheet · a mapping that Stroom compiles"). Update `LearningFlowEditorStories`.
+- Update `TestDemoContentPack`'s fixtures if the pack's documents carry the new field.
+
+### 1.2 The question and the reply (M)
+
+- Add `Template.CONFIGURATION_MAPPING` and `Template.MAPPING_RULES`, built from phase 0.6's prompt material, and bump `Templates.VERSION` so that recorded prompts stay readable.
+  - The question shows the schema summary, the profile's slots, the worked examples, one record of each kind, and any targets the flow has settled.
+- Change `ConfigurationReply.configuration`: in mapping mode it accepts one fenced block of any language tag, or a bare reply starting with `{`.
+- In `Conversation.configure`, when the document's language is `MAPPING` and the element is the transform:
+  - read and validate the reply; on problems, return `Judged.refused` with each problem as a `StoredError`;
+  - otherwise compile, and pass the XSLT on as the configuration.
+- `walk.previous[index]` keeps the **mapping**, not the XSLT, so that feedback refers to what the model wrote.
+- The parser question is unchanged.
+- **Tests:**
+  - `TestConfigurationReply`: JSON fenced and bare, and two blocks refused.
+  - A new scenario, `TestScenario66LearnsWithAMapping`: a scripted advisor replies with mappings for fixed-width. The scenario covers a refused mapping (with a decision in an expression), then a valid one, then a draft whose XSLT holds the embedded mapping.
+
+### 1.3 The target question in mapping mode (S)
+
+- Where the flow asks for target events first ("Target first"), compare the compiled output with the targets as today.
+- No code change is expected. A scenario test confirms it: `TestScenariosTarget` with a mapping.
+
+### 1.4 Stream metadata for System and Environment (S)
+
+- Confirm that `stroom:meta('System')` returns the feed's attributes on the real node path and in `StroomStandIns`.
+- If it does, nothing changes. If not, this becomes decision M4 (add `feed-attribute`).
+
+### 1.5 Paths must match the sample (S)
+
+- Run the sample pass of validation against every record of the walk's sample (`walk.records`), not just the one shown to the model.
+- **Test:** a path present only in a record that wasn't shown still passes, and a typo is refused with the path and the field names that do exist.
+
+### 1.6 The declared unseen-value check (M)
+
+- Add `Check.UNSEEN` ("Values the sample did not hold are handled as declared"): advice under *Relaxed*, a gate under *Standard* and *Strict*, subject to decision M5.
+- Add `UnseenValuesScorer`, which reads the embedded mapping.
+  - **For each table whose `from` reaches a single path through string functions:**
+    - copy a sample record;
+    - set the path's value to the marker;
+    - run the compiled XSLT;
+    - expect the declared `otherwise`.
+  - **For the `unmatched` rule:** do the same with one record of a kind no `when` matches.
+  - **Otherwise:** tables it can't reach, such as a pattern capture, are reported as "not tested", not passed.
+- `MarkerScorer` from phase 0.1 still runs alongside, for fields no table reads.
+- **Tests (`TestUnseenValuesScorer`):** a skip `otherwise` passes; a value `otherwise` passes when the value appears; a compiled XSLT edited by hand to do something else fails.
+
+### 1.7 Run reports carry the mapping (S)
+
+- `StopReports` and the Supervisor's turn view show the mapping the model wrote, with the compiled XSLT behind a second tab, as text for now.
+- `SupervisorTurn` already carries the reply, so this should be words and layout only.
+
+### 1.8 Measure (M)
+
+- Follow the test protocol (`docs/learning-flow-test-protocol.md`) and the reset procedure on the development instance.
+- Create two Learning Flow documents, identical apart from `transformLanguage`. Feed both the same eight simple streams. Run three times.
+- Re-run every draft offline with the review's toolkit, against the sample and the unseen-value records.
+- **Report, by language:**
+  - valid false events from unseen values (target: none for mappings);
+  - invalid events;
+  - `MARKERS` and `UNSEEN` findings;
+  - first-candidate schema failures;
+  - tokens and turns per feed;
+  - drafts given up or parked.
+- Write the results into `learning-flow-translation-review.md` as a new run section.
+
+**Decision point (M3).** Continue to phase 2 only if, in live runs, mappings remove the valid false events on the feeds they cover and cost no more than XSLT on average. If they help but cost more, decide whether the cost is worth it. If they don't help, keep `MARKERS` and consider plan B.
+
+## Phase 2: tier 2 features
+
+Several design-note features need no work here, because they are plain XPath: coalesce, ancestor context, key/value lookup, string functions, and stripping or scaling. The work is in the structure.
+
+| # | Feature | Notes |
+|---|---|---|
+| 6 | Kinds and `unmatched` | Kinds are tried in order, each with an XPath `when`. One template per kind, with no ties by construction |
+| 3b | Multi-column tables | `from` takes a list; rows match on a tuple; `*` stands for any value. Apache's status + method → event kind |
+| — | `match: contains` | Netfilter's rule prefixes. Rows are tried in order |
+| 10 | Patterns | `from`, `regex` and `captures`. Captures are in scope only inside a kind that `matches` the pattern, so an unmatched line can't produce values. This is syslog's fault |
+| 12 | "No value" markers | Declared once per mapping. Every value is filtered by them, and a slot with no value is left out |
+| 15 | Address slots | `(IPAddress\|HostName)` in a path. The compiler tests the value and writes the right element |
+| 17 | All-present blocks | `{"when": "$ip and $port", …}` on a block, so that half-filled elements are not written (review item A3) |
+| — | `{$table}` in a path | The element is chosen by a table, as in netfilter's `Network/{$verdict}` |
+
+- The profile grows to Network (Permit or Deny with Source, Destination and Rule) and Process.
+- `UnseenValuesScorer` learns to reach multi-column tables and pattern-guarded kinds.
+- **Measure:** three runs over the six tier 2 feeds, both languages, as in 1.8.
+
+## Phase 3: tier 3 features
+
+| # | Feature | Notes |
+|---|---|---|
+| 9 | Repeats | `{"each": "files/file", …}`, compiled to `xsl:for-each`. The only loop the language has |
+| 18 | Embedded JSON field | `stroom:json-to-xml($message)/…` is XPath already. The validator requires fixed paths after it, with no `//` |
+| 19 | Hashing | `stroom:hash(…)` is XPath already. The validator requires the salt to be a literal, never a record value |
+| 21 | Several fixed outputs per record | Needed only outside event-logging, so it is deferred to the later modes |
+
+- The profile grows to Copy, Create (with Object lists) and Authorise.
+- **Dependency:** gateway-audit can't be judged until the sample covers every record kind (review item B3). Without it, the mapping's `unmatched` rule turns the unseen form into an honest skip, which is an improvement but not a pass.
+
+## Phase 4: the review view
+
+### 4.1 The server view of a mapping (M)
+
+- Add a `MappingView` DTO to `stroom.learningflow.shared`. It must be GWT-translatable, so it carries no Jackson types. It holds:
+  - the tables with their rows and `otherwise`, fallbacks first;
+  - the kinds and the `unmatched` rule;
+  - the slots with their XPath;
+  - the sample values per slot;
+  - the fields never read;
+  - the `MARKERS` and `UNSEEN` results;
+  - whether the XSLT has been edited by hand.
+- Add `SupervisorResource.mappingOf(binding)` and `SupervisorResource.compareMappings(binding, previous)`. They are implemented in `SupervisorService` through `EmbeddedMapping` and `MappingDiff`, which are service-level code with no new DAO.
+
+### 4.2 The Mapping tab (L, client)
+
+- Add a Mapping tab to the learned translation (`LearnedTranslation` and its controller), laid out as in the design note's mock-up:
+  - the readiness strip;
+  - Fallbacks;
+  - Event;
+  - Compared with last run.
+- When the XSLT was edited by hand, the tab says so and shows the last mapping greyed out.
+- **Stories:** mapping view default, read-only, a hand-edited stylesheet, a mapping with unmatched kinds, and the comparison with a changed `otherwise`.
+
+### 4.3 Editing rows (L)
+
+- "Add row…" and "Change otherwise…" on a table open a dialog. The edited mapping is validated, compiled and judged like a candidate, and if it passes it becomes a new draft through the normal promotion path.
+- Edits are recorded as guidance (`Guidance`) too, so a later relearn keeps them.
+- **Stories:** the dialog's OK and Cancel, a refused edit, and an edit that becomes a draft.
+
+## Plan B: a constrained XSLT profile
+
+Only if phase 0.6 says no-go. The model keeps writing XSLT, but in a required shape that can be checked statically and lifted into the same `MappingView`:
+
+| Task | What |
+|---|---|
+| B.1 The profile (M) | A rule set for `StylesheetScan`:<ul><li>one `match="record"` template, or one per kind with a final unmatched template;</li><li>values as top-level `xsl:variable`s in the template;</li><li>every decision as an `xsl:choose` on a single variable, with an `xsl:otherwise`, whose branches each produce a literal or a `DeclaredSkips` marker;</li><li>no `if` expressions;</li><li>event elements as literal result elements whose content is a `value-of` a variable.</li></ul>Refusals are written for the model, as `MappingProblem`s are |
+| B.2 Lifting (M) | `StylesheetLifter` reads a conforming stylesheet into a `Mapping`: the variables become values, each `choose` becomes a table, and the elements become slots. `UnseenValuesScorer`, `MappingDiff` and phase 4 then work unchanged |
+| B.3 The question (S) | The configuration question states the profile, with fixed-width and windows-security as worked examples in it |
+| B.4 Measure (M) | As 1.8, comparing the profile with unconstrained XSLT |
+
+Plan B is harder to make watertight than compiling from a mapping, because XSLT offers many ways round any rule. It is the fallback, not the first choice.
+
+## Later: other modes
+
+These are not planned in detail. They reuse the same values and structure with other target profiles, as described in the design note's section 10:
+
+- **Build:** reference-data loaders, Plan B state, statistics and index fields. Index and statistics are the easiest, because they are nearly field lists already.
+- **Copy and modify:** `records:2` normalisers and decoration.
+- **Filter:** keep the record when a condition holds.
+
+They become worth planning once phase 1 has shown that mappings are easier to review than XSLT.
+
+## Decisions needed
+
+| # | Question | Recommendation | Needed by |
+|---|---|---|---|
+| M1 | Does the model reply with JSON in a fenced block, or use the model's structured-output mode? | A fenced block. Self-hosted models may lack structured output, and `Advisor` has no such option today | Phase 0.6 |
+| M2 | Where is the mapping stored: embedded in the XSLT, or in a new column? | Embedded. No migration, and it travels with the document everywhere the XSLT goes | Phase 0.4 |
+| M3 | After phase 1, continue, keep mappings as an option, or stop? | Decide on the 1.8 measurements | End of phase 1 |
+| M4 | If `stroom:meta` doesn't return feed attributes, add `feed-attribute` to the allow-list? | Yes. It reads only the stream's own feed, as `feed-name` does | Phase 1.4 |
+| M5 | Is `UNSEEN` a gate under *Standard*? | Yes. A fallback that doesn't do what its mapping says is wrong by definition | Phase 1.6 |
+| M6 | Must every path match the sample, or is that advice? | Must match: refuse, with feedback. It is also the reason the gateway-audit fix depends on sampling | Phase 0.4 |
+| M7 | Is a missing `otherwise` an error, or does it default to skip? | An error. The model must state every fallback; the review view then shows the choice | Phase 0.2 |
+| M8 | Should the default language become `MAPPING` for new documents? | Not before phase 2's measurements | End of phase 2 |
+| M9 | When does `MARKERS` become a gate? | Once phase 0.6 and one live run show it has no false alarms on drafts rated Good | After phase 1.8 |
+| M10 | Mapping or plan B? | Decide on phase 0.6's comparison, by the criteria there | End of phase 0 |
+
+## Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| The model writes the language less reliably than XSLT | More candidates, more tokens | Expressions are XPath and slots are event-logging paths, so little is new. Phase 0.6 measures it against an XSLT control before any integration, and plan B is ready |
+| The model hides decisions in XPath | The fallback lottery returns | `MappingExpressions` refuses `if`, quantified expressions and comparisons with literals, and says to use a table |
+| The language can't express something a real feed needs | Learning parks | Most features are plain XPath, so gaps are in the structure. Refusals are counted per feed as the backlog of what to add |
+| Hand edits to the XSLT leave the mapping stale | The review view misleads | `EmbeddedMapping` detects it, and the view says so (4.2) |
+| Two languages double the testing | Slower change | One setting, and scenario tests parameterised by language where the behaviour should match |
+| Run-to-run variation hides the effect | Wrong conclusions | Five attempts per feed per arm offline, then three live runs per phase, with both languages over the same streams |
+| The parser and sampling faults remain | Some feeds still Poor | Out of scope here. They are tracked as review item B3 and the parser tasks, and the plan says which measurements depend on them |
+
+## Definition of done for each phase
+
+- `./gradlew compileJava compileTestJava` and `./gradlew checkstyleMain checkstyleTest` pass. For phases 1 and 4, `./gradlew gwtCompile` passes too.
+- The module's tests pass, including the new scenario tests. Database tests run against `stroom-all-dbs:3306`.
+- Workbench stories exist for every new or changed screen, and pass the leak check.
+- There is a changelog entry made with `./log_change.sh Feature 0 "…"`.
+- The measurements are recorded in `learning-flow-translation-review.md` and summarised here.
+- Before a human raises a pull request: `./gradlew clean build shadowJar buildDistribution` and `./buildDockerImages.sh`.

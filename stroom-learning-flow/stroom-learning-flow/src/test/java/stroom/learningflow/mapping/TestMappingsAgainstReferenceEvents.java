@@ -1,0 +1,180 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.mapping;
+
+import stroom.learningflow.extraction.DataSplitterStep;
+import stroom.learningflow.extraction.NodeFixture;
+import stroom.learningflow.extraction.RecordSplit;
+import stroom.learningflow.learning.StepResult;
+import stroom.learningflow.scenario.Scenarios;
+import stroom.learningflow.scoring.Attempted;
+import stroom.learningflow.scoring.ConfinedXml;
+import stroom.learningflow.scoring.MarkerScorer;
+import stroom.learningflow.scoring.Rerun;
+import stroom.learningflow.scoring.Score;
+import stroom.learningflow.transformation.AiXsltAllowList;
+import stroom.learningflow.transformation.StandInXsltStep;
+import stroom.learningflow.transformation.StreamFacts;
+import stroom.learningflow.transformation.XsltStep;
+
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Hand-written mappings for scenario feeds that have reference events: each is read, validated against
+/// its sample, compiled, run over the feed's parsed records, and must make the same events as the
+/// reference, while declaring skipped any record whose action the sample did not hold.
+class TestMappingsAgainstReferenceEvents {
+
+    private static final NodeFixture NODE = new NodeFixture();
+    private static final TargetProfile PROFILE = MappingFixtures.eventLogging();
+    private static final StreamFacts FACTS = new StreamFacts(1L, "FEED", "Raw Events",
+            Instant.parse("2026-09-21T12:00:00Z").toEpochMilli(), Map.of());
+
+    @Test
+    void fixedWidthMakesTheReferenceEvents() {
+        final Compiled compiled = compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log");
+
+        assertThat(events(compiled.output())).isEqualTo(events(Scenarios.resource("fixed-width.events.xml")));
+    }
+
+    @Test
+    void fixedWidthDeclaresAnUnseenActionSkipped() {
+        final Compiled compiled = compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log");
+        final String unseen = compiled.records().getFirst()
+                .replaceFirst("value=\"LOGON\\s*\"", "value=\"CHGPASS\"");
+        assertThat(unseen).contains("CHGPASS");
+
+        final String output = new StandInXsltStep(FACTS).run(compiled.stylesheet(), unseen).output();
+
+        assertThat(output).doesNotContain("<Event>").contains("an action the sample did not hold (CHGPASS)");
+    }
+
+    @Test
+    void csvMultilineMakesTheReferenceEvents() {
+        final Compiled compiled = compiled("csv-multiline.mapping.json", "csv-multiline.ds3.xml",
+                "csv-multiline.csv");
+
+        assertThat(events(compiled.output())).isEqualTo(events(Scenarios.resource("csv-multiline.events.xml")));
+    }
+
+    @Test
+    void bothCompiledMappingsPassTheMarkerCheck() {
+        for (final Compiled compiled : List.of(
+                compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log"),
+                compiled("csv-multiline.mapping.json", "csv-multiline.ds3.xml", "csv-multiline.csv"))) {
+            final Rerun rerun = Rerun.of(new StandInXsltStep(FACTS), compiled.stylesheet(), compiled.records());
+            final Attempted step = new Attempted(XsltStep.ELEMENT_TYPE, false, "", new StepResult("", List.of()),
+                    null, compiled.stylesheet(), FACTS, rerun);
+
+            final Score score = new MarkerScorer().score(null, step, null).orElseThrow();
+
+            assertThat(score.diagnostics()).isEmpty();
+            assertThat(score.value()).isEqualTo(1.0);
+        }
+    }
+
+    private static Compiled compiled(final String mappingName, final String parser, final String data) {
+        final String parsed = new DataSplitterStep(NODE.compiler())
+                .run(Scenarios.resource(parser), Scenarios.resource(data))
+                .output();
+        final List<String> records = RecordSplit.split(parsed, 1);
+        assertThat(records).isNotEmpty();
+        final MappingReader.Read read = MappingReader.read(resource(mappingName));
+        assertThat(read.problems()).isEmpty();
+        assertThat(MappingValidator.validate(read.mapping(), PROFILE, AiXsltAllowList.hardCoded(), records))
+                .isEmpty();
+        final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(read.mapping(), PROFILE),
+                resource(mappingName));
+        final StringBuilder output = new StringBuilder();
+        final StandInXsltStep step = new StandInXsltStep(FACTS);
+        for (final String record : records) {
+            final StepResult result = step.run(stylesheet, record);
+            assertThat(result.diagnostics()).isEmpty();
+            output.append(result.output());
+        }
+        return new Compiled(stylesheet, records, output.toString());
+    }
+
+    /// The events in a document, each written as one line of its elements and their text with white space
+    /// normalised, so that two documents can be compared whatever their indentation.
+    private static List<String> events(final String xml) {
+        final List<String> events = new ArrayList<>();
+        // The output is one Events document per record, so each is read on its own
+        for (final String document : xml.split("(?=<\\?xml)")) {
+            if (document.isBlank()) {
+                continue;
+            }
+            try {
+                final Element root = ConfinedXml.document(document.strip()).getDocumentElement();
+                for (Node child = root.getFirstChild(); child != null; child = child.getNextSibling()) {
+                    if (child instanceof final Element event && "Event".equals(event.getLocalName())) {
+                        events.add(line(event));
+                    }
+                }
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return events;
+    }
+
+    private static String line(final Element element) {
+        final StringBuilder line = new StringBuilder(element.getLocalName()).append('(');
+        boolean children = false;
+        for (Node child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof final Element inner) {
+                line.append(line(inner)).append(' ');
+                children = true;
+            }
+        }
+        if (!children) {
+            line.append(element.getTextContent().strip().replaceAll("\\s+", " "));
+        }
+        return line.append(')').toString();
+    }
+
+    private static String resource(final String name) {
+        try (InputStream in = TestMappingsAgainstReferenceEvents.class.getResourceAsStream(name)) {
+            if (in == null) {
+                throw new IllegalStateException("No resource " + name);
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (final IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /// A mapping compiled and run over its feed.
+    ///
+    /// @param stylesheet The compiled stylesheet, with the mapping embedded.
+    /// @param records    The feed's parsed records, one document each.
+    /// @param output     What the stylesheet made of them, one document per record.
+    private record Compiled(String stylesheet, List<String> records, String output) {
+
+    }
+}

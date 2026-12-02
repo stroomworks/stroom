@@ -127,6 +127,33 @@ public final class ContentModels {
         return names;
     }
 
+    /// Lists the children a named element must contain: those its schema declares with a minimum of one,
+    /// outside any choice. A child required by only some of an element's declarations is not listed, so
+    /// that a name declared in several places is held only to what every declaration asks for.
+    ///
+    /// @param elementName The element's local name.
+    /// @return The required children's names, in schema order; empty where there are none or no such
+    ///         element is declared.
+    public List<String> requiredChildrenOf(final String elementName) {
+        List<String> required = null;
+        for (final Element declaration : elements.getOrDefault(elementName, List.of())) {
+            final List<String> names = new ArrayList<>();
+            for (final Particle particle : particles(declaration)) {
+                if (particle.name() != null && particle.minOccurs() > 0 && !names.contains(particle.name())) {
+                    names.add(particle.name());
+                }
+            }
+            if (required == null) {
+                required = names;
+            } else {
+                required.retainAll(names);
+            }
+        }
+        return required == null
+                ? List.of()
+                : List.copyOf(required);
+    }
+
     private static void names(final List<Particle> particles, final List<String> into) {
         for (final Particle particle : particles) {
             if (particle.name() != null && !into.contains(particle.name())) {

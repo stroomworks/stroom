@@ -1,0 +1,1140 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learned Mappings Design</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Shared styles for the AI translations notes, following the stroomworks.com design tokens. */
+
+:root {
+  --bg: #ffffff;
+  --bg-sunken: #f4f6f8;
+  --surface: #f8f9fb;
+  --surface-2: #eef1f5;
+  --hair: #dee2e9;
+  --hair-strong: #c6ccd6;
+  --fg: #14161a;
+  --fg-muted: #576070;
+  --fg-faint: #646d7c;
+  --accent: #bb4b00;
+  --accent-tint: #fff1e6;
+  --brand-orange: #ff6f00;
+  --wordmark-ink: #4d4d4d;
+  --data-1: #0891b2;
+  --data-2: #7c3aed;
+  --ok: #047857;
+  --warn: #a16207;
+  --danger: #b91c1c;
+  --ok-tint: #e7f5ef;
+  --warn-tint: #fbf3df;
+  --danger-tint: #fcecec;
+  --shadow-card: 0 1px 2px #10141e0a, 0 8px 24px -12px #10141e1f;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0a0b0d;
+    --bg-sunken: #07080a;
+    --surface: #101318;
+    --surface-2: #171b22;
+    --hair: #242832;
+    --hair-strong: #363c48;
+    --fg: #e9ecf1;
+    --fg-muted: #9aa3b2;
+    --fg-faint: #858e9c;
+    --accent: #ff6f00;
+    --accent-tint: #1e1408;
+    --wordmark-ink: #c9ced8;
+    --data-1: #12a2c0;
+    --data-2: #8b5cf6;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --ok-tint: #0d1f18;
+    --warn-tint: #211a08;
+    --danger-tint: #261313;
+    --shadow-card: 0 1px 0 #ffffff08 inset, 0 16px 40px -24px #000c;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0a0b0d;
+  --bg-sunken: #07080a;
+  --surface: #101318;
+  --surface-2: #171b22;
+  --hair: #242832;
+  --hair-strong: #363c48;
+  --fg: #e9ecf1;
+  --fg-muted: #9aa3b2;
+  --fg-faint: #858e9c;
+  --accent: #ff6f00;
+  --accent-tint: #1e1408;
+  --wordmark-ink: #c9ced8;
+  --data-1: #12a2c0;
+  --data-2: #8b5cf6;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --ok-tint: #0d1f18;
+  --warn-tint: #211a08;
+  --danger-tint: #261313;
+  --shadow-card: 0 1px 0 #ffffff08 inset, 0 16px 40px -24px #000c;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 15.5px/1.65 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent); text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+
+/* ---------- Header and footer ---------- */
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--hair);
+}
+.site-header .wrap, .site-footer .wrap {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+.site-header .wrap {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 60px;
+  flex-wrap: wrap;
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  text-decoration: none;
+}
+.wordmark .mark { width: 26px; height: 26px; display: block; }
+.wordmark .wordmark-type { height: 19px; width: auto; display: block; }
+.wordmark .sub { font-weight: 400; font-size: 0.875rem; color: var(--fg-muted); padding-left: 12px; border-left: 1px solid var(--hair-strong); line-height: 1.2; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.site-header nav { margin-left: auto; display: flex; gap: 18px; font-size: 0.875rem; }
+.site-header nav a { color: var(--fg-muted); text-decoration: none; }
+.site-header nav a:hover { color: var(--fg); }
+.site-header nav a[aria-current="page"] { color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); padding-bottom: 2px; }
+
+.site-footer { border-top: 1px solid var(--hair); background: var(--bg-sunken); margin-top: 64px; }
+.site-footer .wrap { padding-top: 28px; padding-bottom: 36px; font-size: 0.8125rem; color: var(--fg-muted); }
+
+/* ---------- Page body ---------- */
+
+main { max-width: 1080px; margin: 0 auto; padding: 48px 20px 40px; }
+@media (min-width: 640px) { main, .site-header .wrap, .site-footer .wrap { padding-left: 32px; padding-right: 32px; } }
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fg-muted);
+  margin: 0 0 14px;
+}
+.eyebrow::before { content: ""; width: 10px; height: 10px; background: var(--accent); }
+
+h1 {
+  font-size: clamp(2rem, 4.6vw, 3rem);
+  line-height: 1.06;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  margin: 0 0 14px;
+  text-wrap: balance;
+}
+h2 {
+  font-size: clamp(1.45rem, 2.6vw, 1.9rem);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 64px 0 12px;
+  padding-left: 16px;
+  border-left: 2px solid var(--accent);
+  text-wrap: balance;
+}
+h3 { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; margin: 32px 0 6px; }
+h4 { font-size: 0.8125rem; font-weight: 600; margin: 20px 0 4px; color: var(--fg); }
+p, li { max-width: 78ch; }
+.meta { color: var(--fg-muted); font-size: 1.0625rem; margin: 0 0 28px; max-width: 72ch; }
+.group-heading { margin-top: 48px; }
+
+code {
+  font: 500 0.85em/1.4 var(--font-mono);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+pre {
+  font: 0.82rem/1.6 var(--font-mono);
+  background: var(--bg-sunken);
+  border: 1px solid var(--hair);
+  border-radius: 2px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 8px 0 16px;
+}
+pre code { background: none; padding: 0; }
+pre .c { color: var(--fg-faint); }
+
+/* Lists of short points marked with the accent rule. */
+ul.marks { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+ul.marks li { border-left: 2px solid var(--accent); padding-left: 10px; line-height: 1.3; }
+
+/* ---------- Contents ---------- */
+
+nav.toc {
+  border-top: 2px solid var(--fg);
+  border-bottom: 1px solid var(--hair);
+  padding: 14px 0 16px;
+  margin: 24px 0 8px;
+}
+nav.toc strong { font-size: 0.8125rem; font-weight: 600; }
+nav.toc ol { margin: 8px 0 0; padding-left: 22px; }
+nav.toc ol.cols { columns: 2; column-gap: 40px; }
+@media (max-width: 640px) { nav.toc ol.cols { columns: 1; } }
+nav.toc li { margin: 2px 0; }
+nav.toc a { color: var(--fg); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+
+/* ---------- Callouts, cards, panels ---------- */
+
+.callout {
+  border-left: 2px solid var(--accent);
+  background: var(--accent-tint);
+  padding: 12px 18px;
+  margin: 20px 0;
+}
+.callout p { margin: 6px 0; }
+.callout.warn { border-color: var(--warn); background: var(--warn-tint); }
+.callout.bad { border-color: var(--danger); background: var(--danger-tint); }
+.callout.ok { border-color: var(--ok); background: var(--ok-tint); }
+
+.figure, .option {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  box-shadow: var(--shadow-card);
+  margin: 20px 0;
+}
+.figure { padding: 14px; overflow-x: auto; }
+.figure svg { display: block; width: 100%; min-width: 720px; height: auto; }
+.option { padding: 4px 22px 18px; border-top: 2px solid var(--accent); }
+.option > h3 { margin-top: 18px; font-size: 1.25rem; }
+.caption { color: var(--fg-muted); font-size: 0.85rem; margin: 8px 2px 0; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid2 > div { min-width: 0; }
+@media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+.panel { border: 1px solid var(--hair); border-radius: 2px; padding: 8px 16px; background: var(--bg); }
+.panel h4 { margin-top: 10px; }
+.verdict { font-weight: 600; border-left: 2px solid var(--accent); padding-left: 12px; }
+
+/* ---------- Tables ---------- */
+
+.table-wrap { overflow-x: auto; margin: 16px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; line-height: 1.55; }
+th, td { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--hair); }
+thead th, tr:first-child th {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--fg);
+  border-bottom: 2px solid var(--fg);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+td { color: var(--fg-muted); }
+td:first-child { color: var(--fg); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Dependency structure matrix. */
+.dsm th, .dsm td { text-align: center; padding: 6px 6px; font-variant-numeric: tabular-nums; }
+.dsm td:first-child { color: inherit; }
+.dsm th.row { text-align: left; padding-right: 12px; }
+.dsm td.self { background: var(--surface-2); }
+.dsm td.cyc { background: var(--danger-tint); color: var(--danger); font-weight: 700; }
+.dsm td.dep { background: var(--accent-tint); color: var(--fg); }
+
+/* ---------- Badges ---------- */
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.6;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.tag::before { content: ""; width: 6px; height: 6px; background: currentColor; }
+.tag.bad { color: var(--danger); }
+.tag.warn { color: var(--warn); }
+.tag.ok { color: var(--ok); }
+.tag.info { color: var(--accent); }
+
+/* ---------- Misc ---------- */
+
+ol.findings > li { margin-bottom: 10px; }
+dl.terms { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 10px 0; }
+dl.terms dt { font-weight: 600; }
+dl.terms dd { margin: 0; }
+@media (max-width: 620px) { dl.terms { grid-template-columns: 1fr; } }
+
+.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.8125rem; color: var(--fg-muted); margin: 10px 2px 0; }
+.legend span::before { content: ""; display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--fg-faint); vertical-align: middle; margin-right: 6px; }
+.legend .l-bad::before { border-top-color: var(--danger); }
+.legend .l-dash::before { border-top: 2px dashed var(--danger); }
+
+/* ---------- Diagrams ---------- */
+
+svg text { fill: var(--fg); font-family: var(--font-sans); }
+svg .t-title { font-size: 13px; font-weight: 600; }
+svg .t-sub { font-size: 11px; fill: var(--fg-muted); }
+svg .t-head, svg .t-lane { font-size: 12px; font-weight: 600; fill: var(--fg-muted); }
+svg .t-edge { font-size: 10.5px; fill: var(--fg-muted); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+svg .t-edge.bad { fill: var(--danger); }
+svg .box { fill: var(--bg); stroke: var(--hair-strong); stroke-width: 1.25; }
+svg .box.focus { fill: var(--accent-tint); stroke: var(--accent); stroke-width: 1.5; }
+svg .box.ai, svg .box.db { fill: var(--warn-tint); stroke: var(--warn); }
+svg .box.gone { fill: var(--danger-tint); stroke: var(--danger); stroke-dasharray: 5 3; }
+svg .box.ext { fill: var(--surface-2); stroke: var(--hair-strong); stroke-dasharray: 4 3; }
+svg .lane, svg .div { fill: none; stroke: var(--hair); stroke-dasharray: 2 4; }
+svg .e { fill: none; stroke: var(--fg-faint); stroke-width: 1.4; }
+svg .e.bad { stroke: var(--danger); }
+svg .e.dash { stroke-dasharray: 6 4; }
+svg .ah { fill: var(--fg-faint); }
+svg .ah.bad { fill: var(--danger); }
+
+/* ---------- Mock screens (Stroom look, as in "Shapeshifter AI UI Rework") ---------- */
+
+:root {
+  --m-bg: #ffffff; --m-panel: #f5f6f8; --m-raised: #ffffff; --m-border: #d0d4da; --m-text: #151515;
+  --m-muted: #5f6368; --m-heading: #1565c0; --m-sel: #c0eafd; --m-accent: #1e88e5; --m-accent-ink: #ffffff;
+  --m-chrome: #e8ebef;
+  --m-ok: #2e7d32; --m-ok-bg: #e8f5e9; --m-warn: #9a5b00; --m-warn-bg: #fff4e0;
+  --m-crit: #c62828; --m-crit-bg: #fdecea; --m-info: #1565c0; --m-info-bg: #e3f2fd;
+  --m-idle: #6e737a; --m-idle-bg: #eef0f2;
+  --f-ui: Roboto, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --f-ui-mono: "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --m-bg: #1b1e22; --m-panel: #22262b; --m-raised: #272b31; --m-border: #3a3f47; --m-text: #e3e5e8;
+    --m-muted: #9aa0a6; --m-heading: #90caf9; --m-sel: #0b5a8c; --m-accent: #4a9de0; --m-accent-ink: #0b1220;
+    --m-chrome: #15171a;
+    --m-ok: #81c784; --m-ok-bg: #1d2e20; --m-warn: #ffb74d; --m-warn-bg: #33270f;
+    --m-crit: #ef9a9a; --m-crit-bg: #3a1d1d; --m-info: #90caf9; --m-info-bg: #18293b;
+    --m-idle: #a0a6ad; --m-idle-bg: #2a2e34;
+  }
+}
+:root[data-theme="dark"] {
+  --m-bg: #1b1e22; --m-panel: #22262b; --m-raised: #272b31; --m-border: #3a3f47; --m-text: #e3e5e8;
+  --m-muted: #9aa0a6; --m-heading: #90caf9; --m-sel: #0b5a8c; --m-accent: #4a9de0; --m-accent-ink: #0b1220;
+  --m-chrome: #15171a;
+  --m-ok: #81c784; --m-ok-bg: #1d2e20; --m-warn: #ffb74d; --m-warn-bg: #33270f;
+  --m-crit: #ef9a9a; --m-crit-bg: #3a1d1d; --m-info: #90caf9; --m-info-bg: #18293b;
+  --m-idle: #a0a6ad; --m-idle-bg: #2a2e34;
+}
+
+.mock { display: grid; gap: 10px; margin: 24px 0; }
+.mock__scroll { overflow-x: auto; padding-bottom: 4px; }
+.mock__cap { font-size: .9rem; color: var(--fg-muted); max-width: 80ch; margin: 0; }
+.mock__cap b { color: var(--fg); font-weight: 600; }
+.screen { min-width: 920px; background: var(--m-bg); color: var(--m-text); font: 400 13px/1.45 var(--f-ui); border: 1px solid var(--m-border); border-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 8px 24px rgb(0 0 0 / .06); }
+.screen--narrow { min-width: 560px; max-width: 760px; }
+.screen code { font: 12px/1.4 var(--f-ui-mono); background: none; padding: 0; }
+.s-doctabs { display: flex; align-items: flex-end; gap: 2px; background: var(--m-chrome); padding: 6px 8px 0; border-bottom: 1px solid var(--m-border); }
+.s-doctab { padding: 6px 14px 7px; border-radius: 5px 5px 0 0; color: var(--m-muted); display: flex; gap: 8px; align-items: center; }
+.s-doctab--on { background: var(--m-bg); color: var(--m-text); font-weight: 500; border: 1px solid var(--m-border); border-bottom-color: var(--m-bg); margin-bottom: -1px; }
+.s-doctab i { font-style: normal; color: var(--m-muted); font-size: 11px; }
+.s-ico { width: 14px; height: 14px; border-radius: 3px; background: var(--m-accent); display: inline-block; opacity: .85; }
+.s-linktabs { display: flex; padding: 12px 16px 6px; flex-wrap: wrap; }
+.s-linktabs span { color: var(--m-muted); padding: 0 10px; border-left: 1px solid var(--m-border); line-height: 1; }
+.s-linktabs span:first-child { border-left: 0; padding-left: 2px; }
+.s-linktabs .on { color: var(--m-text); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+.s-body { padding: 8px 16px 16px; display: grid; gap: 12px; }
+.s-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.s-sp { flex: 1; }
+.s-muted { color: var(--m-muted); }
+.s-small { font-size: 12px; }
+.s-h2 { font-weight: 500; font-size: 17px; }
+.s-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--m-border); border-radius: 4px; background: var(--m-raised); color: var(--m-text); font: 500 12.5px/1.2 var(--f-ui); white-space: nowrap; }
+.s-btn--primary { background: var(--m-accent); border-color: var(--m-accent); color: var(--m-accent-ink); }
+.s-btn--danger { color: var(--m-crit); }
+.s-select { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 9px; border: 1px solid var(--m-border); border-radius: 4px; background: var(--m-panel); color: var(--m-text); white-space: nowrap; }
+.s-select::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--m-muted); border-bottom: 1.5px solid var(--m-muted); transform: rotate(45deg) translate(-2px, -2px); margin-left: 6px; }
+.s-area { border: 1px solid var(--m-border); border-radius: 4px; background: var(--m-panel); padding: 8px 10px; color: var(--m-muted); min-height: 56px; }
+.s-field { display: grid; gap: 6px; }
+.s-field > label, .s-label { font-weight: 700; font-size: 13px; }
+.s-help { color: var(--m-muted); font-size: 12px; max-width: 70ch; }
+.s-radio { display: inline-flex; align-items: center; gap: 7px; }
+.s-radio::before { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--m-muted); flex: none; }
+.s-radio--on::before { border-color: var(--m-accent); background: radial-gradient(circle, var(--m-accent) 0 3px, transparent 3.5px); }
+.s-check { display: inline-flex; align-items: center; gap: 7px; margin-right: 14px; }
+.s-check::before { content: "✓"; width: 14px; height: 14px; border-radius: 3px; background: var(--m-accent); color: var(--m-accent-ink); font-size: 11px; line-height: 14px; text-align: center; flex: none; }
+.s-check--off::before { content: ""; background: transparent; border: 1.5px solid var(--m-muted); }
+.s-hr { border: 0; border-top: 1px solid var(--m-border); margin: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px 1px 7px; border-radius: 10px; font: 500 11.5px/18px var(--f-ui); white-space: nowrap; }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.chip--ok { color: var(--m-ok); background: var(--m-ok-bg); }
+.chip--warn { color: var(--m-warn); background: var(--m-warn-bg); }
+.chip--crit { color: var(--m-crit); background: var(--m-crit-bg); }
+.chip--info { color: var(--m-info); background: var(--m-info-bg); }
+.chip--idle { color: var(--m-idle); background: var(--m-idle-bg); }
+.ready { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 12px; border: 1px solid var(--m-border); border-radius: 5px; background: var(--m-panel); font-size: 12.5px; }
+.ready b { font-weight: 500; }
+.ok-tick { color: var(--m-ok); font-weight: 700; }
+.bad-x { color: var(--m-crit); font-weight: 700; }
+.status { display: grid; gap: 6px; padding: 12px 14px; border-radius: 6px; background: var(--m-warn-bg); }
+.status--info { background: var(--m-info-bg); }
+.status__line { font-size: 15px; font-weight: 500; }
+.note { display: grid; gap: 6px; }
+.note__box { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.screen table.s-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.45; }
+.screen .s-table th { text-align: left; font-weight: 700; padding: 6px 10px; border-bottom: 1px solid var(--m-border); white-space: nowrap; color: var(--m-text); font-size: 13px; vertical-align: bottom; }
+.screen .s-table th.wide { width: 44%; }
+.screen .s-table td { padding: 6px 10px; border-bottom: 1px solid var(--m-border); vertical-align: middle; color: var(--m-text); }
+.screen .s-table td code { white-space: normal; }
+</style>
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <span class="wordmark"><img class="mark" src="data:image/png;base64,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" alt="" width="26" height="26"><svg viewBox="0 0 4282.3598 617.98461" class="wordmark-type" aria-hidden="true" focusable="false"><g transform="translate(-80,-719.543)"><path fill="var(--brand-orange)" transform="matrix(0.8,0,0,0.8,0,-0.001)" d="m 1249.283,1156.912 c -142.494,0 -257.494,115.008 -257.504,257.5 -0,85.84 0,171.66 0,257.5 l 97.5,0 c -0.015,-85.812 0.022,-171.836 0,-257.5 0.106,-88.66 71.322,-161.25 160.006,-161.25 6.608,0 13.123,0.411 19.527,1.191 22.777,-30.64 52.231,-56.355 85.531,-75.189 -32.063,-14.297 -67.608,-22.252 -105.059,-22.252 l 0,0 z"></path><path fill="var(--wordmark-ink)" d="m 3658.8,925.028 c -16.196,0.159 -30.655,0.277 -38.962,0.277 l 0,0 c -113.995,0 -205.995,92.007 -206.003,206 -0,68.672 0,137.327 0,206 l 78,0 c -0.012,-68.649 0.018,-137.469 0,-206 0.085,-70.928 57.057,-129 128.005,-129 1.464,0 23.616,0.158 38.962,0.264 z"></path></g><g transform="translate(-80,-719.543)"><path fill="var(--brand-orange)" d="m 1818.531,1099.528 c 0,-53 43,-97 96,-97 53,0 97,44 97,97 l 0,238 77,0 0,-238 c 0,-53 43,-97 97,-97 53,0 96,44 96,97 l 0,238 77,0 0,-238 c 0,-96 -77,-174 -173,-174 -55,0 -104,25 -136,65 -32,-40 -80,-65 -135,-65 -96,0 -174,78 -174,174 l 0,238 78,0 z"></path><path fill="var(--wordmark-ink)" d="m 2445.935,1163.304 c 0,53 43,97 96,97 53,0 97,-44 97,-97 l 0,-238 77,0 0,238 c 0,53 43,97 97,97 53,0 96,-44 96,-97 l 0,-238 77,0 0,238 c 0,96 -77,174 -173,174 -55,0 -104,-25 -136,-65 -32,40 -80,65 -135,65 -96,0 -174,-78 -174,-174 l 0,-238 78,0 z"></path></g><g transform="translate(-80,-719.543)"><path fill="var(--brand-orange)" transform="translate(0,217.527)" d="m 1524.474,708.001 c -114,0 -206,92 -206,206 0,113 92,206 206,206 114,0 206,-93 206,-206 0,-114 -92,-206 -206,-206 z m 0,334 c -71,0 -129,-57 -129,-128 0,-71 58,-129 129,-129 71,0 129,58 129,129 0,71 -58,128 -129,128 z"></path></g><g transform="translate(-80,-719.543)"><path fill="var(--brand-orange)" transform="translate(0,217.527)" d="m 1189.415,708.001 c -114,0 -206,92 -206,206 0,113 92,206 206,206 114,0 206,-93 206,-206 0,-114 -92,-206 -206,-206 z m 0,334 c -71,0 -129,-57 -129,-128 0,-71 58,-129 129,-129 71,0 129,58 129,129 0,71 -58,128 -129,128 z"></path></g><g transform="translate(-80,-719.543)"><path fill="var(--brand-orange)" transform="matrix(0.8,0,0,0.8,0,-0.001)" d="m 851.807,899.43 c -35.983,10.463 -68.687,28.53 -96.25,52.379 l 0,204.859 0.002,0.244 -0.002,0 c -81.388,0.001 -153.789,37.525 -200.934,96.25 l 200.934,0 0,418.75 96.25,0 0,-418.75 181.066,0 c 33.952,-45.074 82.455,-79.241 136.277,-96.25 l -317.344,0 0,-257.482 z"></path></g><g transform="translate(-80,-742.016)"><path fill="var(--brand-orange)" transform="matrix(0.8,0,0,0.8,0,22.472)" d="m 252.5,1156.912 c -83.75,0 -152.5,67.5 -152.5,152.5 0,83.75 68.75,152.5 152.5,152.5 l 210,0 c 31.25,0 56.25,26.25 56.25,56.25 0,31.25 -25,56.25 -56.25,56.25 l -225.988,0 c -54.032,17.359 -102.636,51.986 -136.498,97.5 l 362.486,0 c 83.75,0 152.5,-68.75 152.5,-153.75 0,-83.75 -68.75,-152.5 -152.5,-152.5 l -210,0 c -31.25,0 -56.25,-25 -56.25,-56.25 0,-31.25 25,-56.25 56.25,-56.25 l 285.988,0 c 33.738,-44.854 81.839,-78.982 135.27,-96.25 l -421.258,0 z"></path><path fill="var(--wordmark-ink)" d="m 3200.535,947.777 c -114,0 -206,92 -206,206 0,113 92,206 206,206 114,0 206,-93 206,-206 0,-114 -92,-206 -206,-206 z m 0,334 c -71,0 -129,-57 -129,-128 0,-71 58,-129 129,-129 71,0 129,58 129,129 0,71 -58,128 -129,128 z"></path><path fill="var(--wordmark-ink)" d="m 3745.8,742.31 c -33.458,9.33 -59.871,27.204 -77,41.575 l 0,575.892 77,0 0,-207 0,-410.467 z m 0,410.467 157,206 98,0 -158,-206 158,-206 -98,0 -157,206 z"></path><path fill="var(--wordmark-ink)" d="m 4072.36,947.777 c -67,0 -122,54 -122,122 0,67 55,122 122,122 l 168,0 c 25,0 45,21 45,45 0,25 -20,45 -45,45 l -286.014,0 c 19.941,26 39.882,52 59.823,78 l 226.19,0 c 67,0 122,-55 122,-123 0,-67 -55,-122 -122,-122 l -168,0 c -25,0 -45,-20 -45,-45 0,-25 20,-45 45,-45 l 290,0 0,-77 -290,0 z"></path></g></svg><span class="visually-hidden">Stroomworks</span><span class="sub">AI translations</span></span>
+</div></header>
+
+<main>
+
+<p class="eyebrow">Design note · proposal</p>
+<h1>Learned mappings, compiled to XSLT: making Smart Pipelines' translations checkable</h1>
+<p class="meta">Branch <code>ai_translations_server</code> · 2 December 2026 · Proposes that the model writes a declarative mapping rather than XSLT, and that Stroom compiles the mapping. Tests the idea against the 15 translations learned in the sixth run and against the 60 other XSLTs on the development instance.</p>
+
+<div class="callout">
+  <p><strong>The short answer.</strong> Every one of the 15 learned translations can be written as a mapping. A compiler can then turn the mapping into XSLT 2.0, using about twenty value expressions and no sibling navigation, keys or recursion. What matters is what the mapping makes visible. In the latest run, an unseen value became a valid but <em>false</em> event in five feeds. In each case the cause is a fallback buried in an <code>xsl:otherwise</code>. A mapping turns every fallback into a row that the compiler insists on and the reviewer can read, and that defaults to "skip".</p>
+  <p><strong>Built from what the model already knows.</strong> A mapping is a small JSON structure. Its expressions are XPath, its target slots are event-logging paths, and its times use <code>stroom:format-date</code> patterns. The only new things are its shape and its rules: named values, tables with a required <code>otherwise</code>, record kinds and repeats. Phase 0 tests whether the model writes it as well as it writes XSLT, against an XSLT control. A constrained XSLT profile is the fallback if it doesn't (<a href="#model">section 4.3</a>).</p>
+  <p><strong>What it doesn't fix.</strong> These faults have other causes and need their own fixes: the parser (auditd's lines not grouped into audit events, csv-mixed's whole stream in one record), sampling (gateway-audit's second record form lies beyond the first 8 KB), and judgement (taking <code>db.user</code> as the person). A mapping does make the judgement calls readable.</p>
+  <p><strong>Proposed first step.</strong> A compiler for the eight simple feeds: fields, value tables with a required <code>otherwise</code>, time converters, constants and stream metadata. Measure it over three runs, because one run tells us nothing.</p>
+</div>
+
+<nav class="toc">
+  <strong>Contents</strong>
+  <ol class="cols">
+    <li><a href="#problem">The problem</a></li>
+    <li><a href="#idea">The idea, and where it comes from</a></li>
+    <li><a href="#evidence">What the learned XSLTs actually do</a></li>
+    <li><a href="#language">The mapping language</a></li>
+    <li><a href="#examples">Worked examples</a></li>
+    <li><a href="#checks">Checks the mapping makes possible</a></li>
+    <li><a href="#review">What the reviewer sees</a></li>
+    <li><a href="#limits">What it does not fix</a></li>
+    <li><a href="#demo">Evidence from the demo content</a></li>
+    <li><a href="#modes">Beyond event translation</a></li>
+    <li><a href="#security">Security</a></li>
+    <li><a href="#plan">Plan, risks and decisions</a></li>
+  </ol>
+</nav>
+
+<!-- ============================================================ -->
+<h2 id="problem">1. The problem</h2>
+
+<p>The <a href="2026-12-02-smart-pipelines-learning-assessment.md">team-wide assessment</a> and the <a href="learning-flow-translation-review.md">translation review</a> reach the same three conclusions:</p>
+<ol class="findings">
+  <li><strong>A translation is right for its sample, but often wrong for anything new.</strong> In the sixth run, an unseen value was declared skipped in five feeds, written as an invalid event in five, and written as a <em>valid event that says something false</em> in five.</li>
+  <li><strong>The same feed learned twice gives a different translation, with different faults.</strong> All 15 XSLTs differed from both earlier runs, so comparing them means diffing stylesheets of up to 300 lines.</li>
+  <li><strong>The scores do not tell a good translation from a bad one.</strong> Every draft scored 1.0 apart from csv-mixed at 0.984, including the two rated Poor.</li>
+</ol>
+<p>So the person approving a draft has to read the XSLT and find its fallback branches. Here is what that looks like in practice:</p>
+
+<div class="figure">
+<svg viewBox="0 0 940 236" role="img" aria-labelledby="f0t">
+  <title id="f0t">How the sixth run handled a value the sample did not hold, by feed</title>
+  <text class="t-lane" x="10" y="20">VALUE THE SAMPLE DID NOT HOLD (run 6, 15 feeds)</text>
+  <rect class="box" x="10" y="34" width="300" height="186" rx="2" style="fill:var(--ok-tint);stroke:var(--ok)"/>
+  <text class="t-title" x="24" y="58">Declared skipped</text>
+  <text class="t-sub" x="24" y="76">safe: withheld, with the reason recorded</text>
+  <text class="t-sub" x="24" y="104">csv-multiline</text>
+  <text class="t-sub" x="24" y="124">csv-mixed</text>
+  <text class="t-sub" x="24" y="144">windows-security</text>
+  <text class="t-sub" x="24" y="164">nested-entries</text>
+  <text class="t-sub" x="24" y="184">auditd-ausearch (the <tspan font-family="monospace">----</tspan> separator)</text>
+
+  <rect class="box" x="320" y="34" width="300" height="186" rx="2" style="fill:var(--warn-tint);stroke:var(--warn)"/>
+  <text class="t-title" x="334" y="58">Invalid event</text>
+  <text class="t-sub" x="334" y="76">caught later by the pipeline's Schema Filter</text>
+  <text class="t-sub" x="334" y="104">records-json (empty EventDetail)</text>
+  <text class="t-sub" x="334" y="124">syslog (whole message as the user)</text>
+  <text class="t-sub" x="334" y="144">nested-audit (Process with no detail)</text>
+  <text class="t-sub" x="334" y="164">apache-access (host name as IPAddress)</text>
+  <text class="t-sub" x="334" y="184">otel-traces (missing start time)</text>
+
+  <rect class="box" x="630" y="34" width="300" height="186" rx="2" style="fill:var(--danger-tint);stroke:var(--danger)"/>
+  <text class="t-title" x="644" y="58">Valid event that says something false</text>
+  <text class="t-sub" x="644" y="76">nothing downstream catches these</text>
+  <text class="t-sub" x="644" y="104">fixed-width (CHGPASS → successful Logon)</text>
+  <text class="t-sub" x="644" y="124">records-jsonl (unknown kind → Logon)</text>
+  <text class="t-sub" x="644" y="144">gateway-audit (unknown record → View)</text>
+  <text class="t-sub" x="644" y="164">netfilter (REJECT → Permit)</text>
+  <text class="t-sub" x="644" y="184">auditd / auditd-ausearch (type → Execute)</text>
+</svg>
+<p class="caption">From the sixth-run table in <a href="learning-flow-translation-review.md#the-drafts-against-runs-4-and-5"><code>learning-flow-translation-review.md</code></a>. Which feed lands in which box changes from run to run: the review calls it "the fallback lottery".</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="idea">2. The idea, and where it comes from</h2>
+
+<p>Integration products have had this problem for decades, and most settled on the same answer: <strong>people review a mapping specification, and the code is generated from it.</strong> BizTalk Mapper, Altova MapForce, SAP PI message mapping, IBM App Connect and MuleSoft's DataWeave mapping view all draw source fields, target fields and the rules between them. Data-warehouse and HL7/FHIR teams keep source-to-target mapping (STTM) sheets with one row per target field. Hohpe and Woolf's <em>Enterprise Integration Patterns</em> calls the component a Message Translator and recommends keeping structural reshaping separate from semantic translation.</p>
+<p>Smart Pipelines would follow that pattern. The model writes a mapping. Stroom checks the mapping against the sample and compiles it to XSLT, and the existing checks then run on the compiled XSLT exactly as they do today.</p>
+
+<div class="figure">
+<svg viewBox="0 0 940 300" role="img" aria-labelledby="f1t">
+  <title id="f1t">Today's flow and the proposed flow</title>
+  <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+
+  <text class="t-lane" x="10" y="20">TODAY</text>
+  <rect class="box" x="10" y="34" width="130" height="64" rx="2"/>
+  <text class="t-title" x="75" y="61" text-anchor="middle">Sample</text>
+  <text class="t-sub" x="75" y="79" text-anchor="middle">first 8 KB</text>
+  <line class="e" x1="140" y1="66" x2="166" y2="66" marker-end="url(#m1)"/>
+  <rect class="box ai" x="166" y="34" width="130" height="64" rx="2"/>
+  <text class="t-title" x="231" y="61" text-anchor="middle">Model writes</text>
+  <text class="t-sub" x="231" y="79" text-anchor="middle">XSLT, 50–400 lines</text>
+  <line class="e" x1="296" y1="66" x2="322" y2="66" marker-end="url(#m1)"/>
+  <rect class="box" x="322" y="34" width="130" height="64" rx="2"/>
+  <text class="t-title" x="387" y="61" text-anchor="middle">Checks</text>
+  <text class="t-sub" x="387" y="79" text-anchor="middle">valid · complete</text>
+  <line class="e" x1="452" y1="66" x2="478" y2="66" marker-end="url(#m1)"/>
+  <rect class="box" x="478" y="34" width="130" height="64" rx="2"/>
+  <text class="t-title" x="543" y="61" text-anchor="middle">Score 1.0</text>
+  <text class="t-sub" x="543" y="79" text-anchor="middle">on the sample only</text>
+  <line class="e" x1="608" y1="66" x2="634" y2="66" marker-end="url(#m1)"/>
+  <rect class="box gone" x="634" y="34" width="296" height="64" rx="2"/>
+  <text class="t-title" x="782" y="61" text-anchor="middle">Reviewer reads the XSLT</text>
+  <text class="t-sub" x="782" y="79" text-anchor="middle">and hunts for the xsl:otherwise branches</text>
+
+  <line class="div" x1="10" y1="132" x2="930" y2="132"/>
+
+  <text class="t-lane" x="10" y="160">PROPOSED</text>
+  <rect class="box" x="10" y="174" width="130" height="64" rx="2"/>
+  <text class="t-title" x="75" y="201" text-anchor="middle">Sample</text>
+  <text class="t-sub" x="75" y="219" text-anchor="middle">every record kind</text>
+  <line class="e" x1="140" y1="206" x2="166" y2="206" marker-end="url(#m1)"/>
+  <rect class="box ai" x="166" y="174" width="130" height="64" rx="2"/>
+  <text class="t-title" x="231" y="201" text-anchor="middle">Model writes</text>
+  <text class="t-sub" x="231" y="219" text-anchor="middle">a mapping (JSON)</text>
+  <line class="e" x1="296" y1="206" x2="322" y2="206" marker-end="url(#m1)"/>
+  <rect class="box focus" x="322" y="174" width="130" height="64" rx="2"/>
+  <text class="t-title" x="387" y="201" text-anchor="middle">Validate</text>
+  <text class="t-sub" x="387" y="219" text-anchor="middle">and compile</text>
+  <line class="e" x1="452" y1="206" x2="478" y2="206" marker-end="url(#m1)"/>
+  <rect class="box ext" x="478" y="174" width="130" height="64" rx="2"/>
+  <text class="t-title" x="543" y="201" text-anchor="middle">XSLT</text>
+  <text class="t-sub" x="543" y="219" text-anchor="middle">generated, not read</text>
+  <line class="e" x1="608" y1="206" x2="634" y2="206" marker-end="url(#m1)"/>
+  <rect class="box" x="634" y="174" width="130" height="64" rx="2"/>
+  <text class="t-title" x="699" y="201" text-anchor="middle">Checks</text>
+  <text class="t-sub" x="699" y="219" text-anchor="middle">+ unseen-value tests</text>
+  <line class="e" x1="764" y1="206" x2="790" y2="206" marker-end="url(#m1)"/>
+  <rect class="box focus" x="790" y="174" width="140" height="64" rx="2"/>
+  <text class="t-title" x="860" y="201" text-anchor="middle">Reviewer reads</text>
+  <text class="t-sub" x="860" y="219" text-anchor="middle">rows, fallbacks, diff</text>
+
+  <path class="e dash" d="M387,238 L387,270 L231,270 L231,242" marker-end="url(#m1)"/>
+  <text class="t-edge" x="309" y="288" text-anchor="middle">a precise error, e.g. "table 'action' has no otherwise"</text>
+</svg>
+<p class="caption">The model's output is constrained by a JSON Schema, so a malformed mapping fails at once with a precise message, not after a run through Saxon. The compiled XSLT goes through today's checks unchanged.</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="evidence">3. What the learned XSLTs actually do</h2>
+
+<p>I read all 15 drafts of the sixth run, which are on the development instance under <code>System / Smart Pipelines MCP / SMART-*-EVENTS supervised learned-xsltFilter</code>, and the 15 recovered from the fifth run. Together they come to about 2,100 lines, and they use a narrow vocabulary:</p>
+<ul class="marks">
+  <li>no <code>xsl:key</code></li>
+  <li>no <code>xsl:analyze-string</code></li>
+  <li>no preceding axes</li>
+  <li>no recursion</li>
+  <li>one <code>following-sibling</code>: csv-mixed, and it is a bug</li>
+</ul>
+<p>Everything else follows the same pattern: find the records; pull out named values; map codes through a <code>choose</code>; convert the time; build a fixed event shape for each kind of record. That is a mapping specification written as code. The table below shows each draft's fallback written as the row a mapping would show.</p>
+
+<div class="table-wrap"><table>
+  <tr><th>Feed</th><th>Decides on</th><th>The fallback, as a mapping row</th><th>Effect</th></tr>
+  <tr><td>fixed-width</td><td><code>action</code></td><td>LOGON → Logon · LOGOFF → Logoff · <strong>otherwise → Logon</strong></td><td><span class="tag bad">false event</span></td></tr>
+  <tr><td>records-jsonl</td><td><code>kind</code></td><td>logout → Logoff · <strong>otherwise → Logon</strong></td><td><span class="tag bad">false event</span></td></tr>
+  <tr><td>netfilter</td><td><code>rule</code></td><td>contains DROP → Deny · <strong>otherwise → Permit</strong> (so REJECT is Permit)</td><td><span class="tag bad">false event</span></td></tr>
+  <tr><td>gateway-audit</td><td>record element</td><td>heartbeat → skip · <strong>any other element → View of itself</strong></td><td><span class="tag bad">false event</span></td></tr>
+  <tr><td>auditd</td><td><code>type</code></td><td>8 auth types → Authenticate · <strong>otherwise → Process/Execute</strong></td><td><span class="tag bad">false event</span></td></tr>
+  <tr><td>auditd-ausearch</td><td><code>type</code></td><td>9 branches · <strong>otherwise → Execute with the type as the command</strong></td><td><span class="tag bad">false event</span></td></tr>
+  <tr><td>apache-access</td><td>status + method</td><td>401 + user → failed Logon · 201 → Create · DELETE → Delete · PUT/POST/PATCH → Update · <strong>otherwise → View</strong></td><td><span class="tag warn">probably right, but unstated</span></td></tr>
+  <tr><td>records-json</td><td><code>kind</code></td><td>login · logout · <strong>no otherwise</strong>: EventDetail left empty</td><td><span class="tag warn">invalid event</span></td></tr>
+  <tr><td>nested-audit</td><td><code>did</code></td><td>login · logout · open · <strong>otherwise → Process with only a Description</strong></td><td><span class="tag warn">invalid event</span></td></tr>
+  <tr><td>syslog</td><td>a regex on the message</td><td><strong>whether the regex matched is never tested</strong>: <code>replace()</code> returns the whole message as the user</td><td><span class="tag warn">invalid, with nonsense values</span></td></tr>
+  <tr><td>otel-traces</td><td>nothing</td><td>every span → View; the span status is never read</td><td><span class="tag">nothing to decide</span></td></tr>
+  <tr><td>windows-security</td><td><code>EventID</code></td><td>4624 · 4634 · 4688 · otherwise → skip</td><td><span class="tag ok">safe</span></td></tr>
+  <tr><td>csv-multiline, csv-mixed, nested-entries</td><td>action</td><td>listed actions · otherwise → skip</td><td><span class="tag ok">safe</span></td></tr>
+</table></div>
+
+<p class="verdict">Make "every table has an otherwise, and it defaults to skip" a rule, and 8 of these 15 become safe, or at least force the model to state its choice in a row someone can read.</p>
+
+<!-- ============================================================ -->
+<h2 id="language">4. The mapping language</h2>
+
+<p>A mapping has five parts. <strong>Values</strong> are named XPath expressions over the record and its context, which the compiler turns into variables. <strong>Tables</strong> translate codes, and each becomes a variable too, so <code>$authAction</code> can be used like any other value. <strong>Kinds</strong> say which event shape each kind of record becomes. The <strong>event</strong> section fills the target schema's slots. The <strong>unmatched</strong> rule covers everything else. The compiler supplies everything the schema requires but the mapping doesn't mention: the <code>Events</code> root, the namespaces, the <code>xsl:mode on-multiple-match="fail"</code> preamble, and the order of children in each element.</p>
+
+<div class="figure">
+<svg viewBox="0 0 940 372" role="img" aria-labelledby="f2t">
+  <title id="f2t">The parts of a mapping and what the compiler produces from it</title>
+  <defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+
+  <text class="t-lane" x="10" y="20">SOURCES</text>
+  <rect class="box" x="10" y="34" width="170" height="70" rx="2"/>
+  <text class="t-title" x="95" y="60" text-anchor="middle">Parsed record</text>
+  <text class="t-sub" x="95" y="78" text-anchor="middle">records:2 · JSON as XML</text>
+  <text class="t-sub" x="95" y="94" text-anchor="middle">· native XML</text>
+  <rect class="box" x="10" y="120" width="170" height="56" rx="2"/>
+  <text class="t-title" x="95" y="144" text-anchor="middle">Ancestors</text>
+  <text class="t-sub" x="95" y="162" text-anchor="middle">batch, resource, root</text>
+  <rect class="box" x="10" y="192" width="170" height="56" rx="2"/>
+  <text class="t-title" x="95" y="216" text-anchor="middle">Stream metadata</text>
+  <text class="t-sub" x="95" y="234" text-anchor="middle">feed name, attributes</text>
+
+  <line class="e" x1="180" y1="69" x2="222" y2="110" marker-end="url(#m2)"/>
+  <line class="e" x1="180" y1="148" x2="222" y2="148" marker-end="url(#m2)"/>
+  <line class="e" x1="180" y1="220" x2="222" y2="186" marker-end="url(#m2)"/>
+
+  <text class="t-lane" x="226" y="20">THE MAPPING (what the model writes)</text>
+  <rect class="box focus" x="226" y="34" width="330" height="320" rx="2"/>
+  <rect class="box" x="240" y="48" width="302" height="50" rx="2"/>
+  <text class="t-title" x="252" y="69">values</text>
+  <text class="t-sub" x="252" y="87">named XPath expressions, used as $variables</text>
+  <rect class="box" x="240" y="108" width="302" height="50" rx="2"/>
+  <text class="t-title" x="252" y="129">tables</text>
+  <text class="t-sub" x="252" y="147">rows of value → value, and a required otherwise</text>
+  <rect class="box" x="240" y="168" width="302" height="50" rx="2"/>
+  <text class="t-title" x="252" y="189">kinds</text>
+  <text class="t-sub" x="252" y="207">an XPath test → an event shape, or skip</text>
+  <rect class="box" x="240" y="228" width="302" height="50" rx="2"/>
+  <text class="t-title" x="252" y="249">event</text>
+  <text class="t-sub" x="252" y="267">event-logging path ← XPath, $value or $table</text>
+  <rect class="box" x="240" y="288" width="302" height="50" rx="2" style="stroke:var(--ok)"/>
+  <text class="t-title" x="252" y="309">unmatched</text>
+  <text class="t-sub" x="252" y="327">skip with a reason (the default)</text>
+
+  <line class="e" x1="556" y1="120" x2="610" y2="120" marker-end="url(#m2)"/>
+  <text class="t-lane" x="614" y="20">WHAT STROOM PRODUCES</text>
+  <rect class="box" x="614" y="34" width="316" height="70" rx="2"/>
+  <text class="t-title" x="630" y="60">Validator</text>
+  <text class="t-sub" x="630" y="78">JSON Schema · paths match the sample</text>
+  <text class="t-sub" x="630" y="94">· tables have an otherwise · slots exist</text>
+  <rect class="box" x="614" y="120" width="316" height="56" rx="2"/>
+  <text class="t-title" x="630" y="144">Compiled XSLT 2.0</text>
+  <text class="t-sub" x="630" y="162">allow-listed constructs only</text>
+  <rect class="box" x="614" y="192" width="150" height="56" rx="2"/>
+  <text class="t-title" x="626" y="216">Review view</text>
+  <text class="t-sub" x="626" y="234">rows and fallbacks</text>
+  <rect class="box" x="780" y="192" width="150" height="56" rx="2"/>
+  <text class="t-title" x="792" y="216">Coverage</text>
+  <text class="t-sub" x="792" y="234">fields never used</text>
+  <rect class="box" x="614" y="264" width="150" height="56" rx="2"/>
+  <text class="t-title" x="626" y="288">Unseen-value tests</text>
+  <text class="t-sub" x="626" y="306">one per table</text>
+  <rect class="box" x="780" y="264" width="150" height="56" rx="2"/>
+  <text class="t-title" x="792" y="288">Run diff</text>
+  <text class="t-sub" x="792" y="306">row by row</text>
+  <line class="e" x1="772" y1="104" x2="772" y2="120" marker-end="url(#m2)"/>
+</svg>
+<p class="caption">The model writes only the orange box. The four outputs at the bottom right are all derived from the mapping, and none of them can be derived reliably from free-form XSLT.</p>
+</div>
+
+<h3>4.1 Features</h3>
+<p>Features 1–13 come from the 15 learned drafts, and features 14–21 from the demo translations on the instance (<a href="#demo">section 9</a>). <strong>Most of them are plain XPath</strong>, which the validator checks. It allows the functions on <code>HardCodedXsltAllowList</code> and every axis except the sibling, preceding and following ones. Only eight are structure the language adds; they are marked <span class="tag info">structure</span>. The tier is the first phase that needs the feature.</p>
+
+<div class="table-wrap"><table>
+  <tr><th>#</th><th>Feature</th><th>Written as</th><th>Example</th><th>Needed by</th><th>Tier</th></tr>
+  <tr><td>1</td><td>Field from a path</td><td>XPath</td><td><code>data[@name='user']/@value</code>; JSON <code>string[@key='user']</code>, <code>number[@key='port']</code></td><td>all</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>2</td><td>Constant</td><td>XPath literal</td><td><code>'Fixed width security log'</code></td><td>all</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>3</td><td>Value table with a required <code>otherwise</code>; one or more input columns</td><td><span class="tag info">structure</span></td><td><code>"rows": {"LOGON": "Logon"}, "otherwise": {"skip": "…"}</code></td><td>14 of 15</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>4</td><td>Time</td><td>XPath, <code>stroom:format-date</code> patterns</td><td><code>stroom:format-date($time, 'yyyyMMddHHmmss')</code>; epoch nanoseconds via <code>xs:integer($ns) idiv 1000000</code></td><td>all</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>5</td><td>Coalesce</td><td>XPath</td><td><code>(user/name, user/@name)[normalize-space()][1]</code></td><td>auditd, gateway-audit</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>6</td><td>Kinds, and an unmatched rule</td><td><span class="tag info">structure</span></td><td><code>{"when": "self::heartbeat", "skip": "…"}</code></td><td>gateway-audit, auditd ×2, windows, apache</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>7</td><td>Context from ancestors</td><td>XPath, ancestor axis</td><td><code>ancestor::batch/@timeZone</code>; OTLP resource and scope</td><td>gateway-audit, otel-traces</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>8</td><td>Lookup in a key/value list</td><td>XPath</td><td><code>$attrs[string[@key='key'] = 'service.name']/map[@key='value']/*</code></td><td>otel-traces</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>9</td><td>Repeat an output element per list item</td><td><span class="tag info">structure</span></td><td><code>{"each": "files/file", "Type": "'File'", "Name": "@name"}</code></td><td>gateway-audit, otel links</td><td><span class="tag bad">3</span></td></tr>
+  <tr><td>10</td><td>Named regex, with explicit no-match behaviour</td><td><span class="tag info">structure</span></td><td><code>{"from": "$message", "regex": "…", "captures": ["result", "user"]}</code></td><td>apache, syslog, netfilter, ausearch</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>11</td><td>Text, including "every field not used elsewhere"</td><td>XPath; <code>{"remaining": …}</code></td><td><code>concat($action, '_', $result)</code>; <code>{"remaining": "data"}</code></td><td>most</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>12</td><td>Per-source "no value" markers</td><td><span class="tag info">structure</span></td><td><code>"noValue": ["", "-", "?", "unset", "4294967295"]</code></td><td>auditd ×2, apache, windows</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>13</td><td>String functions</td><td>XPath</td><td><code>upper-case(normalize-space(…))</code>, <code>tokenize(@path, '/')[last()]</code></td><td>most</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>14</td><td>Stream metadata</td><td>XPath</td><td><code>stroom:meta('System')</code>, <code>stroom:feed-name()</code></td><td>6 demo translations; replaces hard-coded "Production"</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>15</td><td>Address slots that choose the element by the value's format</td><td><span class="tag info">structure</span></td><td><code>"EventSource/Client/(IPAddress|HostName)": "$host"</code></td><td>CLF, Stroom Combined; fixes run 6's apache fault</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>16</td><td>Time from several fields; decimal epoch</td><td>XPath</td><td><code>stroom:format-date(concat($date, ' ', $time), 'dd/MM/yyyy HH:mm:ss')</code></td><td>4 demo translations</td><td><span class="tag ok">1</span></td></tr>
+  <tr><td>17</td><td>Write a block only when all its fields are present</td><td><span class="tag info">structure</span></td><td><code>"EventSource/Client": {"when": "$ip and $port", …}</code></td><td>MAP_FACTS, FMTEST_FACTS; review item A3</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>18</td><td>Embedded JSON field, fixed paths only</td><td>XPath</td><td><code>stroom:json-to-xml($message)/map/string[@key='user']</code></td><td>XML_JSON-EVENTS</td><td><span class="tag bad">3</span></td></tr>
+  <tr><td>19</td><td>Hashing</td><td>XPath</td><td><code>stroom:hash($user, 'SHA-256', 'salt')</code></td><td>XML_JSON-EVENTS</td><td><span class="tag bad">3</span></td></tr>
+  <tr><td>20</td><td>Strip characters, scale numbers</td><td>XPath</td><td><code>translate($v, '"', '')</code>; <code>xs:decimal($ms) div 1000</code></td><td>Stroom Family, BROADBAND</td><td><span class="tag warn">2</span></td></tr>
+  <tr><td>21</td><td>Several fixed outputs per record</td><td><span class="tag info">structure</span></td><td>two <code>reference</code> entries per item</td><td>TEST_CHARSETS</td><td><span class="tag bad">3</span></td></tr>
+</table></div>
+
+<h3>4.2 Deliberately left out</h3>
+<dl class="terms">
+  <dt>Decisions inside expressions</dt><dd>Because values are XPath, a model could hide a decision in one, as in <code>if ($action = 'LOGON') then 'Logon' else 'Logon'</code>, and bring the fallback lottery back. The validator refuses <code>if</code>/<code>then</code>/<code>else</code>, quantified expressions and comparisons with a literal inside values and slots. Its feedback says to move the decision into a table, which has a required <code>otherwise</code>. Kinds' <code>when</code> tests and blocks' <code>when</code> conditions are the only places a test may appear.</dd>
+  <dt>Sibling and preceding axes</dt><dd>The only use among the learned drafts is csv-mixed's <code>following-sibling::data[@name='who'][1]</code>. It works around a parser that put every row into one record, and that is how an empty action came to borrow the next row's. Without the axis, the workaround can't be written, so learning fails loudly and the fault goes back to the parser where it belongs.</dd>
+  <dt><code>xsl:key</code>, grouping, recursion</dt><dd>None of the 15 learned drafts or the 22 demo translations uses them. Only generic serialisers do (<code>stroom-json</code>), and those are written once, not learned.</dd>
+  <dt>Reference-data lookups</dt><dd>These are the most common enrichment in the demo translations. But <code>HardCodedXsltAllowList</code> refuses <code>lookup</code> and <code>bitmap-lookup</code> because they read beyond the stream being judged. Enrichment stays in a separate decoration step that a person configures, as <code>DECORATION</code> does today.</dd>
+</dl>
+
+<h3 id="model">4.3 Designed around what the model already knows</h3>
+<p>Models are trained on far more XSLT than on any language we could invent. The question is whether they will write a new one to a good standard. There are three reasons to expect so, and three ways it could go wrong.</p>
+
+<div class="grid2">
+  <div class="panel">
+    <h4>Reasons to expect it to work</h4>
+    <ul>
+      <li><strong>The faults aren't XSLT faults.</strong> Across six runs the drafts compiled, validated and used XSLT correctly. What went wrong was the choices: <code>otherwise → Logon</code>, <code>contains 'DROP'</code>, the claimed user. Being good at XSLT hasn't prevented them.</li>
+      <li><strong>It already writes a niche Stroom format well.</strong> Data Splitter has far less training data than XSLT, yet the assessment calls parsing "the strong point". Some Data Splitter documentation is public, so this is not a clean test, but it shows a sparsely trained format can be written well, given the sample and feedback.</li>
+      <li><strong>The shape is familiar.</strong> JSON field-mapping configurations are common in training data: Elastic ingest pipelines, Logstash and Vector configurations, ECS field mappings, Sigma rules, Jolt specs, dbt models. With XPath expressions and event-logging paths inside, very little of a mapping is new.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h4>Ways it could go wrong</h4>
+    <ul>
+      <li><strong>Invented features.</strong> Operations borrowed from similar formats, such as Jolt's <code>*</code>, VRL's <code>.field</code> or jq pipes. The validator names each one and lists what the language offers instead.</li>
+      <li><strong>XSLT leaking in.</strong> <code>xsl:</code> elements written where an expression belongs. They are refused with a pointer to the right construct.</li>
+      <li><strong>Rarely used structure.</strong> Repeats and kinds will appear in few examples. One worked example of each goes in the prompt, and these features stay out of phase 1.</li>
+    </ul>
+  </div>
+</div>
+
+<p>That is why the design keeps new syntax to a minimum:</p>
+<ol class="findings">
+  <li><strong>Expressions are XPath</strong>, the language the model is best at, restricted only by the allow-list and the axis rule.</li>
+  <li><strong>Target slots are event-logging paths</strong>, such as <code>EventDetail/Authenticate/Outcome/Success</code>, not invented names. The model already knows the schema from the prompt and from training.</li>
+  <li><strong>Times use <code>stroom:format-date</code> patterns</strong>, which the drafts already use correctly, rather than a converter vocabulary of our own.</li>
+  <li><strong>The new parts are few and named plainly</strong>: <code>values</code>, <code>tables</code>, <code>rows</code>, <code>otherwise</code>, <code>kinds</code>, <code>when</code>, <code>skip</code>, <code>each</code>, <code>event</code>, <code>unmatched</code>.</li>
+</ol>
+
+<div class="callout warn">
+  <p><strong>Measure it against XSLT, not on its own.</strong> Phase 0 gives the same feeds, model and number of candidates to an XSLT prompt and to a mapping prompt. It compares four things: validity within three candidates; semantic faults found by the unseen-value tests; tokens; and how often the model invents a construct. Validity alone isn't enough, because a valid mapping with a wrong <code>otherwise</code> is no better than today.</p>
+  <p><strong>Some of the gain needs no new language.</strong> A behavioural unseen-value test works on XSLT too. Put a marker value in each input field of a sample record and run the stylesheet. If the output is still a valid event that doesn't carry the marker, a fallback made a silent decision. That catches fixed-width's <code>CHGPASS → Logon</code>, netfilter's <code>REJECT → Permit</code> and records-jsonl's unknown kind on today's drafts. It can't say what the fallback <em>should</em> do; only a declared <code>otherwise</code> can.</p>
+  <p><strong>Plan B: a constrained XSLT profile.</strong> If the model writes mappings badly, it keeps writing XSLT, but in a required shape: variables for values, and a <code>choose</code> with an explicit <code>otherwise</code> for every decision. The shape is checked statically and lifted into the same review view. It is harder to make watertight than compiling from a mapping, but it keeps the model on familiar ground.</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="examples">5. Worked examples</h2>
+
+<p>These are shown as the JSON the model would write. Values are XPath and become <code>$variables</code>, tables become variables too, and the keys of <code>event</code> are event-logging paths. The exact names will be settled in phase 0, but the principle of reusing what the model knows will not change.</p>
+
+<div class="option">
+<h3>5.1 fixed-width: the fallback written down</h3>
+<p>The sample holds only <code>LOGON</code> (25 lines) and <code>LOGOFF</code> (5), with <code>GRANTED</code> or <code>DENIED</code>. The live draft's action choose ends <code>&lt;xsl:otherwise&gt;Logon&lt;/xsl:otherwise&gt;</code>, so a <code>CHGPASS</code> line becomes a successful logon.</p>
+<div class="panel">
+  <h4>Today: the run-6 draft (excerpt)</h4>
+<pre><code>&lt;Action&gt;
+  &lt;xsl:choose&gt;
+    &lt;xsl:when test="$action = 'LOGON'"&gt;Logon&lt;/xsl:when&gt;
+    &lt;xsl:when test="$action = 'LOGOFF'"&gt;Logoff&lt;/xsl:when&gt;
+    &lt;xsl:otherwise&gt;Logon&lt;/xsl:otherwise&gt;
+  &lt;/xsl:choose&gt;
+&lt;/Action&gt;
+…
+&lt;Success&gt;&lt;xsl:value-of select="if ($result = 'GRANTED') then 'true' else 'false'"/&gt;&lt;/Success&gt;</code></pre>
+</div>
+<h4>Proposed: the mapping</h4>
+<pre><code>{
+  "input": "records:2",
+  "record": "record",
+  "values": {
+    "time":     "data[@name='time']/@value",
+    "user":     "normalize-space(data[@name='user']/@value)",
+    "terminal": "normalize-space(data[@name='terminal']/@value)",
+    "action":   "upper-case(normalize-space(data[@name='action']/@value))",
+    "result":   "upper-case(normalize-space(data[@name='result']/@value))",
+    "reason":   "normalize-space(data[@name='reason']/@value)"
+  },
+  "tables": {
+    "authAction": {
+      "from": "$action",
+      "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" },
+      "otherwise": { "skip": "an action the sample did not hold" }     <span class="c">// required: the draft chose "Logon"</span>
+    },
+    "granted": {
+      "from": "$result",
+      "rows": { "GRANTED": "true", "DENIED": "false" },
+      "otherwise": { "skip": "a result the sample did not hold" }
+    }
+  },
+  "event": {
+    "EventTime/TimeCreated":         "stroom:format-date($time, 'yyyyMMddHHmmss')",
+    "EventSource/System/Name":       "stroom:meta('System')",
+    "EventSource/Generator":         "'Fixed width security log'",
+    "EventSource/Device/HostName":   "$terminal",
+    "EventSource/User/Id":           "$user",
+    "EventDetail/TypeId":            "concat($action, '_', $result)",
+    "EventDetail/Authenticate/Action":              "$authAction",
+    "EventDetail/Authenticate/User/Id":             "$user",
+    "EventDetail/Authenticate/Outcome/Success":     "$granted",
+    "EventDetail/Authenticate/Outcome/Description": "$reason"
+  }
+}</code></pre>
+<h4>Compiled (excerpt)</h4>
+<pre><code>&lt;xsl:template match="record"&gt;
+  &lt;xsl:variable name="action" select="upper-case(normalize-space(data[@name='action']/@value))"/&gt;
+  &lt;xsl:variable name="authAction" select="if ($action = 'LOGON') then 'Logon'
+                                          else if ($action = 'LOGOFF') then 'Logoff' else ()"/&gt;
+  &lt;xsl:choose&gt;
+    &lt;xsl:when test="empty($authAction)"&gt;
+      &lt;Skipped xmlns="learningflow:skips" reason="table authAction: action '{$action}' is not listed"/&gt;
+    &lt;/xsl:when&gt;
+    …
+    &lt;xsl:otherwise&gt;&lt;Event&gt; … &lt;/Event&gt;&lt;/xsl:otherwise&gt;
+  &lt;/xsl:choose&gt;
+&lt;/xsl:template&gt;</code></pre>
+<p class="caption">The values are copied into the stylesheet as written, so the compiled XSLT reads much like a person's. The compiler writes the <code>if</code> chain that the model is not allowed to write, and it always writes <code>EventSource/Device</code>, so the "first transform fails the schema" round, which costs about a third of a session's tokens, goes away.</p>
+</div>
+
+<div class="option">
+<h3>5.2 netfilter: a decision table on a substring</h3>
+<p>The live draft decides Deny or Permit with <code>contains($rule, 'DROP')</code>, and everything else is Permit, including <code>REJECT</code>, scans and <code>PING-LIMIT</code>. As a mapping, the rows the sample supports are listed, and anything else is skipped until a person says otherwise:</p>
+<pre><code>"tables": {
+  "verdict": {
+    "from": "$rule",
+    "match": "contains",                        <span class="c">// rows are substrings, tried in order</span>
+    "rows": { "DROP": "Deny", "REJECT": "Deny",  <span class="c">// REJECT added by a reviewer: never in the sample</span>
+              "ECHO": "Permit", "VPN": "Permit" },
+    "otherwise": { "skip": "a rule the sample did not name" }   <span class="c">// the draft chose "Permit"</span>
+  }
+},
+"event": {
+  "EventDetail/Network/{$verdict}/Source/Device/IPAddress":      "data[@name='SRC']/@value",
+  "EventDetail/Network/{$verdict}/Source/Device/Port":           "data[@name='SPT']/@value",
+  "EventDetail/Network/{$verdict}/Destination/Device/IPAddress": "data[@name='DST']/@value",
+  "EventDetail/Network/{$verdict}/Destination/Device/Port":      "data[@name='DPT']/@value",
+  "EventDetail/Network/{$verdict}/Rule":                         "$rule",
+  "EventDetail/Description": { "remaining": "data" }   <span class="c">// PROTO, MAC, IN/OUT, flags: run 6 dropped them all</span>
+}</code></pre>
+<p class="caption"><code>{$verdict}</code> in a path borrows XSLT's attribute-value-template braces: the element is <code>Deny</code> or <code>Permit</code>, whichever the table gives. A port that is empty for ICMP is left out by the <code>noValue</code> rule.</p>
+</div>
+
+<div class="option">
+<h3>5.3 gateway-audit: kinds, context, repeats and coalesce</h3>
+<p>This is the hardest feed: six record kinds at depth 3, a batch whose attributes hold the node, site and time zone, policy changes in local time, and a second batch with <code>schemaVersion="3.1"</code> that puts the user on attributes, <code>&lt;user id="u-50310" name="d.reyes" …/&gt;</code>, rather than in child elements. Every draft in six runs has read only <code>user/name</code>.</p>
+<pre><code>{
+  "input": "xml urn:example:gateway:audit:3",
+  "record": "export/batch/*",
+  "values": {
+    "node": "ancestor::batch/@node",
+    "zone": "ancestor::batch/@timeZone",
+    "user": "(user/name, user/@name)[normalize-space()][1]",          <span class="c">// both schema versions</span>
+    "time": "if (@at) then …"                                          <span class="c">// refused: a decision in a value</span>
+  },
+  "tables": { "outcome": { … }, "transferVerb": { … } },                 <span class="c">// rows and otherwise, as in 5.1</span>
+  "kinds": [
+    { "when": "self::heartbeat",    "skip": "health metric, not an action" },
+    { "when": "self::batchSummary", "skip": "trailer, not an action" },
+    { "when": "self::authentication",
+      "event": { "EventDetail/Authenticate/Action": "'Logon'",
+                 "EventDetail/Authenticate/Outcome/Success": "$outcome" } },
+    { "when": "self::transfer",
+      "event": { "EventDetail/{$transferVerb}/Source/Object": {           <span class="c">// table: upload → Copy … otherwise skip</span>
+                   "each": "files/file",
+                   "Type": "'File'", "Id": "sha256", "Name": "@name" } } },
+    { "when": "self::policyChange",
+      "event": { "EventDetail/Update/After/Object": {
+                   "each": "changes/set", "Id": "@path", "Name": "new[not(@xsi:nil)]" } } }
+  ],
+  "unmatched": { "skip": "a record kind the sample did not hold" }        <span class="c">// run 6: "View of itself"</span>
+}</code></pre>
+<p class="caption">The time line shows the validator at work: a choice between <code>@at</code> and <code>@localTime</code> must be written as a coalesce, <code>(@at/stroom:format-date(.), @localTime/stroom:format-date(., 'yyyy-MM-dd HH:mm:ss', $zone))[1]</code>, or as two kinds, not as an <code>if</code>.</p>
+<div class="callout warn"><p><strong>Honest limit.</strong> The <code>user/@name</code> branch can only be written if the model sees a 3.1 batch, and the validator refuses any path that matches nothing in the sample. In this stream, the first 3.1 batch starts at byte 11,442, past the 8 KB sample. The mapping makes the omission <em>visible</em>, as a value with one source, but only sampling every record kind (review item B3) fixes it.</p></div>
+</div>
+
+<div class="option">
+<h3>5.4 apache-access and syslog: slots and guarded patterns</h3>
+<div class="grid2">
+  <div class="panel">
+    <h4>An address slot (feature 15)</h4>
+<pre><code>"event": {
+  "EventSource/Client/(IPAddress|HostName)":
+      "data[@name='host']/@value",
+  <span class="c">// IPAddress when the value is an IPv4 or</span>
+  <span class="c">// IPv6 address, HostName otherwise</span>
+  "EventSource/User/Id":
+      "data[@name='user']/@value"
+  <span class="c">// a visible row: the user the client</span>
+  <span class="c">// claimed, not one Apache authenticated</span>
+}</code></pre>
+    <p class="caption">Run 6 wrote a host-name client into <code>IPAddress</code>, making the event invalid. CLF and Stroom Combined in the demo content test the value with <code>matches(host, '^[0-9.]+$')</code>. The union syntax is XPath's own.</p>
+  </div>
+  <div class="panel">
+    <h4>A guarded pattern (feature 10)</h4>
+<pre><code>"patterns": {
+  "sshdAuth": {
+    "from": "$message",
+    "regex": "^(Accepted|Failed) (\\S+) for (\\S+)
+              from (\\S+) port (\\d+)",
+    "captures": ["result", "method", "user",
+                 "ip", "port"]
+  }
+},
+"kinds": [
+  { "matches": "sshdAuth", "event": { … "$user" … } }
+],
+"unmatched": { "skip": "an sshd message the sample
+                        did not hold" }</code></pre>
+    <p class="caption">Captures can be used only inside a kind that <code>matches</code> their pattern. The live draft calls <code>replace($message, concat($rx, '.*$'), '$3')</code> without checking for a match, so any other sshd line yields the whole message as the user.</p>
+  </div>
+</div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="checks">6. Checks the mapping makes possible</h2>
+
+<p>All of these are cheap, deterministic and independent of the model. None of them can be done reliably on free-form XSLT.</p>
+
+<div class="table-wrap"><table>
+  <tr><th>Check</th><th>What it catches</th><th>Seen in</th></tr>
+  <tr><td><strong>Every table has an <code>otherwise</code></strong></td><td>The fallback lottery: a silent choice becomes a stated one</td><td>8 of the 15 run-6 drafts</td></tr>
+  <tr><td><strong>Unseen-value tests</strong>, generated from each table</td><td>Copy a sample record, set the table's input to a value not in its rows, and expect the declared <code>otherwise</code>. This answers "the score says nothing about records the sample did not hold"</td><td>All 15. Today these tests are written by hand during review</td></tr>
+  <tr><td><strong>A marker in every field</strong>, on XSLT as well</td><td>A valid event that doesn't carry the marker means a fallback decided silently. It needs no mapping, so it can run on today's drafts in phase 0</td><td>fixed-width, records-jsonl, netfilter in run 6</td></tr>
+  <tr><td><strong>No decisions inside expressions</strong></td><td>A fallback hidden in an <code>if … then … else</code>, which would bring back the lottery the tables remove</td><td>Guards the mapping itself</td></tr>
+  <tr><td><strong>Every path matches something in the sample</strong></td><td>Typos and dead branches</td><td>Demo content: <code>test_traces</code> reads <code>number[@key='traceState']</code> but matches <code>string[…]</code>; <code>DATA_VIEWING_MULTI_LINE</code> reads <code>lorum</code> when the header is <code>lorem</code></td></tr>
+  <tr><td><strong>Coverage</strong>: input fields the mapping never reads</td><td>Detail lost, or left only in free text</td><td>netfilter (all packet detail), otel (span status), auditd (client only in Description)</td></tr>
+  <tr><td><strong>Required slots are filled</strong> by the compiler</td><td>Schema failures on the first candidate</td><td>Two feeds in three</td></tr>
+  <tr><td><strong>Row-by-row run diff</strong></td><td>"The same feed learned twice gives a different translation": now you can see <em>which rows</em> changed</td><td>All 15 differ between runs 5 and 6</td></tr>
+</table></div>
+
+<div class="figure">
+<svg viewBox="0 0 940 150" role="img" aria-labelledby="f3t">
+  <title id="f3t">How an unseen-value test is generated from a table</title>
+  <defs><marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="box focus" x="10" y="30" width="200" height="90" rx="2"/>
+  <text class="t-title" x="22" y="54">table authAction</text>
+  <text class="t-sub" x="22" y="74">LOGON → Logon</text>
+  <text class="t-sub" x="22" y="90">LOGOFF → Logoff</text>
+  <text class="t-sub" x="22" y="106">otherwise → skip</text>
+  <line class="e" x1="210" y1="75" x2="250" y2="75" marker-end="url(#m3)"/>
+  <rect class="box" x="250" y="30" width="200" height="90" rx="2"/>
+  <text class="t-title" x="262" y="54">Synthetic record</text>
+  <text class="t-sub" x="262" y="74">a sample record, with</text>
+  <text class="t-sub" x="262" y="90">action = "UNSEEN_7F3A"</text>
+  <line class="e" x1="450" y1="75" x2="490" y2="75" marker-end="url(#m3)"/>
+  <rect class="box ext" x="490" y="30" width="200" height="90" rx="2"/>
+  <text class="t-title" x="502" y="54">Compiled XSLT</text>
+  <text class="t-sub" x="502" y="74">run exactly as served</text>
+  <line class="e" x1="690" y1="75" x2="730" y2="75" marker-end="url(#m3)"/>
+  <rect class="box" x="730" y="30" width="200" height="90" rx="2" style="fill:var(--ok-tint);stroke:var(--ok)"/>
+  <text class="t-title" x="742" y="54">Expect: Skipped</text>
+  <text class="t-sub" x="742" y="74">reason names authAction</text>
+  <text class="t-sub" x="742" y="90">anything else fails the draft</text>
+  <text class="t-edge" x="470" y="142" text-anchor="middle">one test per table, plus one for the unmatched kind; for a table whose otherwise maps to a value, expect that value</text>
+</svg>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="review">7. What the reviewer sees</h2>
+
+<p>The approver gets the mapping as a table, with the fallbacks first, because they are where the risk lies. This mock-up follows the Stroom look of the <em>Shapeshifter AI UI Rework</em> mock-ups.</p>
+
+<div class="mock"><div class="mock__scroll">
+<div class="screen">
+  <div class="s-doctabs"><span class="s-doctab"><span class="s-ico"></span>Smart Pipelines MCP</span><span class="s-doctab s-doctab--on"><span class="s-ico"></span>SMART-FIXED_WIDTH-EVENTS · draft 3 <i>✕</i></span></div>
+  <div class="s-linktabs"><span>Status</span><span class="on">Mapping</span><span>Coverage</span><span>Tests</span><span>Compared with last run</span><span>XSLT</span></div>
+  <div class="s-body">
+    <div class="ready"><b>Score 1.0</b><span class="ok-tick">✓</span> valid <span class="ok-tick">✓</span> complete <span class="ok-tick">✓</span> 3 of 3 unseen-value tests <span class="chip chip--warn">2 fallbacks to confirm</span><span class="chip chip--info">1 field unused</span></div>
+    <div class="s-h2">Fallbacks</div>
+    <table class="s-table">
+      <tr><th>Table</th><th>Rows from the sample</th><th class="wide">A value not listed</th><th></th></tr>
+      <tr><td><code>authAction</code> ← action</td><td>LOGON → Logon · LOGOFF → Logoff</td><td><span class="chip chip--ok">Skipped</span> <span class="s-muted s-small">e.g. CHGPASS, RESET</span></td><td><span class="s-btn">Add row…</span></td></tr>
+      <tr><td><code>granted</code> ← result</td><td>GRANTED → true · DENIED → false</td><td><span class="chip chip--ok">Skipped</span></td><td><span class="s-btn">Add row…</span></td></tr>
+      <tr><td>Record kinds</td><td>one kind: every record</td><td><span class="chip chip--idle">not applicable</span></td><td></td></tr>
+    </table>
+    <div class="s-h2">Event</div>
+    <table class="s-table">
+      <tr><th>Slot</th><th class="wide">From</th><th>Sample values</th></tr>
+      <tr><td><code>EventTime/TimeCreated</code></td><td><code>stroom:format-date($time, 'yyyyMMddHHmmss')</code></td><td class="s-muted">2026-09-21T09:15:00.000Z …</td></tr>
+      <tr><td><code>EventSource/System/Name</code></td><td><code>stroom:meta('System')</code></td><td class="s-muted">Mainframe</td></tr>
+      <tr><td><code>EventSource/Device/HostName</code></td><td><code>$terminal</code></td><td class="s-muted">TSO01, BATCH1, CICS1 …</td></tr>
+      <tr><td><code>EventSource/User/Id</code></td><td><code>$user</code></td><td class="s-muted">ALICE, BOB …</td></tr>
+      <tr><td><code>Authenticate/Action</code></td><td>table <code>$authAction</code></td><td class="s-muted">Logon (25), Logoff (5)</td></tr>
+      <tr><td><code>Authenticate/Outcome/Success</code></td><td>table <code>$granted</code></td><td class="s-muted">true (20), false (10)</td></tr>
+      <tr><td><code>Authenticate/Outcome/Description</code></td><td><code>$reason</code></td><td class="s-muted">PASSWORD OK, BAD PASSWORD …</td></tr>
+    </table>
+    <div class="s-row"><span class="s-sp"></span><span class="s-btn">Reject</span><span class="s-btn s-btn--primary">Approve</span></div>
+  </div>
+</div>
+</div>
+<p class="mock__cap"><b>Mock-up.</b> The values are fixed-width's real sample counts. "System" assumes the feed has that attribute. The Compared-with-last-run tab would show, for example, "authAction: otherwise changed from skip to Logon", which is the change between runs 5 and 6 that today needs a reviewer to diff two stylesheets.</p>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="limits">8. What it does not fix</h2>
+
+<div class="table-wrap"><table>
+  <tr><th>Recurring fault</th><th>Cause</th><th>Mapping helps?</th><th>Where the fix belongs</th></tr>
+  <tr><td>gateway-audit's second record form is never seen (six runs out of six)</td><td>Only the first 8 KB is sampled</td><td><span class="tag warn">partly</span> The unmatched rule makes it an honest skip</td><td>Sample every record kind (review B3)</td></tr>
+  <tr><td>auditd: one event per line, not per audit event</td><td>The parser doesn't group lines</td><td><span class="tag bad">no</span></td><td>The parser step</td></tr>
+  <tr><td>csv-mixed: the whole stream in one record, first row lost</td><td>The parser, and checks that trust its record count</td><td><span class="tag warn">partly</span> The sibling-axis workaround can no longer be written</td><td>The parser, and completeness checked against the raw input</td></tr>
+  <tr><td>Wrong judgement, e.g. <code>db.user</code> as the person, the client's claimed user, <code>WS01$</code></td><td>The model's reading of the source</td><td><span class="tag warn">partly</span> Each becomes one readable row</td><td>Review; per-slot guidance in the prompt</td></tr>
+  <tr><td>A failed login recorded as a success (nested-audit, nested-entries)</td><td>No outcome row at all</td><td><span class="tag ok">yes</span> Coverage shows the outcome field is unused, and <code>Outcome</code> can be made a required decision for Authenticate</td><td>The mapping, via the target profile</td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="demo">9. Evidence from the demo content</h2>
+
+<p>The instance also holds 60 other XSLTs from the demo and test content. They don't represent a real installation, but they do contain cases the learned drafts lack. Three readers went through them, read-only: 22 event translations, 17 reference-data, decoration, Plan B and analytic stylesheets, and 21 index, statistics, output and test stylesheets.</p>
+
+<h3>Event translations: what they add</h3>
+<ul>
+  <li><strong>Stream metadata</strong> (<code>stroom:feed-attribute('System')</code>, <code>feed-name()</code>) in 6 translations. The learned drafts hard-code <code>System/Environment</code> as "Production", "Unspecified" or the feed name. <code>HardCodedXsltAllowList</code> allows <code>meta</code>, <code>meta-attribute</code> and <code>feed-name</code>, but not <code>feed-attribute</code>.</li>
+  <li><strong>The output element chosen by the value</strong> (<code>IPAddress</code> or <code>HostName</code>) in CLF and Stroom Combined. This became feature 15.</li>
+  <li><strong>Time from two columns</strong> (<code>concat($date, $time)</code>) in 4 translations, and a decimal-epoch time (<code>sec.millis</code>) in Stroom Combined.</li>
+  <li><strong>JSON embedded in a field</strong> (<code>stroom:json-to-xml</code>) and <strong>hashing</strong> (<code>stroom:hash($user, 'MD5', 'mysalt')</code>) in XML_JSON-EVENTS.</li>
+  <li><strong>Reference lookups</strong> in 6 translations, some effective-dated, chained (<code>'USER_ID_TO_STAFF_NO_MAP/STAFF_NO_TO_USER_DETAILS_MAP'</code>), or reading the <code>CONTEXT</code> stream. These are deliberately left out of learned mappings: see <a href="#language">section 4</a>.</li>
+  <li>As in the learned drafts: no <code>xsl:key</code>, no grouping, no sibling axes, no recursion. All the demo event output is <code>event-logging:3</code> at version 3.0.0 or 3.4.2, not 4.1.0.</li>
+</ul>
+
+<h3>Bugs found along the way</h3>
+<p>Each of these is the kind of fault a "path matches the sample" check catches:</p>
+<ul>
+  <li><code>test_traces</code> (Plan B) selects <code>number[@key='traceState']</code> but the template matches <code>string[@key='traceState']</code>, so the value never comes through.</li>
+  <li><code>DATA_VIEWING_MULTI_LINE-EVENTS</code> reads <code>'lorum'</code> but the sample's header is <code>lorem</code>.</li>
+  <li><code>Stroom Family App Events</code> has an unused template whose <code>select="dataItemName"</code> lacks its <code>$</code>.</li>
+  <li><code>DECORATION</code> rebuilds <code>Device</code> with only the IP address, MAC address and lookup result, dropping its other children.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="modes">10. Beyond event translation</h2>
+
+<p>The same value expressions describe most of the other XSLTs on the instance, but in three different <em>modes</em>, each with a target profile that knows the output schema's envelope and slots. This is where the idea could later help elsewhere in the UI: an index or statistics XSLT shown as a field list is far easier to understand than the XSLT.</p>
+
+<div class="figure">
+<svg viewBox="0 0 940 286" role="img" aria-labelledby="f4t">
+  <title id="f4t">Three mapping modes sharing one set of value expressions</title>
+  <defs><marker id="m4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <rect class="box focus" x="330" y="20" width="280" height="64" rx="2"/>
+  <text class="t-title" x="470" y="46" text-anchor="middle">Shared value expressions</text>
+  <text class="t-sub" x="470" y="66" text-anchor="middle">features 1–21: fields, tables, time, patterns …</text>
+  <line class="e" x1="400" y1="84" x2="160" y2="122" marker-end="url(#m4)"/>
+  <line class="e" x1="470" y1="84" x2="470" y2="122" marker-end="url(#m4)"/>
+  <line class="e" x1="540" y1="84" x2="780" y2="122" marker-end="url(#m4)"/>
+
+  <rect class="box" x="10" y="122" width="300" height="148" rx="2"/>
+  <text class="t-title" x="24" y="146">Build a new document</text>
+  <text class="t-sub" x="24" y="168">event-logging · Smart Pipelines (15 + 22)</text>
+  <text class="t-sub" x="24" y="186">reference-data loaders (13)</text>
+  <text class="t-sub" x="24" y="204">Plan B state: histogram, metric, session, trace (4)</text>
+  <text class="t-sub" x="24" y="222">statistics (6) · index fields (7)</text>
+  <text class="t-sub" x="24" y="240">detection records (1)</text>
+  <text class="t-sub" x="24" y="258" style="fill:var(--ok)">fits well</text>
+
+  <rect class="box" x="320" y="122" width="300" height="148" rx="2"/>
+  <text class="t-title" x="334" y="146">Copy and modify</text>
+  <text class="t-sub" x="334" y="168">records:2 normalisers: Stroom Nginx,</text>
+  <text class="t-sub" x="334" y="186">LAX_CARGO, BROADBAND, Stroom Family</text>
+  <text class="t-sub" x="334" y="204">decoration: DECORATION, SOURCE_STREAM</text>
+  <text class="t-sub" x="334" y="222">"copy all; override, drop or add some"</text>
+  <text class="t-sub" x="334" y="258" style="fill:var(--warn)">declarative, different shape</text>
+
+  <rect class="box" x="630" y="122" width="300" height="148" rx="2"/>
+  <text class="t-title" x="644" y="146">Filter</text>
+  <text class="t-sub" x="644" y="168">event_metric, SQL statistic on WARN/ERROR,</text>
+  <text class="t-sub" x="644" y="186">XML_FILTERING_ANALYTIC</text>
+  <text class="t-sub" x="644" y="204">"keep the record when …"</text>
+  <text class="t-sub" x="644" y="258" style="fill:var(--warn)">declarative, small</text>
+</svg>
+<p class="caption">Not suited to any of the modes: generic serialisers and renderers (<code>stroom-json</code>, <code>Events to JSON</code>, <code>OUTPUT</code>, <code>Example display</code>). These are infrastructure written once, not mappings learned for each feed. Counts are XSLT documents on the development instance.</p>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h4>An index, as a field list (sketch)</h4>
+<pre><code>fields:
+  StreamId ← @StreamId        [id, stored]
+  UserId   ← any User/Id      [keyword]
+  Feed     ← meta feed-name
+  Action   ← name-of EventDetail/*
+             except TypeId, Description</code></pre>
+  </div>
+  <div class="panel">
+    <h4>A statistic (sketch)</h4>
+<pre><code>stat:
+  time:  field time
+  count: 1
+  tags:  user ← field user, colour ← field colour
+  where: logLevel in (ERROR, WARN)</code></pre>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="security">11. Security</h2>
+
+<p>Learning Flow already refuses dangerous constructs in learned XSLT. <code>HardCodedXsltAllowList</code> refuses <code>unparsed-text</code>, <code>document</code>, <code>result-document</code>, <code>include</code>/<code>import</code>, the network functions, <code>lookup</code>, <code>log</code> and the non-repeatable functions. The demo content shows why. <code>RECON_XSLT</code> reads <code>/tmp/stroom-xslt-write-test-8f3a.txt</code> off the host with <code>unparsed-text('file://…')</code>, inside <code>xsl:try</code>/<code>xsl:catch</code> so that a failed read still reports its error. (<code>SSRF_XSLT</code> has no content.)</p>
+<div class="callout ok"><p><strong>With a compiler, the protection is built in.</strong> The model can't write these constructs at all, because the mapping language has no way to express them. The allow-list stays as a second line of defence over the compiled output. This matters because the model reads log content, and text inside a log could try to steer what it writes.</p></div>
+
+<!-- ============================================================ -->
+<h2 id="plan">12. Plan, risks and decisions</h2>
+
+<h3>Phases</h3>
+<div class="table-wrap"><table>
+  <tr><th>Phase</th><th>Scope</th><th>Feeds</th><th>Done when</th></tr>
+  <tr><td>0</td><td>The language offline. Hand-written mappings tested against the reference events. The marker-in-every-field test on today's XSLT. Then the same feeds, model and number of candidates given to an XSLT prompt and a mapping prompt</td><td>8 simple feeds</td><td>A go or no-go: the mapping is at least as valid as the XSLT within three candidates, has fewer semantic faults, costs no more tokens, and rarely uses invented constructs. A no-go moves to plan B, the constrained XSLT profile</td></tr>
+  <tr><td>1</td><td>Compiler for features 1–4, 11, 13, 14, 16; required <code>otherwise</code>; unseen-value tests; path and coverage checks</td><td>fixed-width, csv-multiline, csv-mixed, records-json, records-jsonl, nested-entries, nested-audit, windows-security</td><td>Over three runs: no valid false events from unseen values; no first-candidate schema failures; tokens no higher than today</td></tr>
+  <tr><td>2</td><td>Features 5–8, 10, 12, 15, 17, 20</td><td>syslog, apache-access, netfilter, auditd, auditd-ausearch, otel-traces</td><td>The same measures, over three runs</td></tr>
+  <tr><td>3</td><td>Features 9, 18, 19, 21</td><td>gateway-audit</td><td>The same, once sampling covers every record kind</td></tr>
+  <tr><td>4</td><td>Review view, run diff, "Add row…" editing</td><td>all</td><td>A reviewer can approve without opening the XSLT tab</td></tr>
+  <tr><td>5</td><td>Other modes and profiles: index, statistics, reference data</td><td>outside Smart Pipelines</td><td>To be decided</td></tr>
+</table></div>
+
+<h3>Risks</h3>
+<dl class="terms">
+  <dt>The model knows XSLT, not our language</dt><dd>Keep new syntax to a minimum: XPath expressions, event-logging paths and <code>stroom:format-date</code> patterns (<a href="#model">section 4.3</a>). Put two worked mappings in the prompt, and make the validator's messages precise enough to act on. Measure against an XSLT control in phase 0, with the constrained XSLT profile as plan B.</dd>
+  <dt>The language is not expressive enough for real feeds</dt><dd>Most features are plain XPath, so the gap is in the structure: kinds, repeats and patterns. Count every refusal per feed as the measure of what to add next.</dd>
+  <dt>Two representations drift apart</dt><dd>The mapping is the source of truth, and the XSLT is regenerated. Someone who edits the XSLT by hand "detaches" it, and the review view says so.</dd>
+  <dt>Run-to-run variation hides the effect</dt><dd>Judge each phase on at least three runs, as the assessment recommends.</dd>
+</dl>
+
+<h3>Decisions needed</h3>
+<div class="table-wrap"><table>
+  <tr><th>#</th><th>Question</th><th>Recommendation</th></tr>
+  <tr><td>1</td><td>Should the model write mappings instead of XSLT for event translation?</td><td>Decide after phase 0's comparison with an XSLT control. If the mapping loses, take plan B, the constrained XSLT profile</td></tr>
+  <tr><td>2</td><td>Does <code>otherwise</code> default to skip, with any other choice stated explicitly?</td><td>Yes</td></tr>
+  <tr><td>3</td><td>Should <code>feed-attribute</code> join the allow-list, so System and Environment come from the feed?</td><td>Yes. It reads only the stream's own feed, like <code>feed-name</code></td></tr>
+  <tr><td>4</td><td>Should reference lookups stay out of learned mappings?</td><td>Yes. Enrichment remains a separate, human-configured decoration step</td></tr>
+  <tr><td>5</td><td>Should unseen-value tests be a gate that decides promotion, or advice only?</td><td>A gate: a draft whose fallback doesn't do what its mapping says is wrong by definition</td></tr>
+</table></div>
+
+<p class="caption">Sources: the sixth-run drafts on the development instance (<code>System / Smart Pipelines MCP</code>); the fifth-run drafts recovered for the review; <a href="learning-flow-translation-review.md"><code>learning-flow-translation-review.md</code></a>; <a href="2026-12-02-smart-pipelines-learning-assessment.md"><code>2026-12-02-smart-pipelines-learning-assessment.md</code></a>; the scenario fixtures in <code>stroom-learning-flow/stroom-learning-flow/src/testFixtures/resources/stroom/learningflow/scenario/</code>; <code>HardCodedXsltAllowList.java</code>; and the 60 other XSLT documents on the development instance, read without change on 2 December 2026.</p>
+
+</main>
+<footer class="site-footer"><div class="wrap">Stroomworks · internal engineering note · generated from branch <code>ai_translations_server</code> · not for external distribution</div></footer>
+</body>
+</html>

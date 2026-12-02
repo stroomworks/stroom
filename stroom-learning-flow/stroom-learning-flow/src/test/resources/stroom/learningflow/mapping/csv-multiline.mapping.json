@@ -1,0 +1,26 @@
+{
+  "input": "records:2",
+  "record": "record",
+  "values": {
+    "action": "data[@name='action']/@value",
+    "note": "replace(replace(data[@name='note']/@value, '^\"(.*)\"$', '$1', 's'), '\"\"', '\"')"
+  },
+  "tables": {
+    "detail": {
+      "from": "$action",
+      "rows": { "VIEW": "View", "DELETE": "Delete" },
+      "otherwise": { "skip": "an action the sample did not hold" }
+    }
+  },
+  "event": {
+    "EventTime/TimeCreated": "data[@name='time']/@value",
+    "EventSource/System/Name": "'Document store'",
+    "EventSource/System/Environment": "'Test'",
+    "EventSource/Generator": "'Audit export'",
+    "EventSource/Device/Name": "data[@name='workstation']/@value",
+    "EventSource/User/Id": "data[@name='user']/@value",
+    "EventDetail/TypeId": "$action",
+    "EventDetail/{$detail}/Document/Name": "data[@name='document']/@value",
+    "EventDetail/{$detail}/Outcome/Description": "$note"
+  }
+}

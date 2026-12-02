@@ -1,0 +1,163 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.mapping;
+
+import stroom.learningflow.learning.TargetSchema;
+import stroom.learningflow.scoring.ContentModels;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/// What a target schema allows a mapping's event to hold, read from the schema's own XSD: which paths exist,
+/// what order an element's children must be written in, and which children are required.
+///
+/// The slots of a mapping's event are paths below the schema's record element, e.g.
+/// `EventDetail/Authenticate/Action` below `Event`. Reading them from the XSD, rather than listing them by
+/// hand, means a mapping can be checked against whichever version of event-logging (or other schema) the
+/// Learning Flow document names, and the compiled stylesheet writes children in the order that version
+/// requires.
+///
+/// Where an element's name is declared in several places with different contents, the profile treats the
+/// name as one element holding the union of their children: it accepts a little more than the schema does,
+/// and the schema conformance check, which validates the compiled output for real, catches the rest.
+public final class TargetProfile {
+
+    private final TargetSchema schema;
+    private final ContentModels models;
+    private final String record;
+
+    private TargetProfile(final TargetSchema schema, final ContentModels models, final String record) {
+        this.schema = schema;
+        this.models = models;
+        this.record = record;
+    }
+
+    /// Reads a target schema's profile.
+    ///
+    /// @param schema The target schema.
+    /// @return The profile, or empty where the schema's root holds no element that could be a record.
+    public static Optional<TargetProfile> of(final TargetSchema schema) {
+        Objects.requireNonNull(schema);
+        final ContentModels models = new ContentModels(List.of(schema.text()));
+        final List<String> records = models.childrenOf(schema.rootElement());
+        return records.isEmpty()
+                ? Optional.empty()
+                : Optional.of(new TargetProfile(schema, models, records.getFirst()));
+    }
+
+    /// @return The schema this profile is of.
+    public TargetSchema schema() {
+        return schema;
+    }
+
+    /// @return The element the root holds one of per record, e.g. `Event`.
+    public String record() {
+        return record;
+    }
+
+    /// Checks that a slot's path exists in the schema.
+    ///
+    /// A step written `{$name}` is an element chosen by a table, and is accepted here; the table's values
+    /// are checked against the schema by [MappingValidator]. A last step written `@name` is an attribute,
+    /// and is accepted too, because the profile does not read attribute declarations.
+    ///
+    /// @param path A path below the record element, e.g. `EventDetail/Authenticate/Action`.
+    /// @return What is wrong with it, or empty where it exists.
+    public Optional<String> problem(final String path) {
+        final String[] steps = path.split("/", -1);
+        String parent = record;
+        for (int i = 0; i < steps.length; i++) {
+            final String step = steps[i];
+            if (step.isEmpty()) {
+                return Optional.of("\"" + path + "\" has an empty step. Write the path from inside " + record
+                                   + ", e.g. \"EventDetail/TypeId\", with no leading or doubled '/'.");
+            }
+            if (step.startsWith("@") && i == steps.length - 1) {
+                return Optional.empty();
+            }
+            if (isChosen(step)) {
+                return Optional.empty();
+            }
+            final List<String> children = models.childrenOf(parent);
+            if (!children.contains(step)) {
+                return Optional.of(unknown(path, parent, step, children));
+            }
+            parent = step;
+        }
+        return Optional.empty();
+    }
+
+    /// @param element An element's local name.
+    /// @return Its children in the order the schema requires them; empty where it has none.
+    public List<String> childOrder(final String element) {
+        return models.childrenOf(element);
+    }
+
+    /// @param element An element's local name.
+    /// @return The children it must have, in schema order.
+    public List<String> requiredChildren(final String element) {
+        return models.requiredChildrenOf(element);
+    }
+
+    /// @param step A path step.
+    /// @return Whether it is an element chosen by a table, written `{$name}`.
+    public static boolean isChosen(final String step) {
+        return step.startsWith("{$") && step.endsWith("}");
+    }
+
+    private String unknown(final String path,
+                           final String parent,
+                           final String step,
+                           final List<String> children) {
+        if (children.isEmpty()) {
+            return "\"" + path + "\" is not in the target schema: " + parent + " holds text, not \"" + step
+                   + "\".";
+        }
+        return "\"" + path + "\" is not in the target schema: " + parent + " has no \"" + step + "\". It may "
+               + "hold " + String.join(", ", nearest(step, children)) + ".";
+    }
+
+    /// The children whose names are closest to a step that is not one of them, so that a misspelt
+    /// `Hostname` is answered with `HostName` first.
+    private static List<String> nearest(final String step, final List<String> children) {
+        final List<String> sorted = new ArrayList<>(children);
+        sorted.sort(Comparator.comparingInt(child -> distance(step.toLowerCase(), child.toLowerCase())));
+        return sorted.subList(0, Math.min(8, sorted.size()));
+    }
+
+    private static int distance(final String a, final String b) {
+        final int[] previous = new int[b.length() + 1];
+        final int[] current = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= a.length(); i++) {
+            current[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                final int cost = a.charAt(i - 1) == b.charAt(j - 1)
+                        ? 0
+                        : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
+            }
+            System.arraycopy(current, 0, previous, 0, current.length);
+        }
+        return previous[b.length()];
+    }
+}
