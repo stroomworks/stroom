@@ -53,6 +53,7 @@ import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Learner;
 import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.Promotion;
+import stroom.learningflow.stage.SessionScope.SessionWork;
 import stroom.learningflow.stage.SpendBreaker;
 import stroom.learningflow.stage.Stage;
 import stroom.learningflow.stage.StageRun;
@@ -89,6 +90,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -287,8 +289,26 @@ public final class Scenarios {
     /// @param concurrency The most sessions carried on at once.
     /// @return The worker.
     public DeferredWorker worker(final Advisors advisors, final Executor executor, final int concurrency) {
+        return worker(advisors, executor, concurrency, UnaryOperator.identity());
+    }
+
+    /// Returns the background worker as [#worker(Advisors, Executor, int)] does, with each session's work
+    /// wrapped, so that a test can watch the sessions themselves. The wrapped work ends before the session's
+    /// future completes and before its place is given to the next session, which an executor wrapping the
+    /// session's thread cannot promise.
+    ///
+    /// @param advisors    Who answers each session's questions.
+    /// @param executor    Runs the sessions.
+    /// @param concurrency The most sessions carried on at once.
+    /// @param watching    Wraps each session's work.
+    /// @return The worker.
+    public DeferredWorker worker(final Advisors advisors,
+                                 final Executor executor,
+                                 final int concurrency,
+                                 final UnaryOperator<SessionWork> watching) {
         return new DeferredWorker(
-                (taskName, work) -> () -> work.carry(stage(advisors, learnerBindings), StreamHeld.NONE),
+                (taskName, work) -> () -> watching.apply(work)
+                        .carry(stage(advisors, learnerBindings), StreamHeld.NONE),
                 attempts, documents, inputs, deletedPipelines, advisors, executor, concurrency,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }

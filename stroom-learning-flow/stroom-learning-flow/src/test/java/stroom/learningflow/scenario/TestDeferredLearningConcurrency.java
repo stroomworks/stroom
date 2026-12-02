@@ -43,7 +43,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
@@ -120,12 +119,16 @@ class TestDeferredLearningConcurrency {
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(XSLT));
     }
 
-    /// An executor over the pool that counts the sessions running at once.
-    private Executor counting() {
-        return work -> pool.execute(() -> {
+    /// Returns a worker that runs its sessions on the pool and counts how many are running at once.
+    ///
+    /// The count is taken around each session's own work, not around the pool's thread: the work ends before
+    /// the session's future completes and before its place goes to the next session, so the count can't
+    /// show a session as running after the pass has moved on.
+    private DeferredWorker watched(final Scenarios scenarios, final Advisors advisors, final int concurrency) {
+        return scenarios.worker(advisors, pool, concurrency, work -> (stage, streamHeld) -> {
             mostActive.accumulateAndGet(active.incrementAndGet(), Math::max);
             try {
-                work.run();
+                return work.carry(stage, streamHeld);
             } finally {
                 active.decrementAndGet();
             }
@@ -150,7 +153,7 @@ class TestDeferredLearningConcurrency {
         final AtomicInteger asking = new AtomicInteger();
         final Advisors advisors = document -> new Held(learning(scenarios), answers, fourAsking, asking);
 
-        final CompletableFuture<Integer> pass = pass(scenarios.worker(advisors, counting(), 4));
+        final CompletableFuture<Integer> pass = pass(watched(scenarios, advisors, 4));
 
         assertThat(fourAsking.await(PATIENCE.toSeconds(), TimeUnit.SECONDS))
                 .describedAs("four sessions asked their first question at once").isTrue();
@@ -177,7 +180,7 @@ class TestDeferredLearningConcurrency {
         parked(scenarios, 3);
         final Advisors advisors = document -> learning(scenarios);
 
-        final int advanced = pass(scenarios.worker(advisors, counting(), 1))
+        final int advanced = pass(watched(scenarios, advisors, 1))
                 .get(PATIENCE.toSeconds(), TimeUnit.SECONDS);
 
         assertThat(advanced).isEqualTo(3);
@@ -195,7 +198,7 @@ class TestDeferredLearningConcurrency {
                 ? new Failing()
                 : learning(scenarios);
 
-        final int advanced = pass(scenarios.worker(advisors, counting(), 4))
+        final int advanced = pass(watched(scenarios, advisors, 4))
                 .get(PATIENCE.toSeconds(), TimeUnit.SECONDS);
 
         assertThat(advanced).describedAs("the three that learned").isEqualTo(3);
@@ -218,7 +221,7 @@ class TestDeferredLearningConcurrency {
                 ? new Dying()
                 : learning(scenarios);
 
-        assertThatThrownBy(() -> scenarios.worker(advisors, counting(), 4).advance(10))
+        assertThatThrownBy(() -> watched(scenarios, advisors, 4).advance(10))
                 .isInstanceOf(NodeDied.class);
 
         assertThat(active).describedAs("nothing left running").hasValue(0);
@@ -231,7 +234,7 @@ class TestDeferredLearningConcurrency {
         final Scenarios scenarios = new Scenarios();
 
         assertThatThrownBy(() ->
-                        scenarios.worker(document -> Script.of(), counting(), 0))
+                        watched(scenarios, document -> Script.of(), 0))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("at least one");
     }
