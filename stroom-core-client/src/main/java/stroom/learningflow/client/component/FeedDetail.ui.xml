@@ -48,7 +48,7 @@
                                  ariaLabel="How it was judged"/>
                     <tx:Label ui:field="fellShort" styleName="feed-detail__note" visible="false"/>
                     <s:Disclosure ui:field="findings" text="What the checks found" visible="false"
-                                  addStyleNames="feed-detail__checks-found">
+                                  addStyleNames="disclosure--large-target">
                         <g:FlowPanel styleName="feed-detail__findings">
                             <tx:Label ui:field="findingsNote" styleName="feed-detail__note"/>
                             <c:AriaPanel ui:field="findingsList" styleName="feed-detail__report-list" role="list"

@@ -47,6 +47,12 @@
     transform: rotate(45deg);
 }
 
+/* A disclosure that sits among links, e.g. under a feed's Before you approve, so its toggle is a target as
+   large as theirs */
+.disclosure--large-target .disclosure__toggle {
+    min-height: 24px;
+}
+
 /* What it unfolds, set off from what is always shown above it */
 .disclosure__body {
     margin-top: 12px;

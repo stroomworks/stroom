@@ -165,12 +165,6 @@
     overflow-wrap: anywhere;
 }
 
-/* The fold that shows what the checks found sits among the review's links, so its toggle is a target as
-   large as theirs */
-.feed-detail__checks-found .disclosure__toggle {
-    min-height: 24px;
-}
-
 /* What the checks found, unfolded under Before you approve: a note, then what each check found */
 .feed-detail__findings {
     display: flex;
