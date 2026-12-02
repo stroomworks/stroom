@@ -36,6 +36,7 @@ public enum Check implements HasDisplayValue {
     TIMES("times", "Event times are plausible", true, 1.0, true),
     LITERALS("literals", "No data written into the translation", true, 1.0, true),
     MARKERS("markers", "Unseen values don't become confident events", true, 1.0, false),
+    UNSEEN("unseen", "Unseen values are handled as the mapping declares", true, 1.0, false),
     PERMITTED("permitted", "Uses only what it may", true, null, false),
     PRESERVATION("preservation", "Preservation", false, null, false),
     FIDELITY("fidelity", "Fidelity", false, null, false),

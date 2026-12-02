@@ -123,6 +123,8 @@ public final class FlowWords {
                 return "this stream's own values are written into the translation";
             case MARKERS_SHORT:
                 return "a value the sample did not hold still becomes a confident event";
+            case UNSEEN_SHORT:
+                return "a value the sample did not hold is not handled as the mapping declares";
             case PRESERVATION_SHORT:
                 return "the records lose what the targets need";
             case FIDELITY_SHORT:

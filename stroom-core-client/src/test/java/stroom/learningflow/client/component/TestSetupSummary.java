@@ -58,7 +58,7 @@ class TestSetupSummary {
         assertThat(summary.summary(SetupSection.LEARNING)).isEqualTo("On · GPT-4o · event-logging v3.0.0");
         // The fallback is a step of the flow, but is not counted as a step card
         assertThat(summary.summary(SetupSection.APPROACH)).isEqualTo("Straight to it · 3 steps");
-        assertThat(summary.summary(SetupSection.QUALITY)).isEqualTo("Standard · 9 gates, 3 advice checks");
+        assertThat(summary.summary(SetupSection.QUALITY)).isEqualTo("Standard · 10 gates, 3 advice checks");
         assertThat(summary.summary(SetupSection.GOING_LIVE)).isEqualTo("Approved first");
         assertThat(summary.summary(SetupSection.IN_SERVICE)).isEqualTo("Flagged below 60%");
         for (final SetupSection section : SetupSection.values()) {
@@ -82,7 +82,7 @@ class TestSetupSummary {
         assertThat(summary.problem(SetupSection.LEARNING))
                 .isEqualTo("Learning is switched off, so streams of new feeds wait.");
         // A new Learning Flow has the Standard checks, so there is no problem with them
-        assertThat(summary.summary(SetupSection.QUALITY)).isEqualTo("Standard · 9 gates, 3 advice checks");
+        assertThat(summary.summary(SetupSection.QUALITY)).isEqualTo("Standard · 10 gates, 3 advice checks");
         assertThat(summary.problem(SetupSection.QUALITY)).isNull();
         assertThat(summary.problem(SetupSection.APPROACH)).isNull();
         assertThat(summary.problem(SetupSection.GOING_LIVE)).isNull();
@@ -101,7 +101,7 @@ class TestSetupSummary {
                 .build(), FlowExampleFixtures.all());
 
         assertThat(summary.summary(SetupSection.APPROACH)).isEqualTo("Its own approach · 2 steps");
-        assertThat(summary.summary(SetupSection.QUALITY)).isEqualTo("Own checks · 9 gates, 4 advice checks");
+        assertThat(summary.summary(SetupSection.QUALITY)).isEqualTo("Own checks · 10 gates, 4 advice checks");
         assertThat(summary.summary(SetupSection.GOING_LIVE)).isEqualTo("Used once it passes");
     }
 

@@ -118,6 +118,12 @@ public enum CheckPreset implements HasDisplayValue {
             // judges what a translation does with values its sample did not hold, and a translation may
             // rightly generalise (a new HTTP status is still a failure if it is 400 or more)
             case MARKERS -> CheckSetting.of(check, CheckState.ADVICE);
+            // A gate except under Lenient: it holds a mapping to what its own tables declare, so a
+            // stylesheet that does something else with a value the sample did not hold is wrong by
+            // definition. It measures nothing for a translation learned as XSLT
+            case UNSEEN -> CheckSetting.of(check, this == LENIENT
+                    ? CheckState.ADVICE
+                    : CheckState.GATE);
         };
     }
 

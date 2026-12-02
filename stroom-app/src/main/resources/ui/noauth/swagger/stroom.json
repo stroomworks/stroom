@@ -18515,7 +18515,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
           },
           "findings" : {
             "type" : "array",
@@ -18541,7 +18541,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
           },
           "failing" : {
             "type" : "integer",
@@ -18573,7 +18573,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
           },
           "parameters" : {
             "$ref" : "#/components/schemas/ScorerParameters"
@@ -31998,7 +31998,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
           },
           "gate" : {
             "type" : "boolean"
@@ -32787,7 +32787,7 @@
           },
           "outcome" : {
             "type" : "string",
-            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT" ]
+            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "UNSEEN_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT" ]
           },
           "question" : {
             "type" : "string"
@@ -34075,7 +34075,7 @@
           },
           "on" : {
             "type" : "string",
-            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT" ]
+            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "UNSEEN_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT" ]
           }
         }
       },
@@ -34084,7 +34084,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
           },
           "score" : {
             "type" : "number",

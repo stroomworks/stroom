@@ -40,6 +40,7 @@ import stroom.learningflow.scoring.PermittedScorer;
 import stroom.learningflow.scoring.SchemaConformanceScorer;
 import stroom.learningflow.scoring.Scorer;
 import stroom.learningflow.scoring.TimesScorer;
+import stroom.learningflow.scoring.UnseenValuesScorer;
 import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.stage.Attempts;
@@ -238,7 +239,7 @@ public class StageFactory {
         final List<Scorer> scorers = List.of(
                 new CompileScorer(), new PermittedScorer(), new InputCoverageScorer(),
                 new CompletenessScorer(), new YieldScorer(),
-                new TimesScorer(), new LiteralsScorer(), new MarkerScorer(),
+                new TimesScorer(), new LiteralsScorer(), new MarkerScorer(), new UnseenValuesScorer(),
                 schemaConformanceScorerProvider.get(),
                 new ExtractionQualityScorer(), new BusinessRulesScorer());
         return new Stage(

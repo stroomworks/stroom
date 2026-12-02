@@ -32,6 +32,10 @@ public enum Template implements HasDisplayValue {
             "targetRecord"),
     CONFIGURATION("Configuration question", "headers", "elementType", "documentType", "rules", "input", "split",
             "targets", "previous", "feedback"),
+    /// The configuration question for a transform where the document asks for a mapping: the same variables,
+    /// with the mapping language's rules added to `rules`.
+    CONFIGURATION_MAPPING("Configuration question, mapping", "headers", "elementType", "documentType", "rules",
+            "input", "split", "targets", "previous", "feedback"),
     ADMISSION("Admission question", "headers", "elementType", "documentType", "rules", "input", "split",
             "targets", "previous", "feedback", "marker", "admitted"),
     SPLIT_RULES("Split rules"),
@@ -46,7 +50,10 @@ public enum Template implements HasDisplayValue {
     /// A description of what a document in the target schema contains. The built-in text, written by hand,
     /// describes event-logging; for any other schema the description is generated from the XSD. A Learning
     /// Flow document can override it to describe its own schema in its own words.
-    TARGET_STRUCTURE("Target structure");
+    TARGET_STRUCTURE("Target structure"),
+    /// What a mapping is and the rules it keeps to, added to the transformation rules where the document asks
+    /// for a mapping.
+    MAPPING_RULES("Mapping rules");
 
     private final String displayValue;
     private final String[] variables;

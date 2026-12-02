@@ -32,6 +32,7 @@ import stroom.learningflow.shared.LearnedUnknown;
 import stroom.learningflow.shared.LearningFlow;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.Template;
+import stroom.learningflow.shared.TransformLanguage;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.transformation.XsltStep;
 import stroom.util.shared.StoredError;
@@ -96,15 +97,19 @@ public final class QuestionText {
     /// matches the size of the sample the split is judged on, so the model sees all of what it is judged
     /// against.
     private final int sampleSizeLimit;
+    /// What the model writes for a transform: a stylesheet, or a mapping that Stroom compiles.
+    private final TransformLanguage language;
 
     private QuestionText(final Templates templates,
                          final String system,
                          final int sampleSizeLimit,
-                         final TargetSchema target) {
+                         final TargetSchema target,
+                         final TransformLanguage language) {
         this.templates = templates;
         this.system = system;
         this.sampleSizeLimit = sampleSizeLimit;
         this.target = target;
+        this.language = language;
     }
 
     /// Returns the prompt text for a document's flow: its templates, and a system text with its instructions
@@ -185,7 +190,7 @@ public final class QuestionText {
         }
         return new QuestionText(templates, templates.render(Template.SYSTEM,
                 Map.of("instructions", instructions(instructions), "demands", demands.toString())),
-                doc.getSampleSizeLimit(), target);
+                doc.getSampleSizeLimit(), target, doc.getTransformLanguage());
     }
 
     /// Returns question text from the built-in templates with only the given instructions, for a test or
@@ -198,7 +203,7 @@ public final class QuestionText {
         return new QuestionText(templates, templates.render(Template.SYSTEM,
                 Map.of("instructions", instructions(instructions), "demands", "")),
                 LearningFlowDoc.builder().uuid("built-in").name("built-in").build().getSampleSizeLimit(),
-                null);
+                null, TransformLanguage.XSLT);
     }
 
     public static QuestionText of(final LearningFlow flow) {
@@ -284,13 +289,19 @@ public final class QuestionText {
 
     private String configuration(final Configuration question) {
         final boolean extraction = DataSplitterStep.ELEMENT_TYPE.equals(question.elementType());
+        // The exhaustion step asks for XSLT whatever the document's language, since a marked Unknown is not
+        // something a mapping can say
+        final boolean mapped = language == TransformLanguage.MAPPING && !question.admitting()
+                               && XsltStep.ELEMENT_TYPE.equals(question.elementType());
         final Map<String, String> variables = new HashMap<>();
         variables.put("headers", headers(question.sample()));
         variables.put("elementType", question.elementType());
         variables.put("documentType", question.documentType());
         variables.put("rules", rules(extraction
                 ? Template.EXTRACTION_RULES
-                : Template.TRANSFORMATION_RULES));
+                : Template.TRANSFORMATION_RULES) + (mapped
+                ? "\n\n" + templates.render(Template.MAPPING_RULES, Map.of())
+                : ""));
         variables.put("input", shown(question.input()) + ownMarkup(extraction, question.input()));
         variables.put("split", split(question.split(), question.oneRecord(), question.records(),
                 question.otherKinds()));
@@ -306,7 +317,9 @@ public final class QuestionText {
             variables.put("admitted", fenced(LearnedUnknown.markup("the record kind")));
             return templates.render(Template.ADMISSION, variables);
         }
-        return templates.render(Template.CONFIGURATION, variables);
+        return templates.render(mapped
+                ? Template.CONFIGURATION_MAPPING
+                : Template.CONFIGURATION, variables);
     }
 
     // Renders one of the passages of rules the questions share, with the target schema filled in. A

@@ -16,6 +16,7 @@
 
 package stroom.learningflow.scenario;
 
+import stroom.docref.DocRef;
 import stroom.learningflow.extraction.DataSplitterStep;
 import stroom.learningflow.extraction.ExtractionCorpus;
 import stroom.learningflow.extraction.ExtractionCorpus.Golden;
@@ -40,6 +41,7 @@ import stroom.learningflow.scoring.MarkerScorer;
 import stroom.learningflow.scoring.PermittedScorer;
 import stroom.learningflow.scoring.Scorer;
 import stroom.learningflow.scoring.TimesScorer;
+import stroom.learningflow.scoring.UnseenValuesScorer;
 import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
@@ -158,6 +160,14 @@ public final class Scenarios {
     /// A scenario about another flow sets it.
     ///
     /// @return The builder.
+    /// The event-logging schema the scenarios' node holds, for a scenario whose document must name its
+    /// target, as one that asks for mappings must.
+    ///
+    /// @return A reference to the schema document.
+    public static DocRef eventLoggingSchemaRef() {
+        return NODE.eventLoggingSchemaRef();
+    }
+
     public static LearningFlowDoc.Builder document() {
         return LearningFlowDoc.builder()
                 .promotionMode(PromotionMode.AUTOMATIC)
@@ -173,7 +183,8 @@ public final class Scenarios {
         return List.of(new CompileScorer(), new PermittedScorer(), new InputCoverageScorer(),
                 new CompletenessScorer(),
                 new YieldScorer(), NODE.schemaConformanceScorer(), new ExtractionQualityScorer(),
-                new BusinessRulesScorer(), new TimesScorer(), new LiteralsScorer(), new MarkerScorer());
+                new BusinessRulesScorer(), new TimesScorer(), new LiteralsScorer(), new MarkerScorer(),
+                new UnseenValuesScorer());
     }
 
 

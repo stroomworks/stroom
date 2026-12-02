@@ -72,7 +72,7 @@ class TestReadiness {
                 .build(), FlowExampleFixtures.all());
         assertThat(readiness.isReady()).isTrue();
         assertThat(readiness.getItems()).extracting(Item::getText).containsExactly("Learning is on",
-                "Model: GPT-4o", "Target schema: event-logging v4.1.0", "7 quality gates",
+                "Model: GPT-4o", "Target schema: event-logging v4.1.0", "8 quality gates",
                 "Approach: Quick, then careful");
     }
 

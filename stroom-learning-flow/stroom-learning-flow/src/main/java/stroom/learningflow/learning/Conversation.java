@@ -24,6 +24,7 @@ import stroom.learningflow.learning.Question.Chain;
 import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.learning.Question.Split;
 import stroom.learningflow.learning.Question.TargetFor;
+import stroom.learningflow.mapping.MappingCandidate;
 import stroom.learningflow.scoring.Admission;
 import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.OutputRecords;
@@ -44,11 +45,14 @@ import stroom.learningflow.shared.StepGuard;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.StopCause;
 import stroom.learningflow.shared.StopReport;
+import stroom.learningflow.shared.TransformLanguage;
 import stroom.learningflow.shared.Transition;
 import stroom.learningflow.shared.TurnScore;
 import stroom.learningflow.stage.Guidance.Given;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.RecordSkeleton;
+import stroom.learningflow.transformation.AiXsltAllowList;
+import stroom.learningflow.transformation.XsltStep;
 import stroom.util.shared.ElementId;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
@@ -856,16 +860,36 @@ public final class Conversation {
                 // cut short a parser's, because the exhaustion step deals with records that were parsed but
                 // cannot be translated, nor the exhaustion step's own, because that is where it sends them.
                 final boolean exhaustible = !admitting && !runner.parser();
+                // Where the document asks for mappings, the model writes one for the transform and Stroom
+                // compiles it; everything after that judges the stylesheet it compiled to. The exhaustion step
+                // still asks for XSLT, because a marked Unknown is not something a mapping can say.
+                final boolean mapped = !admitting && !runner.parser()
+                                       && XsltStep.ELEMENT_TYPE.equals(runner.elementType())
+                                       && walk.policy.getTransformLanguage() == TransformLanguage.MAPPING;
                 final Visit asked = candidates(step, walk, (candidate, feedback) -> {
                     final String reply = ask(walk, step, candidate, new Question.Configuration(runner.elementType(),
                             configured.get().documentType(), walk.sample, shown, walk.previous[index], split,
                             walk.targets, oneAtATime, carried(perRecord), otherKinds, admitting, feedback));
-                    final Optional<String> configuration = ConfigurationReply.configuration(reply);
-                    if (configuration.isEmpty()) {
-                        return Judged.refused("The reply was not a single " + configured.get().documentType()
-                                              + " document");
+                    final Optional<String> configuration;
+                    if (mapped) {
+                        final MappingCandidate mapping = MappingCandidate.of(reply, scorecard.target(),
+                                AiXsltAllowList.hardCoded(), oneAtATime
+                                        ? perRecord
+                                        : List.of(input));
+                        // The next question shows the model the mapping it wrote, not what it compiled to
+                        walk.previous[index] = mapping.json();
+                        if (!mapping.compiled()) {
+                            return Judged.refusedFor(mapping.problems());
+                        }
+                        configuration = Optional.of(mapping.stylesheet());
+                    } else {
+                        configuration = ConfigurationReply.configuration(reply);
+                        if (configuration.isEmpty()) {
+                            return Judged.refused("The reply was not a single " + configured.get().documentType()
+                                                  + " document");
+                        }
+                        walk.previous[index] = configuration.get();
                     }
-                    walk.previous[index] = configuration.get();
                     final StepResult result = oneAtATime
                             ? PerRecord.run(runner, configuration.get(), input, perRecord)
                             : runner.run(configuration.get(), input);
@@ -1193,6 +1217,13 @@ public final class Conversation {
 
         static Judged refused(final String message) {
             return new Judged(StepOutcome.REFUSED, refusal(message), null);
+        }
+
+        // A candidate refused for several reasons, each told to the model, as a mapping's problems are.
+        static Judged refusedFor(final List<String> messages) {
+            return new Judged(StepOutcome.REFUSED, messages.stream()
+                    .map(message -> new StoredError(Severity.FATAL_ERROR, null, CONVERSATION, message))
+                    .toList(), null);
         }
 
         // A step that did not run cleanly. It counts as a compile failure where the element takes a

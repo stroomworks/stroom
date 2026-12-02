@@ -114,6 +114,8 @@ public final class PlainWords {
                 return "Data written into the translation";
             case MARKERS_SHORT:
                 return "Unseen values became confident events";
+            case UNSEEN_SHORT:
+                return "Unseen values not handled as declared";
             case PRESERVATION_SHORT:
                 return "Lost what the targets need";
             case FIDELITY_SHORT:
@@ -152,6 +154,8 @@ public final class PlainWords {
                 return "No data written into the translation";
             case MARKERS:
                 return "Unseen values don't become confident events";
+            case UNSEEN:
+                return "Unseen values are handled as the mapping declares";
             case WHOLENESS:
                 return "Records are whole";
             case PRESERVATION:
@@ -209,6 +213,8 @@ public final class PlainWords {
                 return "The regression corpus";
             case MARKERS:
                 return "Handling values the sample did not hold";
+            case UNSEEN:
+                return "Doing what the mapping declares for unseen values";
             default:
                 return check.getDisplayValue();
         }

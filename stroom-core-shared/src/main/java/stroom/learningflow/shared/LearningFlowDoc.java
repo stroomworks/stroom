@@ -71,6 +71,7 @@ import java.util.Objects;
         "maxDeferralAgeMs",
         "sampleSizeLimit",
         "promotionMode",
+        "transformLanguage",
         "heldOutFraction",
         "minRecordsToLearn",
         "regressionCap",
@@ -94,6 +95,9 @@ public class LearningFlowDoc extends AbstractDoc {
     /// translation of the NETFILTER feed was promoted automatically with a score of 1.0 although it had lost
     /// a line and hard-coded a year.
     static final PromotionMode DEFAULT_PROMOTION_MODE = PromotionMode.REVIEW;
+    /// XSLT until the mapping language has been measured in live runs: a document saved before the setting
+    /// existed learns exactly as it did.
+    static final TransformLanguage DEFAULT_TRANSFORM_LANGUAGE = TransformLanguage.XSLT;
     /// Five rather than three: the first live run found three enough for a simple feed but one too few for a
     /// transform that needs a rarer schema branch. The time and token budgets are what really bound a
     /// session.
@@ -167,6 +171,9 @@ public class LearningFlowDoc extends AbstractDoc {
     /// Whether a learned binding goes live as soon as it passes, or waits as a draft for a person to approve.
     @JsonProperty
     private final PromotionMode promotionMode;
+    /// What the model writes for the transform: a stylesheet, or a mapping that Stroom compiles into one.
+    @JsonProperty
+    private final TransformLanguage transformLanguage;
     /// The fraction of a stream's records withheld from the sample shown to the model, so that a candidate is
     /// also judged on records the model never saw.
     @JsonProperty
@@ -209,6 +216,7 @@ public class LearningFlowDoc extends AbstractDoc {
             @JsonProperty("maxDeferralAgeMs") final Long maxDeferralAgeMs,
             @JsonProperty("sampleSizeLimit") final Integer sampleSizeLimit,
             @JsonProperty("promotionMode") final PromotionMode promotionMode,
+            @JsonProperty("transformLanguage") final TransformLanguage transformLanguage,
             @JsonProperty("heldOutFraction") final Double heldOutFraction,
             @JsonProperty("minRecordsToLearn") final Integer minRecordsToLearn,
             @JsonProperty("regressionCap") final Integer regressionCap,
@@ -231,6 +239,7 @@ public class LearningFlowDoc extends AbstractDoc {
         this.maxDeferralAgeMs = Objects.requireNonNullElse(maxDeferralAgeMs, DEFAULT_MAX_DEFERRAL_AGE_MS);
         this.sampleSizeLimit = Objects.requireNonNullElse(sampleSizeLimit, DEFAULT_SAMPLE_SIZE_LIMIT);
         this.promotionMode = Objects.requireNonNullElse(promotionMode, DEFAULT_PROMOTION_MODE);
+        this.transformLanguage = Objects.requireNonNullElse(transformLanguage, DEFAULT_TRANSFORM_LANGUAGE);
         this.heldOutFraction = Objects.requireNonNullElse(heldOutFraction, DEFAULT_HELD_OUT_FRACTION);
         this.minRecordsToLearn = Objects.requireNonNullElse(minRecordsToLearn, DEFAULT_MIN_RECORDS_TO_LEARN);
         this.regressionCap = Objects.requireNonNullElse(regressionCap, DEFAULT_REGRESSION_CAP);
@@ -324,6 +333,11 @@ public class LearningFlowDoc extends AbstractDoc {
         return promotionMode;
     }
 
+    /// @return What the model writes for the transform.
+    public TransformLanguage getTransformLanguage() {
+        return transformLanguage;
+    }
+
     public double getHeldOutFraction() {
         return heldOutFraction;
     }
@@ -370,6 +384,7 @@ public class LearningFlowDoc extends AbstractDoc {
                learningMode == that.learningMode &&
                Objects.equals(flow, that.flow) &&
                promotionMode == that.promotionMode &&
+               transformLanguage == that.transformLanguage &&
                Objects.equals(model, that.model) &&
                Objects.equals(targetSchema, that.targetSchema) &&
                Objects.equals(instructions, that.instructions) &&
@@ -398,6 +413,7 @@ public class LearningFlowDoc extends AbstractDoc {
                 maxDeferralAgeMs,
                 sampleSizeLimit,
                 promotionMode,
+                transformLanguage,
                 heldOutFraction,
                 minRecordsToLearn,
                 regressionCap,
@@ -420,6 +436,7 @@ public class LearningFlowDoc extends AbstractDoc {
                ", spendCallsPerHour=" + spendCallsPerHour +
                ", sampleSizeLimit=" + sampleSizeLimit +
                ", promotionMode=" + promotionMode +
+               ", transformLanguage=" + transformLanguage +
                ", heldOutFraction=" + heldOutFraction +
                ", minRecordsToLearn=" + minRecordsToLearn +
                ", regressionCap=" + regressionCap +
@@ -456,6 +473,7 @@ public class LearningFlowDoc extends AbstractDoc {
         private long maxDeferralAgeMs = DEFAULT_MAX_DEFERRAL_AGE_MS;
         private int sampleSizeLimit = DEFAULT_SAMPLE_SIZE_LIMIT;
         private PromotionMode promotionMode = DEFAULT_PROMOTION_MODE;
+        private TransformLanguage transformLanguage = DEFAULT_TRANSFORM_LANGUAGE;
         private double heldOutFraction = DEFAULT_HELD_OUT_FRACTION;
         private int minRecordsToLearn = DEFAULT_MIN_RECORDS_TO_LEARN;
         private int regressionCap = DEFAULT_REGRESSION_CAP;
@@ -481,6 +499,7 @@ public class LearningFlowDoc extends AbstractDoc {
             this.maxDeferralAgeMs = doc.maxDeferralAgeMs;
             this.sampleSizeLimit = doc.sampleSizeLimit;
             this.promotionMode = doc.promotionMode;
+            this.transformLanguage = doc.transformLanguage;
             this.heldOutFraction = doc.heldOutFraction;
             this.minRecordsToLearn = doc.minRecordsToLearn;
             this.regressionCap = doc.regressionCap;
@@ -583,6 +602,13 @@ public class LearningFlowDoc extends AbstractDoc {
             return self();
         }
 
+        /// @param transformLanguage What the model writes for the transform; null for the default.
+        /// @return This builder.
+        public Builder transformLanguage(final TransformLanguage transformLanguage) {
+            this.transformLanguage = transformLanguage;
+            return self();
+        }
+
         public Builder heldOutFraction(final double heldOutFraction) {
             this.heldOutFraction = heldOutFraction;
             return self();
@@ -634,6 +660,7 @@ public class LearningFlowDoc extends AbstractDoc {
                     maxDeferralAgeMs,
                     sampleSizeLimit,
                     promotionMode,
+                    transformLanguage,
                     heldOutFraction,
                     minRecordsToLearn,
                     regressionCap,

@@ -46,6 +46,15 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 0.4 The validator and the compiler | Done | `MappingValidator` (references, unused tables, required children, `{$table}` choices, values run over the sample with Stroom's functions stood in for), `MappingCompiler`, `EmbeddedMapping` (digest for hand edits). The compiled stylesheet passes `LearnedStylesheetCheck`, `TemplateTies` and `MarkerScorer` |
 | 0.5 Mappings against the reference events | Partly done | fixed-width, csv-multiline and windows-security (with kinds) match their `*.events.xml`; fixed-width and csv-multiline pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl |
 | 0.6 The comparison with XSLT | Done: go | See [Phase 0.6 results](#phase-06-results). Kinds (feature 6) built early, since two "simple" feeds need them |
+| 1.1 The document setting | Server done; Setup tab to do | `TransformLanguage` (`XSLT`, `MAPPING`) on `LearningFlowDoc`, defaulting to `XSLT` |
+| 1.2 The question and the reply | Done | `Template.CONFIGURATION_MAPPING` and `MAPPING_RULES` (built-ins version 13), chosen by `QuestionText` for the transform; `MappingCandidate` reads, validates and compiles the reply inside `Conversation.configure`, and the next question shows the model its mapping. The exhaustion step still asks for XSLT. `TestScenario66LearnsWithAMapping` runs a refused and then a promoted mapping end to end |
+| 1.3 The target question | Not checked yet | |
+| 1.4 Stream metadata | Not done | |
+| 1.5 Paths must match the sample | Done | The candidate is validated against the records the transform is given |
+| 1.6 The declared unseen-value check | Done | `Check.UNSEEN`, a gate except under Lenient; `UnseenValuesScorer`. It compares against the unchanged document, because the transform may be given every record at once |
+| 1.7 Run reports carry the mapping | Not done | |
+| 1.8 Measure | Not done | |
+| — Production prompt | Done | The built-in transformation rules now tell the model to skip a record holding a code its sample did not show (built-ins version 12) |
 
 ### Phase 0.6 results
 

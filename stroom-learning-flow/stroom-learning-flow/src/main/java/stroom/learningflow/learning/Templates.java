@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 12;
+    public static final int VERSION = 13;
 
     private static final Map<Template, String> BUILT_IN = new EnumMap<>(Template.class);
 
@@ -253,6 +253,79 @@ public final class Templates {
             Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. \
             Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold \
             their own typed elements — a Description is a child of the branch's element, never the branch.""");
+        BUILT_IN.put(Template.CONFIGURATION_MAPPING, """
+                Write a mapping for the ${elementType} element. Stroom checks the mapping and compiles it into \
+                the ${documentType} document the element runs.
+
+                ${headers}${rules}
+
+                The element will receive this input:
+                ${input}
+                ${split}${targets}${previous}${feedback}
+                Reply with the mapping as one JSON object in a single fenced code block and nothing else.""");
+        BUILT_IN.put(Template.MAPPING_RULES, """
+                Write a mapping rather than a stylesheet. A mapping is one JSON object with:
+                - "input": "records:2" for Data Splitter records, "json" for JSON (as Stroom's JSON parser \
+                writes it, in the http://www.w3.org/2013/XSL/json namespace), or "xml " followed by the \
+                records' own namespace (just "xml" for none).
+                - "record": the element that is one record, e.g. "record".
+                - "values": named XPath expressions over one record. A value called x is used elsewhere as $x, \
+                and may use only the values written before it.
+                - "tables": named tables. Each has "from" (the value it reads, e.g. "$action"), optionally \
+                "match": "contains" (the default is equals), "rows" (each code the records hold and what it \
+                means), and a required "otherwise": {"skip": "why"} or {"value": "..."}. Prefer skip unless you \
+                are sure what an unseen value means. A table called t is used as $t.
+                - "event": event-logging paths below the record element, e.g. \
+                "EventDetail/Authenticate/Action", each holding an XPath expression (a constant is a quoted \
+                string, e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads. A \
+                step written {$t} is an element named by table t, e.g. "EventDetail/{$detail}/Document/Name". \
+                Stroom writes the event's elements in schema order and leaves out any whose value is empty.
+                - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
+                others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": \
+                {...}} or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test \
+                it passes; the top-level "event" then holds only what every kind shares, and each kind's \
+                "event" adds its own paths. With kinds, "unmatched": {"skip": "why"} is required, for a record \
+                no kind matches. A kind's "when" may compare with a string, e.g. "$id = '4624'": it is the only \
+                place that may.
+                A value may not decide anything: no if/then/else, no some/every, and no comparison or \
+                contains(), starts-with(), ends-with() or matches() with a string. Every decision about a code \
+                goes in a table. Comparing with a number is allowed. Do not read a record's neighbours (no \
+                sibling, preceding or following axes). Use only fields these records hold.
+
+                For example, for a VPN log whose records look like
+                <record><data name="when" value="2026-03-01 08:00:01"/><data name="who" value="jsmith"/>\
+                <data name="gateway" value="vpn02"/><data name="event" value="CONNECT"/>\
+                <data name="status" value="OK"/></record>
+                a mapping is:
+                ```json
+                {
+                  "input": "records:2",
+                  "record": "record",
+                  "values": {
+                    "who": "normalize-space(data[@name='who']/@value)",
+                    "event": "upper-case(normalize-space(data[@name='event']/@value))",
+                    "status": "upper-case(normalize-space(data[@name='status']/@value))"
+                  },
+                  "tables": {
+                    "action": { "from": "$event", "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" },
+                                "otherwise": { "skip": "an event the sample did not hold" } },
+                    "success": { "from": "$status", "rows": { "OK": "true", "FAIL": "false" },
+                                 "otherwise": { "skip": "a status the sample did not hold" } }
+                  },
+                  "event": {
+                    "EventTime/TimeCreated": "stroom:format-date(data[@name='when']/@value, 'yyyy-MM-dd HH:mm:ss')",
+                    "EventSource/System/Name": "'Remote access'",
+                    "EventSource/System/Environment": "'Production'",
+                    "EventSource/Generator": "'VPN gateway log'",
+                    "EventSource/Device/Name": "data[@name='gateway']/@value",
+                    "EventSource/User/Id": "$who",
+                    "EventDetail/TypeId": "$event",
+                    "EventDetail/Authenticate/Action": "$action",
+                    "EventDetail/Authenticate/User/Id": "$who",
+                    "EventDetail/Authenticate/Outcome/Success": "$success"
+                  }
+                }
+                ```""");
         BUILT_IN.put(Template.TRANSFORMATION_RULES, """
             The stylesheet reads records:2 (use xpath-default-namespace="records:2") and writes \
             ${targetNamespace} events: <${targetRoot} xmlns="${targetNamespace}" \

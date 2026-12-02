@@ -312,11 +312,7 @@ public final class MappingValidator {
     /// the event that is empty for every record.
     private static List<MappingProblem> againstSample(final Mapping mapping, final List<String> sample) {
         final List<MappingProblem> problems = new ArrayList<>();
-        final Configuration configuration = SaxonSecurity.newConfiguration(SaxonPolicy.LOCKED);
-        final Processor processor = new Processor(configuration);
-        for (final String name : STOOD_IN) {
-            processor.registerExtensionFunction(new Probe(name));
-        }
+        final Processor processor = processor();
         // Records are found with a compiler that declares no variables, because an expression compiled
         // where variables are declared must be given a value for each of them
         final List<XdmNode> records = records(processor, compiler(processor, mapping), mapping.record(), sample);
@@ -374,6 +370,46 @@ public final class MappingValidator {
             }
         });
         return problems;
+    }
+
+    /// Reads the value each table of a mapping reads, for one record, with Stroom's own functions stood in
+    /// for as they are when the mapping is checked against the sample. The declared unseen-value check uses
+    /// this to find which table a field of a record reaches.
+    ///
+    /// @param mapping A mapping.
+    /// @param record  One record, as the transform is given it.
+    /// @return Each table's name and the value it reads, for the tables whose `from` could be read here;
+    ///         empty where the record holds no element the mapping takes for a record.
+    public static Optional<Map<String, String>> tableInputs(final Mapping mapping, final String record) {
+        final Processor processor = processor();
+        final List<XdmNode> records = records(processor, compiler(processor, mapping), mapping.record(),
+                List.of(record));
+        if (records.isEmpty()) {
+            return Optional.empty();
+        }
+        final XPathCompiler compiler = compiler(processor, mapping);
+        final Set<String> declared = new LinkedHashSet<>(mapping.values().keySet());
+        declared.addAll(mapping.tables().keySet());
+        for (final String name : declared) {
+            compiler.declareVariable(new QName(name));
+        }
+        final XdmNode node = records.getFirst();
+        final Map<String, XdmValue> bound = new LinkedHashMap<>();
+        mapping.values().forEach((name, expression) -> bound.put(name,
+                evaluate(compiler, expression, node, declared, bound).orElse(XdmEmptySequence.getInstance())));
+        final Map<String, String> inputs = new LinkedHashMap<>();
+        mapping.tables().forEach((name, table) -> evaluate(compiler, table.from(), node, declared, bound)
+                .ifPresent(value -> inputs.put(name, string(value))));
+        return Optional.of(inputs);
+    }
+
+    private static Processor processor() {
+        final Configuration configuration = SaxonSecurity.newConfiguration(SaxonPolicy.LOCKED);
+        final Processor processor = new Processor(configuration);
+        for (final String name : STOOD_IN) {
+            processor.registerExtensionFunction(new Probe(name));
+        }
+        return processor;
     }
 
     private static void noteSlots(final Map<String, Slot> slots,

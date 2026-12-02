@@ -336,9 +336,12 @@ class TestLearningFlowDoc {
         // must be applied there rather than only in the builder.
         final LearningFlowDoc doc = new LearningFlowDoc(
                 "uuid", "name", "1", null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         assertThat(doc.getLearningMode()).isEqualTo(LearningMode.DISABLED);
+        assertThat(doc.getTransformLanguage())
+                .describedAs("a document saved before the setting existed learns as it did, writing XSLT")
+                .isEqualTo(TransformLanguage.XSLT);
         assertThat(doc.getTargetSchema())
                 .describedAs("unset is no target; the store reads one saved before D1 as event-logging v3.0.0")
                 .isNull();
@@ -374,7 +377,7 @@ class TestLearningFlowDoc {
         final LearningFlowDoc created = new LearningFlowDoc(
                 "uuid", "name", null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null);
 
         assertThat(built).isEqualTo(created);
     }
