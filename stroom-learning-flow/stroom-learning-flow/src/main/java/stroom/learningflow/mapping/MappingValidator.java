@@ -287,9 +287,14 @@ public final class MappingValidator {
                                  final List<MappingProblem> problems) {
         final Map<String, Set<String>> children = new LinkedHashMap<>();
         children.put("", new LinkedHashSet<>());
+        // An element with a child a table chooses makes its choice through the table, whose values are checked
+        final Set<String> choosing = new LinkedHashSet<>();
         for (final String path : event.keySet()) {
             String parent = "";
             for (final String step : path.split("/")) {
+                if (TargetProfile.isChosen(step)) {
+                    choosing.add(parent);
+                }
                 if (step.isEmpty() || step.startsWith("@") || TargetProfile.isChosen(step)) {
                     break;
                 }
@@ -320,7 +325,29 @@ public final class MappingValidator {
                                 : parent + "/" + child)
                         .toList()) + "."));
             }
+            if (!event.containsKey(parent) && !choosing.contains(parent)) {
+                choices(profile.requiredChoices(element), written, parent, prefix, problems);
+            }
         });
+    }
+
+    /// Checks that an element written makes each choice its schema requires, e.g. that `EventSource` holds
+    /// `Device` or `Door`.
+    private static void choices(final List<List<String>> choices,
+                                final Set<String> written,
+                                final String parent,
+                                final String prefix,
+                                final List<MappingProblem> problems) {
+        if (parent.isEmpty()) {
+            return;
+        }
+        for (final List<String> options : choices) {
+            if (options.stream().noneMatch(written::contains)) {
+                problems.add(new MappingProblem(MappingProblem.pointer("event"), prefix + parent
+                        + " must hold one of " + String.join(", ", options) + ". Add a path for one of them, e.g. "
+                        + parent + "/" + options.getFirst() + "/..."));
+            }
+        }
     }
 
     private static String referenceProblem(final String variable, final Mapping mapping, final boolean inValues) {

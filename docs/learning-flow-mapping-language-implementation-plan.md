@@ -45,7 +45,7 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 0.3 The profile | Done, simplified | One class, `TargetProfile`, built from any `TargetSchema`'s XSD through `ContentModels` (which gained `requiredChildrenOf`), instead of an interface and an `EventLoggingProfile`. Paths, child order and required children all come from the schema the document names |
 | 0.4 The validator and the compiler | Done | `MappingValidator` (references, unused tables, required children, `{$table}` choices, values run over the sample with Stroom's functions stood in for), `MappingCompiler`, `EmbeddedMapping` (digest for hand edits). The compiled stylesheet passes `LearnedStylesheetCheck`, `TemplateTies` and `MarkerScorer` |
 | 0.5 Mappings against the reference events | Partly done | fixed-width, csv-multiline and windows-security (with kinds) match their `*.events.xml`; fixed-width and csv-multiline pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl |
-| 0.6 The comparison with XSLT | Rerun needed (review) | See [Phase 0.6 results](#phase-06-results). Kinds (feature 6) built early, since two "simple" feeds need them |
+| 0.6 The comparison with XSLT | Done | See [Phase 0.6 results](#phase-06-results), and the [equalised run](#the-equalised-run-2-december-2026) for the result to rely on. Kinds (feature 6) built early, since two "simple" feeds need them. The rerun found that the validator did not check required choices (`Device` or `Door`); it now does |
 | 1.1 The document setting | Done | `TransformLanguage` (`XSLT`, `MAPPING`) on `LearningFlowDoc`, defaulting to `XSLT`; chosen under "Learning steps" on the Setup tab (story `SetupTransformLanguage`; all 130 Learning Flow stories pass the leak check) |
 | 1.2 The question and the reply | Done | `Template.CONFIGURATION_MAPPING` and `MAPPING_RULES` (built-ins version 13), chosen by `QuestionText` for the transform; `MappingCandidate` reads, validates and compiles the reply inside `Conversation.configure`, and the next question shows the model its mapping. The exhaustion step still asks for XSLT. `TestScenario66LearnsWithAMapping` runs a refused and then a promoted mapping end to end |
 | 1.3 The target question | Done | Under "agree the events first" a mapping is held to the agreed targets by the fidelity gate, as a stylesheet is; one that differs falls short and is put right (two more cases in `TestScenario66LearnsWithAMapping`). No code change was needed |
@@ -87,7 +87,7 @@ An independent review (Fable) of the branch found the following, now fixed unles
 What it shows:
 
 1. **Where a feed's records all become one shape of event, the mapping is as reliable as XSLT and cheaper.** On those five feeds both arms were valid 25/25 and matched the reference wherever there is one, and the mapping used fewer tokens on all five (a third to a half fewer on csv-multiline). The model invented no construct in any candidate.
-2. **windows-security and nested-audit need record kinds.** They turn some records into `Authenticate` and others into `Process` or `View`, each with its own required children. A tier-1 mapping has one event shape, so every candidate failed schema validation. These two feeds were wrongly put in tier 1: kinds (feature 6) are needed for them, and the validator should also check required choices such as `Device`/`Door`, which it does not yet.
+2. **windows-security and nested-audit need record kinds.** They turn some records into `Authenticate` and others into `Process` or `View`, each with its own required children. A tier-1 mapping has one event shape, so every candidate failed schema validation. These two feeds were wrongly put in tier 1: kinds (feature 6) are needed for them, and the validator should also check required choices such as `Device`/`Door` (it now does; see the equalised run).
 3. **The marker check found nothing in either arm, and the question's rules are why.** Both arms were told "do not give a value you have not seen the meaning of one you have", and every final draft in both declares skips. The production question has no such sentence, and run 6's drafts made the silent decisions the marker check catches. So the run does not separate the arms on semantic faults, and suggests that the sentence alone may fix much of the fallback lottery for XSLT.
 
 #### Follow-up runs (2 December 2026)
@@ -113,16 +113,41 @@ What it shows:
 
 **Kinds**, brought forward from phase 2 (`Mapping.Kind`, `when` read as a test, `unmatched` required), with the original question: windows-security 5/5 valid and 5/5 matching the reference; nested-audit 5/5 valid. Both had been 0/5. A hand-written windows-security mapping with three kinds reproduces the reference events (`TestMappingsAgainstReferenceEvents`).
 
+#### The equalised run (2 December 2026)
+
+*After the review's fixes. Neither arm is told about unseen values or shown the worked example, and the mapping arm's "prefer skip" sentence is left out too, so the two arms are told the same. 7 feeds × 2 arms × 5 attempts, up to 3 candidates each. No provider errors. Results are in `build/live/mapping-comparison-no-rule-no-example-equalised`, and the rerun of two feeds in `build/live/mapping-comparison-no-rule-no-example`.*
+
+| Feed | XSLT valid | Mapping valid | XSLT marker findings | Mapping marker findings | Records skipped (XSLT / mapping) | XSLT median tokens | Mapping median tokens |
+|---|---|---|---|---|---|---|---|
+| fixed-width | 5/5 | 5/5 | **4 of 5 drafts** | 0 of 5 | 0 / 0 | 17,169 | 9,683 |
+| csv-multiline | 2/5 | 3/5 | 0 of 2 | 0 of 3 | 0 / 0 | 20,488 | 9,643 |
+| nested-entries | 5/5 | 5/5 | nothing to measure | nothing to measure | 0 / 0 | 10,025 | 6,157 |
+| records-json | 3/5 | 4/5 | **3 of 3** | 0 of 4 | 0 / 0 | 18,413 | 15,409 |
+| records-jsonl | 5/5 | 1/5, then **2/5** | **3 of 5** | 0 of 1, then 0 of 2 | 0 / 0 | 17,695 | 16,760 |
+| nested-audit | 5/5 | 0/5, then **2/5** | 0 of 5 | nothing to measure | 0 / 0 | 17,089 | 15,257 |
+| windows-security | 5/5 | 5/5 | 0 of 4 | 0 of 5 | **15 of 75** / 0 | 25,547 | 23,462 |
+| **Total** | **30/35** | **28/35, then 31/35** | **10 of 24 measured** | **0 of 18 measured** | | | |
+
+"Then" is a rerun of the mapping arm on those two feeds after the required-choice check was added to the validator.
+
+- **Told the same, XSLT makes silent decisions and the mapping does not.** The 10 XSLT findings are the run-6 fault again (`Success` decided by comparing with `'GRANTED'`, so an unseen result silently becomes a failure), on fixed-width, records-json and records-jsonl. No valid mapping made one. It is still one fault, on three feeds of which two share a reference, so the evidence is narrow, but the confound is gone.
+- **The mapping did not buy safety by skipping.** No valid mapping skipped a record of the sample. The only skips were the XSLT arm's on windows-security, 15 of 75 records.
+- **Validity is the mapping's weak point when nothing tells it how to treat odd records.** Every failure on nested-audit and records-jsonl came from the validator, not the compiler: records of the sample that no kind matches, a value the sample holds that no row covers, or a required element left out. Five of the nested-audit failures, and two of records-jsonl's, were one gap in the validator. It did not check that `EventSource` holds `Device` or `Door`, so the model learned of it only from schema validation after compiling, one candidate too late each time. The validator now checks required choices (`ContentModels.requiredChoicesOf`), and those feeds rose from 1/10 to 4/10. The rest are the model failing to give every kind of record in the sample a kind within three candidates. The earlier run, whose mapping arm was told to prefer skipping, was 10/10 on the same two feeds.
+- **Cheaper on all seven feeds**, by 5% to 53% at the median.
+- **windows-security matched its reference 0/5 in both arms** here, against 5/5 for the mapping with the full question. This was not investigated; with the worked example left out, neither arm wrote the reference's shape of event.
+
+The production question now carries the sentence about unseen values for both languages (built-ins version 12), so in production both arms are told. The equalised run measures what each language does when the prompt does not work: XSLT falls back on silent decisions, and the mapping on stated ones or on failing to validate.
+
 **Against the go criteria of 0.6:**
 
 | Criterion | Result |
 |---|---|
-| Valid within three candidates, at least as often as XSLT | No worse: 33/35 against 31/35, which with 5 attempts a feed supports parity, not an advantage. Provider errors were counted as invalid attempts, and yield (records skipped) was not measured |
-| Fewer semantic faults | **Not shown.** 1 stated choice against 15 silent decisions, but confounded: only the mapping arm was told to prefer skipping. The 15 findings are also one fault on three feeds, two of which share a reference file |
+| Valid within three candidates, at least as often as XSLT | **Parity, not met outright.** Equalised: 31/35 against 30/35 after the required-choice check, but only with that check, and nested-audit and records-jsonl are worse than XSLT (4/10 against 10/10). Told run: 33/35 against 31/35. No valid mapping skipped a record |
+| Fewer semantic faults | **Met, narrowly.** Equalised: 0 of 18 measured mappings against 10 of 24 XSLT drafts. All 10 are one fault on three feeds, two of which share a reference file |
 | No more tokens at the median | Met on all seven feeds |
 | Invented constructs in under one candidate in five | Met: none in any run |
 
-**Recommendation for M10: not yet decided.** *Corrected after review:* the runs support parity on validity and lower token use on single-shape feeds, not fewer semantic faults. The comparison is to be rerun with the skipping instruction given to both arms or neither, provider errors counted apart, and the skip rate reported. Kinds belong in phase 1 rather than phase 2 whatever the outcome. Separately, the sentence about unseen values, or an example that shows a skip, nearly removed the fault from XSLT too. It costs one sentence, so it is worth adding to the production question now, whatever the mapping's future.
+**Recommendation for M10: keep the mapping as an option, with XSLT the default, and decide at 1.8.** The equalised run shows fewer silent decisions and fewer tokens, which is what the mapping is for, but not reliably valid output on feeds with several kinds of record. Before 1.8, look at whether the validator's demand that every sample record has a kind should allow a declared `unmatched` skip for kinds the sample holds only once or twice, since that is where the remaining failures are. Kinds belong in phase 1 rather than phase 2 whatever the outcome. Separately, the sentence about unseen values, or an example that shows a skip, nearly removed the fault from XSLT too. It costs one sentence, so it is worth adding to the production question now, whatever the mapping's future.
 
 ## Ground rules
 

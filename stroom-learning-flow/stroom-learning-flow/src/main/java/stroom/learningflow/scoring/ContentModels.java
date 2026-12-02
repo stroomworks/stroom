@@ -154,6 +154,71 @@ public final class ContentModels {
                 : List.copyOf(required);
     }
 
+    /// Lists the choices a named element must make: each a choice it must hold one of, whose options are
+    /// all plain elements that are themselves required, e.g. `Device | Door` in `EventSource`. A choice
+    /// made by only some of an element's declarations is not listed, as with [#requiredChildrenOf].
+    ///
+    /// @param elementName The element's local name.
+    /// @return The options of each required choice, in schema order; empty where there are none or no such
+    ///         element is declared.
+    public List<List<String>> requiredChoicesOf(final String elementName) {
+        List<List<String>> required = null;
+        for (final Element declaration : elements.getOrDefault(elementName, List.of())) {
+            final List<List<String>> choices = new ArrayList<>();
+            for (final Particle particle : particles(declaration)) {
+                final List<String> options = requiredOptions(particle);
+                if (!options.isEmpty() && !choices.contains(options)) {
+                    choices.add(options);
+                }
+            }
+            if (required == null) {
+                required = choices;
+            } else {
+                required.retainAll(choices);
+            }
+        }
+        return required == null
+                ? List.of()
+                : List.copyOf(required);
+    }
+
+    /// @return For a required choice, the element each option begins with, e.g. `Device` for an option
+    ///         `(Device, Client?, Server?)`; empty where the particle is not a required choice, or one of its
+    ///         options requires no element, so that the choice may be made by writing nothing.
+    private static List<String> requiredOptions(final Particle particle) {
+        if (particle.options() == null || particle.minOccurs() == 0) {
+            return List.of();
+        }
+        final List<String> names = new ArrayList<>();
+        for (final Particle option : particle.options()) {
+            final String name = firstRequired(option);
+            if (name == null) {
+                return List.of();
+            }
+            names.add(name);
+        }
+        return List.copyOf(names);
+    }
+
+    /// @return The element a required option must hold first: the option itself where it is an element, or
+    ///         the first required element of a sequence; null where it requires none.
+    private static String firstRequired(final Particle option) {
+        if (option.minOccurs() == 0) {
+            return null;
+        }
+        if (option.name() != null) {
+            return option.name();
+        }
+        if (option.run() != null) {
+            for (final Particle part : option.run()) {
+                if (part.name() != null && part.minOccurs() > 0) {
+                    return part.name();
+                }
+            }
+        }
+        return null;
+    }
+
     private static void names(final List<Particle> particles, final List<String> into) {
         for (final Particle particle : particles) {
             if (particle.name() != null && !into.contains(particle.name())) {

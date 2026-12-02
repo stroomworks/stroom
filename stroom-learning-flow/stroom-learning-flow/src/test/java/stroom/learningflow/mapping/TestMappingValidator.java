@@ -110,6 +110,16 @@ class TestMappingValidator {
     }
 
     @Test
+    void anElementMustMakeTheChoiceItsSchemaRequires() {
+        final String noDevice = FIXED_WIDTH.replace("\"EventSource/Device/HostName\": \"$terminal\",",
+                "\"EventSource/Client/HostName\": \"$terminal\",");
+
+        assertThat(validate(noDevice, List.of())).singleElement().satisfies(problem -> assertThat(problem.message())
+                .isEqualTo("EventSource must hold one of Device, Door. Add a path for one of them, e.g. "
+                           + "EventSource/Device/..."));
+    }
+
+    @Test
     void aTableThatChoosesAnElementTheSchemaDoesNotAllowThereIsRefused() {
         final String mapping = FIXED_WIDTH.replace("\"EventDetail/Authenticate/Action\": \"$authAction\"",
                 "\"EventDetail/{$authAction}/Action\": \"'Logon'\"");

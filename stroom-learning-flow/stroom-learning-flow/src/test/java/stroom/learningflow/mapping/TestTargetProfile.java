@@ -18,6 +18,8 @@ package stroom.learningflow.mapping;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class TestTargetProfile {
@@ -74,5 +76,7 @@ class TestTargetProfile {
         assertThat(PROFILE.requiredChildren("EventTime")).containsExactly("TimeCreated");
         assertThat(PROFILE.requiredChildren("EventSource")).contains("System", "Generator");
         assertThat(PROFILE.requiredChildren("NoSuchElement")).isEmpty();
+        assertThat(PROFILE.requiredChoices("EventSource")).containsExactly(List.of("Device", "Door"));
+        assertThat(PROFILE.requiredChoices("System")).isEmpty();
     }
 }

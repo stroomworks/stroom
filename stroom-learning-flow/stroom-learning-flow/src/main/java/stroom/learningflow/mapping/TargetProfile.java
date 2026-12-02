@@ -123,6 +123,12 @@ public final class TargetProfile {
         return models.requiredChildrenOf(element);
     }
 
+    /// @param element An element's local name.
+    /// @return The options of each choice it must make, e.g. `[Device, Door]` for `EventSource`.
+    public List<List<String>> requiredChoices(final String element) {
+        return models.requiredChoicesOf(element);
+    }
+
     /// @param step A path step.
     /// @return Whether it is an element chosen by a table, written `{$name}`.
     public static boolean isChosen(final String step) {
