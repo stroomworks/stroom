@@ -16,6 +16,8 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.learningflow.transformation.TemplateTies;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -34,7 +36,10 @@ import java.util.regex.Pattern;
 /// ```
 ///
 /// The digest is of the rest of the stylesheet. A person who edits the stylesheet by hand changes the rest
-/// and not the digest, so [#editedByHand] can tell that the mapping no longer describes what runs.
+/// and not the digest, so [#editedByHand] can tell that the mapping no longer describes what runs. It is
+/// taken of the rest as [TemplateTies#strict] leaves it, because the fragment writer stores every learned
+/// stylesheet that way, adding an `xsl:mode` declaration that is Stroom's change and not a person's.
+/// Applying it twice gives the same text, so a stylesheet compares the same before it is stored and after.
 public final class EmbeddedMapping {
 
     private static final Pattern ELEMENT = Pattern.compile(
@@ -56,7 +61,8 @@ public final class EmbeddedMapping {
             throw new IllegalArgumentException("Not a stylesheet");
         }
         return stylesheet.substring(0, end)
-               + "\n  <lfm:mapping digest=\"" + digest(stylesheet) + "\">" + text(json) + "</lfm:mapping>"
+               + "\n  <lfm:mapping digest=\"" + digest(TemplateTies.strict(stylesheet)) + "\">"
+               + text(json) + "</lfm:mapping>"
                + stylesheet.substring(end);
     }
 
@@ -88,7 +94,7 @@ public final class EmbeddedMapping {
             return false;
         }
         final String rest = stylesheet.substring(0, matcher.start()) + stylesheet.substring(matcher.end());
-        return !digest(rest).equals(matcher.group(1));
+        return !digest(TemplateTies.strict(rest)).equals(matcher.group(1));
     }
 
     private static String digest(final String text) {

@@ -422,6 +422,10 @@ class TestLiveScenarios {
                 } catch (final DeferTaskException e) {
                     note("after relearning, held again: " + e.getMessage());
                 }
+            } else {
+                note("after relearning, not bound: " + again.decision());
+                scenarios.attempts.forDocument(learned.doc().getUuid(), 10).forEach(attempt ->
+                        note("session " + attempt.id() + " " + attempt.status() + ": " + attempt.decision()));
             }
             return runs;
         }).ifPresent(outcomes::add);

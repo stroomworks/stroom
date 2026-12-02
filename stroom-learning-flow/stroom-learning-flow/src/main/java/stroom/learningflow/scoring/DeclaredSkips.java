@@ -92,9 +92,9 @@ public final class DeclaredSkips {
     private static final ElementId UNEXPECTED_ID = new ElementId(UNEXPECTED);
     private static final String UNEXPECTED_PREFIX = "The record holds something the translation was not "
                                                     + "learned for: ";
-    private static final String UNEXPECTED_ADVICE = ". It is in the sample now: describe it (a row for the "
-                                                    + "value, or a kind for the record) and keep what already "
-                                                    + "worked as it is.";
+    private static final String UNEXPECTED_ADVICE = ". It is in the sample now: describe it (in a mapping, a row "
+                                                    + "for the value or a kind for the record; in a stylesheet, "
+                                                    + "what the value means) and keep what already worked as it is.";
 
     private DeclaredSkips() {
     }

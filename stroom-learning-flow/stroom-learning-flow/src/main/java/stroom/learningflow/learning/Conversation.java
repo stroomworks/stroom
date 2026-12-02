@@ -126,6 +126,7 @@ public final class Conversation {
     /// The records of the held stream that fell short under the current transform, as the parser cut them.
     /// Every candidate for the chain's last element must pass on these as well as on the sample.
     private List<String> held = List.of();
+    private String replacing;
 
     public Conversation(final Advisor advisor, final List<StepRunner> runners, final Scorecard scorecard) {
         this(advisor, runners, scorecard, Clock.systemUTC());
@@ -233,6 +234,21 @@ public final class Conversation {
     /// @return This conversation, to be run.
     public Conversation heldTo(final List<String> records) {
         held = List.copyOf(records);
+        return this;
+    }
+
+    /// Shows the transform's first question the mapping of the translation this session replaces, as the
+    /// configuration it is asked to improve on. A relearn is about one value or record the serving
+    /// mapping did not describe; shown the mapping, the model can add a row and keep the rest, where
+    /// otherwise it would write the whole mapping again and might lose what already worked.
+    ///
+    /// It is shown only where the document asks for mappings, and only until the model has answered the
+    /// question: a re-ask shows the model's own answer, as for any question.
+    ///
+    /// @param mapping The serving translation's mapping, as the model wrote it; null where it has none.
+    /// @return This conversation, to be run.
+    public Conversation replacing(final String mapping) {
+        replacing = mapping;
         return this;
     }
 
@@ -867,8 +883,12 @@ public final class Conversation {
                                        && XsltStep.ELEMENT_TYPE.equals(runner.elementType())
                                        && walk.policy.getTransformLanguage() == TransformLanguage.MAPPING;
                 final Visit asked = candidates(step, walk, (candidate, feedback) -> {
+                    // Before the model has answered, a mapped transform is shown the mapping it replaces
+                    final String previous = walk.previous[index] == null && mapped
+                            ? replacing
+                            : walk.previous[index];
                     final String reply = ask(walk, step, candidate, new Question.Configuration(runner.elementType(),
-                            configured.get().documentType(), walk.sample, shown, walk.previous[index], split,
+                            configured.get().documentType(), walk.sample, shown, previous, split,
                             walk.targets, oneAtATime, carried(perRecord), otherKinds, admitting, feedback));
                     final Optional<String> configuration;
                     if (mapped) {

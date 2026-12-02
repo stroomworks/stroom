@@ -94,7 +94,9 @@ class TestScenario67AnUnseenCodeIsRelearned {
         assertThat(silent.asked()).describedAs("no model call in the task").isEmpty();
 
         // The worker relearns: the model is told which table and value, and adds a row for it
-        final Script relearn = script(scenarios, WITH_CHGPASS, "table authAction has no row for \"CHGPASS\"");
+        // and is shown the mapping it is replacing, so that it can add the row and keep the rest
+        final Script relearn = script(scenarios, WITH_CHGPASS, "table authAction has no row for \"CHGPASS\"",
+                MAPPING);
         assertThat(scenarios.worker(relearn).advance(10)).isEqualTo(1);
         relearn.verifyExhausted();
         assertThat(scenarios.attempts.byId(opened.getFirst().id()).orElseThrow().status())
@@ -112,7 +114,7 @@ class TestScenario67AnUnseenCodeIsRelearned {
     }
 
     private static Binding learn(final Scenarios scenarios, final LearningFlowDoc doc, final String mapping) {
-        final Script script = script(scenarios, mapping, null);
+        final Script script = script(scenarios, mapping, null, null);
         final StageRun run = scenarios.process(script, doc, new Input(1L, FEED, "Raw Events", Map.of(), LOG))
                 .learned();
         script.verifyExhausted();
@@ -121,11 +123,19 @@ class TestScenario67AnUnseenCodeIsRelearned {
     }
 
     /// The model's answers: the chain, the splitter and the mapping. Where `told` is given, the mapping is
-    /// only given to a question that says it.
-    private static Script script(final Scenarios scenarios, final String mapping, final String told) {
-        final QuestionMatcher transform = told == null
-                ? QuestionMatcher.configuration("XSLTFilter")
-                : QuestionMatcher.configuration("XSLTFilter").withFeedbackMentioning(told);
+    /// only given to a question that says it, and where `replaced` is given, only to one that shows that
+    /// mapping as the one to improve on.
+    private static Script script(final Scenarios scenarios,
+                                 final String mapping,
+                                 final String told,
+                                 final String replaced) {
+        QuestionMatcher transform = QuestionMatcher.configuration("XSLTFilter");
+        if (told != null) {
+            transform = transform.withFeedbackMentioning(told);
+        }
+        if (replaced != null) {
+            transform = transform.withPreviousConfiguration(replaced);
+        }
         return scenarios.script(SIX, XSLT)
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(SIX))

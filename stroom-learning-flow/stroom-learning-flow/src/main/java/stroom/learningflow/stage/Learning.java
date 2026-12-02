@@ -40,6 +40,7 @@ import stroom.learningflow.learning.StepRunner;
 import stroom.learningflow.learning.StopReports;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.learning.TargetSchemas;
+import stroom.learningflow.mapping.EmbeddedMapping;
 import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.Scorecard;
 import stroom.learningflow.scoring.Scorer;
@@ -437,7 +438,8 @@ public final class Learning {
         opening.add(new StoredError(Severity.ERROR, null, STAGE,
                 "Improving " + incumbent.getPipeline().getName() + ", which is serving and scored "
                 + incumbent.getScore() + " when it was promoted. It is not failing: make it better."));
-        final Outcome outcome = learn(doc, learner, input, scorecard, opening, List.of(), recorder);
+        final Outcome outcome = learn(doc, learner, input, scorecard, opening, List.of(), mappingOf(incumbent),
+                recorder);
         if (outcome instanceof final Abandoned abandoned) {
             return kept(doc, learner, incumbent, "No candidate: " + abandoned.reason(), outcome.transcript());
         }
@@ -532,7 +534,7 @@ public final class Learning {
                                   final Scorecard scorecard,
                                   final Recorder recorder) {
         // Learn on a prefix, judge on the whole stream.
-        final Outcome outcome = learn(doc, learner, input, scorecard, List.of(), List.of(), recorder);
+        final Outcome outcome = learn(doc, learner, input, scorecard, List.of(), List.of(), null, recorder);
         if (outcome instanceof final Abandoned abandoned) {
             if (abandoned.givesUp()) {
                 // The flow exited with give-up. This is the default for a parser step, because a stream that
@@ -603,7 +605,8 @@ public final class Learning {
         // the parser split them and as the transform output them, which the model needs to see to learn for
         // a record that lay beyond the sample.
         opening.addAll(served.diagnostics());
-        final Outcome outcome = learn(doc, learner, input, scorecard, opening, served.held(), recorder);
+        final Outcome outcome = learn(doc, learner, input, scorecard, opening, served.held(),
+                mappingOf(incumbent), recorder);
         // The relearning mark is cleared now that the relearning has happened, and not before. A session
         // that stops at a question is resumed by the worker, which must find the learner as this walk found
         // it, or it would ask something different. It is cleared whatever the candidate came to, or a learner
@@ -757,6 +760,7 @@ public final class Learning {
                           final Scorecard scorecard,
                           final List<StoredError> opening,
                           final List<String> held,
+                          final String replacing,
                           final Recorder recorder) {
         // The claim is kept alive while a question is with the model as well as between questions,
         // otherwise one call longer than the lease would let another node take over the session mid-call.
@@ -774,6 +778,8 @@ public final class Learning {
                 // The records the held stream fell short on: every candidate for the transform is held to
                 // them, even though they are not in the sample.
                 .heldTo(held)
+                // The mapping of the translation this session replaces, so that a relearn adds to it
+                .replacing(replacing)
                 // The guidance left for this learner, read afresh before every question, so that guidance
                 // given while the session was parked is included by the turn that resumes it.
                 .guidedBy(() -> guidance.standing(learner));
@@ -843,6 +849,26 @@ public final class Learning {
             LOGGER.debug(() -> LogUtil.message("Rebuilding attempt {} stopped: {}", attemptId, e.getMessage()));
         }
         return Optional.of(new Rebuilt(capture.prompts(), capture.withdrawn(), askedWith.olderThanBuiltIn()));
+    }
+
+    /// The mapping a binding's translation was compiled from, so that a session replacing it can be shown
+    /// what it replaces. Where the fragment runs more than one stylesheet, the last that holds a mapping is
+    /// the transform's. A stylesheet edited by hand since it was compiled is not described by its mapping,
+    /// and is passed over.
+    ///
+    /// @param incumbent The binding being replaced.
+    /// @return The mapping's JSON, or null where its translation holds none.
+    private String mappingOf(final Binding incumbent) {
+        if (incumbent.getPipeline() == null) {
+            return null;
+        }
+        String found = null;
+        for (final String stylesheet : codes.stylesheets(incumbent.getPipeline()).values()) {
+            if (!EmbeddedMapping.editedByHand(stylesheet)) {
+                found = EmbeddedMapping.json(stylesheet).orElse(found);
+            }
+        }
+        return found;
     }
 
     /// Checks the fragment's stylesheets for anything a learned stylesheet may not use.

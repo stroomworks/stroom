@@ -21,6 +21,7 @@ import stroom.learningflow.transformation.AiXsltAllowList;
 import stroom.learningflow.transformation.LearnedStylesheetCheck;
 import stroom.learningflow.transformation.StandInXsltStep;
 import stroom.learningflow.transformation.StreamFacts;
+import stroom.learningflow.transformation.TemplateTies;
 
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +58,18 @@ class TestEmbeddedMapping {
 
         assertThat(EmbeddedMapping.editedByHand(stylesheet)).isTrue();
         assertThat(EmbeddedMapping.json(stylesheet)).isPresent();
+    }
+
+    @Test
+    void aStylesheetStoredWithItsTemplateRulesTiedIsNotEditedByHand() {
+        // The fragment writer stores every learned stylesheet through TemplateTies.strict, which adds an
+        // xsl:mode declaration. That is Stroom's change, not a person's.
+        final String embedded = EmbeddedMapping.embed(COMPILED, JSON);
+        final String stored = TemplateTies.strict(embedded);
+        assertThat(stored).isNotEqualTo(embedded);
+        assertThat(EmbeddedMapping.editedByHand(stored)).isFalse();
+        assertThat(EmbeddedMapping.editedByHand(stored.replace("</xsl:stylesheet>",
+                "<xsl:template match=\"extra\"/></xsl:stylesheet>"))).isTrue();
     }
 
     @Test
