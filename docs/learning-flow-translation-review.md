@@ -14,8 +14,8 @@ the changes to Learning Flow that would catch each kind of fault, and
 `stroom-learning-flow/stroom-learning-flow/src/testFixtures/resources/stroom/learningflow/scenario/` are
 loaded into the development instance, one feed and one pipeline each, all learning under the Learning
 Flow document **Smart Pipelines MCP** in review mode. Fifteen are learned (events-fragments is not in the
-current set). The learning has been wiped and run again four times on the same data: 26, 27 and
-30 November, and 1 December.
+current set). The learning has been wiped and run again five times on the same data: 26, 27 and
+30 November, and twice on 1 December.
 
 **Built so far.**
 
@@ -29,36 +29,123 @@ current set). The learning has been wiped and run again four times on the same d
 - [B2](#b2-keep-the-evidence-of-every-attempt-item-11): every judged attempt keeps its per-check scores,
   parked and given up included, with the positions of the output events that fell short.
 
-**The latest run (1 December).** All 15 feeds produced a draft, none was given up, and every draft
-scored 1.0 (csv-mixed 0.984). None has been approved, so nothing is serving. The scores say the output
-is schema-valid, not that it is right:
+**The latest run (fifth, 1 December afternoon).** All 15 feeds produced a draft, none was given up or
+parked, and every draft scored 1.0 (csv-mixed 0.984). Nothing is approved or serving.
 
 | | Feeds |
 |---|---|
-| **Don't approve** | gateway-audit (the second batch's user is empty), otel-traces (every span loses its service and host), syslog (any message that is not an sshd password line becomes a false failed logon) |
-| **Right for the sample, wrong for anything new** | windows-security, records-json, records-jsonl, nested-entries, netfilter |
-| **Usable, with known gaps** | auditd and auditd-ausearch (one event per log line; auditd-ausearch names the account changed as the actor) |
-| **Sound** | apache-access, csv-multiline, csv-mixed, fixed-width, nested-audit |
+| **Don't approve** | gateway-audit (the second batch's user is omitted), csv-mixed (the first row is lost and the stream is one record) |
+| **Acceptable with gaps** | auditd-ausearch, netfilter, otel-traces, windows-security, auditd, apache-access, nested-audit |
+| **Good for the sample** | syslog, csv-multiline, fixed-width, nested-entries, records-json, records-jsonl |
 
-records-jsonl was learned again under the *Strict* preset the same day (attempt 145). The draft is no
-better: the sample is too clean for the stricter gates to find anything, and an unknown `kind` is still
-a logon; see [records-jsonl again, under Strict](#records-jsonl-again-under-strict).
+**The main lesson of the last two runs.** On the same code, data, model and checks, the two runs fixed and
+broke different things in nearly every feed. Each run is a draw: what the checks do not hold steady, the
+model gets right or wrong by chance. Only the faults with a systematic cause recur every time, and those
+are the ones to fix first. See [The way forward](#the-way-forward).
 
-**What matters most now.**
+## The way forward
 
-1. **A value the sample did not hold usually becomes a valid event that says something false**: a failed
-   Windows logon written as a logoff, any unknown JSON record as a logon. Earlier runs mostly skipped such
-   records or wrote invalid events that the schema refused. Nothing catches this today (items 8, 12 and
-   13; [D1](#d1-question-text) is the only proposal, and a check on `xsl:otherwise` fallbacks is not yet
-   written up).
-2. **Empty values pass.** gateway-audit has lost its second batch's user in all four runs, because
-   `<Id/>` is valid. [A3](#a3-score-elements-written-with-no-value-item-3) would refuse it.
-3. **Reading the wrong part of the input passes.** otel reads the resource one level too low; netfilter
-   takes ICMP errors' ports from the quoted packet. Nothing proposed catches this.
-4. **Cost.** Most of the run's 1.3 million tokens went on schema-conformance retries in four feeds, and
-   sessions run one at a time (see `learning-flow-deferred-learning-concurrency.md`).
+*Written 1 December 2026 from the fourth and fifth runs.*
 
-**What to do next** is in [Next steps](#next-steps). The details of the latest run follow.
+### What the two runs show
+
+1. **Most faults are chance, not cause.** Between the fourth and fifth runs, otel's resource path, the
+   Windows unknown-ID logoff, syslog's false logons and auditd-ausearch's wrong actor were fixed, while
+   Windows' logon user, csv-mixed's first row, csv-multiline's skip and auditd's parser regressed. A
+   fault that a run happens not to make is not fixed. A single run can neither show that a change helped
+   nor that a draft is safe.
+2. **Five faults have a systematic cause, and recurred in every run:**
+   - **gateway-audit's second batch.** It starts at byte 11,442 of the stream, and the model is shown the
+     first 8,192 (`sampleSizeLimit`). In five runs the model has never seen a user given in attributes.
+     No question text or check can make it handle a form it has not seen.
+   - **auditd is one event per line.** The XSLT sees one record at a time, so lines can only be grouped by
+     the parser, and nothing asks for that.
+   - **A value the sample did not hold** gets whatever fallback the model happens to write: a declared
+     skip, an invalid event, or a valid event that says something false. It changes every run, and no
+     check looks at it.
+   - **The checks trust the parser's own record count.** csv-mixed's parser made the whole stream one
+     record and dropped a row; completeness compared 5 events with 1 record and passed, and coverage
+     counted the dropped row as read.
+   - **The first XSLT candidate fails schema conformance in two feeds out of three.** In the fifth run, 10
+     of 15 first candidates scored 0. Comparing them with the second candidates shows the same cause each
+     time: `EventSource` without the required `Device`, or `Client`/`Server` in its place. That round
+     costs about a third of each session's tokens.
+3. **Who acted is guessed differently in each run** (the Windows machine account or the person; Apache's
+   claimed user; auditd's `acct` against `auid`; `db.user` for otel). This is event-logging knowledge
+   the question does not give.
+
+### Recommended order
+
+| # | Change | Why first | Size |
+|---|---|---|---|
+| 1 | **Repeat runs, scored automatically.** A harness that learns each feed three times and scores the drafts against the reference answers and a set of perturbed records | Without it, no change below can be shown to work: one run is a draw | Medium (scripts over the existing instance; no product code) |
+| 2 | **Question text** ([D1](#d1-question-text), extended): event-logging's required skeleton (`EventSource/Device` and the rest); "a value you were not shown must be declared skipped"; who `EventSource/User` is; group multi-line records in the parser | Cheapest; removes the wasted first round in most feeds; narrows the fallback lottery | About 60 + 40 lines |
+| 3 | **A fallback check.** Re-run the candidate over sample records whose branch-deciding values (the literals its `xsl:when` tests compare against) are replaced by an unseen value, and require a declared skip | The commonest serious fault class, caught deterministically, and told to the model while it can fix it | About 300 + 250 lines |
+| 4 | **Sample every kind of record** ([B3](#b3-sample-every-kind-of-record-item-4)). Before that, test the cause by raising gateway-audit's `sampleSizeLimit` above 17 KB and relearning it | The only fix for gateway-audit's five-time fault; the experiment needs no code | Experiment: none. B3: about 230 + 150 |
+| 5 | **Coverage counts what reaches the output**, not what the parser matched, and completeness compares with lines or records the data defines, not the parser's own count | csv-mixed: a parser that swallows rows passes today | About 100 + 100 |
+| 6 | **An automated review for the approver.** After a draft passes, one model call reviews it against the sample and perturbed values, as this review did, and its findings are shown beside the draft (with [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14)) | This review found every fault above by reading and running the drafts; a person approving cannot do that for 15 feeds | About 200 + 150 |
+| 7 | [Concurrency](learning-flow-deferred-learning-concurrency.md) | Throughput only: 25 minutes a run | About 80 + 150 |
+
+**Lower priority now:**
+
+- [A3](#a3-score-elements-written-with-no-value-item-3) (empty values). The fifth run's gateway-audit
+  omits the user rather than writing it empty, so A3 would not have caught it. It still catches
+  `<Id/>`, `<IPAddress/>` and `<Size/>`, which recur, but B3 is the fix for gateway-audit.
+- B1 step 2. Nothing was given up or parked in either run.
+- A general "act on advice" turn. Held back for the reasons under A1.
+
+**Approving the current drafts.** None should serve unattended. If a feed must serve now, the safest are
+those that are good for the sample and whose unseen values become invalid events, which the pipeline's
+Schema Filter refuses rather than storing: syslog, records-jsonl, csv-multiline. The others either make
+valid but false events for values their sample did not hold, or lose records.
+
+## Fifth run (1 December, afternoon): after B1 step 1 and B2
+
+Everything was wiped again and the same 15 streams learned again (attempts 146 to 161), with B1 step 1
+and B2 built and the document back on *Standard*: the same data, model and checks as the fourth run. All
+15 reached a draft at 1.0 (csv-mixed 0.984); none was given up or parked, so B1's park was not exercised.
+B2 stored evidence for all 15 attempts. The run took 22 minutes and 1,123,176 tokens (fourth run:
+1,332,019).
+
+The drafts were reviewed as before, and this time every draft of both runs was run outside Stroom
+(Saxon, the real `DS3Parser` for three feeds, Data Splitter imitated for the rest) and validated against
+the event-logging 4.1.0 schema, over the sample and over hand-written records the sample did not hold.
+
+| Data set | Verdict | Events / records | Against the fourth run |
+|---|---|---|---|
+| gateway-audit | **Poor** for the second batch | 24 + 3 skips / 27 | The same fault a fifth time, and now **omitted** rather than empty, so an empty-value check would not see it in five of the nine events. The catch-all now asserts success for diagnostics and summaries |
+| csv-mixed | **Poor** | 5 / 6 | Regressed: the first row is lost again, the whole stream is one record (no events at all over 20,000 characters), and an empty action borrows the next row's |
+| auditd-ausearch | Acceptable with gaps | 49 + 27 skips / 76 lines | Fixed: the actor for account changes. New: an unknown account becomes root; unlisted types are a `View` of "audit record N"; a crash is still a success |
+| netfilter | Acceptable with gaps | 30 / 30 | Fixed: scans are Deny, MAC addresses structured, flags kept. Still a name guess (now `REJECT` is Permit); ICMP errors still take the quoted packet's ports. 475,211 tokens: three parser and four XSLT candidates |
+| otel-traces | Acceptable with gaps | 1 / 1 per stream | Fixed: the resource is reached, links and parent written. Still: status never read, `db.user` as the user. New: a missing start time becomes 1970 |
+| windows-security | Acceptable with gaps | 15 / 15 | Fixed: unknown event IDs are declared skipped. New: the machine account (`WS01$`) is the user of every logon |
+| auditd | Acceptable with gaps | 23 / 23 lines | Still one event per line and frank's double logon. Worse: the parser is one rigid regex per type, so a line with an extra field gives nothing |
+| apache-access | Acceptable with gaps | 35 / 35 | The claimed user is still the event's user; a host-name client now gives an invalid `IPAddress` |
+| nested-audit | Acceptable with gaps | 8 / 8 | New: the client's address is written as the server's (`Device/IPAddress`); `EventId` and classification moved to free text |
+| syslog | Good for the sample | 20 / 20 | Fixed: the client is in `Client`, and an unrecognised message is now an invalid event, not a false logon (by accident of the `Client` element) |
+| csv-multiline | Good for the sample | 20 / 20 | Regressed: an unseen action is invalid where the fourth run declared it skipped |
+| fixed-width | Good for the sample | 30 / 30 | Unchanged: an unseen action is invalid, an unseen result a valid failure |
+| nested-entries | Good for the sample | 3 / 3 | Fixed: `logout` is a logoff. Anything else is still a logon |
+| records-json | Good for the sample | 12 / 12 | An unknown `kind` is still a logon, now with no invented failure |
+| records-jsonl | Good for the sample | 12 / 12 | Fixed: an unknown `kind` is no longer a logon; it is now an invalid event |
+
+**A value the sample did not hold, across the two runs.** The reviews compared 17 such cases in both
+runs. In 9 the kind of result changed between runs (a declared skip became an invalid event, a false
+logon became an invalid event, a parsed line became no record, and back). Only two were declared skips in
+the fifth run: windows-security's unknown event IDs and auditd-ausearch's unparsed lines.
+
+**The first XSLT candidate.** In 10 of the 15 feeds the first candidate scored 0 on schema conformance
+and the second passed. Comparing the two in three feeds showed the same change each time: the second adds
+`EventSource/Device`, which event-logging requires, or replaces `Client`/`Server` with it.
+
+**Why gateway-audit fails every time.** `<batch id="B-1102"` starts at byte 11,442 of the 17,291-byte
+stream, and the document's `sampleSizeLimit` is 8,192. The model has never been shown the batch whose
+user is in attributes.
+
+**Why csv-mixed passed.** Its parser reads the header with `<split delimiter="\n" maxMatch="1">`, then
+`<regex pattern="^[^\n]*\n([\s\S]+)$">` drops one more line and puts every remaining row in one
+record. Completeness compared five events with one parser record and passed; input coverage counted the
+dropped row as read (0.92 against a gate of 0.9).
 
 ## Fourth run (1 December): after the RecordJoin fix
 
@@ -300,7 +387,8 @@ the third run, would hold it.
   - **auditd and auditd-ausearch** are one event per line, and auditd-ausearch names the account acted on
     as the actor for account changes.
   - **apache-access, csv-multiline, csv-mixed, fixed-width and nested-audit** are sound for their samples.
-- **Build the changes in this order**, each with its regression test first:
+- **Build the changes in the order given in [The way forward](#the-way-forward).** The order below was
+  written after the fourth run and is kept for its notes on each step:
   1. `RecordJoin`'s namespace fault (see [What this run changes](#what-this-run-changes)): fixed, and
      confirmed by the fourth run.
   2. [B1 step 1](#b1-dont-give-up-when-a-candidate-fails-only-on-unseen-records-item-11) and

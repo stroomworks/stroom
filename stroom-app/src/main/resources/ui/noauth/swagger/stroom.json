@@ -18543,6 +18543,17 @@
             "type" : "string",
             "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
           },
+          "failing" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failingRecords" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
           "score" : {
             "type" : "number",
             "format" : "double"
