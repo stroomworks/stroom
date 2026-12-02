@@ -109,7 +109,7 @@ final class LearningFlowFixtures {
                 {"check": "COMPLETENESS", "state": "OFF"},
                 {"check": "WHOLENESS", "state": "OFF"}, {"check": "CONFORMANCE", "state": "OFF"},
                 {"check": "PRESERVATION", "state": "OFF"}, {"check": "FIDELITY", "state": "OFF"},
-                {"check": "REGRESSION", "state": "OFF"}],
+                {"check": "REGRESSION", "state": "OFF"}, {"check": "UNSEEN", "state": "OFF"}],
               "maxAttempts": 5, "attemptBudgetMs": 60000, "sampleSizeLimit": 8192, "maxDeferralAgeMs": 86400000,
               "flow": {"steps": [
                 {"kind": "CHAIN"},

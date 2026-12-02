@@ -21,6 +21,7 @@ import stroom.learningflow.shared.FlowExample;
 import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.shared.LearningMode;
 import stroom.learningflow.shared.PromotionMode;
+import stroom.learningflow.shared.TransformLanguage;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.Button;
 import stroom.widget.button.client.LinkButton;
@@ -140,6 +141,8 @@ public class SetupTab extends Component {
     @UiField
     RadioGroup<PromotionMode> promotionMode;
     @UiField
+    RadioGroup<TransformLanguage> transformLanguage;
+    @UiField
     Disclosure goingLiveAdvanced;
     @UiField
     ValueSpinner minRecordsToLearn;
@@ -212,6 +215,8 @@ public class SetupTab extends Component {
         for (final CheckPreset value : CheckPreset.values()) {
             preset.addItem(value, value.getDisplayValue(), value.getDescription());
         }
+        transformLanguage.addItem(TransformLanguage.XSLT, "A stylesheet (XSLT)");
+        transformLanguage.addItem(TransformLanguage.MAPPING, "A mapping that Stroom turns into a stylesheet");
         promotionMode.addItem(PromotionMode.AUTOMATIC, "Use them as soon as they pass");
         promotionMode.addItem(PromotionMode.REVIEW, "Wait for someone to approve them");
         fallback.addItem(false, "Pause for a person");
@@ -227,6 +232,7 @@ public class SetupTab extends Component {
         preset.setOnChange(value -> onPreset.accept(value));
         heldOutFraction.setOnChange(value -> onChange.run());
         promotionMode.setOnChange(value -> onChange.run());
+        transformLanguage.setOnChange(value -> onChange.run());
         minRecordsToLearn.setOnChange(value -> onChange.run());
         fallback.setOnChange(on -> onFallback.accept(Boolean.TRUE.equals(on)));
         fallbackText.setOnClick(() -> onFallbackText.run());
@@ -478,6 +484,16 @@ public class SetupTab extends Component {
         heldOutFraction.setValue(ScoreValues.toPercent(fraction));
     }
 
+    /// @return What the AI writes for the transform.
+    public TransformLanguage getTransformLanguage() {
+        return transformLanguage.getValue();
+    }
+
+    /// @param language What the AI writes for the transform.
+    public void setTransformLanguage(final TransformLanguage language) {
+        transformLanguage.setValue(language);
+    }
+
     // ---- Approving new translations ----
 
     /// @return Whether a new translation is used as soon as it passes or must be approved first.
@@ -621,6 +637,7 @@ public class SetupTab extends Component {
         preset.setEnabled(!readOnly);
         heldOutFraction.setReadOnly(readOnly);
         promotionMode.setEnabled(!readOnly);
+        transformLanguage.setEnabled(!readOnly);
         minRecordsToLearn.setReadOnly(readOnly);
         fallback.setEnabled(!readOnly);
         relearnThreshold.setReadOnly(readOnly);

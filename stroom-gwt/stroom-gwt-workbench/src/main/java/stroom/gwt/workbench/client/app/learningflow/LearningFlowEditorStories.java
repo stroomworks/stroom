@@ -180,7 +180,7 @@ public final class LearningFlowEditorStories {
                 .withPlay(play -> {
                     play.expect(play.findByText("This document won't learn anything yet")).toBeInTheDocument();
                     // A new Learning Flow has the Standard checks, so the checks are not what stops it.
-                    play.expect(play.getByText("7 quality gates")).toBeInTheDocument();
+                    play.expect(play.getByText("8 quality gates")).toBeInTheDocument();
                     play.expect(play.getByText(NO_TARGET_SCHEMA)).toBeInTheDocument();
                     play.click(play.getByRole("button", StroomDom.button("Switch on")));
                     play.expect(play.findByRole("radio", "On: learn new feeds automatically")).toBeChecked();
@@ -234,10 +234,23 @@ public final class LearningFlowEditorStories {
                     play.click(play.findByRole("radio", "Wait for someone to approve them"));
                     save(play, "{\"attemptBudgetMs\": 360000, \"promotionMode\": \"REVIEW\"}");
                 })
+                // The AI writes the transform as a stylesheet unless the document asks for a mapping, which is
+                // chosen on the learning steps and saved in the document.
+                .story("SetupTransformLanguage", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    openTab(play, "Setup");
+                    openStop(play, "Learning steps:");
+                    play.expect(play.findByRole("radio", "A stylesheet (XSLT)")).toBeChecked();
+                    play.click(play.findByRole("radio", "A mapping that Stroom turns into a stylesheet"));
+                    save(play, "{\"transformLanguage\": \"MAPPING\"}");
+                })
                 .story("SetupReadOnly", context -> render(context, true, LearningFlowFixtures.DOC))
                 .withPlay(play -> {
                     openTab(play, "Setup");
                     play.expect(play.findByRole("radio", "On: learn new feeds automatically")).toBeDisabled();
+                    openStop(play, "Learning steps:");
+                    play.expect(play.findByRole("radio", "A mapping that Stroom turns into a stylesheet"))
+                            .toBeDisabled();
                     play.expect(play.getByLabelText("Instructions to the AI")).toHaveAttribute("readonly");
                     openStop(play, "Approving new translations:");
                     play.expect(play.findByRole("radio", "Pause for a person")).toBeDisabled();
@@ -348,7 +361,7 @@ public final class LearningFlowEditorStories {
                             .toBeInTheDocument();
                     play.expect(map.getByRole("button", "Step 1: Choose the elements")).toBeInTheDocument();
                     play.expect(map.getByRole("button", "Step 2: Write the parser")).toBeInTheDocument();
-                    play.expect(map.getByRole("button", "Quality checks: Own checks · 9 gates, 3 advice checks"))
+                    play.expect(map.getByRole("button", "Quality checks: Own checks · 10 gates, 4 advice checks"))
                             .toBeInTheDocument();
                     play.expect(map.getByRole("button",
                             "Approving new translations: Used once it passes")).toBeInTheDocument();

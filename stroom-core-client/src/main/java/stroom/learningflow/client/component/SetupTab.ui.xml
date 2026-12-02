@@ -68,6 +68,11 @@
                     </g:FlowPanel>
                 </g:FlowPanel>
                 <tx:Label ui:field="flowProblem" styleName="setup-tab__problem" visible="false"/>
+                <form:FormGroup identity="learningFlowTransformLanguage"
+                                label="The AI writes the transform as"
+                                helpText="A stylesheet: the AI writes the XSLT itself. A mapping: the AI writes values, tables and kinds of record, and Stroom checks them and writes the XSLT. A mapping must say what each table does with a value the sample did not hold, so every such decision can be read and tested.">
+                    <form:RadioGroup ui:field="transformLanguage"/>
+                </form:FormGroup>
                 <tx:Label styleName="setup-tab__subheading" text="Limits"/>
                 <g:FlowPanel styleName="setup-tab__row">
                     <form:FormGroup identity="learningFlowAttemptBudgetMs"

@@ -184,6 +184,7 @@ public class SetupTabController extends Controller {
         view.setHeldOutFraction(doc.getHeldOutFraction());
 
         view.setPromotionMode(doc.getPromotionMode());
+        view.setTransformLanguage(doc.getTransformLanguage());
         view.setMinRecordsToLearn(doc.getMinRecordsToLearn());
         view.setFallback(approach.hasFallback());
 
@@ -210,6 +211,7 @@ public class SetupTabController extends Controller {
                 .checks(checkList.write())
                 .heldOutFraction(view.getHeldOutFraction())
                 .promotionMode(view.getPromotionMode())
+                .transformLanguage(view.getTransformLanguage())
                 .minRecordsToLearn(view.getMinRecordsToLearn())
                 .relearnThreshold(view.getRelearnThreshold())
                 .regressionCap(view.getRegressionCap())
