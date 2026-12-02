@@ -37,6 +37,7 @@ public enum StepOutcome implements HasDisplayValue {
     RULES_SHORT("rules-short"),
     TIMES_SHORT("times-short"),
     LITERALS_SHORT("literals-short"),
+    MARKERS_SHORT("markers-short"),
     PERMITTED_SHORT("permitted-short"),
     PRESERVATION_SHORT("preservation-short"),
     FIDELITY_SHORT("fidelity-short");

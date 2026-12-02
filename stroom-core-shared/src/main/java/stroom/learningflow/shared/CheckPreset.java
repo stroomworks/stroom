@@ -114,6 +114,10 @@ public enum CheckPreset implements HasDisplayValue {
             case LITERALS -> CheckSetting.of(check, this == STRICT
                     ? CheckState.GATE
                     : CheckState.ADVICE);
+            // Advice in every preset until it has been measured on real feeds: it is the first check that
+            // judges what a translation does with values its sample did not hold, and a translation may
+            // rightly generalise (a new HTTP status is still a failure if it is 400 or more)
+            case MARKERS -> CheckSetting.of(check, CheckState.ADVICE);
         };
     }
 

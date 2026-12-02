@@ -32,18 +32,32 @@ import stroom.learningflow.transformation.StreamFacts;
 /// @param configuration What the model wrote for this element (the stylesheet, or the parser's
 ///                      configuration), which the permitted check reads to see which functions it uses.
 ///                      Null where the step has none, e.g. while a chain is being chosen.
+/// @param rerun         The candidate, ready to be run again over records a scorer chooses, or null where
+///                      it cannot be (a served fragment, a parser, a run-only element). A scorer that needs
+///                      it has nothing to measure without it.
 public record Attempted(String elementType,
                         boolean parser,
                         String input,
                         StepResult result,
                         RecordBoundary boundary,
                         String configuration,
-                        StreamFacts facts) {
+                        StreamFacts facts,
+                        Rerun rerun) {
 
     public Attempted {
         facts = facts == null
                 ? StreamFacts.none()
                 : facts;
+    }
+
+    public Attempted(final String elementType,
+                     final boolean parser,
+                     final String input,
+                     final StepResult result,
+                     final RecordBoundary boundary,
+                     final String configuration,
+                     final StreamFacts facts) {
+        this(elementType, parser, input, result, boundary, configuration, facts, null);
     }
 
     public Attempted(final String elementType,
@@ -86,5 +100,26 @@ public record Attempted(String elementType,
                                final StreamFacts facts) {
         return new Attempted(runner.elementType(), runner.parser(), input, result, boundary, configuration,
                 facts);
+    }
+
+    /// The same, for a step a scorer may run again.
+    ///
+    /// @param runner        The runner the step was run with.
+    /// @param input         What the step was given.
+    /// @param result        What it produced.
+    /// @param boundary      What one record is, or null.
+    /// @param configuration The candidate configuration.
+    /// @param facts         Facts about the stream, or null.
+    /// @param rerun         The candidate, ready to be run again, or null.
+    /// @return The step as the scorers see it.
+    public static Attempted of(final StepRunner runner,
+                               final String input,
+                               final StepResult result,
+                               final RecordBoundary boundary,
+                               final String configuration,
+                               final StreamFacts facts,
+                               final Rerun rerun) {
+        return new Attempted(runner.elementType(), runner.parser(), input, result, boundary, configuration,
+                facts, rerun);
     }
 }

@@ -112,6 +112,8 @@ public final class PlainWords {
                 return "Events dated far from the stream";
             case LITERALS_SHORT:
                 return "Data written into the translation";
+            case MARKERS_SHORT:
+                return "Unseen values became confident events";
             case PRESERVATION_SHORT:
                 return "Lost what the targets need";
             case FIDELITY_SHORT:
@@ -148,6 +150,8 @@ public final class PlainWords {
                 return "Event times are plausible";
             case LITERALS:
                 return "No data written into the translation";
+            case MARKERS:
+                return "Unseen values don't become confident events";
             case WHOLENESS:
                 return "Records are whole";
             case PRESERVATION:
@@ -203,6 +207,8 @@ public final class PlainWords {
                 return "Matching the agreed targets";
             case REGRESSION:
                 return "The regression corpus";
+            case MARKERS:
+                return "Handling values the sample did not hold";
             default:
                 return check.getDisplayValue();
         }

@@ -121,6 +121,8 @@ public final class FlowWords {
                 return "the events are dated far from the stream";
             case LITERALS_SHORT:
                 return "this stream's own values are written into the translation";
+            case MARKERS_SHORT:
+                return "a value the sample did not hold still becomes a confident event";
             case PRESERVATION_SHORT:
                 return "the records lose what the targets need";
             case FIDELITY_SHORT:

@@ -60,6 +60,7 @@ final class LearningFlowFixture {
                     List.of(new XPathAssertion("has a time", "EventTime/TimeCreated != ''")), true)),
             CheckSetting.of(Check.TIMES, CheckState.ADVICE),
             CheckSetting.of(Check.LITERALS, CheckState.ADVICE),
+            CheckSetting.of(Check.MARKERS, CheckState.ADVICE),
             CheckSetting.of(Check.PERMITTED, CheckState.GATE),
             CheckSetting.of(Check.PRESERVATION, CheckState.GATE),
             CheckSetting.of(Check.FIDELITY, CheckState.GATE),

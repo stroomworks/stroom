@@ -27,6 +27,7 @@ import stroom.learningflow.learning.Question.TargetFor;
 import stroom.learningflow.scoring.Admission;
 import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.OutputRecords;
+import stroom.learningflow.scoring.Rerun;
 import stroom.learningflow.scoring.Scorecard;
 import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.Check;
@@ -824,7 +825,8 @@ public final class Conversation {
                 final StepResult ran = oneAtATime
                         ? PerRecord.run(runner, fixed.get(), input, perRecord)
                         : runner.run(fixed.get(), input);
-                final Judged judged = judge(step, over, checks, runner, fixed.get(), input, ran, walk, last, admitting);
+                final Judged judged = judge(step, over, checks, runner, fixed.get(), input, perRecord, ran, walk,
+                        last, admitting);
                 walk.learn(index, judged.learned());
                 visit = judged.outcome() == StepOutcome.PASSED
                         ? Visit.next()
@@ -837,7 +839,8 @@ public final class Conversation {
                 final StepResult ran = oneAtATime
                         ? PerRecord.run(runner, null, input, perRecord)
                         : runner.run(null, input);
-                final Judged judged = judge(step, over, checks, runner, null, input, ran, walk, last, admitting);
+                final Judged judged = judge(step, over, checks, runner, null, input, perRecord, ran, walk,
+                        last, admitting);
                 walk.learn(index, judged.learned());
                 visit = judged.outcome() == StepOutcome.PASSED
                         ? Visit.next()
@@ -866,8 +869,8 @@ public final class Conversation {
                     final StepResult result = oneAtATime
                             ? PerRecord.run(runner, configuration.get(), input, perRecord)
                             : runner.run(configuration.get(), input);
-                    final Judged judged = judge(step, over, checks, runner, configuration.get(), input, result,
-                            walk, last, admitting);
+                    final Judged judged = judge(step, over, checks, runner, configuration.get(), input, perRecord,
+                            result, walk, last, admitting);
                     walk.learn(index, judged.learned());
                     return judged;
                 }, (admitting
@@ -954,6 +957,7 @@ public final class Conversation {
                          final StepRunner runner,
                          final String configuration,
                          final String input,
+                         final List<String> perRecord,
                          final StepResult result,
                          final Walk walk,
                          final boolean last,
@@ -969,8 +973,15 @@ public final class Conversation {
         if (!admitting && !runner.parser() && admitted(result.output())) {
             return refusedAdmission();
         }
+        // A configured transform can be run again by a scorer that asks what it does with records it was not
+        // given; a parser cannot, because its input is raw text rather than records a scorer could change
+        final Rerun rerun = configuration != null && !runner.parser()
+                ? Rerun.of(runner, configuration, perRecord.isEmpty()
+                        ? List.of(input)
+                        : perRecord)
+                : null;
         final Verdict verdict = over.judge(
-                Attempted.of(runner, input, result, boundary, configuration, walk.sample.facts()));
+                Attempted.of(runner, input, result, boundary, configuration, walk.sample.facts(), rerun));
         if (Scorecard.outcome(verdict, step) != StepOutcome.PASSED) {
             return Judged.fellShort(verdict, step, verdict.feedback());
         }
