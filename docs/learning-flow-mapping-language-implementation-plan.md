@@ -48,11 +48,11 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 0.6 The comparison with XSLT | Done: go | See [Phase 0.6 results](#phase-06-results). Kinds (feature 6) built early, since two "simple" feeds need them |
 | 1.1 The document setting | Done | `TransformLanguage` (`XSLT`, `MAPPING`) on `LearningFlowDoc`, defaulting to `XSLT`; chosen under "Learning steps" on the Setup tab (story `SetupTransformLanguage`; all 130 Learning Flow stories pass the leak check) |
 | 1.2 The question and the reply | Done | `Template.CONFIGURATION_MAPPING` and `MAPPING_RULES` (built-ins version 13), chosen by `QuestionText` for the transform; `MappingCandidate` reads, validates and compiles the reply inside `Conversation.configure`, and the next question shows the model its mapping. The exhaustion step still asks for XSLT. `TestScenario66LearnsWithAMapping` runs a refused and then a promoted mapping end to end |
-| 1.3 The target question | Not checked yet | |
-| 1.4 Stream metadata | Not done | |
+| 1.3 The target question | Done | Under "agree the events first" a mapping is held to the agreed targets by the fidelity gate, as a stylesheet is; one that differs falls short and is put right (two more cases in `TestScenario66LearnsWithAMapping`). No code change was needed |
+| 1.4 Stream metadata | Done: no change needed | `stroom:feed-attribute` is an alias of `stroom:meta` (`Meta.FUNCTION_NAME_FEED_ATTRIBUTE`), and both read the stream's received attributes through `StreamMetaDataProvider`. So `stroom:meta('System')` gives the feed's System, the allow-list needs nothing more, and decision M4 is settled |
 | 1.5 Paths must match the sample | Done | The candidate is validated against the records the transform is given |
 | 1.6 The declared unseen-value check | Done | `Check.UNSEEN`, a gate except under Lenient; `UnseenValuesScorer`. It compares against the unchanged document, because the transform may be given every record at once |
-| 1.7 Run reports carry the mapping | Not done | |
+| 1.7 Run reports carry the mapping | Done | A turn's answer is the model's reply, so in mapping mode it is already the mapping; the answer dialog now highlights it as JSON (`TurnAnswerEditorController.modeFor`). The compiled stylesheet, with the mapping embedded at its top, is what the draft's translation view shows |
 | 1.8 Measure | Not done | |
 | — Production prompt | Done | The built-in transformation rules now tell the model to skip a record holding a code its sample did not show (built-ins version 12) |
 
@@ -466,7 +466,7 @@ They become worth planning once phase 1 has shown that mappings are easier to re
 | M1 | Does the model reply with JSON in a fenced block, or use the model's structured-output mode? | A fenced block. Self-hosted models may lack structured output, and `Advisor` has no such option today | Phase 0.6 |
 | M2 | Where is the mapping stored: embedded in the XSLT, or in a new column? | Embedded. No migration, and it travels with the document everywhere the XSLT goes | Phase 0.4 |
 | M3 | After phase 1, continue, keep mappings as an option, or stop? | Decide on the 1.8 measurements | End of phase 1 |
-| M4 | If `stroom:meta` doesn't return feed attributes, add `feed-attribute` to the allow-list? | Yes. It reads only the stream's own feed, as `feed-name` does | Phase 1.4 |
+| M4 | If `stroom:meta` doesn't return feed attributes, add `feed-attribute` to the allow-list? | Settled: `stroom:meta` already returns them; no change | Phase 1.4 |
 | M5 | Is `UNSEEN` a gate under *Standard*? | Yes. A fallback that doesn't do what its mapping says is wrong by definition | Phase 1.6 |
 | M6 | Must every path match the sample, or is that advice? | Must match: refuse, with feedback. It is also the reason the gateway-audit fix depends on sampling | Phase 0.4 |
 | M7 | Is a missing `otherwise` an error, or does it default to skip? | An error. The model must state every fallback; the review view then shows the choice | Phase 0.2 |

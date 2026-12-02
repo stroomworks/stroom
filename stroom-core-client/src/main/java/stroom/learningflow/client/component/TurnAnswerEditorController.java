@@ -71,6 +71,7 @@ public class TurnAnswerEditorController extends Controller {
                      final String answer,
                      final boolean readOnly,
                      final Consumer<String> onOk) {
+        editor.setMode(modeFor(answer));
         editor.setText(answer);
         editor.setReadOnly(readOnly);
         ControllerDialog.showOnce(opener, this)
@@ -89,5 +90,27 @@ public class TurnAnswerEditorController extends Controller {
                     }
                 })
                 .fire();
+    }
+
+    /// The editor mode an answer is shown in: JSON for a mapping, which a Learning Flow that asks for mappings
+    /// gets from the model for its transform, and XML for everything else the model writes (a stylesheet or a
+    /// Data Splitter configuration).
+    ///
+    /// @param answer The answer, possibly in a fenced block, or null.
+    /// @return The mode.
+    static AceEditorMode modeFor(final String answer) {
+        if (answer == null) {
+            return AceEditorMode.XML;
+        }
+        String text = answer.strip();
+        if (text.startsWith("```")) {
+            final int lineEnd = text.indexOf('\n');
+            text = lineEnd < 0
+                    ? ""
+                    : text.substring(lineEnd + 1).strip();
+        }
+        return text.startsWith("{")
+                ? AceEditorMode.JSON
+                : AceEditorMode.XML;
     }
 }

@@ -108,6 +108,49 @@ class TestScenario66LearnsWithAMapping {
                 .doesNotContain("Skipped");
     }
 
+    /// Under "agree the events first", the targets are agreed before the transform is asked for, and the
+    /// fidelity gate holds the events the compiled mapping makes to them, as it holds a stylesheet's.
+    @Test
+    void scenario66AMappingIsHeldToTheAgreedTargets() {
+        final Scenarios scenarios = new Scenarios();
+        final Script script = scenarios.script(SIX, XSLT)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser").withTargets(2)).reply(Scenarios.fenced(SIX))
+                .expect(QuestionMatcher.configuration("XSLTFilter").withTargets(2)).reply(Scenarios.fenced(MAPPING));
+        final LearningFlowDoc doc = doc().copy().flow(FlowExamples.flow(FlowExample.TARGET_FIRST)).build();
+
+        final StageRun run = scenarios.process(script, doc,
+                new Input(1, "MAINFRAME-SIGNON", "Raw Events", Map.of(), LOG)).learned();
+
+        assertThat(run.decision()).describedAs(run.decision().toString()).isInstanceOf(Promoted.class);
+        script.verifyExhausted();
+        assertThat(events(run.output())).hasSize(30);
+    }
+
+    /// A mapping whose events differ from the agreed targets falls short of fidelity, and is told so.
+    @Test
+    void scenario66AMappingThatDiffersFromTheTargetsFallsShort() {
+        final String renamed = MAPPING.replace("'Sign-on log'", "'Mainframe sign-on log'");
+        final Scenarios scenarios = new Scenarios();
+        final Script script = scenarios.script(SIX, XSLT)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser").withTargets(2)).reply(Scenarios.fenced(SIX))
+                .expect(QuestionMatcher.configuration("XSLTFilter").withTargets(2)).reply(Scenarios.fenced(renamed))
+                .expect(QuestionMatcher.configuration("XSLTFilter").withTargets(2)
+                        .withPreviousConfiguration(renamed))
+                .reply(Scenarios.fenced(MAPPING));
+        final LearningFlowDoc doc = doc().copy().flow(FlowExamples.flow(FlowExample.TARGET_FIRST)).build();
+
+        final StageRun run = scenarios.process(script, doc,
+                new Input(1, "MAINFRAME-SIGNON", "Raw Events", Map.of(), LOG)).learned();
+
+        assertThat(run.decision()).describedAs(run.decision().toString()).isInstanceOf(Promoted.class);
+        script.verifyExhausted();
+        assertThat(run.transcript().stream().filter(exchange -> exchange.reply().contains("\"tables\"")))
+                .extracting(Exchange::outcome)
+                .containsExactly(StepOutcome.FIDELITY_SHORT, StepOutcome.PASSED);
+    }
+
     @Test
     void theTransformQuestionAsksForAMappingAndDescribesTheLanguage() {
         final String question = QuestionText.of(doc()).render(new Question.Configuration("XSLTFilter", "XSLT",
