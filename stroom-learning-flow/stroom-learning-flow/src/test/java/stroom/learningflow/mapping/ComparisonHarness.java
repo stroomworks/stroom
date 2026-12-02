@@ -75,6 +75,8 @@ final class ComparisonHarness {
     /// The most records of a feed shown to the model, as a node shows a few rather than the whole sample.
     private static final int SHOWN = 6;
     private static final int MOST_FEEDBACK = 12;
+    /// Where the demo feeds' records and reference events are kept.
+    private static final String CORPUS = "/stroom/learningflow/mapping/corpus/";
     private static final Pattern FENCED = Pattern.compile("```[\\w-]*[ \\t]*\\R(.*?)\\R[ \\t]*```", Pattern.DOTALL);
 
     /// The made-up record both worked examples translate.
@@ -101,10 +103,6 @@ final class ComparisonHarness {
             stroom:meta. Do not use document(), unparsed-text() or other functions that read outside the \
             record.""";
 
-    /// The mapping language's advice on unseen values, left out with [#UNSEEN_RULE] so that the arms are
-    /// told the same.
-    static final String PREFER_SKIP = " Prefer skip unless you are sure what an unseen value means.";
-
     private static final String MAPPING_LANGUAGE = """
             Write a mapping, which Stroom compiles into a stylesheet. A mapping is one JSON object with:
             - "input": "records:2" for Data Splitter records, "json" for JSON (as Stroom's JSON parser writes \
@@ -115,8 +113,9 @@ final class ComparisonHarness {
             and may use only the values written before it.
             - "tables": named tables. Each has "from" (the value it reads, e.g. "$action"), optionally \
             "match": "contains" (the default is equals), "rows" (each code the records hold and what it \
-            means), and a required "otherwise": {"skip": "why"} or {"value": "..."}. Prefer skip unless you are \
-            sure what an unseen value means. A table called t is used as $t.
+            means). A table called t is used as $t. Give every code these records hold a row. A value no row \
+            matches is not yours to decide: Stroom holds the stream and relearns with that record, so there is \
+            no "otherwise" to write.
             - "event": event-logging paths below Event, e.g. "EventDetail/Authenticate/Action", each holding \
             an XPath expression (a constant is a quoted string, e.g. "'Logon'"), or {"remaining": "data"} for \
             the record's fields no value reads. A step written {$t} is an element named by table t, e.g. \
@@ -126,8 +125,15 @@ final class ComparisonHarness {
             others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": {...}} \
             or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; \
             the top-level "event" then holds only what every kind shares, and each kind's "event" adds its own \
-            paths. With kinds, "unmatched": {"skip": "why"} is required, for a record no kind matches. A \
-            kind's "when" may compare with a string, e.g. "$id = '4624'": it is the only place that may.
+            paths. Give every kind of record these records hold a kind; a record no kind matches is held for \
+            relearning, as an unseen code is. A kind's "when" may compare with a string, e.g. \
+            "$id = '4624'": it is the only place that may.
+            - "time": {"from": the field that holds the record's time, exactly as written}. Stroom works out \
+            how the time is written, its year and its time zone, and fills EventTime/TimeCreated, so do not \
+            write that path, use no date functions, and do not change the time (no substring(), no digits of \
+            your own). Where the date and the time are in separate fields, select both, e.g. \
+            "(data[@name='date']/@value, data[@name='time']/@value)". Add "pattern" only when Stroom asks you \
+            to choose.
             A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), \
             starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a \
             table. Comparing with a number is allowed. Do not read a record's neighbours (no sibling, \
@@ -147,7 +153,14 @@ final class ComparisonHarness {
                 Feed.xml("nested-audit", "nested-audit.xml", 1, null),
                 Feed.xml("nested-entries", "nested-entries.xml", 2, null),
                 Feed.json("records-json", "records.json", 3, "records.events.xml"),
-                Feed.json("records-jsonl", "records.jsonl", 1, "records.events.xml"));
+                Feed.json("records-jsonl", "records.jsonl", 1, "records.events.xml"),
+                // Stroom's own demo feeds, with the events their content-pack translations make: records
+                // whose date and time are separate fields, and JSON lines with a local time and an epoch
+                new Feed("demo-csv-records", RecordSplit.split(resource(CORPUS + "demo-csv-records.xml"), 1),
+                        CORPUS + "demo-csv-records.events.xml"),
+                new Feed("demo-web-access", RecordSplit.split(new JsonStep().run(null,
+                        resource(CORPUS + "demo-web-access.jsonl")).output(), 1),
+                        CORPUS + "demo-web-access.events.xml"));
     }
 
     /// The question one arm is asked about one feed, with the sentence about unseen values.
@@ -173,11 +186,9 @@ final class ComparisonHarness {
                         ? " " + UNSEEN_RULE
                         : "").append("\n\n");
         if (arm == Arm.MAPPING) {
-            // Without the sentence about unseen values, the mapping arm is not told to prefer skipping
-            // either, so that neither arm is told what to do with a value it has not seen
-            question.append(unseenRule
-                    ? MAPPING_LANGUAGE
-                    : MAPPING_LANGUAGE.replace(PREFER_SKIP, "")).append("\n\n");
+            // The mapping arm is told what the language does with a value it has not seen, which is not
+            // advice: it has no choice to make
+            question.append(MAPPING_LANGUAGE).append("\n\n");
         } else {
             question.append(XSLT_LANGUAGE).append("\n\n");
         }
@@ -212,7 +223,7 @@ final class ComparisonHarness {
             final List<MappingProblem> problems = new ArrayList<>(read.problems());
             if (read.isMapping()) {
                 problems.addAll(MappingValidator.validate(read.mapping(), PROFILE, AiXsltAllowList.hardCoded(),
-                        feed.records()));
+                        feed.records(), FACTS.receivedMs()));
             }
             for (final MappingProblem problem : problems) {
                 feedback.add(problem.toString());
@@ -223,7 +234,8 @@ final class ComparisonHarness {
             if (!problems.isEmpty()) {
                 return new Judged(false, null, limit(feedback), invented);
             }
-            stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(read.mapping(), PROFILE), text);
+            stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(
+                    MappingValidator.settled(read.mapping(), feed.records(), FACTS.receivedMs()), PROFILE), text);
         } else {
             stylesheet = text;
         }
@@ -296,7 +308,7 @@ final class ComparisonHarness {
         for (final String record : feed.records()) {
             output.append(step.run(stylesheet, record).output());
         }
-        return Optional.of(cores(output.toString()).equals(cores(Scenarios.resource(feed.reference()))));
+        return Optional.of(cores(output.toString()).equals(cores(feed.referenceText())));
     }
 
     /// @return The text of a reply's one fenced block, or the reply itself where it has none.
@@ -438,6 +450,13 @@ final class ComparisonHarness {
     /// @param records   Its records, as the transform is given them.
     /// @param reference The scenario resource holding its reference events, or null.
     record Feed(String name, List<String> records, String reference) {
+
+        /// @return The reference events: a scenario resource, or, where the name is a path, this module's.
+        String referenceText() {
+            return reference.startsWith("/")
+                    ? resource(reference)
+                    : Scenarios.resource(reference);
+        }
 
         static Feed parsed(final String name,
                            final String parser,

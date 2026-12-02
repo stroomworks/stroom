@@ -50,6 +50,7 @@ import stroom.learningflow.learning.TargetChecks;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.learning.TargetSchemas;
 import stroom.learningflow.scoring.Attempted;
+import stroom.learningflow.scoring.DeclaredSkips;
 import stroom.learningflow.scoring.Judgement;
 import stroom.learningflow.scoring.OutputRecords;
 import stroom.learningflow.scoring.Records;
@@ -608,10 +609,11 @@ public final class Stage {
         if (served.shortfall().isPresent()) {
             final RecordShortfall short_ = served.shortfall().get();
             final String reason = "Record " + (short_.index() + 1) + " fell short of the bar: "
-                                  + short_.verdict().feedback().stream()
-                                          .map(StoredError::getMessage)
-                                          .findFirst()
-                                          .orElse("a gate failed");
+                                  + DeclaredSkips.unexpectedReason(short_.verdict())
+                                          .orElseGet(() -> short_.verdict().feedback().stream()
+                                                  .map(StoredError::getMessage)
+                                                  .findFirst()
+                                                  .orElse("a gate failed"));
             final StageRun deferred = session(doc, learner, binding, input,
                     Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null)),
                     Judged.shortOf(served, short_), reason, stamp(binding),

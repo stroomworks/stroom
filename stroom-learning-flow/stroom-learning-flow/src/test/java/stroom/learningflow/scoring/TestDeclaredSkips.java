@@ -24,6 +24,7 @@ import org.xml.sax.XMLReader;
 
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.List;
 import javax.xml.transform.sax.TransformerHandler;
 import javax.xml.transform.stream.StreamResult;
 
@@ -121,6 +122,43 @@ class TestDeclaredSkips {
 
         assertThat(Records.skips(output)).isEqualTo(1);
         assertThat(stripped(output)).doesNotContain("learningflow:skips");
+    }
+
+    @Test
+    void anUnexpectedRecordIsNeitherAnEventNorASkip() {
+        final String output = """
+                <Events xmlns="event-logging:3">
+                  <Event><Id>1</Id></Event>
+                  <Unexpected xmlns="learningflow:skips" reason="table action has no row for X"/>
+                  <Unexpected xmlns="learningflow:skips"/>
+                </Events>""";
+
+        assertThat(Records.parsed(output)).isEqualTo(1);
+        assertThat(Records.skips(output)).isZero();
+        assertThat(Records.unexpected(output)).containsExactly("table action has no row for X", "no reason given");
+        assertThat(OutputRecords.parse(output).orElseThrow().records()).hasSize(1);
+        assertThat(OutputRecords.parse(output).orElseThrow().skips()).isEmpty();
+    }
+
+    @Test
+    void strippingRemovesAnUnexpectedRecordToo() throws Exception {
+        assertThat(stripped("""
+                <Events xmlns="event-logging:3">
+                  <Event><Id>1</Id></Event>
+                  <Unexpected xmlns="learningflow:skips" reason="x"><Note>inside</Note></Unexpected>
+                </Events>""")).doesNotContain("Unexpected").doesNotContain("inside").contains("<Id>1</Id>");
+    }
+
+    @Test
+    void theVerdictOnAnUnexpectedRecordFailsAGateAndSaysWhy() {
+        final Verdict verdict = DeclaredSkips.unexpectedVerdict(4, "table action has no row for \"X\"");
+
+        assertThat(verdict.gatesPassed()).isFalse();
+        assertThat(verdict.failingRecords()).containsExactly(4);
+        assertThat(DeclaredSkips.unexpectedReason(verdict)).get().asString()
+                .startsWith("The record holds something the translation was not learned for: table action")
+                .endsWith("keep what already worked as it is.");
+        assertThat(DeclaredSkips.unexpectedReason(new Verdict(List.of(), 1.0))).isEmpty();
     }
 
     /// Removes the markers from a document, as the Schema-valid check and the writer see it.

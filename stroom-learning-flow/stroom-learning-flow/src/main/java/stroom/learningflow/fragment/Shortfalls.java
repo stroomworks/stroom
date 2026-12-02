@@ -16,6 +16,7 @@
 
 package stroom.learningflow.fragment;
 
+import stroom.learningflow.scoring.DeclaredSkips;
 import stroom.learningflow.scoring.Verdict;
 
 import java.util.ArrayList;
@@ -52,6 +53,18 @@ public final class Shortfalls implements RecordJudge {
             if (kept.size() < atMost) {
                 kept.add(new Shortfall(index, parsed.get().orElse(null), record, verdict));
             }
+        }
+        return verdict;
+    }
+
+    @Override
+    public Verdict unexpected(final int index, final String reason, final Supplier<Optional<String>> parsed) {
+        final Verdict verdict = RecordJudge.super.unexpected(index, reason, parsed);
+        judged++;
+        fallenShort++;
+        if (kept.size() < atMost) {
+            kept.add(new Shortfall(index, parsed.get().orElse(null),
+                    DeclaredSkips.unexpectedReason(verdict).orElse(""), verdict));
         }
         return verdict;
     }

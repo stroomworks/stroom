@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 13;
+    public static final int VERSION = 14;
 
     private static final Map<Template, String> BUILT_IN = new EnumMap<>(Template.class);
 
@@ -273,20 +273,27 @@ public final class Templates {
                 and may use only the values written before it.
                 - "tables": named tables. Each has "from" (the value it reads, e.g. "$action"), optionally \
                 "match": "contains" (the default is equals), "rows" (each code the records hold and what it \
-                means), and a required "otherwise": {"skip": "why"} or {"value": "..."}. Prefer skip unless you \
-                are sure what an unseen value means. A table called t is used as $t.
+                means). A table called t is used as $t. Give every code these records hold a row. A value no \
+                row matches is not yours to decide: Stroom holds the stream and relearns with that record, so \
+                there is no "otherwise" to write.
                 - "event": event-logging paths below the record element, e.g. \
                 "EventDetail/Authenticate/Action", each holding an XPath expression (a constant is a quoted \
                 string, e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads. A \
                 step written {$t} is an element named by table t, e.g. "EventDetail/{$detail}/Document/Name". \
                 Stroom writes the event's elements in schema order and leaves out any whose value is empty.
+                - "time": {"from": the field that holds the record's time, exactly as written}. Stroom works out \
+                how the time is written, its year and its time zone, and fills EventTime/TimeCreated, so do not \
+                write that path, use no date functions, and do not change the time (no substring(), no digits \
+                of your own). Where the date and the time are in separate fields, select both, e.g. \
+                "(data[@name='date']/@value, data[@name='time']/@value)". Add "pattern" only when Stroom asks \
+                you to choose.
                 - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
                 others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": \
                 {...}} or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test \
                 it passes; the top-level "event" then holds only what every kind shares, and each kind's \
-                "event" adds its own paths. With kinds, "unmatched": {"skip": "why"} is required, for a record \
-                no kind matches. A kind's "when" may compare with a string, e.g. "$id = '4624'": it is the only \
-                place that may.
+                "event" adds its own paths. Give every kind of record these records hold a kind; a record no \
+                kind matches is held for relearning, as an unseen code is. A kind's "when" may compare with a \
+                string, e.g. "$id = '4624'": it is the only place that may.
                 A value may not decide anything: no if/then/else, no some/every, and no comparison or \
                 contains(), starts-with(), ends-with() or matches() with a string. Every decision about a code \
                 goes in a table. Comparing with a number is allowed. Do not read a record's neighbours (no \
@@ -307,13 +314,11 @@ public final class Templates {
                     "status": "upper-case(normalize-space(data[@name='status']/@value))"
                   },
                   "tables": {
-                    "action": { "from": "$event", "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" },
-                                "otherwise": { "skip": "an event the sample did not hold" } },
-                    "success": { "from": "$status", "rows": { "OK": "true", "FAIL": "false" },
-                                 "otherwise": { "skip": "a status the sample did not hold" } }
+                    "action": { "from": "$event", "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" } },
+                    "success": { "from": "$status", "rows": { "OK": "true", "FAIL": "false" } }
                   },
+                  "time": { "from": "data[@name='when']/@value" },
                   "event": {
-                    "EventTime/TimeCreated": "stroom:format-date(data[@name='when']/@value, 'yyyy-MM-dd HH:mm:ss')",
                     "EventSource/System/Name": "'Remote access'",
                     "EventSource/System/Environment": "'Production'",
                     "EventSource/Generator": "'VPN gateway log'",

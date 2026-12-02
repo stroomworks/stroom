@@ -12,17 +12,15 @@
   "tables": {
     "authAction": {
       "from": "$action",
-      "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" },
-      "otherwise": { "skip": "an action the sample did not hold" }
+      "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" }
     },
     "granted": {
       "from": "$result",
-      "rows": { "GRANTED": "true", "DENIED": "false" },
-      "otherwise": { "skip": "a result the sample did not hold" }
+      "rows": { "GRANTED": "true", "DENIED": "false" }
     }
   },
+  "time": { "from": "$time" },
   "event": {
-    "EventTime/TimeCreated": "stroom:format-date($time, 'yyyyMMddHHmmss')",
     "EventSource/System/Name": "'Mainframe security'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Sign-on log'",

@@ -43,7 +43,6 @@ class TestMappingExpressions {
 
     @Test
     void stroomAndSchemaFunctionsOnTheListAreAllowed() {
-        assertThat(value("stroom:format-date($time, 'yyyyMMddHHmmss')").problems()).isEmpty();
         assertThat(value("stroom:meta('System')").problems()).isEmpty();
         assertThat(value("xs:integer($ns) idiv 1000000").problems()).isEmpty();
     }
@@ -175,6 +174,56 @@ class TestMappingExpressions {
     @Test
     void aPredicateOnNodesHeldByAVariableStillSaysWhichNodeToRead() {
         assertThat(value("$attrs[string[@key='key'] = 'service.name']").problems()).isEmpty();
+    }
+
+    @Test
+    void aValueMayNotReadADateBecauseStroomReadsTheTime() {
+        assertThat(value("stroom:format-date($time, 'yyyyMMddHHmmss')").problems()).singleElement().asString()
+                .startsWith("stroom:format-date() reads a date or time")
+                .contains("\"time\"");
+        assertThat(value("format-dateTime(current-dateTime(), '[Y]')").problems()).isNotEmpty();
+        assertThat(value("xs:dateTime($time)").problems()).isNotEmpty();
+        assertThat(value("$time cast as xs:date").problems()).singleElement().asString()
+                .startsWith("A cast to a date or time type");
+    }
+
+    @Test
+    void aTestMayStillCompareDates() {
+        assertThat(MappingExpressions.read("xs:date($a) lt xs:date($b)", "records:2", Use.TEST,
+                AiXsltAllowList.hardCoded()).problems()).isEmpty();
+    }
+
+    @Test
+    void theTimeMaySelectAndJoinItsParts() {
+        assertThat(time("data[@name='time']/@value").problems()).isEmpty();
+        assertThat(time("(data[@name='date']/@value, data[@name='time']/@value)").problems()).isEmpty();
+        assertThat(time("concat(data[@name='date']/@value, ' ', data[@name='time']/@value)").problems())
+                .isEmpty();
+        assertThat(time("(data[@name='a']/@value, data[@name='b']/@value)[normalize-space()][1]").problems())
+                .isEmpty();
+        assertThat(time("substring-before($line, ' |')").problems()).isEmpty();
+    }
+
+    @Test
+    void theTimeMayNotBeChangedSoTheYearIsNeverTheModelsToDecide() {
+        assertThat(time("concat('20', data[@name='yy']/@value)").problems()).singleElement().asString()
+                .contains("may not write digits of its own (\"20\")")
+                .contains("reads a two-digit year itself");
+        assertThat(time("substring(data[@name='time']/@value, 1, 19)").problems()).singleElement().asString()
+                .startsWith("substring() could change the time");
+        assertThat(time("replace($time, '/', '-')").problems()).isNotEmpty();
+        assertThat(time("data[@name='epoch']/@value * 1000").problems()).singleElement().asString()
+                .contains("may not do arithmetic");
+        assertThat(time("stroom:format-date($t, 'yyyy')").problems()).isNotEmpty();
+    }
+
+    @Test
+    void theTimeMayNotDecideEither() {
+        assertThat(time("if ($a = 'x') then $b else $c").problems()).isNotEmpty();
+    }
+
+    private static Reading time(final String expression) {
+        return MappingExpressions.read(expression, "records:2", Use.TIME, AiXsltAllowList.hardCoded());
     }
 
     private static Reading value(final String expression) {

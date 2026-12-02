@@ -1,0 +1,329 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.mapping;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/// The ways a record's time may be written that Stroom knows, and the work of deciding, from a sample,
+/// which one a feed uses, so that the model never has to.
+///
+/// A time is read the way Stroom's `stroom:format-date` reads it when the translation is served: a Java
+/// pattern, parsed leniently and ignoring case, with any offset the time carries taking precedence over the
+/// stream's resolved time zone, and any part the pattern leaves out (a syslog time has no year) taken from
+/// when the stream was received. A two-digit year (`yy`) is read as 2000–2099, as `format-date` reads it.
+/// [#read] mirrors `FormatDate`'s regular parsing for this; `TestTimeForms` pins it to the cases Stroom's
+/// own tests give.
+///
+/// A form is chosen by trying every one against every time in the sample:
+///
+/// - forms that cannot read every time are dropped;
+/// - where several are left, those that read a time as more than a day after the stream was received, or
+///   more than [#OLDEST] before it, are dropped too, which removes most wrong epoch units and swapped day
+///   and month. This only breaks ties: a historical backlog, every time of which is years before it was
+///   received, is still read by the one form that reads it;
+/// - forms that read every time to the same instant as another are the same form for this feed, and the
+///   first is kept.
+///
+/// One form left is the answer. None, or several that disagree, are put to the model ([#resolve]).
+public final class TimeForms {
+
+    /// The name of the form for milliseconds since the Unix epoch.
+    public static final String EPOCH_MILLIS = "epoch-millis";
+    /// The name of the form for seconds since the Unix epoch, with or without a fraction.
+    public static final String EPOCH_SECONDS = "epoch-seconds";
+
+    /// How long before the stream was received a time may lie. A stream may carry a backlog, so this is
+    /// generous; it is there to drop readings that are decades out.
+    static final Duration OLDEST = Duration.ofDays(400);
+    /// How long after the stream was received a time may lie, for clocks that are a little ahead.
+    static final Duration NEWEST = Duration.ofDays(1);
+
+    /// The forms, in the order they are preferred where several agree.
+    static final List<Form> FORMS = List.of(
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX",
+                    "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:?\\d{2})"),
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]", "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS]XXX",
+                    "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})? ?(Z|[+-]\\d{2}:?\\d{2})"),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS]", "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
+            pattern("yyyy/MM/dd HH:mm:ss", "\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}"),
+            pattern("yyyyMMddHHmmss", "\\d{14}"),
+            pattern("yyyy-MM-dd", "\\d{4}-\\d{2}-\\d{2}"),
+            pattern("d/M/yyyy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("M/d/yyyy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("d/M/yy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{2} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("M/d/yy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{2} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("d/M/yyyy h:mm:ss a", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2} [AaPp][Mm]"),
+            pattern("M/d/yyyy h:mm:ss a", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2} [AaPp][Mm]"),
+            pattern("d.M.yyyy H:mm:ss", "\\d{1,2}\\.\\d{1,2}\\.\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("d-M-yyyy H:mm:ss", "\\d{1,2}-\\d{1,2}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("d-MMM-yyyy H:mm:ss", "\\d{1,2}-[A-Za-z]{3}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("d-MMM-yy H:mm:ss", "\\d{1,2}-[A-Za-z]{3}-\\d{2} \\d{1,2}:\\d{2}:\\d{2}"),
+            pattern("dd/MMM/yyyy:HH:mm:ss Z", "\\d{2}/[A-Za-z]{3}/\\d{4}:\\d{2}:\\d{2}:\\d{2} [+-]\\d{4}"),
+            pattern("MMM d HH:mm:ss", "[A-Za-z]{3} \\d{1,2} \\d{2}:\\d{2}:\\d{2}"),
+            pattern("MMM d yyyy HH:mm:ss", "[A-Za-z]{3} \\d{1,2} \\d{4} \\d{2}:\\d{2}:\\d{2}"),
+            pattern("EEE MMM d HH:mm:ss yyyy", "[A-Za-z]{3} [A-Za-z]{3} \\d{1,2} \\d{2}:\\d{2}:\\d{2} \\d{4}"),
+            pattern("EEE, d MMM yyyy HH:mm:ss Z",
+                    "[A-Za-z]{3}, \\d{1,2} [A-Za-z]{3} \\d{4} \\d{2}:\\d{2}:\\d{2} [+-]\\d{4}"),
+            new Form(EPOCH_MILLIS, "\\d{13}"),
+            new Form(EPOCH_SECONDS, "\\d{10}(\\.\\d{1,9})?"));
+
+    private static final int SHOWN = 5;
+
+    private TimeForms() {
+    }
+
+    /// Finds one of the known forms by its name.
+    ///
+    /// @param name A form's name: its pattern, or one of the epoch names.
+    /// @return The form, or empty where there is none of that name.
+    public static Optional<Form> named(final String name) {
+        return FORMS.stream().filter(form -> form.name().equals(name)).findFirst();
+    }
+
+    /// Decides which form a sample's times are written in.
+    ///
+    /// @param times      The times the sample holds, as the mapping selects them, leaving out records that
+    ///                   hold none.
+    /// @param receivedMs When the stream was received, or null where that is not known, in which case
+    ///                   readings are not narrowed by it.
+    /// @param chosen     The form the model chose where it was asked to, or null.
+    /// @return The form, or the problem to tell the model.
+    public static Resolution resolve(final List<String> times, final Long receivedMs, final String chosen) {
+        Objects.requireNonNull(times);
+        if (times.isEmpty()) {
+            return Resolution.problem("No record of the sample holds a time where \"time\" looks. Point "
+                                      + "\"from\" at the field that holds it.");
+        }
+        final Instant received = receivedMs == null
+                ? null
+                : Instant.ofEpochMilli(receivedMs);
+        // Each form that reads every time, with what it reads them as
+        final Map<Form, List<Instant>> all = new LinkedHashMap<>();
+        for (final Form form : FORMS) {
+            final List<Instant> readings = new ArrayList<>();
+            for (final String time : times) {
+                final Optional<Instant> reading = read(form, time, received);
+                if (reading.isEmpty()) {
+                    break;
+                }
+                readings.add(reading.get());
+            }
+            if (readings.size() == times.size() && !all.containsValue(readings)) {
+                all.put(form, readings);
+            }
+        }
+        // Where several read them, those that read them plausibly for when the stream was received
+        final Map<Form, List<Instant>> readers = new LinkedHashMap<>();
+        all.forEach((form, readings) -> {
+            if (readings.stream().allMatch(reading -> plausible(reading, received))) {
+                readers.put(form, readings);
+            }
+        });
+        if (readers.isEmpty() || all.size() == 1) {
+            readers.clear();
+            readers.putAll(all);
+        }
+        if (chosen != null) {
+            final Optional<Form> form = readers.keySet().stream()
+                    .filter(reader -> reader.name().equals(chosen))
+                    .findFirst();
+            return form.map(Resolution::of).orElseGet(() -> Resolution.problem("\"" + chosen + "\" is not one "
+                    + "of the forms that read every time in the sample" + (readers.isEmpty()
+                    ? ". Leave \"pattern\" out."
+                    : ": " + names(readers) + ". Choose one of those, or leave \"pattern\" out.")));
+        }
+        if (readers.size() == 1) {
+            return Resolution.of(readers.keySet().iterator().next());
+        }
+        if (readers.isEmpty()) {
+            return Resolution.problem("None of the time forms Stroom knows reads every time in the sample, "
+                                      + "such as \"" + unreadable(times, received) + "\". Point \"from\" at the "
+                                      + "time itself, or, where its date and its time are in separate fields, "
+                                      + "join them with concat() and a space.");
+        }
+        return Resolution.problem("The sample's times can be read more than one way, so say which is right "
+                                  + "by adding \"pattern\" to \"time\" with one of: " + readings(times, readers)
+                                  + ". Choose by what else the records show (a day over 12, the feed's "
+                                  + "country), and do not change the time itself.");
+    }
+
+    /// Reads a time in one form, as `stroom:format-date` reads it.
+    ///
+    /// @param form      The form.
+    /// @param time      The time, as the record holds it; spaces are normalised first, as the compiled
+    ///                  stylesheet normalises them.
+    /// @param reference When the stream was received, for the parts the form leaves out; the present where
+    ///                  that is not known.
+    /// @return The instant, or empty where the form does not read the time.
+    static Optional<Instant> read(final Form form, final String time, final Instant reference) {
+        final String value = time.strip().replaceAll("\\s+", " ");
+        if (!form.guard().matcher(value).matches()) {
+            return Optional.empty();
+        }
+        try {
+            if (EPOCH_MILLIS.equals(form.name())) {
+                return Optional.of(Instant.ofEpochMilli(Long.parseLong(value)));
+            }
+            if (EPOCH_SECONDS.equals(form.name())) {
+                return Optional.of(Instant.ofEpochMilli(Math.round(Double.parseDouble(value) * 1000)));
+            }
+            return Optional.of(parse(form.name(), value, reference == null
+                    ? Instant.now()
+                    : reference));
+        } catch (final RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    // As FormatDate's regular parser: lenient, ignoring case, any offset in the text winning over the zone,
+    // and a part the pattern does not read taken from the reference time, a year earlier where that would
+    // put the time after it
+    private static Instant parse(final String pattern, final String value, final Instant reference) {
+        final ZonedDateTime base = reference.atZone(ZoneOffset.UTC);
+        final DateTimeFormatterBuilder builder = new DateTimeFormatterBuilder()
+                .parseLenient()
+                .parseCaseInsensitive()
+                .appendPattern(pattern);
+        final boolean year = pattern.contains("y") || pattern.contains("u");
+        final boolean month = pattern.contains("M") || pattern.contains("L");
+        final boolean day = pattern.contains("d");
+        if (!year) {
+            builder.parseDefaulting(ChronoField.YEAR_OF_ERA, base.get(ChronoField.YEAR_OF_ERA));
+        }
+        if (!month) {
+            builder.parseDefaulting(ChronoField.MONTH_OF_YEAR, base.get(ChronoField.MONTH_OF_YEAR));
+        }
+        if (!day) {
+            builder.parseDefaulting(ChronoField.DAY_OF_MONTH, base.get(ChronoField.DAY_OF_MONTH));
+        }
+        final DateTimeFormatter formatter = builder.toFormatter(Locale.ENGLISH);
+        final TemporalAccessor parsed = formatter.parseBest(value, ZonedDateTime::from, LocalDateTime::from,
+                LocalDate::from);
+        ZonedDateTime dateTime;
+        if (parsed instanceof final ZonedDateTime zoned) {
+            dateTime = zoned;
+        } else if (parsed instanceof final LocalDateTime local) {
+            dateTime = local.atZone(ZoneOffset.UTC);
+        } else {
+            dateTime = ((LocalDate) parsed).atStartOfDay(ZoneOffset.UTC);
+        }
+        if (!year && dateTime.isAfter(base)) {
+            dateTime = dateTime.minusYears(1);
+        }
+        return dateTime.toInstant();
+    }
+
+    private static boolean plausible(final Instant reading, final Instant received) {
+        return received == null
+               || (!reading.isAfter(received.plus(NEWEST)) && !reading.isBefore(received.minus(OLDEST)));
+    }
+
+    // A time from the sample that no form reads, or the first where each is read by some form
+    private static String unreadable(final List<String> times, final Instant received) {
+        for (final String time : times) {
+            if (FORMS.stream().noneMatch(form -> read(form, time, received).isPresent())) {
+                return time;
+            }
+        }
+        return times.getFirst();
+    }
+
+    private static String names(final Map<Form, List<Instant>> readers) {
+        return String.join(", ", readers.keySet().stream().map(form -> "\"" + form.name() + "\"").toList());
+    }
+
+    // Each form, with how it reads the first time the forms disagree on
+    private static String readings(final List<String> times, final Map<Form, List<Instant>> readers) {
+        int at = 0;
+        final List<List<Instant>> all = List.copyOf(readers.values());
+        for (int i = 0; i < times.size(); i++) {
+            final int index = i;
+            if (all.stream().map(readings -> readings.get(index)).distinct().count() > 1) {
+                at = i;
+                break;
+            }
+        }
+        final int shown = at;
+        final List<String> parts = new ArrayList<>();
+        readers.forEach((form, readings) -> parts.add("\"" + form.name() + "\" (reads \"" + times.get(shown)
+                                                      + "\" as " + readings.get(shown) + ")"));
+        return String.join(", ", parts.subList(0, Math.min(SHOWN, parts.size())));
+    }
+
+    private static Form pattern(final String pattern, final String guard) {
+        return new Form(pattern, guard);
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// One way a time may be written.
+    ///
+    /// @param name  The Java pattern `format-date` is given, or [#EPOCH_MILLIS] or [#EPOCH_SECONDS].
+    /// @param guard What a time in this form looks like, once its spaces are normalised. The compiled
+    ///              stylesheet tests it before calling `format-date`, so that a time in some other form marks
+    ///              the record unexpected rather than failing the call.
+    public record Form(String name, Pattern guard) {
+
+        private Form(final String name, final String guard) {
+            this(name, Pattern.compile(guard));
+        }
+
+        /// @return The guard as XPath `matches()` takes it, anchored at both ends.
+        public String xpathGuard() {
+            return "^" + guard.pattern() + "$";
+        }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// What was decided about a sample's times.
+    ///
+    /// @param form    The form, or null where there is a problem.
+    /// @param problem What to tell the model, or null where a form was found.
+    public record Resolution(Form form, String problem) {
+
+        static Resolution of(final Form form) {
+            return new Resolution(form, null);
+        }
+
+        static Resolution problem(final String problem) {
+            return new Resolution(null, problem);
+        }
+    }
+}

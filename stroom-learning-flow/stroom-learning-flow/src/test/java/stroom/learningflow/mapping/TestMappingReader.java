@@ -16,7 +16,6 @@
 
 package stroom.learningflow.mapping;
 
-import stroom.learningflow.mapping.Mapping.Fallback;
 import stroom.learningflow.mapping.Mapping.InputKind;
 import stroom.learningflow.mapping.Mapping.Match;
 import stroom.learningflow.mapping.Mapping.Slot;
@@ -41,8 +40,7 @@ class TestMappingReader {
               "tables": {
                 "authAction": {
                   "from": "$action",
-                  "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" },
-                  "otherwise": { "skip": "an action the sample did not hold" }
+                  "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" }
                 }
               },
               "event": {
@@ -65,8 +63,7 @@ class TestMappingReader {
         assertThat(mapping.values()).containsKeys("action", "user");
         assertThat(mapping.values().keySet()).containsExactly("action", "user");
         assertThat(mapping.tables().get("authAction")).isEqualTo(new Table("$action", Match.EQUALS,
-                java.util.Map.of("LOGON", "Logon", "LOGOFF", "Logoff"),
-                Fallback.skip("an action the sample did not hold")));
+                java.util.Map.of("LOGON", "Logon", "LOGOFF", "Logoff")));
         assertThat(mapping.tables().get("authAction").rows().keySet()).containsExactly("LOGON", "LOGOFF");
         assertThat(mapping.event().keySet()).containsExactly(
                 "EventSource/User/Id", "EventDetail/Authenticate/Action", "EventDetail/Description");
@@ -81,14 +78,6 @@ class TestMappingReader {
     }
 
     @Test
-    void anOtherwiseThatGivesAValueIsRead() {
-        final MappingReader.Read read = MappingReader.read(FIXED_WIDTH.replace(
-                "{ \"skip\": \"an action the sample did not hold\" }", "{ \"value\": \"Other\" }"));
-
-        assertThat(read.mapping().tables().get("authAction").otherwise()).isEqualTo(Fallback.value("Other"));
-    }
-
-    @Test
     void aContainsTableIsRead() {
         final MappingReader.Read read = MappingReader.read(FIXED_WIDTH.replace(
                 "\"from\": \"$action\",", "\"from\": \"$action\", \"match\": \"contains\","));
@@ -97,27 +86,25 @@ class TestMappingReader {
     }
 
     @Test
-    void aTableWithNoOtherwiseIsRefusedSayingWhatToWrite() {
-        final MappingReader.Read read = MappingReader.read(FIXED_WIDTH.replace(
-                ",\n      \"otherwise\": { \"skip\": \"an action the sample did not hold\" }", ""));
+    void otherwiseMayBeLeftOutOrSayRelearn() {
+        assertThat(MappingReader.read(FIXED_WIDTH).problems()).isEmpty();
+        assertThat(MappingReader.read(FIXED_WIDTH.replace("\"rows\": { \"LOGON\"",
+                "\"otherwise\": \"relearn\", \"rows\": { \"LOGON\"")).problems()).isEmpty();
+    }
+
+    @Test
+    void anOtherwiseThatSkipsOrGivesAValueIsRefusedSayingStroomRelearns() {
+        final String skips = FIXED_WIDTH.replace("\"rows\": { \"LOGON\"",
+                "\"otherwise\": { \"skip\": \"why\" }, \"rows\": { \"LOGON\"");
+        final MappingReader.Read read = MappingReader.read(skips);
 
         assertThat(read.isMapping()).isFalse();
         assertThat(read.problems()).singleElement().satisfies(problem -> {
             assertThat(problem.pointer()).isEqualTo("/tables/authAction/otherwise");
-            assertThat(problem.message()).contains("has no \"otherwise\"").contains("{\"skip\": \"why\"}");
+            assertThat(problem.message()).contains("is not yours to decide").contains("relearns");
         });
-    }
-
-    @Test
-    void anOtherwiseWithBothOrNeitherIsRefused() {
-        assertThat(problemsFor(FIXED_WIDTH.replace("{ \"skip\": \"an action the sample did not hold\" }",
-                "{ \"skip\": \"x\", \"value\": \"y\" }")))
-                .containsExactly("/tables/authAction/otherwise");
-        assertThat(problemsFor(FIXED_WIDTH.replace("{ \"skip\": \"an action the sample did not hold\" }",
-                "\"Logon\"")))
-                .containsExactly("/tables/authAction/otherwise");
-        assertThat(problemsFor(FIXED_WIDTH.replace("{ \"skip\": \"an action the sample did not hold\" }",
-                "{ \"skip\": \"  \" }")))
+        assertThat(problemsFor(FIXED_WIDTH.replace("\"rows\": { \"LOGON\"",
+                "\"otherwise\": { \"value\": \"Other\" }, \"rows\": { \"LOGON\"")))
                 .containsExactly("/tables/authAction/otherwise");
     }
 
@@ -195,7 +182,7 @@ class TestMappingReader {
     void everyProblemIsReportedNotOnlyTheFirst() {
         final String broken = FIXED_WIDTH
                 .replace("\"records:2\"", "\"csv\"")
-                .replace("{ \"skip\": \"an action the sample did not hold\" }", "{}")
+                .replace("\"rows\": { \"LOGON\"", "\"otherwise\": {}, \"rows\": { \"LOGON\"")
                 .replace("\"user\": \"normalize", "\"a user\": \"normalize");
 
         assertThat(problemsFor(broken)).containsExactlyInAnyOrder(
@@ -228,22 +215,16 @@ class TestMappingReader {
         assertThat(mapping.kinds().getFirst().when()).isEqualTo("$did = 'login'");
         assertThat(mapping.kinds().getFirst().event()).containsKey("EventDetail/Authenticate/Action");
         assertThat(mapping.kinds().get(1).skips()).isTrue();
-        assertThat(mapping.unmatched()).isEqualTo(Fallback.skip("a kind of record the sample did not hold"));
         assertThat(mapping.eventOf(mapping.kinds().getFirst()).keySet())
                 .containsExactly("EventTime/TimeCreated", "EventDetail/Authenticate/Action");
     }
 
     @Test
-    void kindsNeedUnmatched() {
-        final String noUnmatched = KINDS.replace(
-                ",\n  \"unmatched\": { \"skip\": \"a kind of record the sample did not hold\" }", "");
-
-        assertThat(problemsFor(noUnmatched)).containsExactly("/unmatched");
-    }
-
-    @Test
-    void unmatchedNeedsKinds() {
-        assertThat(problemsFor(FIXED_WIDTH.replace("\"input\"", "\"unmatched\": { \"skip\": \"x\" }, \"input\"")))
+    void kindsNeedNoUnmatchedAndOneThatSkipsIsRefused() {
+        assertThat(MappingReader.read(KINDS).problems()).isEmpty();
+        assertThat(MappingReader.read(KINDS.replace("\"input\"", "\"unmatched\": \"relearn\", \"input\""))
+                .problems()).isEmpty();
+        assertThat(problemsFor(KINDS.replace("\"input\"", "\"unmatched\": { \"skip\": \"x\" }, \"input\"")))
                 .containsExactly("/unmatched");
     }
 
@@ -274,8 +255,7 @@ class TestMappingReader {
                 { "name": "logon", "when": "$did = 'login'",
                   "event": { "EventDetail/Authenticate/Action": "'Logon'" } },
                 { "name": "heartbeat", "when": "$did = 'ping'", "skip": "a health metric" }
-              ],
-              "unmatched": { "skip": "a kind of record the sample did not hold" }
+              ]
             }
             """;
 

@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// Hand-written mappings for scenario feeds that have reference events: each is read, validated against
 /// its sample, compiled, run over the feed's parsed records, and must make the same events as the
-/// reference, while declaring skipped any record whose action the sample did not hold.
+/// reference, while marking unexpected any record whose action the sample did not hold.
 class TestMappingsAgainstReferenceEvents {
 
     private static final NodeFixture NODE = new NodeFixture();
@@ -63,7 +63,7 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
-    void fixedWidthDeclaresAnUnseenActionSkipped() {
+    void fixedWidthMarksAnUnseenActionUnexpected() {
         final Compiled compiled = compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log");
         final String unseen = compiled.records().getFirst()
                 .replaceFirst("value=\"LOGON\\s*\"", "value=\"CHGPASS\"");
@@ -71,7 +71,7 @@ class TestMappingsAgainstReferenceEvents {
 
         final String output = new StandInXsltStep(FACTS).run(compiled.stylesheet(), unseen).output();
 
-        assertThat(output).doesNotContain("<Event>").contains("an action the sample did not hold (CHGPASS)");
+        assertThat(output).doesNotContain("<Event>").contains("<Unexpected").contains("CHGPASS");
     }
 
     @Test
@@ -90,14 +90,14 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
-    void windowsSecurityDeclaresAnUnseenEventIdUnmatched() {
+    void windowsSecurityMarksAnUnseenEventIdUnexpected() {
         final Compiled compiled = compiledXml("windows-security.mapping.json", "windows-security.xml");
         final String unseen = compiled.records().getFirst().replaceFirst("<EventID>\\d+</EventID>",
                 "<EventID>4625</EventID>");
 
         final String output = new StandInXsltStep(FACTS).run(compiled.stylesheet(), unseen).output();
 
-        assertThat(output).doesNotContain("<Event>").contains("unmatched: an event ID the sample did not hold");
+        assertThat(output).doesNotContain("<Event>").contains("<Unexpected").contains("no kind matches the record");
     }
 
     @Test
@@ -131,10 +131,10 @@ class TestMappingsAgainstReferenceEvents {
         assertThat(records).isNotEmpty();
         final MappingReader.Read read = MappingReader.read(resource(mappingName));
         assertThat(read.problems()).isEmpty();
-        assertThat(MappingValidator.validate(read.mapping(), PROFILE, AiXsltAllowList.hardCoded(), records))
-                .isEmpty();
-        final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(read.mapping(), PROFILE),
-                resource(mappingName));
+        assertThat(MappingValidator.validate(read.mapping(), PROFILE, AiXsltAllowList.hardCoded(), records,
+                FACTS.receivedMs())).isEmpty();
+        final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(
+                MappingValidator.settled(read.mapping(), records, FACTS.receivedMs()), PROFILE), resource(mappingName));
         final StringBuilder output = new StringBuilder();
         final StandInXsltStep step = new StandInXsltStep(FACTS);
         for (final String record : records) {

@@ -55,13 +55,8 @@ class TestScenario66LearnsWithAMapping {
     private static final String SIX = Scenarios.resource("fixed-width.ds3.xml");
     private static final String XSLT = Scenarios.resource("fixed-width.xsl");
     private static final String LOG = Scenarios.resource("fixed-width.log");
-    /// The hand-written fixed-width mapping. The scenarios' stand-in stylesheet runner knows nothing of the
-    /// stream, so `stroom:format-date` cannot run here; the time is built as the fixture stylesheet builds it.
-    private static final String MAPPING = resource("/stroom/learningflow/mapping/fixed-width.mapping.json")
-            .replace("\"stroom:format-date($time, 'yyyyMMddHHmmss')\"",
-                    "\"concat(substring($time, 1, 4), '-', substring($time, 5, 2), '-', substring($time, 7, 2), "
-                    + "'T', substring($time, 9, 2), ':', substring($time, 11, 2), ':', substring($time, 13, 2), "
-                    + "'.000Z')\"");
+    /// The hand-written fixed-width mapping.
+    private static final String MAPPING = resource("/stroom/learningflow/mapping/fixed-width.mapping.json");
     /// The same mapping, with the action's table bypassed by a decision written into a value.
     private static final String HIDDEN_DECISION = MAPPING.replace("\"$authAction\"",
             "\"if ($action = 'LOGOFF') then 'Logoff' else 'Logon'\"");
@@ -158,7 +153,7 @@ class TestScenario66LearnsWithAMapping {
                 List.of()));
 
         assertThat(question).startsWith("Write a mapping for the XSLTFilter element")
-                .contains("\"otherwise\": {\"skip\": \"why\"}")
+                .contains("Stroom holds the stream and relearns with that record")
                 .contains("Reply with the mapping as one JSON object");
     }
 

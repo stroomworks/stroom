@@ -139,6 +139,37 @@ What it shows:
 
 The production question now carries the sentence about unseen values for both languages (built-ins version 12), so in production both arms are told. The equalised run measures what each language does when the prompt does not work: XSLT falls back on silent decisions, and the mapping on stated ones or on failing to validate.
 
+#### More harnesses (2 December 2026)
+
+*After relearning on the unexpected and times in the compiler ([the follow-on plan](learning-flow-mapping-time-and-relearning-plan.md)). `claude-sonnet-5-5`.*
+
+**Held-out values** (`TestHeldOutValues`, `HeldOut`): six splits of the reference feeds each hold back one code (`DENIED`, `LOGOFF`, `DELETE`, event ID 4634, `logout`, `failure`); a translation is learned from the rest and graded on the held-back records against their reference events. 3 attempts per split per arm.
+
+| Question | Arm | Declared | Silent, right | Silent, wrong |
+|---|---|---|---|---|
+| Production (sentence and example) | XSLT | 90 | 0 | 0 |
+| Production (sentence and example) | Mapping | 85 | 0 | 0 |
+| Neither sentence nor example | XSLT | 29 | **49** | 0 |
+| Neither sentence nor example | Mapping | 79 | 0 | **6** |
+
+- With the production question, both languages declare every held-back record. The difference is what a declaration does: XSLT's is a quiet skip; the mapping's holds the stream and relearns.
+- Without the prompt, XSLT guesses on half the splits (`DENIED` and `LOGOFF` on fixed-width, `failure` on JSON), and every guess happened to be right: the codes are easy to guess. The guessing is the behaviour; a less guessable code would have made the same guesses wrong.
+- **The mapping's six wrong events are a gap in the language, not a guess.** The sample only said `success`, so the model never made `outcome` a table: it copied it into a description, and wrote no `Success`. A held-back failure then became a logon with no outcome. A copied value is not a decision, so nothing marks it unexpected. Worth a check: a field whose every sample value is the same, copied as text, where the schema has a coded element (`Outcome/Success`) left empty.
+
+**The whole loop, live** (`TestLiveScenarios` with `LEARNING_FLOW_LIVE_LANGUAGE`, rows 10–15): both languages promoted the same feeds (JSON document drafted in both). Mapping sessions asked as many or one more question and used 1–2.4 times the tokens through the whole flow. Row 15, the fixed-width feed learned without `DENIED`, then served a stream holding it:
+
+- **XSLT:** served without relearning: 20 events and **10 records skipped quietly**.
+- **Mapping:** the stream was held at the first `DENIED` record, one relearning session ran, and the new translation served all 30 records with the failures stated. The loop the plan describes works with a real model.
+
+**A wider corpus:** the dev instance could not be reached (the MCP connection's credentials were refused), so Stroom's own demo samples were used instead (`stroom-core` sample inputs with their content-pack outputs). Most are one toy dataset in different encodings; two shapes are new and were added (`demo-csv-records`, date and time in separate fields; `demo-web-access`, JSON lines with an epoch beside the local time). Equalised, 5 attempts:
+
+| Feed | XSLT valid | Mapping valid | Reference match | Median tokens (XSLT / mapping) |
+|---|---|---|---|---|
+| demo-web-access | 5/5 | 5/5 | 5/5 / 5/5 | 15,308 / 7,754 |
+| demo-csv-records | 5/5 | 1/5 | 0/5 / 0/1 | 15,704 / 12,423 |
+
+The demo-csv reference calls every line a logon, which nothing in the data says, so no translation matches it. The mapping's failures were two validator gaps, both now fixed: a path ending at an element that holds elements (`EventDetail/Process`), and a `Data` given a `Value` but no `Name`. The corpus also found that the validator ran a time's parts together (`01/01/201000:00:00`) where the stylesheet joins them with a space, and that narrowing times by the received time would refuse a backlog years old; both fixed.
+
 **Against the go criteria of 0.6:**
 
 | Criterion | Result |

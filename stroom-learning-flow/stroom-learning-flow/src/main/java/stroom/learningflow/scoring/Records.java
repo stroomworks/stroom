@@ -68,6 +68,19 @@ public final class Records {
                 : List.copyOf(counter.reasons);
     }
 
+    /// The reasons given by each record the translation marked as holding something it was not learned
+    /// for ([DeclaredSkips#UNEXPECTED]). Such a record is neither an event nor a skip.
+    ///
+    /// @param xml The output.
+    /// @return One reason per marker, in order, with "no reason given" for a marker that gave none; empty
+    ///         where there are none or the output does not parse.
+    public static List<String> unexpected(final String xml) {
+        final Counter counter = counted(xml);
+        return counter == null
+                ? List.of()
+                : List.copyOf(counter.unexpected);
+    }
+
     /// Counts the records a document holds according to a record boundary (the elements with that name,
     /// or the array's items), or the root's children where there is no boundary or it matches nothing.
     ///
@@ -116,6 +129,7 @@ public final class Records {
     private static final class Counter extends DefaultHandler {
 
         private final List<String> reasons = new ArrayList<>();
+        private final List<String> unexpected = new ArrayList<>();
         private int depth;
         private int records;
         private int skips;
@@ -135,6 +149,11 @@ public final class Records {
                     if (reason != null) {
                         reasons.add(reason);
                     }
+                } else if (DeclaredSkips.isUnexpected(uri, localName)) {
+                    final String reason = DeclaredSkips.reason(attributes);
+                    unexpected.add(reason == null
+                            ? "no reason given"
+                            : reason);
                 } else {
                     records++;
                 }

@@ -102,11 +102,90 @@ class TestMappingValidator {
 
     @Test
     void theEventMustHaveItsOwnRequiredParts() {
-        final String noTime = FIXED_WIDTH.replace(
-                "\"EventTime/TimeCreated\": \"stroom:format-date($time, 'yyyyMMddHHmmss')\",", "");
+        final String noTime = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" },", "");
 
         assertThat(validate(noTime, List.of())).singleElement().satisfies(problem -> assertThat(problem.message())
                 .startsWith("Event must hold EventTime"));
+    }
+
+    @Test
+    void theTimeIsNotWrittenAsAPathButNamedWithTime() {
+        final String asPath = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" },", "")
+                .replace("\"EventSource/User/Id\": \"$user\",",
+                        "\"EventSource/User/Id\": \"$user\", \"EventTime/TimeCreated\": \"$time\",");
+
+        assertThat(validate(asPath, List.of())).anySatisfy(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/event/EventTime~1TimeCreated");
+            assertThat(problem.message()).startsWith("Do not write the time here").contains("\"time\"");
+        });
+    }
+
+    @Test
+    void theTimeAndAPathForItAreNotBothWritten() {
+        final String both = FIXED_WIDTH.replace("\"EventSource/User/Id\": \"$user\",",
+                "\"EventSource/User/Id\": \"$user\", \"EventTime/TimeCreated\": \"$time\",");
+
+        assertThat(validate(both, List.of())).singleElement().satisfies(problem -> assertThat(problem.message())
+                .isEqualTo("\"time\" fills EventTime/TimeCreated. Leave this path out."));
+    }
+
+    @Test
+    void aTimeThatIsChangedIsRefused() {
+        assertThat(validate(FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"concat('20', $time)\" }"), List.of()))
+                .singleElement().satisfies(problem -> assertThat(problem.pointer()).isEqualTo("/time/from"));
+    }
+
+    @Test
+    void sampleRecordsWithNoTimeAreReported() {
+        final List<String> sample = List.of(TestMappingCompiler.RECORDS.getFirst(),
+                TestMappingCompiler.fixedWidth("", "BOB", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));
+
+        assertThat(validate(FIXED_WIDTH, sample)).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/time/from");
+            assertThat(problem.message()).startsWith("1 record(s) of the sample that become events have no time");
+        });
+    }
+
+    @Test
+    void timesTheSampleCannotSettleAreReportedOnTime() {
+        final List<String> sample = List.of(
+                TestMappingCompiler.fixedWidth("01/09/2026 10:00:00", "A", "TSO01", "LOGON", "GRANTED", "OK"),
+                TestMappingCompiler.fixedWidth("02/09/2026 10:00:00", "B", "TSO01", "LOGON", "GRANTED", "OK"));
+
+        assertThat(validate(FIXED_WIDTH, sample)).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/time");
+            assertThat(problem.message()).contains("can be read more than one way");
+        });
+        assertThat(validate(FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"$time\", \"pattern\": \"d/M/yyyy H:mm:ss\" }"), sample)).isEmpty();
+    }
+
+    @Test
+    void aDataElementNeedsBothItsNameAndItsValue() {
+        final String valueOnly = FIXED_WIDTH.replace("\"EventSource/User/Id\": \"$user\",",
+                "\"EventSource/User/Id\": \"$user\", \"EventDetail/Authenticate/Data/@Value\": \"$terminal\",");
+
+        assertThat(validate(valueOnly, List.of())).singleElement().satisfies(problem -> assertThat(problem.message())
+                .startsWith("\"EventDetail/Authenticate/Data/@Value\" needs \"EventDetail/Authenticate/Data/@Name\""));
+        assertThat(validate(valueOnly.replace("\"EventDetail/Authenticate/Data/@Value\"",
+                "\"EventDetail/Authenticate/Data/@Name\": \"'terminal'\", \"EventDetail/Authenticate/Data/@Value\""),
+                List.of())).isEmpty();
+    }
+
+    @Test
+    void aTableThatReadsADifferentValueInEveryRecordIsTakenForFreeText() {
+        final List<MappingProblem> problems = validate(freeTextTable(10), users(10));
+
+        assertThat(problems).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/tables/who/from");
+            assertThat(problem.message()).contains("Every one of the 10 records").contains("not a code");
+        });
+    }
+
+    @Test
+    void aSmallSampleMayHoldEachCodeOnce() {
+        assertThat(validate(freeTextTable(9), users(9))).isEmpty();
     }
 
     @Test
@@ -220,7 +299,7 @@ class TestMappingValidator {
                 "\"EventDetail/Authenticate/Action\": \"$authAction\"",
                 "\"EventDetail/Authenticate/Action\": \"$authAction\", \"EventDetail/{$detail}/Nonsense\": \"'1'\"")
                 .replace("\"tables\": {", "\"tables\": { \"detail\": { \"from\": \"$action\", "
-                         + "\"rows\": { \"LOGON\": \"Authenticate\" }, \"otherwise\": { \"skip\": \"x\" } },"),
+                         + "\"rows\": { \"LOGON\": \"Authenticate\" } },"),
                 List.of());
 
         assertThat(problems).anySatisfy(problem -> assertThat(problem.message())
@@ -272,8 +351,8 @@ class TestMappingValidator {
                 "action": "upper-case(normalize-space(data[@name='action']/@value))",
                 "user": "normalize-space(data[@name='user']/@value)"
               },
+              "time": { "from": "data[@name='time']/@value" },
               "event": {
-                "EventTime/TimeCreated": "stroom:format-date(data[@name='time']/@value, 'yyyyMMddHHmmss')",
                 "EventSource/System/Name": "'Mainframe'",
                 "EventSource/System/Environment": "'Test'",
                 "EventSource/Generator": "'Sign-on log'",
@@ -288,10 +367,32 @@ class TestMappingValidator {
                 { "name": "logoff", "when": "$action = 'LOGOFF'",
                   "event": { "EventDetail/Authenticate/Action": "'Logoff'",
                              "EventDetail/Authenticate/User/Id": "$user" } }
-              ],
-              "unmatched": { "skip": "an action the sample did not hold" }
+              ]
             }
             """;
+
+    /// The fixed-width mapping with a table on the user, with a row for each of the first `count` users.
+    private static String freeTextTable(final int count) {
+        final StringBuilder rows = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            rows.append(i == 0
+                    ? ""
+                    : ", ").append("\"USER").append(i).append("\": \"user").append(i).append("\"");
+        }
+        return FIXED_WIDTH
+                .replace("\"tables\": {", "\"tables\": { \"who\": { \"from\": \"$user\", \"rows\": { " + rows + " } },")
+                .replace("\"EventSource/User/Id\": \"$user\"", "\"EventSource/User/Id\": \"$who\"");
+    }
+
+    /// Records with a different user each, and otherwise alike.
+    private static List<String> users(final int count) {
+        final List<String> records = new java.util.ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            records.add(TestMappingCompiler.fixedWidth("20260921091500", "USER" + i, "TSO01", "LOGON", "GRANTED",
+                    "PASSWORD OK"));
+        }
+        return records;
+    }
 
     private static List<MappingProblem> validate(final String json, final List<String> sample) {
         return MappingValidator.validate(TestMappingCompiler.mapping(json), PROFILE, AiXsltAllowList.hardCoded(),

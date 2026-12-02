@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
 /// Evaluates a mapping's values, tables and kinds on records without compiling it, with Stroom's own
@@ -231,11 +232,12 @@ public final class MappingProbe {
                 : mapping.eventOf(found);
     }
 
-    /// @return A value as one string: its items' string values, run together.
+    /// @return A value as one string: its items' string values joined by a space, as the compiled
+    ///         stylesheet joins them ([MappingCompiler]), so that what is checked here is what is served.
     public static String string(final XdmValue value) {
-        final StringBuilder text = new StringBuilder();
+        final StringJoiner text = new StringJoiner(" ");
         for (final XdmItem item : value) {
-            text.append(item.getStringValue());
+            text.add(item.getStringValue());
         }
         return text.toString();
     }
@@ -250,9 +252,7 @@ public final class MappingProbe {
                 return new XdmAtomicValue(row.getValue());
             }
         }
-        return table.otherwise().skips()
-                ? XdmEmptySequence.getInstance()
-                : new XdmAtomicValue(table.otherwise().value());
+        return XdmEmptySequence.getInstance();
     }
 
     private static XPathCompiler compiler(final Processor processor, final Mapping mapping) {

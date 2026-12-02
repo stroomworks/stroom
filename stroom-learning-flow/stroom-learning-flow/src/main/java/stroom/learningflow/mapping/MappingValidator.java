@@ -29,6 +29,7 @@ import net.sf.saxon.s9api.XdmValue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -55,6 +56,9 @@ public final class MappingValidator {
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][\\w.-]*");
     /// The most concrete paths one path with chosen steps is checked as.
     private static final int MOST_EXPANSIONS = 50;
+    /// The fewest records of the sample at which a table that reads a different value in every one of them
+    /// is taken to be reading free text. Below this, a sample may simply hold each code once.
+    private static final int FEWEST_FOR_FREE_TEXT = 10;
     /// Keeps the parts of a pointer apart in a key, since a path holds '/'.
     private static final String SEPARATOR = "\u0001";
 
@@ -73,6 +77,24 @@ public final class MappingValidator {
                                                 final TargetProfile profile,
                                                 final AiXsltAllowList allowList,
                                                 final List<String> sample) {
+        return validate(mapping, profile, allowList, sample, null);
+    }
+
+    /// Validates a mapping, knowing when the sample's stream was received, which narrows how its times may
+    /// be read ([TimeForms]).
+    ///
+    /// @param mapping    The mapping, as [MappingReader] read it.
+    /// @param profile    The target schema's profile.
+    /// @param allowList  The functions a learned translation may call.
+    /// @param sample     The sample's records, one XML document each, as the transform is given them; empty
+    ///                   to leave out the check against the sample.
+    /// @param receivedMs When the sample's stream was received, or null where that is not known.
+    /// @return Every problem found; empty where the mapping may be compiled.
+    public static List<MappingProblem> validate(final Mapping mapping,
+                                                final TargetProfile profile,
+                                                final AiXsltAllowList allowList,
+                                                final List<String> sample,
+                                                final Long receivedMs) {
         final List<MappingProblem> problems = new ArrayList<>();
         final String namespace = mapping.input().namespace();
         final Set<String> used = new LinkedHashSet<>();
@@ -111,6 +133,22 @@ public final class MappingValidator {
             }
         });
 
+        // The time, which may select and join, and nothing else
+        if (mapping.time() != null) {
+            final String at = MappingProblem.pointer("time", "from");
+            profile.problem(Mapping.TIME_PATH).ifPresent(problem -> problems.add(new MappingProblem(
+                    MappingProblem.pointer("time"), "The target schema has no " + Mapping.TIME_PATH + " for "
+                    + "\"time\" to fill. Leave \"time\" out.")));
+            final Reading reading = MappingExpressions.read(mapping.time().from(), namespace, Use.TIME, allowList);
+            reading.problems().forEach(problem -> problems.add(new MappingProblem(at, problem)));
+            for (final String variable : reading.variables()) {
+                used.add(variable);
+                if (!mapping.values().containsKey(variable)) {
+                    problems.add(new MappingProblem(at, referenceProblem(variable, mapping, false)));
+                }
+            }
+        }
+
         // The event: each path in the schema, each expression keeping to the rules and naming what exists,
         // for the part every kind shares and for each kind's own
         slots(mapping.event(), mapping, profile, allowList, used, problems, "event");
@@ -135,9 +173,41 @@ public final class MappingValidator {
         }
         required(mapping, profile, problems);
         if (problems.isEmpty() && !sample.isEmpty()) {
-            problems.addAll(againstSample(mapping, sample));
+            problems.addAll(againstSample(mapping, sample, receivedMs));
         }
         return problems;
+    }
+
+    /// Settles how a valid mapping's times are written, from its sample, for the compiler.
+    ///
+    /// @param mapping    A mapping that has passed [#validate] against the same sample.
+    /// @param sample     The sample's records, one XML document each.
+    /// @param receivedMs When the sample's stream was received, or null where that is not known.
+    /// @return The mapping with its time's form settled; the mapping as it was where it has no time.
+    /// @throws IllegalStateException Where the form cannot be settled, which [#validate] would have refused.
+    public static Mapping settled(final Mapping mapping, final List<String> sample, final Long receivedMs) {
+        if (mapping.time() == null) {
+            return mapping;
+        }
+        final MappingProbe probe = new MappingProbe(mapping);
+        final List<String> times = new ArrayList<>();
+        for (final String document : sample) {
+            for (final XdmNode record : probe.records(document)) {
+                final MappingProbe.Read read = probe.read(record);
+                if (!probe.eventOf(read.kind()).isEmpty()) {
+                    probe.evaluate(mapping.time().from(), record, read.bound())
+                            .map(MappingProbe::string)
+                            .map(String::strip)
+                            .filter(time -> !time.isEmpty())
+                            .ifPresent(times::add);
+                }
+            }
+        }
+        final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, mapping.time().pattern());
+        if (resolution.form() == null) {
+            throw new IllegalStateException("The time's form cannot be settled: " + resolution.problem());
+        }
+        return mapping.withTime(new Mapping.Time(mapping.time().from(), resolution.form().name()));
     }
 
     /// Checks one object of event paths: each path in the schema, each expression keeping to the rules and
@@ -155,6 +225,13 @@ public final class MappingValidator {
             parts[where.length] = path;
             final String at = MappingProblem.pointer(parts);
             profile.problem(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
+            if (path.equals(Mapping.TIME_PATH)) {
+                problems.add(new MappingProblem(at, mapping.time() == null
+                        ? "Do not write the time here. Say which field holds it, exactly as written, in "
+                          + "\"time\", e.g. \"time\": {\"from\": \"data[@name='time']/@value\"}: Stroom works out "
+                          + "how it is written, its year and its time zone, and fills " + Mapping.TIME_PATH + "."
+                        : "\"time\" fills " + Mapping.TIME_PATH + ". Leave this path out."));
+            }
             for (final String step : path.split("/")) {
                 if (TargetProfile.isChosen(step)) {
                     chosen(step, path, mapping, profile, at, problems);
@@ -205,11 +282,7 @@ public final class MappingValidator {
             return;
         }
         final List<String> allowed = profile.childOrder(parent);
-        final List<String> gives = new ArrayList<>(table.rows().values());
-        if (!table.otherwise().skips()) {
-            gives.add(table.otherwise().value());
-        }
-        for (final String element : gives) {
+        for (final String element : table.rows().values()) {
             if (!allowed.contains(element)) {
                 problems.add(new MappingProblem(MappingProblem.pointer("tables", name), "The table gives \""
                         + element + "\", which " + parent + " may not hold. It may hold "
@@ -230,11 +303,7 @@ public final class MappingValidator {
                 if (table == null) {
                     return List.of(path);
                 }
-                final Set<String> gives = new LinkedHashSet<>(table.rows().values());
-                if (!table.otherwise().skips()) {
-                    gives.add(table.otherwise().value());
-                }
-                options = List.copyOf(gives);
+                options = List.copyOf(new LinkedHashSet<>(table.rows().values()));
             } else {
                 options = List.of(step);
             }
@@ -270,14 +339,25 @@ public final class MappingValidator {
                                  final TargetProfile profile,
                                  final List<MappingProblem> problems) {
         if (mapping.kinds().isEmpty()) {
-            required(mapping.event(), "", profile, problems);
+            required(withTime(mapping, mapping.event()), "", profile, problems);
             return;
         }
         for (final Kind kind : mapping.kinds()) {
             if (!kind.skips()) {
-                required(mapping.eventOf(kind), "Kind \"" + kind.name() + "\": ", profile, problems);
+                required(withTime(mapping, mapping.eventOf(kind)), "Kind \"" + kind.name() + "\": ", profile,
+                        problems);
             }
         }
+    }
+
+    /// @return An event's paths, with the path the mapping's time fills where it has one.
+    private static Map<String, Slot> withTime(final Mapping mapping, final Map<String, Slot> event) {
+        if (mapping.time() == null) {
+            return event;
+        }
+        final Map<String, Slot> all = new LinkedHashMap<>(event);
+        all.put(Mapping.TIME_PATH, Slot.of(mapping.time().from()));
+        return all;
     }
 
     /// Checks that every element one event writes has the children its schema requires.
@@ -305,6 +385,7 @@ public final class MappingValidator {
                 children.computeIfAbsent(parent, ignored -> new LinkedHashSet<>());
             }
         }
+        dataPairs(event, prefix, problems);
         children.forEach((parent, written) -> {
             final String element = parent.isEmpty()
                     ? profile.record()
@@ -329,6 +410,25 @@ public final class MappingValidator {
                 choices(profile.requiredChoices(element), written, parent, prefix, problems);
             }
         });
+    }
+
+    /// Checks that every `Data` element is given both its `Name` and its `Value`, which event-logging
+    /// requires of it; the profile does not read attributes, so the schema would otherwise be the first to
+    /// say so.
+    private static void dataPairs(final Map<String, Slot> event,
+                                  final String prefix,
+                                  final List<MappingProblem> problems) {
+        for (final String path : event.keySet()) {
+            for (final String[] pair : List.of(new String[]{"/@Value", "/@Name"}, new String[]{"/@Name", "/@Value"})) {
+                if ((path.endsWith("Data" + pair[0])) && !event.containsKey(
+                        path.substring(0, path.length() - pair[0].length()) + pair[1])) {
+                    problems.add(new MappingProblem(MappingProblem.pointer("event"), prefix + "\"" + path
+                            + "\" needs \"" + path.substring(0, path.length() - pair[0].length()) + pair[1]
+                            + "\" too: a Data element has both a Name and a Value. For the record's other "
+                            + "fields, {\"remaining\": \"data\"} on a Description lists them."));
+                }
+            }
+        }
     }
 
     /// Checks that an element written makes each choice its schema requires, e.g. that `EventSource` holds
@@ -367,10 +467,12 @@ public final class MappingValidator {
 
     /// Runs the mapping over the sample's records. It reports each value, and each direct path in the event,
     /// that is empty for every record; each kind no record of the sample is of; each value of the sample a
-    /// table has no row for, which would send records the sample holds to the table's `otherwise`; and the
-    /// records of the sample no kind matches, which would be skipped. A mapping must cover what its sample
-    /// shows: a skip is for values the sample did not hold.
-    private static List<MappingProblem> againstSample(final Mapping mapping, final List<String> sample) {
+    /// table has no row for; and the records of the sample no kind matches. A mapping must cover what its
+    /// sample shows, because a value or record it does not cover is unexpected, and holds the stream for
+    /// relearning when it is served.
+    private static List<MappingProblem> againstSample(final Mapping mapping,
+                                                      final List<String> sample,
+                                                      final Long receivedMs) {
         final List<MappingProblem> problems = new ArrayList<>();
         final MappingProbe probe = new MappingProbe(mapping);
         final List<XdmNode> records = new ArrayList<>();
@@ -383,6 +485,9 @@ public final class MappingValidator {
         final Map<String, Boolean> found = new LinkedHashMap<>();
         final Map<String, Boolean> unreadable = new HashMap<>();
         final Map<String, Set<String>> uncovered = new LinkedHashMap<>();
+        final Map<String, List<String>> reads = new LinkedHashMap<>();
+        final List<String> times = new ArrayList<>();
+        int timeless = 0;
         int unmatched = 0;
         for (final XdmNode record : records) {
             final MappingProbe.Read read = probe.read(record);
@@ -405,10 +510,25 @@ public final class MappingValidator {
                 }
             }
             // The tables this record's event uses, each of which must have a row for the value it reads here
-            final Set<String> used = probe.tablesUsedBy(probe.eventOf(read.kind()));
+            final Map<String, Slot> writes = probe.eventOf(read.kind());
+            if (mapping.time() != null && !writes.isEmpty()) {
+                final String time = probe.evaluate(mapping.time().from(), record, read.bound())
+                        .map(MappingProbe::string)
+                        .map(String::strip)
+                        .orElse("");
+                if (time.isEmpty()) {
+                    timeless++;
+                } else {
+                    times.add(time);
+                }
+            }
+            final Set<String> used = probe.tablesUsedBy(writes);
             read.inputs().forEach((name, value) -> {
-                if (used.contains(name) && !covers(mapping.tables().get(name), value)) {
-                    uncovered.computeIfAbsent(name, ignored -> new LinkedHashSet<>()).add(value);
+                if (used.contains(name)) {
+                    reads.computeIfAbsent(name, ignored -> new ArrayList<>()).add(value);
+                    if (!covers(mapping.tables().get(name), value)) {
+                        uncovered.computeIfAbsent(name, ignored -> new LinkedHashSet<>()).add(value);
+                    }
                 }
             });
         }
@@ -418,19 +538,40 @@ public final class MappingValidator {
                 final boolean test = parts[parts.length - 1].equals("when");
                 problems.add(new MappingProblem(MappingProblem.pointer(parts), test
                         ? "No record of the sample is of this kind. Describe only the kinds of record the sample "
-                          + "holds; a record no kind matches is skipped as \"unmatched\"."
+                          + "holds; Stroom relearns when a record no kind matches arrives."
                         : "This finds nothing in any record of the sample. Check the field's name against the "
                           + "sample, and read only fields the sample holds."));
             }
         });
+        reads.forEach((name, values) -> {
+            if (values.size() >= FEWEST_FOR_FREE_TEXT && new HashSet<>(values).size() == values.size()) {
+                // Every record reads a different value, so the table would relearn on almost every record
+                uncovered.remove(name);
+                problems.add(new MappingProblem(MappingProblem.pointer("tables", name, "from"), "Every one of "
+                        + "the " + values.size() + " records of the sample gives this table a different value, "
+                        + "so it reads a value to copy, such as a name, a message or an identifier, not a code "
+                        + "to translate. Copy it into the event with a value instead, and keep tables for codes "
+                        + "that repeat."));
+            }
+        });
         uncovered.forEach((name, values) -> problems.add(new MappingProblem(MappingProblem.pointer("tables", name,
                 "rows"), "The sample holds " + quoted(values) + ", which no row covers, so those records would "
-                + "fall to \"otherwise\". Add a row for each value the sample holds; \"otherwise\" is for values "
-                + "it does not.")));
+                + "be held as unexpected. Add a row for each value the sample holds.")));
+        if (timeless > 0) {
+            problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), timeless + " record(s) of "
+                    + "the sample that become events have no time here. Point \"from\" at a field every one of "
+                    + "them holds, e.g. (data[@name='a']/@value, data[@name='b']/@value)[normalize-space()][1], "
+                    + "or give records that are deliberately not events a kind that skips them."));
+        } else if (mapping.time() != null && !times.isEmpty()) {
+            final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, mapping.time().pattern());
+            if (resolution.problem() != null) {
+                problems.add(new MappingProblem(MappingProblem.pointer("time"), resolution.problem()));
+            }
+        }
         if (unmatched > 0) {
             problems.add(new MappingProblem(MappingProblem.pointer("kinds"), unmatched + " record(s) of the "
-                    + "sample match no kind, so they would be skipped as \"unmatched\". Add a kind for each kind of "
-                    + "record the sample holds."));
+                    + "sample match no kind, so they would be held as unexpected. Add a kind for each kind of "
+                    + "record the sample holds; a kind may skip records that are deliberately not events."));
         }
         return problems;
     }

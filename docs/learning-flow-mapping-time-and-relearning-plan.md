@@ -4,6 +4,24 @@
 [the implementation plan for learned mappings](learning-flow-mapping-language-implementation-plan.md)
 and [the design note](learning-flow-mapping-language.html).*
 
+## Progress
+
+*Updated 2 December 2026.*
+
+| Step | State | Notes |
+|---|---|---|
+| 1. `Unexpected` marker, `RecordGate` | Done | `DeclaredSkips.UNEXPECTED`, `unexpectedVerdict` (a failed `UNSEEN` gate whatever the document's checks); `RecordGate` falls short on it and holds the record as the parser cut it (`RecordShortfall.parsed`); `Judged.shortOf` holds it for the session; `Shortfalls` keeps it on a full pass; output parsing counts it as neither event nor skip, and completeness says a sample record marked unexpected must be described |
+| 2. `relearn` only | Done | `Fallback` is gone: `otherwise` and `unmatched` may be left out or say `"relearn"`; the old forms are refused saying why. The compiler marks the record unexpected naming the table and value. Built-ins version 14 |
+| 3. `UNSEEN` checks for the marker | Done | One expected outcome: one event fewer and one marker more |
+| 4. The shortfall question | Partly | The verdict's message names the table and value and says to add a row and keep what worked. The session is not yet shown the mapping it is replacing, so it rewrites rather than amends: a follow-up |
+| 5. Free-text tables refused | Done | A table that reads a different value in each of at least 10 sample records |
+| 6. `time` | Done | `TimeForms` (24 forms, mirroring `FormatDate`'s lenient parsing, pinned to Stroom's own two-digit-year cases), `Mapping.Time`, the reader, `MappingExpressions.Use.TIME`, date functions and date casts refused in values, `MappingValidator.settled`, and the compiler's guarded `stroom:format-date` in the resolved zone. **Changed from the plan:** narrowing by the received time only breaks ties, because a backlog years older than the stream would otherwise be refused |
+| 7. Question text and fixtures | Done | `MAPPING_RULES` and the worked example use `time`; every hand-written mapping moved to it |
+| 8. XSLT mode | Not done | |
+| End to end | Done | `TestScenario67AnUnseenCodeIsRelearned`: a stream with a new action is held, relearned with the record, and served by the new draft |
+
+Found on the way: the validator's probe ran a value's items together where the compiled stylesheet joins them with a space, so a time selected as `(date, time)` was checked as `01/01/201000:00:00`. Fixed in `MappingProbe.string`.
+
 ## Summary
 
 Two changes to the mapping language, which belong together because both are about what a learned

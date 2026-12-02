@@ -32,7 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TestEmbeddedMapping {
 
     private static final String JSON = TestMappingCompiler.FIXED_WIDTH;
-    private static final String COMPILED = MappingCompiler.compile(TestMappingCompiler.mapping(),
+    private static final String COMPILED = MappingCompiler.compile(MappingValidator.settled(
+            TestMappingCompiler.mapping(), TestMappingCompiler.RECORDS, null),
             MappingFixtures.eventLogging());
 
     @Test

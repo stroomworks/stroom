@@ -75,8 +75,10 @@ public final class CompletenessScorer implements Scorer {
                     ? List.of()
                     : List.of(new StoredError(Severity.INFO, null, COMPLETENESS, declared(out, skipped, in)))));
         }
+        final List<String> unexpected = Records.unexpected(output);
         return Optional.of(new Score(type(), 0.0, List.of(
-                new StoredError(Severity.ERROR, null, COMPLETENESS, shortfall(in, out, skipped)))));
+                new StoredError(Severity.ERROR, null, COMPLETENESS, shortfall(in, out, skipped)
+                                                                    + unexpected(unexpected)))));
     }
 
     /// The notice for a passing run that declared skips: how much of the stream the translation said it
@@ -90,6 +92,20 @@ public final class CompletenessScorer implements Scorer {
     private static String declared(final int out, final int skipped, final int in) {
         return out + " event(s), " + skipped + " of " + in
                + " record(s) declared skipped by the translation.";
+    }
+
+    /// What the failure message adds for records the translation marked as ones it was not learned for:
+    /// in a learning run, such a record is in the sample, so the translation must describe it.
+    private static String unexpected(final List<String> reasons) {
+        if (reasons.isEmpty()) {
+            return "";
+        }
+        return " " + reasons.size() + " of them were marked " + DeclaredSkips.UNEXPECTED + " ("
+               + String.join("; ", reasons.subList(0, Math.min(3, reasons.size())))
+               + (reasons.size() > 3
+                ? "; …"
+                : "")
+               + "), but they are in the sample, so the translation must describe them.";
     }
 
     /// The failure message: what is missing, and what to do about it. The message names the skip marker,

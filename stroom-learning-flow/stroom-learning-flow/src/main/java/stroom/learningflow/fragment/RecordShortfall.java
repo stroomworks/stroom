@@ -29,15 +29,26 @@ public final class RecordShortfall extends DeferTaskException {
     private final transient int index;
     private final transient Verdict verdict;
     private final transient String record;
+    private final transient String parsed;
 
     /// @param index   The record's zero-based index, in output order.
     /// @param verdict The verdict that failed it.
     /// @param record  The record as the judge was given it.
     public RecordShortfall(final int index, final Verdict verdict, final String record) {
+        this(index, verdict, record, null);
+    }
+
+    /// @param index   The record's zero-based index, in output order.
+    /// @param verdict The verdict that failed it.
+    /// @param record  The record as the judge was given it.
+    /// @param parsed  The record as the parser cut it, to be held as evidence for the session that learns
+    ///                for it; null where it is not held.
+    public RecordShortfall(final int index, final Verdict verdict, final String record, final String parsed) {
         super("Record " + (index + 1) + " fell short of the bar");
         this.index = index;
         this.verdict = verdict;
         this.record = record;
+        this.parsed = parsed;
     }
 
     public int index() {
@@ -50,5 +61,10 @@ public final class RecordShortfall extends DeferTaskException {
 
     public String record() {
         return record;
+    }
+
+    /// @return The record as the parser cut it, where it is held; null where it is not.
+    public String parsed() {
+        return parsed;
     }
 }

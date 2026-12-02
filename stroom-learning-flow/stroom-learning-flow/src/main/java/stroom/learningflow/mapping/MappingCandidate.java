@@ -53,7 +53,7 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
         problems = List.copyOf(problems);
     }
 
-    /// Reads, checks and compiles a reply.
+    /// Reads, checks and compiles a reply, not knowing when the sample's stream was received.
     ///
     /// @param reply     The model's reply.
     /// @param target    The schema the translation must produce, or null where the document names none.
@@ -65,6 +65,24 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
                                       final TargetSchema target,
                                       final AiXsltAllowList allowList,
                                       final List<String> records) {
+        return of(reply, target, allowList, records, null);
+    }
+
+    /// Reads, checks and compiles a reply.
+    ///
+    /// @param reply      The model's reply.
+    /// @param target     The schema the translation must produce, or null where the document names none.
+    /// @param allowList  The functions a learned translation may call.
+    /// @param records    The records the transform is given, one XML document each, for the check that every
+    ///                   path finds something in the sample, and to settle how its times are written.
+    /// @param receivedMs When the sample's stream was received, which narrows how its times may be read;
+    ///                   null where that is not known.
+    /// @return The candidate.
+    public static MappingCandidate of(final String reply,
+                                      final TargetSchema target,
+                                      final AiXsltAllowList allowList,
+                                      final List<String> records,
+                                      final Long receivedMs) {
         final Optional<String> json = json(reply);
         if (json.isEmpty()) {
             return new MappingCandidate(reply == null
@@ -86,13 +104,14 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
         final List<String> problems = new ArrayList<>();
         read.problems().forEach(problem -> problems.add(problem.toString()));
         if (read.isMapping()) {
-            MappingValidator.validate(read.mapping(), profile.get(), allowList, records)
+            MappingValidator.validate(read.mapping(), profile.get(), allowList, records, receivedMs)
                     .forEach(problem -> problems.add(problem.toString()));
         }
         if (!problems.isEmpty()) {
             return new MappingCandidate(json.get(), null, problems);
         }
-        final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(read.mapping(), profile.get()),
+        final Mapping settled = MappingValidator.settled(read.mapping(), records, receivedMs);
+        final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(settled, profile.get()),
                 json.get());
         return new MappingCandidate(json.get(), stylesheet, List.of());
     }

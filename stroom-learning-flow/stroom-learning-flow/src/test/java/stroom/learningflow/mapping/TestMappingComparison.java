@@ -25,12 +25,7 @@ import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.logging.LogUtil;
 
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.response.ChatResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
@@ -70,7 +65,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TestMappingComparison {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(TestMappingComparison.class);
-    private static final int CANDIDATES = 3;
     private static final boolean UNSEEN_RULE = !"false".equalsIgnoreCase(
             System.getenv("LEARNING_FLOW_COMPARISON_UNSEEN_RULE"));
     private static final boolean EXAMPLE = !"false".equalsIgnoreCase(
@@ -81,9 +75,6 @@ class TestMappingComparison {
             : "-no-rule") + (EXAMPLE
             ? ""
             : "-no-example"));
-    private static final String SYSTEM = "You write translations for Stroom, which turns security logs into "
-                                         + "event-logging XML. Reply with exactly what is asked for, in one "
-                                         + "fenced block, and nothing else.";
 
     @Test
     void compareTheTwoArms() throws Exception {
@@ -126,38 +117,14 @@ class TestMappingComparison {
     }
 
     private static Attempt attempt(final ChatModel model, final Arm arm, final Feed feed, final int number) {
-        final List<ChatMessage> messages = new ArrayList<>();
-        messages.add(SystemMessage.from(SYSTEM));
-        messages.add(UserMessage.from(ComparisonHarness.question(arm, feed, UNSEEN_RULE, EXAMPLE)));
-        final StringBuilder transcript = new StringBuilder();
-        long tokens = 0;
-        int invented = 0;
-        Judged judged = null;
-        int candidates = 0;
-        String error = null;
-        try {
-            while (candidates < CANDIDATES) {
-                candidates++;
-                final ChatResponse response = model.chat(messages);
-                tokens += response.tokenUsage() == null
-                        ? 0
-                        : response.tokenUsage().totalTokenCount();
-                final String reply = response.aiMessage().text();
-                judged = ComparisonHarness.judge(arm, feed, reply);
-                invented += judged.invented().size();
-                transcript.append("## Candidate ").append(candidates).append("\n\n").append(reply).append("\n\n");
-                if (judged.valid()) {
-                    break;
-                }
-                transcript.append("### Feedback\n\n- ").append(String.join("\n- ", judged.feedback())).append("\n\n");
-                messages.add(AiMessage.from(reply));
-                messages.add(UserMessage.from("That candidate failed:\n- " + String.join("\n- ", judged.feedback())
-                                              + "\n\nWrite it again, putting all of these right."));
-            }
-        } catch (final RuntimeException e) {
-            error = e.getMessage();
-            transcript.append("## Error\n\n").append(error).append("\n");
-        }
+        final LiveLearning.Learned learned = LiveLearning.learn(model, arm, feed,
+                ComparisonHarness.question(arm, feed, UNSEEN_RULE, EXAMPLE));
+        final Judged judged = learned.judged();
+        final StringBuilder transcript = learned.transcript();
+        final int candidates = learned.candidates();
+        final long tokens = learned.tokens();
+        final int invented = learned.invented();
+        final String error = learned.error();
         final boolean valid = judged != null && judged.valid();
         Optional<Score> markers = Optional.empty();
         boolean measured = false;
@@ -190,7 +157,8 @@ class TestMappingComparison {
                 ? ""
                 : ", without the worked example") + "\n\n")
                 .append("Rates are over the attempts the provider answered; provider errors are counted apart.\n\n")
-                .append("| Feed | Arm | Valid in ").append(CANDIDATES).append(" | Mean candidates | Marker findings "
+                .append("| Feed | Arm | Valid in ").append(LiveLearning.CANDIDATES)
+                .append(" | Mean candidates | Marker findings "
                         + "(valid only) | Records skipped (valid only) | Matches reference | Median tokens | "
                         + "Invented constructs | Provider errors |\n")
                 .append("|---|---|---|---|---|---|---|---|---|---|\n");

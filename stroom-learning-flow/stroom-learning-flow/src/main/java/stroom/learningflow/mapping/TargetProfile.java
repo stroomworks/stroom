@@ -76,7 +76,7 @@ public final class TargetProfile {
         return record;
     }
 
-    /// Checks that a slot's path exists in the schema.
+    /// Checks that a slot's path exists in the schema and ends where text may be written.
     ///
     /// A step written `{$name}` is an element chosen by a table, and is accepted here; the table's values
     /// are checked against the schema by [MappingValidator]. A last step written `@name` is an attribute,
@@ -107,6 +107,13 @@ public final class TargetProfile {
                 return Optional.of(unknown(path, parent, step, children));
             }
             parent = step;
+        }
+        // A slot holds text, so its element must be one that holds text, not one that holds elements
+        final List<String> children = models.childrenOf(parent);
+        if (!children.isEmpty()) {
+            return Optional.of("\"" + path + "\" ends at " + parent + ", which holds elements, not text. Write "
+                               + "a path to the child that holds the value: " + parent + " may hold "
+                               + String.join(", ", children.subList(0, Math.min(8, children.size()))) + ".");
         }
         return Optional.empty();
     }

@@ -86,6 +86,25 @@ class TestCompletenessScorer {
     }
 
     @Test
+    void aSampleRecordMarkedUnexpectedFailsSayingTheTranslationMustDescribeIt() {
+        // A record the translation was not learned for is in the very sample it is learning from, so the
+        // translation has to describe it, not mark it
+        final String output = """
+                <Events xmlns="event-logging:3">
+                  <Event><Id>1</Id></Event>
+                  <Event><Id>2</Id></Event>
+                  <Unexpected xmlns="learningflow:skips" reason="table action has no row for &quot;X&quot;"/>
+                </Events>""";
+
+        final Score score = score(THREE_RECORDS, output);
+
+        assertThat(score.value()).isEqualTo(0.0);
+        assertThat(score.diagnostics()).extracting(StoredError::getMessage).singleElement().asString()
+                .contains("1 of them were marked Unexpected (table action has no row for \"X\")")
+                .contains("the translation must describe them");
+    }
+
+    @Test
     void howManyWereSkippedIsSaidEvenWhenTheCheckPasses() {
         // There is deliberately no limit on how many records may be skipped, so this notice is the only thing
         // that shows the skip count to a person: a reviewer reads "2 events, 1 of 3 records declared skipped"

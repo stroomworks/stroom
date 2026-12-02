@@ -21,8 +21,10 @@ import stroom.util.xml.SaxonPolicy;
 import stroom.util.xml.SaxonSecurity;
 
 import net.sf.saxon.Configuration;
+import net.sf.saxon.expr.ArithmeticExpression;
 import net.sf.saxon.expr.Assignation;
 import net.sf.saxon.expr.AxisExpression;
+import net.sf.saxon.expr.CastingExpression;
 import net.sf.saxon.expr.ComparisonExpression;
 import net.sf.saxon.expr.Expression;
 import net.sf.saxon.expr.FilterExpression;
@@ -73,6 +75,12 @@ import java.util.Set;
 ///   (`data[@name='action']`) are not decisions:
 ///   they say which field to read. A comparison with a number is not refused either, because a range (an
 ///   HTTP status of 400 or more) is a rule, not a guess about codes.
+/// - **Reading a date or time**, with a date function or a cast to a date type, anywhere but in a test.
+///   Stroom reads the record's time itself, from the field `time` names, so that its form, its year and its
+///   time zone are never the model's to decide ([TimeForms]).
+/// - **Changing the time**, in the expression that selects it ([Use#TIME]): a string literal holding a digit
+///   (`concat('20', $yy)`), arithmetic, and `substring`, `replace` and `translate`. It may select the time
+///   and join parts held in separate fields, and nothing else.
 ///
 /// Nothing is run. Each function call is recorded and replaced with an empty sequence, as
 /// `XPathCalls` does for a learned stylesheet, so no real function is bound.
@@ -83,6 +91,23 @@ public final class MappingExpressions {
     private static final int XPATH_LEVEL = 31;
     /// String tests that, given a literal, decide something about a code.
     private static final Set<String> STRING_TESTS = Set.of("contains", "starts-with", "ends-with", "matches");
+    /// The standard functions that read or make a date or time.
+    private static final Set<String> DATE_FUNCTIONS = Set.of("format-date", "format-dateTime", "format-time",
+            "current-date", "current-dateTime", "current-time", "implicit-timezone", "dateTime",
+            "adjust-date-to-timezone", "adjust-dateTime-to-timezone", "adjust-time-to-timezone", "parse-ietf-date",
+            "year-from-date", "year-from-dateTime", "month-from-date", "month-from-dateTime", "day-from-date",
+            "day-from-dateTime", "hours-from-dateTime", "hours-from-time", "minutes-from-dateTime",
+            "minutes-from-time", "seconds-from-dateTime", "seconds-from-time", "timezone-from-date",
+            "timezone-from-dateTime", "timezone-from-time");
+    /// The schema types a date or time is cast to or constructed as.
+    private static final Set<String> DATE_TYPES = Set.of("date", "dateTime", "dateTimeStamp", "time", "gYear",
+            "gYearMonth", "gMonth", "gMonthDay", "gDay", "duration", "dayTimeDuration", "yearMonthDuration");
+    /// The functions that could change a time rather than select it.
+    private static final Set<String> TIME_CHANGES = Set.of("substring", "replace", "translate");
+    private static final String TIMES_ARE_STROOMS = "Stroom reads the record's time itself: say which field "
+                                                    + "holds it in \"time\", e.g. {\"from\": "
+                                                    + "\"data[@name='time']/@value\"}, and Stroom works out how "
+                                                    + "it is written, its year and its time zone.";
 
     private MappingExpressions() {
     }
@@ -138,7 +163,10 @@ public final class MappingExpressions {
         /// A value: what a value, a slot or a table's `from` holds. Decisions are refused.
         VALUE,
         /// A test: a condition that chooses, where comparing with a literal is the point.
-        TEST
+        TEST,
+        /// The time: what `time`'s `from` holds. Decisions are refused, as for a value, and so is anything
+        /// that changes the time rather than selecting it.
+        TIME
     }
 
 
@@ -195,14 +223,14 @@ public final class MappingExpressions {
                 return;
             }
             boolean within = exempt;
-            if (expression instanceof Choose && use == Use.VALUE && !exempt) {
+            if (expression instanceof Choose && deciding() && !exempt) {
                 decision("\"if … then … else\"");
                 within = true;
-            } else if (expression instanceof QuantifiedExpression && use == Use.VALUE && !exempt) {
+            } else if (expression instanceof QuantifiedExpression && deciding() && !exempt) {
                 decision("\"some\" or \"every\"");
                 within = true;
             } else if (expression instanceof final ComparisonExpression comparison
-                       && use == Use.VALUE && !exempt
+                       && deciding() && !exempt
                        && (holdsString(comparison.getLhsExpression())
                            || holdsString(comparison.getRhsExpression()))) {
                 decision("a comparison with a string");
@@ -210,6 +238,13 @@ public final class MappingExpressions {
                 axis(axis.getAxis());
             } else if (expression instanceof final VariableReference reference) {
                 referred.add(reference.getVariableName().getLocalPart());
+            }
+            if (use == Use.TIME) {
+                timeChange(expression);
+            }
+            if (expression instanceof final CastingExpression cast && use != Use.TEST
+                && DATE_TYPES.contains(cast.getTargetType().getStructuredQName().getLocalPart())) {
+                problems.add("A cast to a date or time type reads a time. " + TIMES_ARE_STROOMS);
             }
             if (expression instanceof final Assignation assignation) {
                 declared.add(assignation.getVariableQName().getLocalPart());
@@ -253,6 +288,24 @@ public final class MappingExpressions {
                         return;
                     }
                 }
+            }
+        }
+
+        // Whether decisions are refused here: everywhere but in a test
+        private boolean deciding() {
+            return use != Use.TEST;
+        }
+
+        // Refuses what would change the time rather than select it or join its parts
+        private void timeChange(final Expression expression) {
+            if (expression instanceof final StringLiteral literal
+                && literal.getStringValue().chars().anyMatch(Character::isDigit)) {
+                problems.add("\"time\" may not write digits of its own (\"" + literal.getStringValue() + "\"). "
+                             + "Give the time exactly as the record writes it: Stroom reads a two-digit year "
+                             + "itself, and takes what the time leaves out from when the stream was received.");
+            } else if (expression instanceof ArithmeticExpression) {
+                problems.add("\"time\" may not do arithmetic. Give the time exactly as the record writes it: "
+                             + "Stroom reads seconds or milliseconds since 1970 itself.");
             }
         }
 
@@ -304,8 +357,7 @@ public final class MappingExpressions {
 
         private void decision(final String what) {
             problems.add("A value may not hold a decision (" + what + "). Put the decision in a table, with "
-                         + "\"rows\" for the codes the sample holds and an \"otherwise\" for any other, and use "
-                         + "the table as $name.");
+                         + "\"rows\" for the codes the sample holds, and use the table as $name.");
         }
 
         @Override
@@ -325,8 +377,16 @@ public final class MappingExpressions {
                         ? ", because it is not on the list of functions a translation may call."
                         : ": " + reason + "."));
             }
-            if (use == Use.VALUE && AiXsltAllowList.FUNCTIONS_NAMESPACE.equals(name.getURI())) {
+            if (deciding() && AiXsltAllowList.FUNCTIONS_NAMESPACE.equals(name.getURI())) {
                 decidingCall(name.getLocalPart(), staticArgs);
+            }
+            if (deciding() && readsTime(name)) {
+                problems.add(display(name) + "() reads a date or time. " + TIMES_ARE_STROOMS);
+            }
+            if (use == Use.TIME && AiXsltAllowList.FUNCTIONS_NAMESPACE.equals(name.getURI())
+                && TIME_CHANGES.contains(name.getLocalPart())) {
+                problems.add(display(name) + "() could change the time. Give the time exactly as the record "
+                             + "writes it, joining parts held in separate fields with concat() if need be.");
             }
             for (final Expression argument : staticArgs) {
                 visit(argument, false);
@@ -337,6 +397,15 @@ public final class MappingExpressions {
         @Override
         public FunctionLibrary copy() {
             return this;
+        }
+
+        // Whether a function reads or makes a date or time: a standard date function, Stroom's
+        // format-date, or a constructor of a date type
+        private static boolean readsTime(final StructuredQName name) {
+            final String local = name.getLocalPart();
+            return (AiXsltAllowList.FUNCTIONS_NAMESPACE.equals(name.getURI()) && DATE_FUNCTIONS.contains(local))
+                   || (AiXsltAllowList.STROOM_NAMESPACE.equals(name.getURI()) && local.equals("format-date"))
+                   || (AiXsltAllowList.SCHEMA_NAMESPACE.equals(name.getURI()) && DATE_TYPES.contains(local));
         }
 
         private static String display(final StructuredQName name) {

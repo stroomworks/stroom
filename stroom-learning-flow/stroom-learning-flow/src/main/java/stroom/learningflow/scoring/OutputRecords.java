@@ -112,9 +112,13 @@ public final class OutputRecords {
                 if (child.getNodeKind() == XdmNodeKind.ELEMENT) {
                     // A declared skip stands where an event would have been but is not one, so the scorers
                     // of meaning do not judge it.
-                    if (DeclaredSkips.isMarker(child.getNodeName().getNamespaceURI(),
-                            child.getNodeName().getLocalName())) {
+                    final String uri = child.getNodeName().getNamespaceURI();
+                    final String localName = child.getNodeName().getLocalName();
+                    if (DeclaredSkips.isMarker(uri, localName)) {
                         skips.add(child);
+                    } else if (DeclaredSkips.isUnexpected(uri, localName)) {
+                        // A record the translation was not learned for is neither an event nor a skip
+                        continue;
                     } else {
                         records.add(child);
                     }

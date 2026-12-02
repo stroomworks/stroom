@@ -41,31 +41,25 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/// The declared unseen-value scorer, which holds a translation learned as a mapping to what its own tables
-/// say about a value the sample did not hold.
+/// The declared unseen-value scorer, which holds a translation learned as a mapping to what the mapping
+/// language promises about a value the sample did not hold: the record is marked unexpected
+/// ([DeclaredSkips#UNEXPECTED]), so that serving holds the stream and relearns, rather than guessing.
 ///
-/// Every table of a mapping states what a value no row matches becomes: the record is skipped, or the
-/// table gives a stated value. This checks that the stylesheet the mapping compiled to does exactly that.
 /// For each field of a record, it sets the field to [MarkerScorer#MARKER] and works out, without running the
 /// stylesheet, what changes:
 ///
-/// - a field the record's kind depends on is left alone, because what becomes of a record no kind matches is
-///   the mapping's `unmatched` rule, not a table's;
+/// - a field the record's kind depends on is left alone, because a record that no longer matches its kind
+///   is a different question;
 /// - otherwise the tables that now read a value no row can match, and that the record's event uses, are
 ///   *reached*. A table another kind uses is not reached by this record.
 ///
-/// It then runs the stylesheet and judges the reached tables together, since one record has one outcome:
-///
-/// - **where any reached table skips**, the record must be declared skipped: one event fewer and one skip
-///   more than the same document made unchanged;
-/// - **where every reached table gives a stated value**, the number of events must be unchanged and each
-///   stated value must be in them.
-///
-/// What came out is compared with what the same document made unchanged, because the transform may be given
-/// a whole document of records at once rather than one at a time. A table is counted as tested only once it
-/// has been judged so; one that no field of the sample reaches (one that reads a constant, say) is not.
-/// Where the stylesheet has been edited by hand since it was compiled, its mapping no longer describes it,
-/// and that is reported as a failure, since nothing it declares can be relied on.
+/// It then runs the stylesheet, and the record must come out marked unexpected: one event fewer and one
+/// marker more than the same document made unchanged. What came out is compared with the unchanged
+/// document because the transform may be given a whole document of records at once rather than one at a
+/// time. A table is counted as tested only once it has been judged; one that no field of the sample reaches
+/// (one that reads a constant, say) is not. Where the stylesheet has been edited by hand since it was
+/// compiled, its mapping no longer describes it, and that is reported as a failure, since nothing it
+/// declares can be relied on.
 ///
 /// It measures nothing for a translation learned as XSLT, which holds no mapping; [MarkerScorer] judges
 /// those by experiment alone.
@@ -126,7 +120,7 @@ public final class UnseenValuesScorer implements Scorer {
                     if (reached.isPresent() && !judged.keySet().containsAll(reached.get())) {
                         final List<String> tables = reached.get();
                         final Counted after = counted(session.run(changed.get()));
-                        judge(mapping, tables, field, before, after, judged, failures);
+                        judge(tables, field, before, after, judged, failures);
                     }
                 }
             }
@@ -184,60 +178,30 @@ public final class UnseenValuesScorer implements Scorer {
         return Optional.of(List.copyOf(reached));
     }
 
-    /// Judges what became of a record that reached some tables, all together.
-    private static void judge(final Mapping mapping,
-                              final List<String> reached,
+    /// Judges what became of a record that reached some tables, all together: it must be marked
+    /// unexpected, with one event fewer and one marker more than the same document made unchanged.
+    private static void judge(final List<String> reached,
                               final String field,
                               final Counted before,
                               final Counted after,
                               final Map<String, Boolean> judged,
                               final List<StoredError> failures) {
-        final String given = "Given a value of " + MarkerScorer.display(field) + " the sample did not hold, ";
-        final List<String> skipping = reached.stream()
-                .filter(name -> mapping.tables().get(name).otherwise().skips())
-                .toList();
-        if (!skipping.isEmpty()) {
-            // One skipping table is enough to skip the record, whatever the others would give, so only the
-            // skipping tables are judged on it
-            final boolean skipped = after.events() == before.events() - 1 && after.skips() == before.skips() + 1;
-            final List<String> unjudged = skipping.stream().filter(name -> !judged.containsKey(name)).toList();
-            if (unjudged.isEmpty()) {
-                return;
-            }
-            unjudged.forEach(name -> judged.put(name, skipped));
-            if (!skipped) {
-                failures.add(warning(given + tables(unjudged) + " declare" + (unjudged.size() == 1
-                        ? "s"
-                        : "") + " the record skipped, but the translation wrote an event."));
-            }
+        final List<String> unjudged = reached.stream().filter(name -> !judged.containsKey(name)).toList();
+        if (unjudged.isEmpty()) {
             return;
         }
-        for (final String name : reached) {
-            if (judged.containsKey(name)) {
-                continue;
-            }
-            final Table table = mapping.tables().get(name);
-            final String value = table.otherwise().value();
-            final boolean kept = after.events() == before.events();
-            final boolean held = kept && after.leaves().values().stream().anyMatch(leaf -> holds(leaf, value));
-            judged.put(name, held);
-            if (!held) {
-                failures.add(warning(given + "table " + name + " declares the value \"" + value + "\", but "
-                                     + (kept
-                        ? "no part of the event holds it."
-                        : "the translation wrote no event.")));
-            }
+        final boolean marked = after.events() == before.events() - 1
+                               && after.unexpected() == before.unexpected() + 1;
+        unjudged.forEach(name -> judged.put(name, marked));
+        if (!marked) {
+            failures.add(warning("Given a value of " + MarkerScorer.display(field) + " the sample did not hold, "
+                                 + tables(unjudged) + " ha" + (unjudged.size() == 1
+                    ? "s"
+                    : "ve") + " no row for it, so the record should be marked " + DeclaredSkips.UNEXPECTED
+                                 + ", but the translation " + (after.events() == before.events()
+                    ? "wrote an event."
+                    : "did not mark it.")));
         }
-    }
-
-    /// @return Whether a leaf, which may hold several events' values joined by " | ", holds a value.
-    private static boolean holds(final String leaf, final String value) {
-        for (final String part : leaf.split(" \\| ", -1)) {
-            if (part.equals(value)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String tables(final List<String> names) {
@@ -246,15 +210,14 @@ public final class UnseenValuesScorer implements Scorer {
                 : "tables " + String.join(", ", names);
     }
 
-    /// @return How many events and declared skips a run made, and the leaves of its events.
+    /// @return How many events and records marked unexpected a run made.
     private static Counted counted(final StepResult result) {
         if (!result.passed()) {
-            return new Counted(0, 0, Map.of());
+            return new Counted(0, 0);
         }
         final Optional<OutputRecords> records = OutputRecords.parse(result.output());
         return new Counted(records.map(found -> found.records().size()).orElse(0),
-                records.map(found -> found.skips().size()).orElse(0),
-                Leaves.events(result.output()).orElse(Map.of()));
+                Records.unexpected(result.output()).size());
     }
 
     private static StoredError warning(final String message) {
@@ -263,10 +226,9 @@ public final class UnseenValuesScorer implements Scorer {
 
     /// What one run made.
     ///
-    /// @param events The number of events.
-    /// @param skips  The number of declared skips.
-    /// @param leaves The leaves of the events.
-    private record Counted(int events, int skips, Map<String, String> leaves) {
+    /// @param events     The number of events.
+    /// @param unexpected The number of records marked unexpected.
+    private record Counted(int events, int unexpected) {
 
     }
 

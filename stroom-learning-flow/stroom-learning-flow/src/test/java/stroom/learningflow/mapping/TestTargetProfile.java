@@ -27,6 +27,13 @@ class TestTargetProfile {
     private static final TargetProfile PROFILE = MappingFixtures.eventLogging();
 
     @Test
+    void aPathMustEndWhereTextMayBeWritten() {
+        assertThat(PROFILE.problem("EventDetail/Process")).get().asString()
+                .contains("ends at Process, which holds elements, not text");
+        assertThat(PROFILE.problem("EventDetail/Process/Command")).isEmpty();
+    }
+
+    @Test
     void theRecordIsTheElementTheRootHolds() {
         assertThat(PROFILE.record()).isEqualTo("Event");
     }

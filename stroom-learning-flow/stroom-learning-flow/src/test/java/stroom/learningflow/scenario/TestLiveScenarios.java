@@ -17,6 +17,7 @@
 package stroom.learningflow.scenario;
 
 import stroom.learningflow.extraction.ExtractionCorpus.Golden;
+import stroom.learningflow.fragment.ServedStream;
 import stroom.learningflow.learning.FlowExamples;
 import stroom.learningflow.scenario.LiveAdvisor.Turn;
 import stroom.learningflow.shared.BusinessRulesParameters;
@@ -27,6 +28,7 @@ import stroom.learningflow.shared.ExtractionQualityParameters;
 import stroom.learningflow.shared.FlowExample;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
+import stroom.learningflow.shared.TransformLanguage;
 import stroom.learningflow.shared.XPathAssertion;
 import stroom.learningflow.shared.YieldBasis;
 import stroom.learningflow.shared.YieldParameters;
@@ -37,7 +39,9 @@ import stroom.learningflow.stage.Decision.Kept;
 import stroom.learningflow.stage.Decision.Promoted;
 import stroom.learningflow.stage.Decision.Rebound;
 import stroom.learningflow.stage.Input;
+import stroom.learningflow.stage.Stage;
 import stroom.learningflow.stage.StageRun;
+import stroom.processor.api.DeferTaskException;
 import stroom.util.logging.AsciiTable;
 import stroom.util.logging.AsciiTable.Column;
 
@@ -93,7 +97,17 @@ class TestLiveScenarios {
             .or(() -> Optional.ofNullable(System.getenv("LEARNING_FLOW_LIVE_PLAN")))
             .map(FlowExample::valueOf)
             .orElse(FlowExample.DIRECT);
-    private static final Path OUT = Paths.get("build", "live", FLOW_UNDER_TEST.name().toLowerCase());
+    /// The environment variable naming the language the transform is learned in: `XSLT` (the default) or
+    /// `MAPPING`, so that the two can be compared through the whole learning loop on the same feeds.
+    private static final String LANGUAGE = "LEARNING_FLOW_LIVE_LANGUAGE";
+    private static final TransformLanguage LANGUAGE_UNDER_TEST = Optional.ofNullable(System.getenv(LANGUAGE))
+            .filter(language -> !language.isBlank())
+            .map(TransformLanguage::valueOf)
+            .orElse(TransformLanguage.XSLT);
+    private static final Path OUT = Paths.get("build", "live", FLOW_UNDER_TEST.name().toLowerCase()
+                                                                + (LANGUAGE_UNDER_TEST == TransformLanguage.XSLT
+            ? ""
+            : "-" + LANGUAGE_UNDER_TEST.name().toLowerCase()));
     private static final Golden CSV = Scenarios.corpus("001_csv_with_header");
     private static final Golden REGEX = Scenarios.corpus("004_simple_regex");
     private static final Golden MULTI_LINE = Scenarios.corpus("003_multiline_regex");
@@ -120,7 +134,12 @@ class TestLiveScenarios {
                 .flow(FlowExamples.flow(FLOW_UNDER_TEST))
                 .allowedElements(List.of("DSParser", "XSLTFilter"))
                 .instructions(INSTRUCTIONS)
-                .minRecordsToLearn(5);
+                .minRecordsToLearn(5)
+                .transformLanguage(LANGUAGE_UNDER_TEST);
+        if (LANGUAGE_UNDER_TEST == TransformLanguage.MAPPING) {
+            // A mapping is checked against the target schema, so the document must name one
+            builder.targetSchema(Scenarios.eventLoggingSchemaRef());
+        }
         Optional.ofNullable(System.getenv(MAX_ATTEMPTS)).map(Integer::valueOf).ifPresent(builder::maxAttempts);
         return builder
                 .checks(List.of(
@@ -174,6 +193,9 @@ class TestLiveScenarios {
     private static Input stream(final long id, final String data) {
         return new Input(id, "DOOR-ACCESS", "Raw Events", Map.of("Format", "CSV"), data);
     }
+
+    /// What the run in progress found that its decisions do not show.
+    private final List<String> notes = new ArrayList<>();
 
     @Test
     void theScenariosAgainstARealModel() throws IOException {
@@ -349,6 +371,61 @@ class TestLiveScenarios {
                     new Input(1, "DOCUMENT-STORE", "Raw Events", Map.of("Format", "CSV"), CSV_MULTILINE)).learned());
         }).ifPresent(outcomes::add);
 
+        // A feed learned without one of its codes, then a stream that holds it: does serving hold the stream
+        // and relearn, or serve a guess? A mapping marks the record unexpected; a stylesheet may not.
+        run("15-relearn-unseen-code", advisor -> {
+            final Scenarios scenarios = new Scenarios();
+            final LearningFlowDoc doc = doc("relearn-unseen-code", 0.9).copy()
+                    .instructions("A mainframe sign-on log in fixed-width columns with no delimiter: the time as "
+                                  + "yyyyMMddHHmmss, the user, the terminal, the action, the result and a reason, "
+                                  + "which may hold spaces. Each line is an Authenticate event stating its outcome "
+                                  + "and the reason; the terminal is the device.")
+                    .heldOutFraction(0.0)
+                    .build();
+            final String granted = String.join("\n", FIXED_WIDTH.lines()
+                    .filter(line -> !line.contains("DENIED")).toList()) + "\n";
+            final List<StageRun> runs = new ArrayList<>();
+            final StageRun learned = scenarios.process(advisor, doc,
+                    new Input(1, "MAINFRAME-SIGNON", "Raw Events", Map.of(), granted)).learned();
+            runs.add(learned);
+            if (!(learned.decision() instanceof final Promoted promoted)) {
+                note("nothing was promoted from the sample without DENIED");
+                return runs;
+            }
+            scenarios.documents.put(learned.doc());
+            final Input withDenied = new Input(2, "MAINFRAME-SIGNON", "Raw Events", Map.of(), FIXED_WIDTH,
+                    "pipeline-1");
+            scenarios.inputs.put(withDenied);
+            final Stage task = scenarios.stage(document -> advisor, scenarios.learnerBindings);
+            try {
+                final ServedStream served = task.stream(learned.doc(), Scenarios.LEARNER, promoted.binding(),
+                        withDenied, new TextSink());
+                note("the stream holding DENIED was served without relearning: " + served.records()
+                     + " records, " + served.skipped() + " skipped");
+                return runs;
+            } catch (final DeferTaskException e) {
+                note("the stream holding DENIED was held: " + e.getMessage());
+            }
+            final int sessions = scenarios.worker(advisor).advance(10);
+            note(sessions + " relearning session(s) run");
+            final StageRun again = task.decide(learned.doc(), Scenarios.LEARNER, withDenied);
+            runs.add(again);
+            if (again.decision() instanceof final Bound bound) {
+                try {
+                    final TextSink sink = new TextSink();
+                    final ServedStream served = task.stream(learned.doc(), Scenarios.LEARNER, bound.binding(),
+                            withDenied, sink);
+                    note("after relearning, served " + served.records() + " records, "
+                         + (sink.text().contains("<Success>false</Success>")
+                            ? "stating the DENIED records' failure"
+                            : "without a failed outcome"));
+                } catch (final DeferTaskException e) {
+                    note("after relearning, held again: " + e.getMessage());
+                }
+            }
+            return runs;
+        }).ifPresent(outcomes::add);
+
         LOGGER.info("Live scenarios against {}, {}:\n{}", System.getenv(LiveAdvisor.MODEL), FLOW_UNDER_TEST,
                 AsciiTable.builder(outcomes)
                         .withColumn(Column.of("Run", (Outcome o) -> o.name()))
@@ -380,15 +457,27 @@ class TestLiveScenarios {
             failure = e.getClass().getSimpleName() + ": " + e.getMessage();
             LOGGER.warn("Live run {} failed", name, e);
         }
+        if (!notes.isEmpty()) {
+            failure = failure.isEmpty()
+                    ? String.join("; ", notes)
+                    : failure + "; " + String.join("; ", notes);
+            notes.clear();
+        }
         final Outcome outcome = new Outcome(name, runs, advisor.turns(), advisor.tokens(), advisor.millis(), failure);
         transcript(outcome);
         return Optional.of(outcome);
     }
 
+    /// Records something a run found that its decisions do not show, for the report's last column.
+    private void note(final String note) {
+        LOGGER.info("Live run note: {}", note);
+        notes.add(note);
+    }
+
     private void transcript(final Outcome outcome) {
         final StringBuilder text = new StringBuilder("# " + outcome.name() + "\n\n");
         text.append("Model: ").append(System.getenv(LiveAdvisor.MODEL))
-                .append(", flow ").append(FLOW_UNDER_TEST).append("\n\n");
+                .append(", flow ").append(FLOW_UNDER_TEST).append(", ").append(LANGUAGE_UNDER_TEST).append("\n\n");
         text.append("Decisions: ").append(outcome.decisions()).append("\n\n");
         if (!outcome.failure().isEmpty()) {
             text.append("Failure: ").append(outcome.failure()).append("\n\n");
@@ -420,8 +509,8 @@ class TestLiveScenarios {
 
     private static String report(final List<Outcome> outcomes) {
         final StringBuilder text = new StringBuilder("# Live scenarios — " + System.getenv(LiveAdvisor.MODEL));
-        text.append(", flow ").append(FLOW_UNDER_TEST).append("\n\n");
-        text.append("| Run | Decisions | Questions | Score | Tokens | Seconds | Failure |\n");
+        text.append(", flow ").append(FLOW_UNDER_TEST).append(", ").append(LANGUAGE_UNDER_TEST).append("\n\n");
+        text.append("| Run | Decisions | Questions | Score | Tokens | Seconds | Failure or note |\n");
         text.append("|---|---|---|---|---|---|---|\n");
         for (final Outcome o : outcomes) {
             text.append("| ").append(o.name()).append(" | ").append(o.decisions()).append(" | ").append(o.questions())

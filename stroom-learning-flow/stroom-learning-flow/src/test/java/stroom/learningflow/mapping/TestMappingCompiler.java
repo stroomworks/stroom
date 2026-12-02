@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TestMappingCompiler {
 
@@ -58,18 +59,16 @@ class TestMappingCompiler {
               "tables": {
                 "authAction": {
                   "from": "$action",
-                  "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" },
-                  "otherwise": { "skip": "an action the sample did not hold" }
+                  "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" }
                 },
                 "granted": {
                   "from": "$result",
-                  "rows": { "GRANTED": "true", "DENIED": "false" },
-                  "otherwise": { "skip": "a result the sample did not hold" }
+                  "rows": { "GRANTED": "true", "DENIED": "false" }
                 }
               },
+              "time": { "from": "$time" },
               "event": {
                 "EventDetail/Authenticate/Outcome/Description": "$reason",
-                "EventTime/TimeCreated": "stroom:format-date($time, 'yyyyMMddHHmmss')",
                 "EventSource/System/Name": "stroom:meta('System')",
                 "EventSource/System/Environment": "'Production'",
                 "EventSource/Generator": "'Fixed width security log'",
@@ -120,24 +119,54 @@ class TestMappingCompiler {
     }
 
     @Test
-    void aValueTheSampleDidNotHoldIsDeclaredSkippedWithTheTablesReason() {
-        final String output = run(compile(),
-                fixedWidth("20260921092000", "HENRY", "TSO01", "CHGPASS", "GRANTED", "CHANGED"));
+    void theTimeIsReadInTheFormSettledFromTheSample() {
+        final String output = run(compile(), RECORDS.getFirst());
 
-        assertThat(output).doesNotContain("<Event>")
-                .contains("<Skipped xmlns=\"learningflow:skips\"")
-                .contains("reason=\"table authAction: an action the sample did not hold (CHGPASS)\"");
+        assertThat(output).contains("<TimeCreated>2026-09-21T09:15:00.000Z</TimeCreated>");
     }
 
     @Test
-    void anOtherwiseThatGivesAValueGivesIt() {
-        final String stated = FIXED_WIDTH.replace("{ \"skip\": \"an action the sample did not hold\" }",
-                "{ \"value\": \"Logon\" }");
+    void aTimeWithNoOffsetIsReadInTheStreamsResolvedTimeZone() {
+        final StreamFacts london = new StreamFacts(1L, "FEED", "Raw Events", FACTS.receivedMs(),
+                Map.of("System", "Mainframe", "ResolvedTimeZone", "Europe/London"));
+        final String output = new StandInXsltStep(london).run(compile(), RECORDS.getFirst()).output();
 
-        final String output = run(compile(stated),
+        assertThat(output).describedAs("09:15 in London in September is 08:15 UTC")
+                .contains("<TimeCreated>2026-09-21T08:15:00.000Z</TimeCreated>");
+    }
+
+    @Test
+    void aTimeInAnotherFormMarksTheRecordUnexpectedRatherThanFailingTheCall() {
+        final String output = run(compile(), fixedWidth("21/09/2026 09:15", "ALICE", "TSO01", "LOGON", "GRANTED",
+                "PASSWORD OK"));
+
+        assertThat(output).doesNotContain("<Event>")
+                .contains("<Unexpected xmlns=\"learningflow:skips\"")
+                .contains("the time &#34;21/09/2026 09:15&#34; is not written as yyyyMMddHHmmss");
+    }
+
+    @Test
+    void aRecordWithNoTimeIsMarkedUnexpected() {
+        final String output = run(compile(), fixedWidth("", "ALICE", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));
+
+        assertThat(output).doesNotContain("<Event>").contains("the record has no time");
+    }
+
+    @Test
+    void aMappingWhoseTimeIsNotSettledIsNotCompiled() {
+        assertThatThrownBy(() -> MappingCompiler.compile(mapping(), PROFILE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("settled from the sample");
+    }
+
+    @Test
+    void aValueTheSampleDidNotHoldMarksTheRecordUnexpectedNamingTheTableAndValue() {
+        final String output = run(compile(),
                 fixedWidth("20260921092000", "HENRY", "TSO01", "CHGPASS", "GRANTED", "CHANGED"));
 
-        assertThat(output).contains("<Action>Logon</Action>");
+        assertThat(output).doesNotContain("<Event>").doesNotContain("Skipped")
+                .contains("<Unexpected xmlns=\"learningflow:skips\"")
+                .contains("reason=\"table authAction has no row for &#34;CHGPASS&#34;\"");
     }
 
     @Test
@@ -156,7 +185,7 @@ class TestMappingCompiler {
     }
 
     /// The compiled stylesheet is what the marker check was built to find fault with: here it finds none,
-    /// because every decision the mapping makes declares a value it has not seen skipped.
+    /// because every decision the mapping makes marks a value it has not seen unexpected.
     @Test
     void theCompiledStylesheetPassesTheMarkerCheck() {
         final String stylesheet = compile();
@@ -191,11 +220,10 @@ class TestMappingCompiler {
                   "values": { "rule": "data[@name='rule']/@value", "src": "data[@name='SRC']/@value" },
                   "tables": {
                     "verdict": { "from": "$rule", "match": "contains",
-                                 "rows": { "DROP": "Deny", "ECHO": "Permit" },
-                                 "otherwise": { "skip": "a rule the sample did not name" } }
+                                 "rows": { "DROP": "Deny", "ECHO": "Permit" } }
                   },
+                  "time": { "from": "data[@name='time']/@value" },
                   "event": {
-                    "EventTime/TimeCreated": "'2026-10-19T09:00:03.000Z'",
                     "EventSource/System/Name": "'netfilter'",
                     "EventSource/System/Environment": "'Production'",
                     "EventSource/Generator": "'netfilter'",
@@ -205,11 +233,11 @@ class TestMappingCompiler {
                   }
                 }
                 """;
-        final String stylesheet = compile(mapping);
+        final String stylesheet = compile(mapping, List.of(netfilter("FW-IN-DROP:")));
 
         assertThat(run(stylesheet, netfilter("FW-IN-DROP:"))).contains("<Deny>").contains("<IPAddress>198.51.100.23<");
         assertThat(run(stylesheet, netfilter("IN-ECHO:"))).contains("<Permit>");
-        assertThat(run(stylesheet, netfilter("FW-OUT-REJECT:"))).contains("Skipped").doesNotContain("<Permit>");
+        assertThat(run(stylesheet, netfilter("FW-OUT-REJECT:"))).contains("Unexpected").doesNotContain("<Permit>");
     }
 
     @Test
@@ -233,9 +261,14 @@ class TestMappingCompiler {
     }
 
     private static String compile(final String json) {
+        return compile(json, RECORDS);
+    }
+
+    /// Validates and compiles a mapping, settling how its times are written from a sample.
+    private static String compile(final String json, final List<String> sample) {
         final Mapping mapping = mapping(json);
         assertThat(MappingValidator.validate(mapping, PROFILE, AiXsltAllowList.hardCoded(), List.of())).isEmpty();
-        return MappingCompiler.compile(mapping, PROFILE);
+        return MappingCompiler.compile(MappingValidator.settled(mapping, sample, null), PROFILE);
     }
 
     private static String run(final String stylesheet, final String record) {
@@ -257,7 +290,8 @@ class TestMappingCompiler {
     }
 
     private static String netfilter(final String rule) {
-        return "<records xmlns=\"records:2\"><record>" + data("rule", rule) + data("SRC", "198.51.100.23")
+        return "<records xmlns=\"records:2\"><record>" + data("time", "2026-10-19T09:00:03.000Z")
+               + data("rule", rule) + data("SRC", "198.51.100.23")
                + "</record></records>";
     }
 

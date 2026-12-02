@@ -1,0 +1,139 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.mapping;
+
+import stroom.learningflow.mapping.TimeForms.Resolution;
+
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class TestTimeForms {
+
+    private static final Instant RECEIVED = Instant.parse("2026-09-21T12:00:00Z");
+    private static final Long RECEIVED_MS = RECEIVED.toEpochMilli();
+
+    /// The cases Stroom's own `TestFormatDate` gives for a two-digit year, which `format-date` reads as
+    /// 2000–2099 itself; a four-digit year under the same form is still read as written.
+    @Test
+    void aTwoDigitYearIsReadAsFormatDateReadsIt() {
+        assertThat(read("d/M/yy H:mm:ss", "29/08/24 00:00:00")).isEqualTo("2024-08-29T00:00:00Z");
+        assertThat(read("M/d/yy H:mm:ss", "08/29/24 00:00:00")).isEqualTo("2024-08-29T00:00:00Z");
+        assertThat(read("d/M/yy H:mm:ss", "01/01/99 00:00:00")).isEqualTo("2099-01-01T00:00:00Z");
+        assertThat(read("d-MMM-yy H:mm:ss", "18-APR-18 01:01:01")).isEqualTo("2018-04-18T01:01:01Z");
+    }
+
+    @Test
+    void anOffsetTheTimeCarriesIsUsed() {
+        assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX", "2026-03-01T08:00:01.5+01:00"))
+                .isEqualTo("2026-03-01T07:00:01.500Z");
+        assertThat(read("dd/MMM/yyyy:HH:mm:ss Z", "10/Oct/2026:13:55:36 -0700")).isEqualTo("2026-10-10T20:55:36Z");
+    }
+
+    @Test
+    void aTimeWithNoYearTakesItFromWhenTheStreamWasReceived() {
+        assertThat(read("MMM d HH:mm:ss", "Sep 20 10:00:00")).isEqualTo("2026-09-20T10:00:00Z");
+        // A time later in the year than the stream was received is from the year before
+        assertThat(read("MMM d HH:mm:ss", "Dec 31 23:00:00")).isEqualTo("2025-12-31T23:00:00Z");
+    }
+
+    @Test
+    void theOneFormThatReadsEveryTimeIsChosen() {
+        assertThat(resolve("20260921091500", "20260921091618").form().name()).isEqualTo("yyyyMMddHHmmss");
+        assertThat(resolve("2026-09-21T09:16:37.000Z").form().name())
+                .isEqualTo("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX");
+        assertThat(resolve("2026-09-21T09:16:37.1234567Z").form().name())
+                .isEqualTo("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX");
+        assertThat(resolve("Sep  20 10:00:00").form().name()).describedAs("spaces are normalised")
+                .isEqualTo("MMM d HH:mm:ss");
+    }
+
+    @Test
+    void aDayOverTwelveSettlesTheOrderOfDayAndMonth() {
+        assertThat(resolve("01/09/2026 10:00:00", "21/09/2026 10:00:00").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss");
+    }
+
+    @Test
+    void aSampleThatCannotSettleDayAndMonthIsPutToTheModelWithBothReadings() {
+        final Resolution resolution = resolve("01/09/2026 10:00:00", "02/09/2026 10:00:00");
+
+        assertThat(resolution.form()).isNull();
+        assertThat(resolution.problem())
+                .contains("\"d/M/yyyy H:mm:ss\" (reads \"01/09/2026 10:00:00\" as 2026-09-01T10:00:00Z)")
+                .contains("\"M/d/yyyy H:mm:ss\" (reads \"01/09/2026 10:00:00\" as 2026-01-09T10:00:00Z)")
+                .contains("adding \"pattern\"");
+    }
+
+    @Test
+    void theModelsChoiceIsTakenOnlyFromTheFormsThatReadEveryTime() {
+        assertThat(TimeForms.resolve(List.of("01/09/2026 10:00:00"), RECEIVED_MS, "M/d/yyyy H:mm:ss").form()
+                .name()).isEqualTo("M/d/yyyy H:mm:ss");
+        assertThat(TimeForms.resolve(List.of("01/09/2026 10:00:00"), RECEIVED_MS, "yyyyMMddHHmmss").problem())
+                .startsWith("\"yyyyMMddHHmmss\" is not one of the forms");
+    }
+
+    @Test
+    void readingsFarFromWhenTheStreamWasReceivedAreDropped() {
+        // A two-digit year is only ever read by a two-digit form, since a form's guard says how many
+        // digits its year has
+        assertThat(resolve("29/08/26 10:00:00").form().name()).isEqualTo("d/M/yy H:mm:ss");
+        // Seconds and milliseconds are told apart by size, and checked against the stream
+        assertThat(resolve("1789000000").form().name()).isEqualTo(TimeForms.EPOCH_SECONDS);
+        assertThat(resolve("1789000000123").form().name()).isEqualTo(TimeForms.EPOCH_MILLIS);
+    }
+
+    @Test
+    void aBacklogYearsOlderThanTheStreamIsStillReadByTheOneFormThatReadsIt() {
+        // Narrowing only breaks ties: data from 2010 sent in 2026 is not refused
+        assertThat(resolve("1000000000").form().name()).isEqualTo(TimeForms.EPOCH_SECONDS);
+        assertThat(resolve("2010-01-01 00:00:00", "2010-01-01 00:01:00").form().name())
+                .isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS]");
+        // Where several forms read it, nothing is plausible either way, so the model is asked
+        assertThat(resolve("01/02/2010 00:00:00").problem()).contains("can be read more than one way");
+    }
+
+    @Test
+    void aTimeNoFormReadsIsReportedWithAnExample() {
+        assertThat(resolve("20260921091500", "yesterday").problem())
+                .startsWith("None of the time forms Stroom knows reads every time in the sample, such as "
+                            + "\"yesterday\"");
+    }
+
+    @Test
+    void noTimesAtAllIsReported() {
+        assertThat(TimeForms.resolve(List.of(), RECEIVED_MS, null).problem()).startsWith("No record of the sample");
+    }
+
+    @Test
+    void withoutAReceivedTimeNothingIsNarrowed() {
+        assertThat(TimeForms.resolve(List.of("1000000000"), null, null).form().name())
+                .describedAs("2001, which a received time in 2026 would rule out")
+                .isEqualTo(TimeForms.EPOCH_SECONDS);
+    }
+
+    private static String read(final String form, final String time) {
+        return TimeForms.read(TimeForms.named(form).orElseThrow(), time, RECEIVED).orElseThrow().toString();
+    }
+
+    private static Resolution resolve(final String... times) {
+        return TimeForms.resolve(List.of(times), RECEIVED_MS, null);
+    }
+}

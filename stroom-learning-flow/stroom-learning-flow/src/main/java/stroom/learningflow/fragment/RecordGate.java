@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.sax.TransformerHandler;
 import javax.xml.transform.stream.StreamResult;
@@ -185,6 +186,10 @@ public final class RecordGate implements ContentHandler {
             if (reason != null) {
                 skipReasons.add(reason);
             }
+        } else if (depth == 2 && DeclaredSkips.isUnexpected(uri, localName)) {
+            // Nothing inside the marker is kept; the record falls short as soon as it is seen
+            skipping = 1;
+            unexpected(DeclaredSkips.reason(atts));
         } else {
             if (depth == 2) {
                 record = new SimpleEventListBuilder();
@@ -261,6 +266,21 @@ public final class RecordGate implements ContentHandler {
             for (final Event event : events) {
                 event.fire(downstream);
             }
+        }
+    }
+
+    /// Judges a record the translation marked as holding something it was not learned for. It falls short
+    /// whatever the judge's checks are; where the judge stops, the run stops with the record as the parser
+    /// cut it held, so that the session that relearns is shown it.
+    private void unexpected(final String reason) {
+        final int index = records;
+        final Supplier<Optional<String>> parsed = () -> parsedAt.apply(index);
+        final Verdict verdict = judge.unexpected(index, reason, parsed);
+        records++;
+        totals += verdict.score();
+        if (judge.stops()) {
+            throw new RecordShortfall(index, verdict, DeclaredSkips.unexpectedReason(verdict).orElse(""),
+                    parsed.get().orElse(null));
         }
     }
 

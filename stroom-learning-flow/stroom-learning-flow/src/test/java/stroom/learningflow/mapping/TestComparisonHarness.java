@@ -48,9 +48,27 @@ class TestComparisonHarness {
         for (final Feed feed : ComparisonHarness.feeds()) {
             if (feed.reference() != null) {
                 assertThat(feed.records()).as(feed.name()).hasSize(ComparisonHarness.cores(
-                        stroom.learningflow.scenario.Scenarios.resource(feed.reference())).size());
+                        feed.referenceText()).size());
             }
         }
+    }
+
+    /// The demo feed's date and time are separate fields, joined by the mapping's time and read in the one
+    /// form both settle on, which must make the reference events' times.
+    @Test
+    void aMappingJoiningADateAndATimeMatchesTheDemoFeedsReferenceEvents() {
+        final Feed feed = ComparisonHarness.feeds().stream()
+                .filter(candidate -> candidate.name().equals("demo-csv-records"))
+                .findFirst()
+                .orElseThrow();
+
+        final String mapping = ComparisonHarness.resource(
+                "/stroom/learningflow/mapping/corpus/demo-csv-records.mapping.json");
+        final Judged judged = ComparisonHarness.judge(Arm.MAPPING, feed, fenced(mapping));
+
+        assertThat(judged.feedback()).isEmpty();
+        assertThat(judged.valid()).isTrue();
+        assertThat(ComparisonHarness.matchesReference(feed, judged.stylesheet())).contains(true);
     }
 
     @Test

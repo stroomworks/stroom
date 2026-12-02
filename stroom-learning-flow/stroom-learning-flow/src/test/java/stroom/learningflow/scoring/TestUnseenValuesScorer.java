@@ -21,8 +21,10 @@ import stroom.learningflow.extraction.NodeFixture;
 import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.mapping.EmbeddedMapping;
+import stroom.learningflow.mapping.Mapping;
 import stroom.learningflow.mapping.MappingCompiler;
 import stroom.learningflow.mapping.MappingReader;
+import stroom.learningflow.mapping.MappingValidator;
 import stroom.learningflow.mapping.TargetProfile;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.transformation.StandInXsltStep;
@@ -59,7 +61,7 @@ class TestUnseenValuesScorer {
             record("20260921091744", "ERIN", "TSO01", "LOGOFF", "GRANTED", "NORMAL END"));
 
     @Test
-    void tablesThatSkipAnUnseenValueAreHeldToIt() {
+    void aRecordHoldingAnUnseenValueIsMarkedUnexpected() {
         final Score score = score(compiled(MAPPING)).orElseThrow();
 
         assertThat(score.type()).isEqualTo(Check.UNSEEN);
@@ -68,7 +70,7 @@ class TestUnseenValuesScorer {
     }
 
     /// The transform may be given a whole document of records at once. Changing one record's field then
-    /// skips that record while the others still become events, which is right, and must not be taken for
+    /// marks that record unexpected while the others still become events, which is right, and must not be taken for
     /// the record becoming an event.
     @Test
     void aWholeDocumentOfRecordsIsJudgedOnTheOneRecordThatChanged() {
@@ -85,16 +87,14 @@ class TestUnseenValuesScorer {
         assertThat(score.value()).isEqualTo(1.0);
     }
 
-    /// Two tables read the action: one skips a value it has not seen, the other gives a stated value. The
-    /// record is skipped, as the first declares, and that is right for both: the second is not judged on a
-    /// record the first has already skipped.
+    /// Two tables read the action. A value neither has seen reaches both, and the one record marked
+    /// unexpected is right for both.
     @Test
     void twoTablesOnOneFieldAreJudgedTogether() {
         final String twoTables = MAPPING
                 .replace("\"tables\": {", """
                         "tables": {
-                            "typeId": { "from": "$action", "rows": { "LOGON": "Sign-on", "LOGOFF": "Sign-off" },
-                                        "otherwise": { "value": "Other" } },""")
+                            "typeId": { "from": "$action", "rows": { "LOGON": "Sign-on", "LOGOFF": "Sign-off" } },""")
                 .replace("\"EventDetail/TypeId\": \"$action\"", "\"EventDetail/TypeId\": \"$typeId\"");
 
         final Score score = score(compiled(twoTables)).orElseThrow();
@@ -104,7 +104,7 @@ class TestUnseenValuesScorer {
     }
 
     /// A table only the logon kind uses is not reached by a logoff record, whose event does not use it, so
-    /// changing that record's result is not taken for the table failing to skip it.
+    /// changing that record's result is not taken for the table failing to mark it.
     @Test
     void aTableOneKindUsesIsJudgedOnlyOnThatKindsRecords() {
         final String kinds = """
@@ -118,11 +118,10 @@ class TestUnseenValuesScorer {
                     "result": "normalize-space(data[@name='result']/@value)"
                   },
                   "tables": {
-                    "granted": { "from": "$result", "rows": { "GRANTED": "true", "DENIED": "false" },
-                                 "otherwise": { "skip": "a result the sample did not hold" } }
+                    "granted": { "from": "$result", "rows": { "GRANTED": "true", "DENIED": "false" } }
                   },
+                  "time": { "from": "$time" },
                   "event": {
-                    "EventTime/TimeCreated": "stroom:format-date($time, 'yyyyMMddHHmmss')",
                     "EventSource/System/Name": "'Mainframe'",
                     "EventSource/System/Environment": "'Test'",
                     "EventSource/Generator": "'Sign-on log'",
@@ -138,8 +137,7 @@ class TestUnseenValuesScorer {
                       "event": { "EventDetail/Authenticate/Action": "'Logon'",
                                  "EventDetail/Authenticate/User/Id": "$user",
                                  "EventDetail/Authenticate/Outcome/Success": "$granted" } }
-                  ],
-                  "unmatched": { "skip": "an action the sample did not hold" }
+                  ]
                 }
                 """;
         // A logoff record first, so that the table would be reached first on a record whose kind does not use it
@@ -155,16 +153,8 @@ class TestUnseenValuesScorer {
     }
 
     @Test
-    void aTableThatGivesAStatedValueIsHeldToThatValue() {
-        final String stated = MAPPING.replace("{ \"skip\": \"an action the sample did not hold\" }",
-                "{ \"value\": \"Logon\" }");
-
-        assertThat(score(compiled(stated)).orElseThrow().value()).isEqualTo(1.0);
-    }
-
-    @Test
     void aStylesheetEditedByHandSinceItWasCompiledFails() {
-        // Edited to give an unseen action a meaning, which its mapping declares skipped
+        // Edited to give an unseen action a meaning, where its mapping relearns
         final String edited = compiled(MAPPING).replace(" else ()\"/>", " else 'Logon'\"/>");
 
         final Score score = score(edited).orElseThrow();
@@ -177,19 +167,19 @@ class TestUnseenValuesScorer {
     void aStylesheetThatDoesNotDoWhatItsMappingDeclaresFails() {
         // The same edit with its digest left matching, as a broken compiler would write it: the check catches
         // what the stylesheet does, not only whether it was edited
-        final String stylesheet = MappingCompiler.compile(MappingReader.read(MAPPING).mapping(), PROFILE)
+        final String stylesheet = MappingCompiler.compile(settled(MAPPING), PROFILE)
                 .replace(" else ()\"/>", " else 'Logon'\"/>");
 
         final Score score = score(EmbeddedMapping.embed(stylesheet, MAPPING)).orElseThrow();
 
         assertThat(messages(score)).anySatisfy(message -> assertThat(message)
-                .contains("declares the record skipped, but the translation wrote an event"));
+                .contains("should be marked Unexpected, but the translation wrote an event"));
         assertThat(score.value()).isLessThan(1.0);
     }
 
     @Test
     void aStylesheetLearnedAsXsltHasNothingToMeasure() {
-        final String plain = MappingCompiler.compile(MappingReader.read(MAPPING).mapping(), PROFILE);
+        final String plain = MappingCompiler.compile(settled(MAPPING), PROFILE);
 
         assertThat(score(plain)).isEmpty();
     }
@@ -197,7 +187,12 @@ class TestUnseenValuesScorer {
     private static String compiled(final String json) {
         final MappingReader.Read read = MappingReader.read(json);
         assertThat(read.problems()).isEmpty();
-        return EmbeddedMapping.embed(MappingCompiler.compile(read.mapping(), PROFILE), json);
+        return EmbeddedMapping.embed(MappingCompiler.compile(settled(json), PROFILE), json);
+    }
+
+    /// A mapping with how its times are written settled from the records the check is run on.
+    private static Mapping settled(final String json) {
+        return MappingValidator.settled(MappingReader.read(json).mapping(), RECORDS, null);
     }
 
     private static Optional<Score> score(final String stylesheet) {

@@ -36,16 +36,29 @@ import java.util.regex.Pattern;
 /// The stylesheet has one template for the record. In it, each value and each table becomes a variable, in
 /// the order the mapping wrote them, so the XPath the model wrote is copied in unchanged and reads as a
 /// person's would. A table becomes the `if … else if … else` chain the model is not allowed to write
-/// itself, ending in the table's `otherwise`. Where a table's `otherwise` skips, a record whose value no row
-/// matches is declared skipped ([DeclaredSkips]) with the table's reason, instead of becoming an event.
+/// itself, ending in an empty sequence. A record whose value no row of a table its event uses matches, or
+/// that no kind matches, is marked unexpected ([DeclaredSkips#UNEXPECTED]) instead of becoming an event: the
+/// sample did not show it, so serving holds the stream and relearns rather than guess. A kind that skips
+/// describes records the sample did show, and is declared skipped ([DeclaredSkips]) with its reason.
 ///
 /// The event is written in the order its schema requires, whatever order the mapping listed its paths in,
 /// and an element whose value is empty is left out rather than written empty.
+///
+/// The record's time is read with `stroom:format-date` in the form settled from the sample ([TimeForms]),
+/// in the stream's resolved time zone (`stroom:meta('ResolvedTimeZone')`, UTC where there is none) unless
+/// the time carries its own offset. A record with no time, or one written in another form, is marked
+/// unexpected: the call is guarded by what the form looks like, so it is never made on a time it cannot
+/// read.
 ///
 /// The compiler trusts its input: a mapping must have passed [MappingValidator] first. The stylesheet
 /// declares no `xsl:mode`, because every learned stylesheet is made strict about template ties when it is
 /// run (`TemplateTies`).
 public final class MappingCompiler {
+
+    /// The variable holding the record's time as `EventTime/TimeCreated` takes it.
+    private static final String TIME = "lfm:time";
+    /// The variable holding the record's time as the record writes it.
+    private static final String TIME_IN = "lfm:time.in";
 
     /// The namespace of the compiler's own names (its internal variables, and the embedded mapping), so that
     /// none of them can clash with a name the mapping chose.
@@ -109,6 +122,10 @@ public final class MappingCompiler {
             variable(in, "lfm:from." + name, joined(table.from()), out);
             variable(in, name, chain(name, table), out);
         });
+        if (mapping.time() != null) {
+            variable(in, TIME_IN, "normalize-space(" + joined(mapping.time().from()) + ")", out);
+            variable(in, TIME, time(mapping.time()), out);
+        }
         // One variable per slot, the shared part's first, then each kind's
         final Map<String, String> shared = slotVariables(mapping.event(), "", mapping, in, out);
         if (mapping.kinds().isEmpty()) {
@@ -131,7 +148,7 @@ public final class MappingCompiler {
                 out.append(in).append(INDENT).append("</xsl:when>\n");
             }
             out.append(in).append(INDENT).append("<xsl:otherwise>\n");
-            skipped(in + INDENT.repeat(2), "unmatched: " + mapping.unmatched().skip(), out);
+            unexpected(in + INDENT.repeat(2), "no kind matches the record", out);
             out.append(in).append(INDENT).append("</xsl:otherwise>\n")
                     .append(in).append("</xsl:choose>\n");
         }
@@ -158,39 +175,63 @@ public final class MappingCompiler {
         return slots;
     }
 
-    /// Writes one event, first declaring the record skipped where a table it uses has no row for the
-    /// record's value and its `otherwise` skips.
+    /// Writes one event, first marking the record unexpected where a table it uses has no row for the
+    /// record's value.
     private static void event(final Mapping mapping,
                               final TargetProfile profile,
                               final Map<String, Slot> event,
                               final Map<String, String> slots,
                               final String in,
                               final StringBuilder out) {
-        final Node tree = tree(event, profile);
-        final List<String> skipping = new ArrayList<>();
-        for (final Map.Entry<String, Table> table : mapping.tables().entrySet()) {
-            if (table.getValue().otherwise().skips() && uses(event, table.getKey())) {
-                skipping.add(table.getKey());
+        final Map<String, Slot> written = new LinkedHashMap<>(event);
+        final Map<String, String> variables = new LinkedHashMap<>(slots);
+        if (mapping.time() != null) {
+            written.put(Mapping.TIME_PATH, Slot.of("$" + TIME));
+            variables.put(Mapping.TIME_PATH, TIME);
+        }
+        final Node tree = tree(written, profile);
+        final List<String> used = new ArrayList<>();
+        for (final String table : mapping.tables().keySet()) {
+            if (uses(event, table)) {
+                used.add(table);
             }
         }
-        if (skipping.isEmpty()) {
-            write(tree, slots, in, out);
+        if (used.isEmpty() && mapping.time() == null) {
+            write(tree, variables, in, out);
             return;
         }
         out.append(in).append("<xsl:choose>\n");
-        for (final String name : skipping) {
-            final Table table = mapping.tables().get(name);
+        if (mapping.time() != null) {
+            out.append(in).append(INDENT).append("<xsl:when test=\"$").append(TIME_IN).append(" = ''\">\n");
+            unexpected(in + INDENT.repeat(2), "the record has no time", out);
+            out.append(in).append(INDENT).append("</xsl:when>\n")
+                    .append(in).append(INDENT).append("<xsl:when test=\"$").append(TIME).append(" = ''\">\n")
+                    .append(in).append(INDENT.repeat(2)).append("<").append(DeclaredSkips.UNEXPECTED)
+                    .append(" xmlns=\"").append(DeclaredSkips.NAMESPACE).append("\" reason=\"")
+                    .append(attribute(template("the time \""))).append("{$").append(TIME_IN).append("}")
+                    .append(attribute(template("\" is not written as " + mapping.time().pattern())))
+                    .append("\"/>\n")
+                    .append(in).append(INDENT).append("</xsl:when>\n");
+        }
+        for (final String name : used) {
             out.append(in).append(INDENT).append("<xsl:when test=\"empty($").append(name).append(")\">\n")
-                    .append(in).append(INDENT.repeat(2)).append("<Skipped xmlns=\"").append(DeclaredSkips.NAMESPACE)
-                    .append("\" reason=\"").append(attribute(template("table " + name + ": "
-                                                                      + table.otherwise().skip() + " (")))
-                    .append("{$lfm:from.").append(name).append("})\"/>\n")
+                    .append(in).append(INDENT.repeat(2)).append("<").append(DeclaredSkips.UNEXPECTED)
+                    .append(" xmlns=\"").append(DeclaredSkips.NAMESPACE)
+                    .append("\" reason=\"").append(attribute(template("table " + name + " has no row for \"")))
+                    .append("{$lfm:from.").append(name).append("}").append(attribute("\""))
+                    .append("\"/>\n")
                     .append(in).append(INDENT).append("</xsl:when>\n");
         }
         out.append(in).append(INDENT).append("<xsl:otherwise>\n");
-        write(tree, slots, in + INDENT.repeat(2), out);
+        write(tree, variables, in + INDENT.repeat(2), out);
         out.append(in).append(INDENT).append("</xsl:otherwise>\n")
                 .append(in).append("</xsl:choose>\n");
+    }
+
+    private static void unexpected(final String in, final String reason, final StringBuilder out) {
+        out.append(in).append("<").append(DeclaredSkips.UNEXPECTED).append(" xmlns=\"")
+                .append(DeclaredSkips.NAMESPACE).append("\" reason=\"").append(attribute(template(reason)))
+                .append("\"/>\n");
     }
 
     private static void skipped(final String in, final String reason, final StringBuilder out) {
@@ -295,6 +336,28 @@ public final class MappingCompiler {
                 : at;
     }
 
+    /// What reads the record's time: `stroom:format-date` in the settled form, guarded by what a time in that
+    /// form looks like, giving an empty string for a time it cannot read.
+    private static String time(final Mapping.Time time) {
+        if (time.pattern() == null) {
+            throw new IllegalArgumentException("The time's form must be settled from the sample before the "
+                                               + "mapping is compiled");
+        }
+        final TimeForms.Form form = TimeForms.named(time.pattern())
+                .orElseThrow(() -> new IllegalArgumentException("No time form is called " + time.pattern()));
+        final String in = "$" + TIME_IN;
+        final String read;
+        if (TimeForms.EPOCH_MILLIS.equals(form.name())) {
+            read = "stroom:format-date(" + in + ")";
+        } else if (TimeForms.EPOCH_SECONDS.equals(form.name())) {
+            read = "stroom:format-date(string(xs:integer(round(number(" + in + ") * 1000))))";
+        } else {
+            read = "stroom:format-date(" + in + ", " + literal(form.name())
+                   + ", (stroom:meta('ResolvedTimeZone')[. != ''], 'UTC')[1])";
+        }
+        return "if (matches(" + in + ", " + literal(form.xpathGuard()) + ")) then string(" + read + ") else ''";
+    }
+
     /// The `if … else if … else` a table means.
     private static String chain(final String name, final Table table) {
         final String from = "$lfm:from." + name;
@@ -306,9 +369,7 @@ public final class MappingCompiler {
             };
             chain.append("if (").append(test).append(") then ").append(literal(row.getValue())).append(" else ");
         }
-        chain.append(table.otherwise().skips()
-                ? "()"
-                : literal(table.otherwise().value()));
+        chain.append("()");
         return chain.toString();
     }
 

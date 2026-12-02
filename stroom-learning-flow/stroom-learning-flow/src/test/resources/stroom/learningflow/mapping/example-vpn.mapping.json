@@ -10,17 +10,15 @@
   "tables": {
     "action": {
       "from": "$event",
-      "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" },
-      "otherwise": { "skip": "an event the sample did not hold" }
+      "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" }
     },
     "success": {
       "from": "$status",
-      "rows": { "OK": "true", "FAIL": "false" },
-      "otherwise": { "skip": "a status the sample did not hold" }
+      "rows": { "OK": "true", "FAIL": "false" }
     }
   },
+  "time": { "from": "$when" },
   "event": {
-    "EventTime/TimeCreated": "stroom:format-date($when, 'yyyy-MM-dd HH:mm:ss')",
     "EventSource/System/Name": "'Remote access'",
     "EventSource/System/Environment": "'Production'",
     "EventSource/Generator": "'VPN gateway log'",

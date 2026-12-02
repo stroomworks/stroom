@@ -142,20 +142,28 @@ public final class StroomStandIns {
                 .parseCaseInsensitive()
                 .appendPattern(pattern);
         // Fields the pattern does not read are taken from the stream's received time, so that a syslog
-        // date without a year means the same thing when it is judged and when it is served.
+        // date without a year means the same thing when it is judged and when it is served. The received time
+        // is only asked for where a field is missing, as the real function only needs it then.
         final DateTimeFormatter probe = builder.toFormatter(LOCALE);
-        final ZonedDateTime reference = java.time.Instant.ofEpochMilli(facts.requireReceivedMs())
-                .atZone(zoneId);
+        ZonedDateTime reference = null;
         for (final ChronoField field : List.of(ChronoField.YEAR, ChronoField.MONTH_OF_YEAR,
                 ChronoField.DAY_OF_MONTH, ChronoField.HOUR_OF_DAY, ChronoField.MINUTE_OF_HOUR,
                 ChronoField.SECOND_OF_MINUTE, ChronoField.MILLI_OF_SECOND)) {
             if (!reads(probe, value, field)) {
+                if (reference == null && (field == ChronoField.YEAR || field == ChronoField.MONTH_OF_YEAR
+                                          || field == ChronoField.DAY_OF_MONTH)) {
+                    reference = java.time.Instant.ofEpochMilli(facts.requireReceivedMs()).atZone(zoneId);
+                }
                 builder.parseDefaulting(field, field == ChronoField.YEAR
                         ? reference.get(ChronoField.YEAR)
                         : defaultOf(field, reference));
             }
         }
         final TemporalAccessor parsed = builder.toFormatter(LOCALE).parse(value);
+        // An offset the time carries wins over the zone, as it does in the real function
+        final ZoneId zone = parsed.isSupported(ChronoField.OFFSET_SECONDS)
+                ? ZoneOffset.ofTotalSeconds(parsed.get(ChronoField.OFFSET_SECONDS))
+                : zoneId;
         return ZonedDateTime.of(
                 parsed.get(ChronoField.YEAR),
                 parsed.get(ChronoField.MONTH_OF_YEAR),
@@ -164,7 +172,7 @@ public final class StroomStandIns {
                 parsed.get(ChronoField.MINUTE_OF_HOUR),
                 parsed.get(ChronoField.SECOND_OF_MINUTE),
                 parsed.get(ChronoField.MILLI_OF_SECOND) * 1_000_000,
-                zoneId).toInstant().toEpochMilli();
+                zone).toInstant().toEpochMilli();
     }
 
     private static long defaultOf(final ChronoField field, final ZonedDateTime reference) {

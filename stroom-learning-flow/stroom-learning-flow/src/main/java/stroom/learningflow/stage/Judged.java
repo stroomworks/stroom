@@ -68,9 +68,24 @@ record Judged(String output, List<Verdict> verdicts, double score, int records,
     /// it. There is no output, since nothing was kept, and the stream is not read again. It scores zero: a
     /// stream with a record short of the bar did not clear it, and a candidate that clears the floor must
     /// not be kept out by the mean score of the records before the one that failed.
+    ///
+    /// Where the record was held (one the translation marked unexpected), it is kept as evidence and held
+    /// for the session, which may not otherwise see it.
     static Judged shortOf(final ServedStream served, final RecordShortfall shortfall) {
-        return new Judged(null, List.of(shortfall.verdict()), 0.0, served.records(),
-                null, served.diagnostics(), Set.of(shortfall.index()));
+        if (shortfall.parsed() == null) {
+            return new Judged(null, List.of(shortfall.verdict()), 0.0, served.records(),
+                    null, served.diagnostics(), Set.of(shortfall.index()));
+        }
+        // The record is held, as a stopped run's is, so that the next question's candidates are judged on
+        // it: the stream's opening sample need not contain it
+        final List<StoredError> evidence = new ArrayList<>();
+        evidence.add(new StoredError(Severity.ERROR, null, Stage.STAGE, "Record " + (shortfall.index() + 1)
+                                                                        + " fell short of the bar. The record "
+                                                                        + "as the parser cut it:\n"
+                                                                        + shortfall.parsed()));
+        evidence.addAll(served.diagnostics());
+        return new Judged(null, List.of(shortfall.verdict()), 0.0, served.records(), null,
+                List.copyOf(evidence), Set.of(shortfall.index()), List.of(shortfall.parsed()));
     }
 
     /// Judges a served stream whose **input** was not all accounted for: the parser read nothing, or read

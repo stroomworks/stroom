@@ -9,12 +9,11 @@
   "tables": {
     "logonType": {
       "from": "EventData/Data[@Name='LogonType']",
-      "rows": { "2": "Interactive", "3": "Network" },
-      "otherwise": { "value": "Other" }
+      "rows": { "2": "Interactive", "3": "Network" }
     }
   },
+  "time": { "from": "System/TimeCreated/@SystemTime" },
   "event": {
-    "EventTime/TimeCreated": "concat(substring(System/TimeCreated/@SystemTime, 1, 23), 'Z')",
     "EventSource/System/Name": "'Windows Security'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Microsoft-Windows-Security-Auditing'",
@@ -56,6 +55,5 @@
         "EventDetail/Process/ProcessId": "EventData/Data[@Name='NewProcessId']"
       }
     }
-  ],
-  "unmatched": { "skip": "an event ID the sample did not hold" }
+  ]
 }

@@ -16,13 +16,13 @@
 
 package stroom.learningflow.mapping;
 
-import stroom.learningflow.mapping.Mapping.Fallback;
 import stroom.learningflow.mapping.Mapping.Input;
 import stroom.learningflow.mapping.Mapping.InputKind;
 import stroom.learningflow.mapping.Mapping.Kind;
 import stroom.learningflow.mapping.Mapping.Match;
 import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
+import stroom.learningflow.mapping.Mapping.Time;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -55,10 +55,13 @@ public final class MappingReader {
 
     /// The parts a mapping may have in this version of the language.
     private static final Set<String> PARTS = Set.of("input", "record", "values", "tables", "event", "kinds",
-            "unmatched");
+            "unmatched", "time");
     /// Parts the language will have, but does not yet.
     private static final Set<String> LATER = Set.of("patterns", "noValue");
     private static final Set<String> KIND_PARTS = Set.of("name", "when", "event", "skip");
+    /// The only thing `otherwise` and `unmatched` may say.
+    private static final String RELEARN = "relearn";
+    private static final Set<String> TIME_PARTS = Set.of("from", "pattern");
     private static final Set<String> TABLE_PARTS = Set.of("from", "match", "rows", "otherwise");
     /// A name a value or table may have: it becomes an XSLT variable, so it must be an XML name without a
     /// colon.
@@ -107,7 +110,8 @@ public final class MappingReader {
         final List<Kind> kinds = kinds(root.get("kinds"), problems);
         final Map<String, Slot> event = slots(root.get("event"), kinds.isEmpty() && !root.has("kinds"), problems,
                 "event");
-        final Fallback unmatched = unmatched(root.get("unmatched"), root.has("kinds"), problems);
+        relearn(root.get("unmatched"), MappingProblem.pointer("unmatched"), "a record no kind matches", problems);
+        final Time time = time(root.get("time"), problems);
         for (final String name : tables.keySet()) {
             if (values.containsKey(name)) {
                 problems.add(new MappingProblem(MappingProblem.pointer("tables", name), "A value is also "
@@ -117,7 +121,7 @@ public final class MappingReader {
         if (!problems.isEmpty() || input == null || record == null) {
             return new Read(null, problems);
         }
-        return new Read(new Mapping(input, record, values, tables, event, kinds, unmatched), List.of());
+        return new Read(new Mapping(input, record, values, tables, event, kinds, time), List.of());
     }
 
     private static Input input(final JsonNode node, final List<MappingProblem> problems) {
@@ -173,7 +177,7 @@ public final class MappingReader {
         if (!node.isObject()) {
             problems.add(new MappingProblem(MappingProblem.pointer("tables"), "\"tables\" is an object of "
                     + "names and tables, e.g. {\"authAction\": {\"from\": \"$action\", \"rows\": {\"LOGON\": "
-                    + "\"Logon\"}, \"otherwise\": {\"skip\": \"an action the sample did not hold\"}}}."));
+                    + "\"Logon\"}}}."));
             return tables;
         }
         node.properties().forEach(field -> {
@@ -187,8 +191,7 @@ public final class MappingReader {
     private static Optional<Table> table(final JsonNode node, final String name, final List<MappingProblem> problems) {
         final String at = MappingProblem.pointer("tables", name);
         if (!node.isObject()) {
-            problems.add(new MappingProblem(at, "A table is an object with \"from\", \"rows\" and "
-                                                + "\"otherwise\"."));
+            problems.add(new MappingProblem(at, "A table is an object with \"from\" and \"rows\"."));
             return Optional.empty();
         }
         final int before = problems.size();
@@ -196,19 +199,20 @@ public final class MappingReader {
             final String part = entry.getKey();
             if (!TABLE_PARTS.contains(part)) {
                 problems.add(new MappingProblem(MappingProblem.pointer("tables", name, part), "\"" + part
-                        + "\" is not part of a table. A table has \"from\", \"match\", \"rows\" and "
-                        + "\"otherwise\"."));
+                        + "\" is not part of a table. A table has \"from\", \"rows\" and, where it is not "
+                        + "\"equals\", \"match\"."));
             }
         }
         final String from = text(node.get("from"), MappingProblem.pointer("tables", name, "from"),
                 "the value the table reads, e.g. \"$action\"", problems);
         final Match match = match(node.get("match"), name, problems);
         final Map<String, String> rows = rows(node.get("rows"), name, problems);
-        final Fallback otherwise = otherwise(node.get("otherwise"), name, problems);
-        if (problems.size() > before || from == null || match == null || otherwise == null) {
+        relearn(node.get("otherwise"), MappingProblem.pointer("tables", name, "otherwise"),
+                "a value no row matches", problems);
+        if (problems.size() > before || from == null || match == null) {
             return Optional.empty();
         }
-        return Optional.of(new Table(from, match, rows, otherwise));
+        return Optional.of(new Table(from, match, rows));
     }
 
     private static Match match(final JsonNode node, final String table, final List<MappingProblem> problems) {
@@ -251,32 +255,59 @@ public final class MappingReader {
         return rows;
     }
 
-    private static Fallback otherwise(final JsonNode node,
-                                      final String table,
-                                      final List<MappingProblem> problems) {
-        final String at = MappingProblem.pointer("tables", table, "otherwise");
-        final String how = "Say what a value the sample did not hold means: {\"skip\": \"why\"} to declare the "
-                           + "record skipped, or {\"value\": \"…\"} to give a stated value. Skip unless you are "
-                           + "sure what an unseen value means.";
+    /// Reads where a record's time is: `{"from": "…"}`, with a `"pattern"` only where the model was asked
+    /// to choose one.
+    private static Time time(final JsonNode node, final List<MappingProblem> problems) {
         if (node == null) {
-            problems.add(new MappingProblem(at, "The table has no \"otherwise\". " + how));
             return null;
         }
-        if (!node.isObject() || node.size() != 1 || !(node.has("skip") || node.has("value"))
-            || !node.elements().next().isValueNode() || node.elements().next().isNull()) {
-            problems.add(new MappingProblem(at, "\"otherwise\" has exactly one of \"skip\" or \"value\". " + how));
+        final String at = MappingProblem.pointer("time");
+        final String how = "\"time\" says which field holds the time, exactly as written, e.g. {\"from\": "
+                           + "\"data[@name='time']/@value\"}. Stroom works out how it is written, its year and "
+                           + "its time zone.";
+        if (!node.isObject()) {
+            problems.add(new MappingProblem(at, how));
             return null;
         }
-        if (node.has("skip")) {
-            final String reason = node.get("skip").asText().strip();
-            if (reason.isEmpty()) {
-                problems.add(new MappingProblem(at, "Give the reason a record is skipped, e.g. {\"skip\": \"an "
-                        + "action the sample did not hold\"}."));
-                return null;
+        for (final Map.Entry<String, JsonNode> entry : node.properties()) {
+            if (!TIME_PARTS.contains(entry.getKey())) {
+                problems.add(new MappingProblem(MappingProblem.pointer("time", entry.getKey()), "\""
+                        + entry.getKey() + "\" is not part of \"time\". " + how));
             }
-            return Fallback.skip(reason);
         }
-        return Fallback.value(node.get("value").asText());
+        final String from = text(node.get("from"), MappingProblem.pointer("time", "from"),
+                "the field that holds the time, e.g. \"data[@name='time']/@value\"", problems);
+        final JsonNode pattern = node.get("pattern");
+        if (pattern != null && (!pattern.isTextual() || pattern.asText().isBlank())) {
+            problems.add(new MappingProblem(MappingProblem.pointer("time", "pattern"), "\"pattern\" is one of "
+                    + "the forms Stroom offered, as text. Leave it out unless Stroom asked you to choose."));
+            return null;
+        }
+        return from == null
+                ? null
+                : new Time(from, pattern == null
+                        ? null
+                        : pattern.asText());
+    }
+
+    /// Checks an `otherwise` or `unmatched`, which may be left out and is otherwise always "relearn": the
+    /// sample did not show what it covers, so the mapping does not guess. A mapping written for the older
+    /// language, which skipped or gave a value, is told why that has gone.
+    ///
+    /// @param node     The part, or null where it is left out.
+    /// @param at       Its pointer.
+    /// @param covers   What it covers, e.g. "a value no row matches".
+    /// @param problems Where problems go.
+    private static void relearn(final JsonNode node,
+                                final String at,
+                                final String covers,
+                                final List<MappingProblem> problems) {
+        if (node == null || (node.isTextual() && RELEARN.equals(node.asText().strip()))) {
+            return;
+        }
+        problems.add(new MappingProblem(at, "What becomes of " + covers + " is not yours to decide: the sample "
+                + "did not show it, so Stroom holds the stream and relearns with it. Leave this out, or write \""
+                + RELEARN + "\". Describe every value and record the sample holds."));
     }
 
     /// Reads an object of event-logging paths and what each holds.
@@ -379,24 +410,6 @@ public final class MappingReader {
         return kinds;
     }
 
-    private static Fallback unmatched(final JsonNode node, final boolean kinds, final List<MappingProblem> problems) {
-        final String at = MappingProblem.pointer("unmatched");
-        if (!kinds) {
-            if (node != null) {
-                problems.add(new MappingProblem(at, "\"unmatched\" says what a record no kind matches becomes, "
-                        + "so it needs \"kinds\"."));
-            }
-            return null;
-        }
-        if (node == null || !node.isObject() || node.size() != 1 || !node.has("skip")
-            || !node.get("skip").isTextual() || node.get("skip").asText().isBlank()) {
-            problems.add(new MappingProblem(at, "With kinds, say what a record no kind matches becomes: "
-                    + "{\"skip\": \"why\"}, e.g. {\"skip\": \"a kind of record the sample did not hold\"}."));
-            return null;
-        }
-        return Fallback.skip(node.get("skip").asText().strip());
-    }
-
     private static void name(final String name, final String at, final List<MappingProblem> problems) {
         if (!NAME.matcher(name).matches()) {
             problems.add(new MappingProblem(at, "\"" + name + "\" cannot be a name: it is used as $" + name
@@ -416,7 +429,7 @@ public final class MappingReader {
     }
 
     private static List<String> ordered(final Set<String> parts) {
-        return List.of("input", "record", "values", "tables", "event", "kinds", "unmatched").stream()
+        return List.of("input", "record", "values", "tables", "event", "time", "kinds", "unmatched").stream()
                 .filter(parts::contains)
                 .toList();
     }

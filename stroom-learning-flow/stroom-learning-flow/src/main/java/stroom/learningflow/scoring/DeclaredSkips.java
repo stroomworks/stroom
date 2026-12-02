@@ -16,6 +16,13 @@
 
 package stroom.learningflow.scoring;
 
+import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckSetting;
+import stroom.learningflow.shared.CheckState;
+import stroom.util.shared.ElementId;
+import stroom.util.shared.Severity;
+import stroom.util.shared.StoredError;
+
 import org.xml.sax.Attributes;
 import org.xml.sax.ContentHandler;
 import org.xml.sax.Locator;
@@ -23,6 +30,9 @@ import org.xml.sax.SAXException;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 /// Defines how a translation declares that a record is deliberately not an event, and provides helpers to
 /// recognise and remove those declarations.
@@ -46,6 +56,19 @@ import java.util.Deque;
 /// The marker never leaves the module: it is counted beside the events, ignored by the Schema-valid
 /// check, and dropped before the writer, so nothing downstream sees it.
 ///
+/// A second marker, in the same namespace, says the opposite: that a record holds something the
+/// translation was **not** learned for, such as a code no row of a mapping's table matches:
+///
+/// ```xml
+/// <Unexpected xmlns="learningflow:skips" reason="authAction: no row for &quot;CONNECT&quot;"/>
+/// ```
+///
+/// A skip describes a record the sample showed, so it is expected and quiet. An unexpected record is a
+/// guess the translation refuses to make: while serving, it falls short of the bar like a record that
+/// failed a gate, which holds the stream and starts relearning with the record in the sample
+/// ([#unexpectedVerdict]). It is neither an event nor a skip, so a learning run whose own sample reaches
+/// one fails the completeness check.
+///
 /// **It is a gap in the completeness check that the model controls**, and there is deliberately no limit
 /// on how much of a stream may be skipped. The count is shown instead (in the conversation, on the
 /// Learning Status tab and beside the event count on the stream's output row), so that a person approving
@@ -63,6 +86,15 @@ public final class DeclaredSkips {
 
     /// The marker as the prompt describes it and messages quote it.
     public static final String MARKUP = "<" + ELEMENT + " xmlns=\"" + NAMESPACE + "\" reason=\"...\"/>";
+    /// The local name of the marker for a record the translation was not learned for.
+    public static final String UNEXPECTED = "Unexpected";
+
+    private static final ElementId UNEXPECTED_ID = new ElementId(UNEXPECTED);
+    private static final String UNEXPECTED_PREFIX = "The record holds something the translation was not "
+                                                    + "learned for: ";
+    private static final String UNEXPECTED_ADVICE = ". It is in the sample now: describe it (a row for the "
+                                                    + "value, or a kind for the record) and keep what already "
+                                                    + "worked as it is.";
 
     private DeclaredSkips() {
     }
@@ -76,6 +108,43 @@ public final class DeclaredSkips {
         return NAMESPACE.equals(uri) && ELEMENT.equals(localName);
     }
 
+    /// Whether an element is the marker for a record the translation was not learned for.
+    ///
+    /// @param uri       An element's namespace, which may be null or empty.
+    /// @param localName Its local name.
+    /// @return Whether it is an unexpected-record marker.
+    public static boolean isUnexpected(final String uri, final String localName) {
+        return NAMESPACE.equals(uri) && UNEXPECTED.equals(localName);
+    }
+
+    /// The verdict on a record the translation marked unexpected: a failed gate, whatever the document's
+    /// checks are, so that serving holds the stream and relearns. It is built here rather than by a scorer
+    /// because there is nothing to score: the translation itself said it cannot translate the record.
+    ///
+    /// @param index  The record's zero-based index, in output order.
+    /// @param reason The reason the marker gave, or null where it gave none.
+    /// @return The verdict.
+    public static Verdict unexpectedVerdict(final int index, final String reason) {
+        final String message = UNEXPECTED_PREFIX + (reason == null
+                ? "it gave no reason"
+                : reason) + UNEXPECTED_ADVICE;
+        final Score score = new Score(Check.UNSEEN, 0.0,
+                List.of(new StoredError(Severity.ERROR, null, UNEXPECTED_ID, message)), Set.of(index));
+        return Verdict.of(List.of(new Judgement(CheckSetting.of(Check.UNSEEN, CheckState.GATE), score)));
+    }
+
+    /// Reads why a verdict failed, where it is the verdict on a record marked unexpected.
+    ///
+    /// @param verdict A verdict.
+    /// @return The marker's message, or empty where the verdict is not on an unexpected record.
+    public static Optional<String> unexpectedReason(final Verdict verdict) {
+        return verdict.judgements().stream()
+                .flatMap(judgement -> judgement.score().diagnostics().stream())
+                .filter(diagnostic -> UNEXPECTED_ID.equals(diagnostic.getElementId()))
+                .map(StoredError::getMessage)
+                .findFirst();
+    }
+
     /// Gets the reason a marker gives for skipping the record.
     ///
     /// @param attributes The marker's attributes.
@@ -87,8 +156,9 @@ public final class DeclaredSkips {
                 : reason.strip();
     }
 
-    /// Creates a handler that passes everything on except the markers, which it drops along with anything
-    /// inside them. This keeps declared skips away from the Schema-valid check and from the writer.
+    /// Creates a handler that passes everything on except the markers (skips and unexpected records alike),
+    /// which it drops along with anything inside them. This keeps the markers away from the Schema-valid
+    /// check and from the writer.
     ///
     /// @param downstream Where everything else goes.
     /// @return The handler to feed.
@@ -152,7 +222,7 @@ public final class DeclaredSkips {
                                  final String localName,
                                  final String qName,
                                  final Attributes attributes) throws SAXException {
-            if (skipping > 0 || isMarker(uri, localName)) {
+            if (skipping > 0 || NAMESPACE.equals(uri)) {
                 skipping++;
                 return;
             }

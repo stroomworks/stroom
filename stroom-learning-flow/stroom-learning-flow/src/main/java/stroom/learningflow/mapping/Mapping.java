@@ -27,9 +27,13 @@ import java.util.Objects;
 ///
 /// A mapping is a small structure around XPath. Its values are XPath expressions over one record, its
 /// tables translate a value's codes into what the event should say, and its event says which event-logging
-/// path each value goes to. The structure exists so that every decision the translation makes is a table
-/// with a stated `otherwise`, which a person can read and a check can test. Everything else is XPath, the
-/// language the model already writes well.
+/// path each value goes to. The structure exists so that every decision the translation makes is a table,
+/// which a person can read and a check can test. Everything else is XPath, the language the model already
+/// writes well.
+///
+/// A mapping describes only what its sample showed. A value no row of a table matches, or a record no kind
+/// matches, is *unexpected*: the compiled stylesheet marks the record so ([MappingCompiler]), and serving
+/// holds the stream and relearns with it, instead of guessing.
 ///
 /// The maps keep the order the model wrote them in, so that the compiled stylesheet and the review view
 /// follow the mapping.
@@ -43,14 +47,16 @@ import java.util.Objects;
 ///                  shares: event-logging paths, and what each one holds.
 /// @param kinds     The kinds of record, tried in order, each adding its own part of the event or declaring
 ///                  its records skipped; empty where every record becomes the same shape of event.
-/// @param unmatched What a record no kind matches becomes: always a skip. Null where there are no kinds.
+/// @param time      Where each record's time is, for `EventTime/TimeCreated`; null where the mapping says
+///                  nothing of it. How the time is written is worked out from the sample ([TimeForms]), not
+///                  said by the model, unless the sample cannot settle it.
 public record Mapping(Input input,
                       String record,
                       Map<String, String> values,
                       Map<String, Table> tables,
                       Map<String, Slot> event,
                       List<Kind> kinds,
-                      Fallback unmatched) {
+                      Time time) {
 
     public Mapping {
         Objects.requireNonNull(input);
@@ -68,6 +74,15 @@ public record Mapping(Input input,
                    final Map<String, Table> tables,
                    final Map<String, Slot> event) {
         this(input, record, values, tables, event, List.of(), null);
+    }
+
+    /// The path in the event that [#time] fills.
+    public static final String TIME_PATH = "EventTime/TimeCreated";
+
+    /// @param time The time, with how it is written settled.
+    /// @return This mapping with that time.
+    public Mapping withTime(final Time time) {
+        return new Mapping(input, record, values, tables, event, kinds, time);
     }
 
     /// Every path of the event a kind's records become: the shared part, then the kind's own.
@@ -119,20 +134,17 @@ public record Mapping(Input input,
     // --------------------------------------------------------------------------------
 
 
-    /// A table: a value's codes, what each one means, and what anything else means.
+    /// A table: a value's codes, and what each one means. A value no row matches is unexpected.
     ///
-    /// @param from      The value the table reads, as XPath, usually a `$value`.
-    /// @param match     How a row is matched against it.
-    /// @param rows      Each code, and what the table gives for it, in order. For `contains` the first row
-    ///                  whose code the value contains wins.
-    /// @param otherwise What the table gives for any value no row matches. Required: this is the decision
-    ///                  the learning runs showed a translation makes silently.
-    public record Table(String from, Match match, Map<String, String> rows, Fallback otherwise) {
+    /// @param from  The value the table reads, as XPath, usually a `$value`.
+    /// @param match How a row is matched against it.
+    /// @param rows  Each code, and what the table gives for it, in order. For `contains` the first row whose
+    ///              code the value contains wins.
+    public record Table(String from, Match match, Map<String, String> rows) {
 
         public Table {
             Objects.requireNonNull(from);
             Objects.requireNonNull(match);
-            Objects.requireNonNull(otherwise);
             rows = Collections.unmodifiableMap(new LinkedHashMap<>(rows));
         }
     }
@@ -178,34 +190,16 @@ public record Mapping(Input input,
     // --------------------------------------------------------------------------------
 
 
-    /// What a table gives for a value none of its rows match: either the record is skipped, with a reason,
-    /// or the table gives a stated value.
+    /// Where a record's time is, and how it is written.
     ///
-    /// @param skip  The reason the record is skipped, or null where the table gives a value instead.
-    /// @param value The value the table gives, or null where the record is skipped.
-    public record Fallback(String skip, String value) {
+    /// @param from    An XPath expression that selects the time, exactly as written, or joins its parts where
+    ///                they are held apart (a date field and a time field). It may not change the time.
+    /// @param pattern How the time is written, as one of the forms [TimeForms] knows; null until it is worked
+    ///                out from the sample, or where the model chose one of the forms it was offered.
+    public record Time(String from, String pattern) {
 
-        public Fallback {
-            if ((skip == null) == (value == null)) {
-                throw new IllegalArgumentException("A fallback either skips or gives a value");
-            }
-        }
-
-        /// @param reason Why a record with a value no row matches is skipped.
-        /// @return The fallback.
-        public static Fallback skip(final String reason) {
-            return new Fallback(reason, null);
-        }
-
-        /// @param value What the table gives for a value no row matches.
-        /// @return The fallback.
-        public static Fallback value(final String value) {
-            return new Fallback(null, value);
-        }
-
-        /// @return Whether a value no row matches skips the record.
-        public boolean skips() {
-            return skip != null;
+        public Time {
+            Objects.requireNonNull(from);
         }
     }
 

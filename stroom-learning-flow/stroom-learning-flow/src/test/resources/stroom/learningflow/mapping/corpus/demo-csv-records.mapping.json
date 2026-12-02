@@ -1,0 +1,20 @@
+{
+  "input": "records:2",
+  "record": "record",
+  "values": {
+    "user": "data[@name='User']/@value",
+    "message": "data[@name='Message']/@value"
+  },
+  "time": { "from": "(data[@name='Date']/@value, data[@name='Time']/@value)" },
+  "event": {
+    "EventSource/System/Name": "'Test'",
+    "EventSource/System/Environment": "'Test'",
+    "EventSource/Generator": "'CSV'",
+    "EventSource/Device/IPAddress": "'1.1.1.1'",
+    "EventSource/User/Id": "$user",
+    "EventDetail/TypeId": "'0001'",
+    "EventDetail/Description": "$message",
+    "EventDetail/Authenticate/Action": "'Logon'",
+    "EventDetail/Authenticate/User/Id": "$user"
+  }
+}

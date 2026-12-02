@@ -875,7 +875,7 @@ public final class Conversation {
                         final MappingCandidate mapping = MappingCandidate.of(reply, scorecard.target(),
                                 AiXsltAllowList.hardCoded(), oneAtATime
                                         ? perRecord
-                                        : List.of(input));
+                                        : List.of(input), walk.sample.facts().receivedMs());
                         // The next question shows the model the mapping it wrote, not what it compiled to
                         walk.previous[index] = mapping.json();
                         if (!mapping.compiled()) {
