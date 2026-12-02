@@ -36,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// The deferred learning worker, run by the Learning Flow Deferred Learning job, which resumes the sessions
 /// that are waiting for the model.
@@ -113,16 +114,19 @@ public final class DeferredWorker {
         final List<Recorded> waiting = waiting(limit);
         final List<CompletableFuture<Boolean>> carrying = new ArrayList<>();
         final Semaphore running = new Semaphore(concurrency);
+        final AtomicBoolean fatal = new AtomicBoolean();
         try {
             for (final Recorded attempt : waiting) {
-                // Only an Error completes a session's future exceptionally, and after one nothing more is started.
-                if (carrying.stream().anyMatch(CompletableFuture::isCompletedExceptionally)) {
-                    break;
-                }
                 // Taken here, before the session is handed to the executor, so that sessions start in order
                 // and no more than the concurrency run at once whatever the executor allows.
                 running.acquire();
-                carrying.add(carryAsync(attempt).whenComplete((advanced, failure) -> running.release()));
+                // After an Error nothing more is started. A session that ends with one sets the flag before it
+                // gives up its place, so the place taken above is enough to see it.
+                if (fatal.get()) {
+                    running.release();
+                    break;
+                }
+                carrying.add(carryAsync(attempt, fatal).whenComplete((advanced, failure) -> running.release()));
             }
         } catch (final InterruptedException e) {
             // The job is being stopped. The sessions already started are left to finish, below; the rest wait
@@ -132,7 +136,7 @@ public final class DeferredWorker {
                     carrying.size(), waiting.size()));
         }
         int count = 0;
-        Error fatal = null;
+        Error error = null;
         for (final CompletableFuture<Boolean> session : carrying) {
             try {
                 if (session.join()) {
@@ -141,17 +145,17 @@ public final class DeferredWorker {
             } catch (final CompletionException e) {
                 // Only an Error gets here: carryAsync turns every other failure into "not advanced". The other
                 // sessions are still waited for, so none is left running when the Error leaves the pass.
-                if (fatal == null && e.getCause() instanceof final Error error) {
-                    fatal = error;
+                if (error == null && e.getCause() instanceof final Error cause) {
+                    error = cause;
                 } else {
                     LOGGER.error(() -> LogUtil.message("A session failed: {}", e.getMessage()), e);
                 }
             }
         }
-        if (fatal != null) {
+        if (error != null) {
             // An Error (out of memory, or a dying node) is not a session's failure to record and move past; it
             // leaves the pass as it would have had the session run on this thread.
-            throw fatal;
+            throw error;
         }
         final int advanced = count;
         LOGGER.debug(() -> LogUtil.message("Carried on {} of {} attempts awaiting the model or lapsed",
@@ -188,7 +192,9 @@ public final class DeferredWorker {
     /// Starts carrying on one session, in a scope of its own. A session that fails with an exception is logged
     /// and counted as not advanced, so that one failure cannot hide the others' results. An Error is not
     /// caught: the future completes with it, and the pass throws it once the other sessions have finished.
-    private CompletableFuture<Boolean> carryAsync(final Recorded attempt) {
+    ///
+    /// @param fatal Set when the session ends with an Error, before its place is given up.
+    private CompletableFuture<Boolean> carryAsync(final Recorded attempt, final AtomicBoolean fatal) {
         final String taskName = "Learning Flow attempt " + attempt.id();
         try {
             return CompletableFuture
@@ -199,6 +205,7 @@ public final class DeferredWorker {
                                 ? failure.getCause()
                                 : failure;
                         if (cause instanceof final Error error) {
+                            fatal.set(true);
                             throw error;
                         }
                         LOGGER.error(() -> LogUtil.message("Attempt {} could not be carried on: {}",

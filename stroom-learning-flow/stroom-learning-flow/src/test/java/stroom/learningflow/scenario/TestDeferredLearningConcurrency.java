@@ -214,12 +214,18 @@ class TestDeferredLearningConcurrency {
         // An Error is not a session's failure to record and move past. The pass waits for the sessions already
         // running, so none is left behind it, then throws the Error itself, as it did when sessions ran on the
         // pass's own thread.
+        //
+        // The dying session waits until the other two have asked their first question, so that both are
+        // running beside it when it dies; otherwise the pass might not have started them yet, and would not.
         final Scenarios scenarios = new Scenarios();
         parked(scenarios, 3);
+        final CountDownLatch othersAsking = new CountDownLatch(2);
+        final Semaphore answered = new Semaphore(Integer.MAX_VALUE / 2);
+        final AtomicInteger asking = new AtomicInteger();
         final AtomicInteger made = new AtomicInteger();
         final Advisors advisors = document -> made.getAndIncrement() == 0
-                ? new Dying()
-                : learning(scenarios);
+                ? new Dying(othersAsking)
+                : new Held(learning(scenarios), answered, othersAsking, asking);
 
         assertThatThrownBy(() -> watched(scenarios, advisors, 4).advance(10))
                 .isInstanceOf(NodeDied.class);
@@ -227,6 +233,25 @@ class TestDeferredLearningConcurrency {
         assertThat(active).describedAs("nothing left running").hasValue(0);
         assertThat(statuses(scenarios)).filteredOn(status -> status == AttemptStatus.PROMOTED)
                 .describedAs("the sessions running beside it finished").hasSize(2);
+    }
+
+    @Test
+    void afterAnErrorNoMoreSessionsStart() {
+        // One at a time, so the first session dies before any other has started. The other two are left
+        // waiting for a pass on a node that is not dying.
+        final Scenarios scenarios = new Scenarios();
+        parked(scenarios, 3);
+        final AtomicInteger made = new AtomicInteger();
+        final Advisors advisors = document -> made.getAndIncrement() == 0
+                ? new Dying(null)
+                : learning(scenarios);
+
+        assertThatThrownBy(() -> watched(scenarios, advisors, 1).advance(10))
+                .isInstanceOf(NodeDied.class);
+
+        assertThat(made).describedAs("no other session was started").hasValue(1);
+        assertThat(statuses(scenarios)).filteredOn(status -> status == AttemptStatus.AWAITING_MODEL)
+                .hasSize(2);
     }
 
     @Test
@@ -290,11 +315,27 @@ class TestDeferredLearningConcurrency {
         }
     }
 
-    /// An advisor whose node dies at the first question.
+    /// An advisor whose node dies at the first question, once the other sessions it waits for have started.
     private static final class Dying implements Advisor {
+
+        private final CountDownLatch others;
+
+        /// @param others What to wait for before dying, or null to die at once.
+        private Dying(final CountDownLatch others) {
+            this.others = others;
+        }
 
         @Override
         public String ask(final List<Exchange> transcript, final Question question) {
+            if (others != null) {
+                try {
+                    assertThat(others.await(PATIENCE.toSeconds(), TimeUnit.SECONDS))
+                            .describedAs("the other sessions started").isTrue();
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted while waiting for the others", e);
+                }
+            }
             throw new NodeDied();
         }
     }
