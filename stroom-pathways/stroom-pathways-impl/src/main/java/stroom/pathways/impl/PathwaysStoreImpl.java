@@ -21,10 +21,8 @@ import stroom.docref.DocRef;
 import stroom.docstore.api.AbstractDocumentStore;
 import stroom.docstore.api.DependencyRemapFunction;
 import stroom.docstore.api.DocumentNotFoundException;
-import stroom.docstore.api.DependencyRemapFunction;
 import stroom.docstore.api.StoreFactory;
 import stroom.pathways.shared.PathwaysDoc;
-import stroom.pathways.shared.TracesDoc;
 import stroom.planb.impl.PlanBConstants;
 import stroom.planb.impl.fs.SharedFileStoreDocStore;
 import stroom.planb.shared.SharedFileStoreSettings;
@@ -59,16 +57,12 @@ public class PathwaysStoreImpl
             LambdaLoggerFactory.getLogger(PathwaysStoreImpl.class);
 
     private final Provider<ClusterLockService> clusterLockServiceProvider;
-    // Asked for rather than held, because a traces store holds a reference to a pathways document and
-    // this holds one back — taking either at construction would be a circle.
-    private final Provider<TracesDocStore> tracesDocStoreProvider;
 
     @Inject
     public PathwaysStoreImpl(final StoreFactory storeFactory,
                              final SecurityContext securityContext,
                              final PathwaysSerialiser serialiser,
-                             final Provider<ClusterLockService> clusterLockServiceProvider,
-                             final Provider<TracesDocStore> tracesDocStoreProvider) {
+                             final Provider<ClusterLockService> clusterLockServiceProvider) {
         super(storeFactory,
                 securityContext,
                 serialiser,
@@ -76,7 +70,6 @@ public class PathwaysStoreImpl
                 PathwaysDoc::builder,
                 PathwaysDoc::copy);
         this.clusterLockServiceProvider = clusterLockServiceProvider;
-        this.tracesDocStoreProvider = tracesDocStoreProvider;
     }
 
     /**
@@ -202,15 +195,6 @@ public class PathwaysStoreImpl
                 // Ignore lock deletion failures to avoid failing the document delete itself.
             }
         }
-    }
-
-    @Override
-    protected DependencyRemapFunction<PathwaysDoc> getDependencyRemapFunction() {
-        return (doc, dependencyRemapper) -> doc
-                .copy()
-                .tracesDocRef(dependencyRemapper.remap(doc.getTracesDocRef()))
-                .infoFeed(dependencyRemapper.remap(doc.getInfoFeed()))
-                .build();
     }
 
     // -------------------------------------------------------------------------

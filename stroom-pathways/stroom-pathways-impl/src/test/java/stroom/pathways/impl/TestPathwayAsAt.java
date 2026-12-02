@@ -85,7 +85,73 @@ class TestPathwayAsAt {
 
         assertThat(asAt.getLayout())
                 .as("sent because the model answered with has had nodes taken off it")
-                .isSameAs(pathway.getRoot());
+                .isEqualTo(pathway.getRoot());
+        assertThat(asAt.getLayout().getChildren()).isEqualTo(pathway.getRoot().getChildren());
+    }
+
+    @Test
+    void theLayoutHoldsNodesDeletedSinceTheMoment() {
+        final Pathway pathway = withChildren(pathway(5), node("ping-uuid", "Ping"));
+        final List<PathwayMutation> changes = changes();
+        changes.addAll(deletionOfCommit(3L, "commit-uuid"));
+        changes.add(added(5L, "ping-uuid", "Ping"));
+
+        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes, List.of(), NOON + 2_500, null,
+                ANSWERED);
+
+        assertThat(asAt.getPathway().getRoot().getChildren())
+                .as("winding back past the deletion puts the node back")
+                .extracting(PathNode::getUuid)
+                .containsExactly("commit-uuid");
+        assertThat(asAt.getPathway().getRoot().getChildren().getFirst().getConstraints().get("x"))
+                .isEqualTo(new Constraint("x", new IntegerValue(1), true));
+        assertThat(asAt.getLayout().getChildren())
+                .as("the model as it stands, plus the node the wound-back one holds that it does not")
+                .extracting(PathNode::getUuid)
+                .containsExactly("ping-uuid", "commit-uuid");
+    }
+
+    @Test
+    void theLayoutHoldsOneNodeForEachPath() {
+        final Pathway pathway = withChildren(pathway(5), node("newer-uuid", "Commit"));
+        final List<PathwayMutation> changes = changes();
+        changes.addAll(deletionOfCommit(3L, "commit-uuid"));
+        changes.add(added(5L, "newer-uuid", "Commit"));
+
+        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes, List.of(), NOON + 2_500, null,
+                ANSWERED);
+
+        assertThat(asAt.getPathway().getRoot().getChildren())
+                .extracting(PathNode::getUuid)
+                .containsExactly("commit-uuid");
+        assertThat(asAt.getLayout().getChildren())
+                .as("the older node of the same name is drawn at the spot the newer one stands at")
+                .extracting(PathNode::getUuid)
+                .containsExactly("newer-uuid");
+    }
+
+    private static Pathway withChildren(final Pathway pathway, final PathNode... children) {
+        return pathway.copy().root(pathway.getRoot().copy().children(List.of(children)).build()).build();
+    }
+
+    private static PathNode node(final String uuid, final String name) {
+        return new PathNode(uuid, name, List.of(NAME, name), List.of(), Map.of());
+    }
+
+    private static PathwayMutation added(final long sequence, final String uuid, final String name) {
+        final NanoTime at = NanoTime.ofMillis(NOON + 4_000);
+        return new PathwayMutation(sequence, at, at, 0, "trace-" + sequence, null, List.of(NAME, name), uuid,
+                null, MutationType.NODE_ADDED, false, null, null);
+    }
+
+    // A user deleting a node called Commit holding one optional constraint, as the rows say it.
+    private static List<PathwayMutation> deletionOfCommit(final long sequence, final String uuid) {
+        final NanoTime at = NanoTime.ofMillis(NOON + 3_000);
+        return List.of(
+                new PathwayMutation(sequence, at, at, 0, null, null, List.of(NAME, "Commit"), uuid, "x",
+                        MutationType.CONSTRAINT_REMOVED, true, new IntegerValue(1), null),
+                new PathwayMutation(sequence + 1, at, at, 0, null, null, List.of(NAME, "Commit"), uuid, null,
+                        MutationType.NODE_REMOVED, false, null, null));
     }
 
     @Test

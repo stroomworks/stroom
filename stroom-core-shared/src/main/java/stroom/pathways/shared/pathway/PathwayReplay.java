@@ -78,26 +78,20 @@ public final class PathwayReplay {
             // Before this there was no pathway at all.
             return null;
         }
-        if (MutationType.NODE_ADDED.equals(type)) {
+        if (adds(type)) {
             return removeNode(root, mutation.getNodePath());
         }
-        if (MutationType.NODE_RETIRED.equals(type) || MutationType.NODE_REMOVED.equals(type)) {
-            return change(root, mutation.getNodePath(), node -> node.copy().retiredTime(null).build());
+        if (deletes(type)) {
+            return addNode(root, mutation);
         }
         if (MutationType.CONSTRAINT_REMOVED.equals(type)) {
             // The constraint is gone from the node by now, so the flag comes from the change rather
             // than from what the node holds.
             return change(root, mutation.getNodePath(), node -> withConstraint(node, mutation.getConstraint(),
-                    rebuild(null, mutation.getConstraint(), mutation.getOldValue(), mutation.isOptional())));
+                    new Constraint(mutation.getConstraint(), mutation.getOldValue(), mutation.isOptional())));
         }
         if (MutationType.CONSTRAINT_OPTIONAL_EDITED.equals(type)) {
             return change(root, mutation.getNodePath(), node -> withFlag(node, mutation, !mutation.isOptional()));
-        }
-        if (MutationType.NODE_RESTORED.equals(type)) {
-            // Put back as retired. When it was retired is not kept on the change, and the drawing only
-            // asks whether it is, so the time this undo stands at says it as well as any other.
-            return change(root, mutation.getNodePath(),
-                    node -> node.copy().retiredTime(mutation.getTime()).build());
         }
         if (MutationType.PATH_DROPPED.equals(type)) {
             // Paths are not part of the node tree a replay winds back, so there is nothing here to put
@@ -124,12 +118,11 @@ public final class PathwayReplay {
         if (root == null) {
             return null;
         }
-        if (MutationType.NODE_ADDED.equals(type)) {
+        if (adds(type)) {
             return addNode(root, mutation);
         }
-        if (MutationType.NODE_RETIRED.equals(type) || MutationType.NODE_REMOVED.equals(type)) {
-            return change(root, mutation.getNodePath(),
-                    node -> node.copy().retiredTime(mutation.getTime()).build());
+        if (deletes(type)) {
+            return removeNode(root, mutation.getNodePath());
         }
         if (MutationType.CONSTRAINT_REMOVED.equals(type)) {
             return change(root, mutation.getNodePath(),
@@ -137,9 +130,6 @@ public final class PathwayReplay {
         }
         if (MutationType.CONSTRAINT_OPTIONAL_EDITED.equals(type)) {
             return change(root, mutation.getNodePath(), node -> withFlag(node, mutation, mutation.isOptional()));
-        }
-        if (MutationType.NODE_RESTORED.equals(type)) {
-            return change(root, mutation.getNodePath(), node -> node.copy().retiredTime(null).build());
         }
         if (MutationType.PATH_DROPPED.equals(type)) {
             // Nothing in the node tree changed, so there is nothing to put back on it. Named by the
@@ -161,22 +151,20 @@ public final class PathwayReplay {
             constraints.remove(name);
         } else if (MutationType.CONSTRAINT_OPTIONAL.equals(mutation.getType())) {
             // Only the flag moved, and only one way.
-            constraints.put(name, rebuild(existing, name, mutation.getOldValue(), false));
+            constraints.put(name, new Constraint(name, mutation.getOldValue(), false));
         } else {
             // A value changing never moves the flag, so the node keeps the one it has.
-            constraints.put(name, rebuild(existing, name, mutation.getOldValue(),
+            constraints.put(name, new Constraint(name, mutation.getOldValue(),
                     existing != null && existing.isOptional()));
         }
         return node.copy().constraints(constraints).build();
     }
 
     private static PathNode applyConstraint(final PathNode node, final PathwayMutation mutation) {
-        final Map<String, Constraint> constraints = new HashMap<>(NullSafe.map(node.getConstraints()));
         // The change says what the flag is once it has been made, which is the only way to know that a
         // constraint was born optional rather than made so later.
-        constraints.put(mutation.getConstraint(), rebuild(constraints.get(mutation.getConstraint()),
-                mutation.getConstraint(), mutation.getNewValue(), mutation.isOptional()));
-        return node.copy().constraints(constraints).build();
+        return withConstraint(node, mutation.getConstraint(),
+                new Constraint(mutation.getConstraint(), mutation.getNewValue(), mutation.isOptional()));
     }
 
     // The node with one constraint set, or taken off where the constraint given is null.
@@ -198,27 +186,15 @@ public final class PathwayReplay {
                 ? mutation.getNewValue()
                 : existing.getValue();
         return withConstraint(node, mutation.getConstraint(),
-                rebuild(existing, mutation.getConstraint(), value, optional));
+                new Constraint(mutation.getConstraint(), value, optional));
     }
 
-    // How often a constraint has been used, and when it last was, are what the model holds now rather
-    // than something the changes describe. Winding the model back says what it allowed at the time, so
-    // those counts carry across untouched rather than being wound back with the value.
-    private static Constraint rebuild(final Constraint existing,
-                                      final String name,
-                                      final ConstraintValue value,
-                                      final boolean optional) {
-        return Constraint.builder()
-                .name(name)
-                .value(value)
-                .optional(optional)
-                .timesUsed(existing == null
-                        ? 0L
-                        : existing.getTimesUsed())
-                .lastUsedTime(existing == null
-                        ? null
-                        : existing.getLastUsedTime())
-                .build();
+    private static boolean adds(final MutationType type) {
+        return MutationType.NODE_ADDED.equals(type) || MutationType.NODE_RESTORED.equals(type);
+    }
+
+    private static boolean deletes(final MutationType type) {
+        return MutationType.NODE_RETIRED.equals(type) || MutationType.NODE_REMOVED.equals(type);
     }
 
     // The node the change happened to, found by name from the root down. Unambiguous because children

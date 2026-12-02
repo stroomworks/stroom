@@ -100,7 +100,8 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
     private void showSettledNode() {
         final PathNode node = pathwayTreePresenter.getSelectionModel().getSelectedObject();
         nodeInfoPresenter.setData(node,
-                pathwayTreePresenter.getChange(node));
+                pathwayTreePresenter.getChange(node),
+                pathwayTreePresenter.getUsage(node));
     }
 
     @Override

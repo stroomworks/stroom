@@ -20,7 +20,6 @@ import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.util.shared.AbstractBuilder;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -53,18 +52,6 @@ public class PathNode {
     private final NanoTime lastUsedTime;
     @JsonProperty
     private final NanoTime lastChangedTime;
-    /**
-     * When this node stopped being part of the work, or null while it is still part of it.
-     *
-     * <p>Set by the narrowing where no trace within the document's narrowing window carried the
-     * node, or by a user removing the node, and cleared the moment a trace carries it again. The node
-     * is kept either way: a path's steps name
-     * nodes by position, a replay puts them back by uuid, and a drawing follows one from frame to
-     * frame by uuid — so removing one would invalidate every path that ran through it, and a node that
-     * came back would come back a stranger.
-     */
-    @JsonProperty
-    private final NanoTime retiredTime;
 
     @JsonCreator
     public PathNode(@JsonProperty("uuid") final String uuid,
@@ -75,8 +62,7 @@ public class PathNode {
                     @JsonProperty("timesUsed") final Long timesUsed,
                     @JsonProperty("timesChanged") final Long timesChanged,
                     @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
-                    @JsonProperty("lastChangedTime") final NanoTime lastChangedTime,
-                    @JsonProperty("retiredTime") final NanoTime retiredTime) {
+                    @JsonProperty("lastChangedTime") final NanoTime lastChangedTime) {
         this.uuid = uuid;
         this.name = name;
         this.nodePath = nodePath;
@@ -88,7 +74,6 @@ public class PathNode {
         this.timesChanged = Objects.requireNonNullElse(timesChanged, 0L);
         this.lastUsedTime = lastUsedTime;
         this.lastChangedTime = lastChangedTime;
-        this.retiredTime = retiredTime;
     }
 
     /**
@@ -99,7 +84,7 @@ public class PathNode {
                     final List<String> nodePath,
                     final List<PathNode> children,
                     final Map<String, Constraint> constraints) {
-        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null, null);
+        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null);
     }
 
     public PathNode(final String name,
@@ -109,7 +94,6 @@ public class PathNode {
         this.nodePath = nodePath;
         this.children = new ArrayList<>();
         this.constraints = null;
-        this.retiredTime = null;
         this.timesUsed = 0L;
         this.timesChanged = 0L;
         this.lastUsedTime = null;
@@ -122,7 +106,6 @@ public class PathNode {
         this.nodePath = Collections.singletonList(name);
         this.children = new ArrayList<>();
         this.constraints = null;
-        this.retiredTime = null;
         this.timesUsed = 0L;
         this.timesChanged = 0L;
         this.lastUsedTime = null;
@@ -173,19 +156,6 @@ public class PathNode {
      */
     public NanoTime getLastChangedTime() {
         return lastChangedTime;
-    }
-
-    /**
-     * When this node stopped being part of the work, or null while it is still part of it.
-     */
-    public NanoTime getRetiredTime() {
-        return retiredTime;
-    }
-
-    /** Whether this node has stopped being part of the work or was removed, and no trace has carried it since. */
-    @JsonIgnore
-    public boolean isRetired() {
-        return retiredTime != null;
     }
 
     public String getUuid() {
@@ -273,7 +243,6 @@ public class PathNode {
         private long timesChanged;
         private NanoTime lastUsedTime;
         private NanoTime lastChangedTime;
-        private NanoTime retiredTime;
 
         public Builder() {
         }
@@ -288,7 +257,6 @@ public class PathNode {
             this.timesChanged = pathNode.timesChanged;
             this.lastUsedTime = pathNode.lastUsedTime;
             this.lastChangedTime = pathNode.lastChangedTime;
-            this.retiredTime = pathNode.retiredTime;
         }
 
         public Builder uuid(final String uuid) {
@@ -336,11 +304,6 @@ public class PathNode {
             return self();
         }
 
-        public Builder retiredTime(final NanoTime retiredTime) {
-            this.retiredTime = retiredTime;
-            return self();
-        }
-
         @Override
         protected Builder self() {
             return this;
@@ -356,8 +319,7 @@ public class PathNode {
                     timesUsed,
                     timesChanged,
                     lastUsedTime,
-                    lastChangedTime,
-                    retiredTime);
+                    lastChangedTime);
         }
     }
 }

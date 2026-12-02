@@ -123,7 +123,7 @@ class TestPathwaysServicePermissions {
     @Test
     void rollbackNodeRefusedWithoutEdit() {
         assertThatThrownBy(() -> service.rollbackNode(new RollbackNode(docRef, PATHWAY, "node-uuid", Map.of(),
-                false, Map.of("added", new Constraint("added", new StringValue("x"), false)))))
+                1L)))
                 .isInstanceOf(PermissionException.class);
 
         verify(securityContext).hasDocumentPermission(docRef, DocumentPermission.EDIT);

@@ -466,19 +466,24 @@ class TestPathwayMutations {
     }
 
     @Test
-    void aNodeBroughtBackRelearnsWhereConstraintCreationIsOff() {
+    void aDeletedNodeIsAddedAsNewWhereConstraintCreationIsOff() {
         final PathwaysDoc noCreation = doc().copy().allowConstraintCreation(false).build();
+        final PathNode learnt = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final String oldUuid = child(learnt, PING).getUuid();
 
         final NodeMutatorImpl mutator = mutator();
-        final PathNode root = mutator.process(childAt(0, 3), key(), withPingRetired(), quiet(), noCreation);
+        final PathNode root = mutator.process(childAt(0, 3), key(), withoutChildren(learnt), quiet(),
+                noCreation);
 
         assertThat(sinceParentStart(root))
-                .as("learnt afresh from this trace rather than widened from what it held")
+                .as("learnt from this trace as any new node is")
                 .isEqualTo(new NanoTimeValue(millis(3)));
+        assertThat(child(root, PING).getUuid()).isNotEqualTo(oldUuid);
         assertThat(mutator.getMutations())
                 .filteredOn(m -> List.of(OPERATION, PING).equals(m.getNodePath()))
                 .extracting(PathwayMutation::getType)
-                .contains(MutationType.NODE_RESTORED, MutationType.CONSTRAINT_ADDED);
+                .contains(MutationType.NODE_ADDED, MutationType.CONSTRAINT_ADDED)
+                .doesNotContain(MutationType.NODE_RESTORED);
     }
 
     @Test
@@ -495,12 +500,16 @@ class TestPathwayMutations {
     }
 
     @Test
-    void aNodeBroughtBackRelearnsWhereMutationIsOff() {
+    void aDeletedNodeIsRefusedWhereMutationIsOff() {
         final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+        final PathNode learnt = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final List<String> messages = new ArrayList<>();
 
-        final PathNode root = mutator().process(childAt(0, 3), key(), withPingRetired(), quiet(), fixed);
+        final PathNode root = mutator().process(childAt(0, 3), key(), withoutChildren(learnt),
+                recording(messages), fixed);
 
-        assertThat(sinceParentStart(root)).isEqualTo(new NanoTimeValue(millis(3)));
+        assertThat(root.getChildren()).isEmpty();
+        assertThat(messages).anySatisfy(message -> assertThat(message).contains("Invalid path"));
     }
 
     @Test
@@ -518,12 +527,8 @@ class TestPathwayMutations {
                 .contains("Unexpected string ");
     }
 
-    private static PathNode withPingRetired() {
-        final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
-        final List<PathNode> children = root.getChildren().stream()
-                .map(child -> child.copy().retiredTime(millis(1)).build())
-                .toList();
-        return root.copy().children(children).build();
+    private static PathNode withoutChildren(final PathNode root) {
+        return root.copy().children(List.of()).build();
     }
 
     private static PathNode child(final PathNode root, final String name) {

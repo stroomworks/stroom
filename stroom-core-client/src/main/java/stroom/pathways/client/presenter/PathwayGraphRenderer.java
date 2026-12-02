@@ -314,8 +314,8 @@ class PathwayGraphRenderer {
 
     }
 
-    // The model being shown, placed from every node it has ever held so that a node arriving does not
-    // move the ones around it. Null where there is nothing to draw.
+    // The model being shown, placed from the layout the server sent where it is wound back, so that a
+    // node arriving does not move the ones around it. Null where there is nothing to draw.
     private static PathNode layoutRoot(final RenderRequest request) {
         final PathNode shown = NullSafe.get(request.getPathway(), Pathway::getRoot);
         return request.getLayout() == null
@@ -372,8 +372,8 @@ class PathwayGraphRenderer {
      *
      * <p>What this is for is the model being stepped through its own history: the drawing is remade
      * every step and a drawing remade is a drawing that flickers, loses the reader's scroll and
-     * starts all of its animation again. The same nodes stand from one step to the next whatever the
-     * model held at it, so every step is a matter of moving and recolouring what is already there —
+     * starts all of its animation again. The same layout stands from one step to the next unless a
+     * step crosses a deletion, so most steps are a matter of moving and recolouring what is already there —
      * which is what lets a node growing, fading, or sliding as its branch re-slices be eased rather
      * than jumped.
      *
@@ -769,7 +769,7 @@ class PathwayGraphRenderer {
     private Painted paint(final RenderRequest request, final PathNode root, final Size box) {
         minEdge = minEdge(request.getZoom());
         final PathNode shown = NullSafe.get(request.getPathway(), Pathway::getRoot);
-        final Map<String, PathNode> shownNodes = new HashMap<>();
+        final Map<List<String>, PathNode> shownNodes = new HashMap<>();
         collect(shown, shownNodes);
         onPath = NullSafe.set(request.getOnPath());
 
@@ -896,7 +896,7 @@ class PathwayGraphRenderer {
                        final double to,
                        final Map<String, Point> places,
                        final int centre,
-                       final Map<String, PathNode> shownNodes) {
+                       final Map<List<String>, PathNode> shownNodes) {
         final double angle = (from + to) / 2;
         final int radius = depth * RING;
         final Point at = new Point(
@@ -948,12 +948,11 @@ class PathwayGraphRenderer {
                 : (int) Math.ceil(MIN_EDGE / zoom);
     }
 
-    // Whether the model being shown does this node, which is what decides whether it takes a share of
-    // its parent's arc. A node the model has not learnt yet and one the work no longer does are alike
-    // here: neither is drawn, so neither holds a wedge of the picture that nothing is drawn in.
-    private static boolean onDrawing(final PathNode node, final Map<String, PathNode> shownNodes) {
-        final PathNode asShown = shownNodes.get(node.getUuid());
-        return asShown != null && !asShown.isRetired();
+    // Whether the model being shown holds a node at this spot, which is what decides whether it takes a
+    // share of its parent's arc. A spot it holds nothing at is not drawn, so it holds no wedge of the
+    // picture that nothing is drawn in.
+    private static boolean onDrawing(final PathNode node, final Map<List<String>, PathNode> shownNodes) {
+        return shownNodes.containsKey(node.getNodePath());
     }
 
     // Where a node with no share of the arc goes, along with everything beneath it: on top of the node
@@ -978,15 +977,16 @@ class PathwayGraphRenderer {
                       final Scale scale,
                       final long now,
                       final Map<String, NodeChange> changes,
-                      final Map<String, PathNode> shownNodes,
+                      final Map<List<String>, PathNode> shownNodes,
                       final Map<String, NodeUsage> usage) {
-        // What this node was at the point being shown. The one being walked is the layout's, which is
-        // the node as it stands now, so whether it had been retired by then is asked of this instead.
-        final PathNode asShown = shownNodes.get(node.getUuid());
+        // What stood at this spot at the point being shown. The one being walked is the layout's, which
+        // can be a different node of the same name, so how much it had changed is asked of this instead.
+        final PathNode asShown = shownNodes.get(node.getNodePath());
         final boolean here = asShown != null;
-        final boolean retired = here && asShown.isRetired();
         final Point at = places.get(node.getUuid());
-        final NodeChange change = changes.get(node.getUuid());
+        final NodeChange change = here
+                ? changes.get(asShown.getUuid())
+                : null;
         final int radius = scale.radius(change);
         final NanoTime updated = NullSafe.get(change, NodeChange::getLastUpdated);
 
@@ -998,10 +998,7 @@ class PathwayGraphRenderer {
                         : " pathway-graph-node--absent")
                 + (ran(node)
                         ? ""
-                        : " pathway-graph-node--off-path")
-                + (retired
-                        ? " pathway-graph-node--retired"
-                        : "");
+                        : " pathway-graph-node--off-path");
         final String nodeClass = "pathway-graph-node" + side;
         final String nodeStyle = "left: " + ((int) at.getX() - radius) + "px;"
                                  + " top: " + ((int) at.getY() - radius) + "px;";
@@ -1058,20 +1055,19 @@ class PathwayGraphRenderer {
             final Point to = childAt;
             // Lighter where it leaves the parent, full strength where it arrives, so a link reads in
             // the direction the work flows without needing an arrow head on it.
-            // The node at the far end as it was at the moment being shown. The one being walked is
-            // the layout's, which is the node as it stands now, so asking that how busy it is would
+            // What stood at the far end at the moment being shown. The one being walked is the
+            // layout's, which is the node as it stands now, so asking that how busy it is would
             // draw today's traffic on a picture of an earlier day.
-            final PathNode childShown = shownNodes.get(child.getUuid());
+            final PathNode childShown = shownNodes.get(child.getNodePath());
             final PathNode childAsShown = childShown != null
                     ? childShown
                     : child;
-            final int edgeWidth = scale.edge(timesUsed(childAsShown, usage));
-            final NanoTime childLastUsed = lastUsed(childAsShown, usage);
+            final NodeUsage childUsage = usage(childAsShown, usage);
+            final int edgeWidth = scale.edge(childUsage.getTimesUsed());
+            final NanoTime childLastUsed = childUsage.getLastUsedTime();
             final EdgeAppearance want = new EdgeAppearance(
                     node.getUuid(),
-                    edgeClass(childShown != null,
-                            ran(child),
-                            childShown != null && childShown.isRetired()),
+                    edgeClass(childShown != null, ran(child)),
                     (int) from.getX(), (int) from.getY(),
                     (int) to.getX(), (int) to.getY(),
                     edgeWidth,
@@ -1207,41 +1203,31 @@ class PathwayGraphRenderer {
                 Attribute.className(want.className()));
     }
 
-    private static String edgeClass(final boolean present, final boolean ran, final boolean retired) {
+    private static String edgeClass(final boolean present, final boolean ran) {
         return EDGE_CLASS
                + (present
                        ? ""
                        : " pathway-graph-edge--absent")
                + (ran
                        ? ""
-                       : " pathway-graph-edge--off-path")
-               + (retired
-                       ? " pathway-graph-edge--retired"
-                       : "");
+                       : " pathway-graph-edge--off-path");
     }
 
     // What the reading kept at the moment being shown says, or what the node says where there is no
     // reading — which is the case when the current model is on show, there being nothing to wind back.
-    private static long timesUsed(final PathNode node, final Map<String, NodeUsage> usage) {
+    static NodeUsage usage(final PathNode node, final Map<String, NodeUsage> usage) {
         final NodeUsage reading = usage.get(node.getUuid());
-        return reading == null
-                ? node.getTimesUsed()
-                : reading.getTimesUsed();
+        return reading != null
+                ? reading
+                : new NodeUsage(node.getUuid(), node.getTimesUsed(), node.getLastUsedTime());
     }
 
-    private static NanoTime lastUsed(final PathNode node, final Map<String, NodeUsage> usage) {
-        final NodeUsage reading = usage.get(node.getUuid());
-        return reading == null
-                ? node.getLastUsedTime()
-                : reading.getLastUsedTime();
-    }
-
-    // The model being shown, by uuid. The drawing is laid out from every node the pathway has ever
-    // held, so a node is looked up here to find out what it was at the point being shown rather than
-    // read off the one standing in for it in the layout, which is always the node as it is now.
-    private static void collect(final PathNode node, final Map<String, PathNode> shownNodes) {
+    // The model being shown, by path. The layout holds one node for each path the pathway now holds or
+    // the model being shown held, so a spot is looked up here to find what stood there at the point
+    // being shown rather than read off the node standing in for it in the layout.
+    private static void collect(final PathNode node, final Map<List<String>, PathNode> shownNodes) {
         if (node != null) {
-            shownNodes.put(node.getUuid(), node);
+            shownNodes.put(node.getNodePath(), node);
             NullSafe.list(node.getChildren()).forEach(child -> collect(child, shownNodes));
         }
     }
@@ -1289,7 +1275,7 @@ class PathwayGraphRenderer {
     // How many of the nodes beneath this one are on the drawing, which is what its share of its
     // parent's arc is worked out from. One where none of them is, because the node itself still needs
     // room whether or not anything hangs off it.
-    private static int leaves(final PathNode node, final Map<String, PathNode> shownNodes) {
+    private static int leaves(final PathNode node, final Map<List<String>, PathNode> shownNodes) {
         int count = 0;
         for (final PathNode child : NullSafe.list(node.getChildren())) {
             if (onDrawing(child, shownNodes)) {

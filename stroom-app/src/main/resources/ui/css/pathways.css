@@ -985,9 +985,8 @@
     border-top: 1px solid var(--border-color);
 }
 
-/* The two ways the model being shown can not do a node: it has not learnt it yet, and it no longer
-   does it. They are drawn alike, because on the picture they are the same thing — work that is not
-   being done at the moment being looked at.
+/* A node the model being shown does not hold: it has not learnt it yet, or it has been deleted since.
+   Either way it is work that is not being done at the moment being looked at.
 
    Kept in the drawing but given no share of the arc, and put on top of the node it hangs off instead.
    Dropped outright it would be a different set of nodes from one step to the next, and the step would
@@ -999,8 +998,7 @@
 
    Taken to nothing rather than hidden outright, so that going and coming back ease at all; pointer
    events go with it, so nothing can be hovered or clicked that is not there to be read. */
-.pathway-graph-node--absent,
-.pathway-graph-node--retired {
+.pathway-graph-node--absent {
     opacity: 0;
     pointer-events: none;
 }
@@ -1019,8 +1017,7 @@
 
 /* The join goes with the node, or a line is left running out to nothing. Taken to nothing rather than
    hidden outright, so it fades with the node it points at instead of vanishing a step ahead of it. */
-.pathway-graph .pathway-curves svg line.pathway-graph-edge--absent,
-.pathway-graph .pathway-curves svg line.pathway-graph-edge--retired {
+.pathway-graph .pathway-curves svg line.pathway-graph-edge--absent {
     opacity: 0;
     pointer-events: none;
 }

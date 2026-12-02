@@ -83,19 +83,15 @@ public class PathwaySerde {
      * Which shape a stored pathway has. Raise this whenever a field is added, removed or moved,
      * anywhere in the pathway, its nodes, or their constraints.
      */
-    private static final byte PATHWAY_VERSION = 2;
-    /**
-     * The same layout as version 2 less each node's last-changed time, so it is still read: those
-     * nodes come back with none, which is what a node nothing has changed carries anyway.
-     */
-    private static final byte PATHWAY_VERSION_WITHOUT_LAST_CHANGED = 1;
+    private static final byte PATHWAY_VERSION = 3;
 
     /**
-     * Which shape a stored mutation has. The layout is positional and carries no field names, so a row
-     * written by a build that laid the fields out differently cannot be told apart from a current one
-     * by its contents alone. Raise this whenever a field is added, removed or moved.
+     * Which shape a stored mutation has, and what its types mean. The layout is positional and carries
+     * no field names, so a row written by a build that laid the fields out differently cannot be told
+     * apart from a current one by its contents alone. Raise this whenever a field is added, removed or
+     * moved, or a type comes to be replayed differently.
      */
-    private static final byte MUTATION_VERSION = 2;
+    private static final byte MUTATION_VERSION = 3;
     private static final byte NODE_VERSION = 1;
     private static final byte TRACE_VERSION = 1;
     private static final byte USAGE_VERSION = 2;
@@ -117,9 +113,8 @@ public class PathwaySerde {
 
     public Pathway readPathway(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
-        final byte version = input.readByte();
-        checkPathwayVersion(version);
-        return readPathway(input, version);
+        checkPathwayVersion(input.readByte());
+        return readPathway(input);
     }
 
     /**
@@ -162,7 +157,7 @@ public class PathwaySerde {
                 sizeBytes);
     }
 
-    private Pathway readPathway(final Input input, final byte version) {
+    private Pathway readPathway(final Input input) {
         final Pathway.Builder builder = Pathway.builder()
                 .name(input.readString())
                 .createTime(readNanoTime(input))
@@ -179,7 +174,7 @@ public class PathwaySerde {
 
         return builder
                 .pathKey(readPathKey(input))
-                .root(readPathNode(input, version))
+                .root(readPathNode(input))
                 .paths(readPaths(input))
                 .build();
     }
@@ -188,7 +183,7 @@ public class PathwaySerde {
         return new NanoTime(input.readLong(), input.readInt());
     }
 
-    // A node or constraint made outside the learner has never been used, so it has no time to write.
+    // A node made outside the learner has never been used, so it has no time to write.
     private NanoTime readNullableNanoTime(final Input input) {
         return input.readBoolean()
                 ? readNanoTime(input)
@@ -211,21 +206,17 @@ public class PathwaySerde {
         };
     }
 
-    private PathNode readPathNode(final Input input, final byte version) {
-        final PathNode.Builder builder = PathNode.builder()
+    private PathNode readPathNode(final Input input) {
+        return PathNode.builder()
                 .uuid(input.readString())
                 .name(input.readString())
                 .nodePath(readStrings(input))
-                .children(readList(input, in -> readPathNode(in, version)))
+                .children(readList(input, this::readPathNode))
                 .constraints(readConstraints(input))
                 .timesUsed(input.readLong())
                 .timesChanged(input.readLong())
-                .lastUsedTime(readNullableNanoTime(input));
-        if (version != PATHWAY_VERSION_WITHOUT_LAST_CHANGED) {
-            builder.lastChangedTime(readNullableNanoTime(input));
-        }
-        return builder
-                .retiredTime(readNullableNanoTime(input))
+                .lastUsedTime(readNullableNanoTime(input))
+                .lastChangedTime(readNullableNanoTime(input))
                 .build();
     }
 
@@ -292,8 +283,6 @@ public class PathwaySerde {
                 .name(input.readString())
                 .value(readConstraintValue(input))
                 .optional(input.readBoolean())
-                .timesUsed(input.readLong())
-                .lastUsedTime(readNullableNanoTime(input))
                 .build();
     }
 
@@ -567,14 +556,10 @@ public class PathwaySerde {
 
     }
 
-    // A mutation that added something has no old value, and one that added a node has neither, so both
-    // sides carry a presence flag rather than a type byte that would have nothing to describe.
     // Read as though it were the current shape, a row laid out differently comes back as whatever its
     // bytes happened to mean. Refusing says what is wrong and which table to clear.
     private static void checkPathwayVersion(final byte found) {
-        if (found != PATHWAY_VERSION_WITHOUT_LAST_CHANGED) {
-            checkVersion(found, PATHWAY_VERSION, "pathway", "pathways");
-        }
+        checkVersion(found, PATHWAY_VERSION, "pathway", "pathways");
     }
 
     private static void checkVersion(final byte found, final byte expected, final String what,
@@ -586,6 +571,8 @@ public class PathwaySerde {
         }
     }
 
+    // A mutation that added something has no old value, and one that added a node has neither, so both
+    // sides carry a presence flag rather than a type byte that would have nothing to describe.
     private void writeNullableValue(final ConstraintValue value, final Output output) {
         output.writeBoolean(value != null);
         if (value != null) {
@@ -690,7 +677,6 @@ public class PathwaySerde {
         output.writeLong(pathNode.getTimesChanged());
         writeNullableNanoTime(pathNode.getLastUsedTime(), output);
         writeNullableNanoTime(pathNode.getLastChangedTime(), output);
-        writeNullableNanoTime(pathNode.getRetiredTime(), output);
     }
 
     private void writeString(final String string, final Output output) {
@@ -822,8 +808,6 @@ public class PathwaySerde {
         writeString(constraint.getName(), output);
         writeConstraintValue(constraint.getValue(), output);
         output.writeBoolean(constraint.isOptional());
-        output.writeLong(constraint.getTimesUsed());
-        writeNullableNanoTime(constraint.getLastUsedTime(), output);
     }
 
     private void writeConstraintValue(final ConstraintValue constraintValue, final Output output) {

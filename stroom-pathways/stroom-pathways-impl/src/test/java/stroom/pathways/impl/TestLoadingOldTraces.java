@@ -797,27 +797,58 @@ class TestLoadingOldTraces {
     }
 
     @Test
-    void aNodeRemovalIsListedWithNoConstraintRows() throws IOException {
+    void aNodeRemovalIsListedWithARowForEachConstraintItHeld() throws IOException {
         load(Instant.now(), 1, 20L, "Commit");
-        final String commit = reader().fetchPathwayAsAt(doc, OPERATION, null, null)
-                .orElseThrow().getPathway().getRoot().getChildren().getFirst().getUuid();
+        final PathNode commit = reader().fetchPathwayAsAt(doc, OPERATION, null, null)
+                .orElseThrow().getPathway().getRoot().getChildren().getFirst();
         shardStore.withShard(doc, 0, localDir ->
                 new PathwaysService(null, null, null, null, BYTE_BUFFERS,
                         new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
                         new PathwaySerde(BYTE_BUFFER_FACTORY), null)
-                        .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit));
+                        .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit.getUuid()));
 
-        final List<MutationType> listed = reader().findMutations(doc,
+        final List<PathwayMutation> listed = reader().findMutations(doc,
                         new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
                                 null)).getValues().stream()
                 .filter(row -> row instanceof PathwayMutation)
-                .map(row -> ((PathwayMutation) row).getType())
+                .map(row -> (PathwayMutation) row)
                 .toList();
 
-        assertThat(listed).contains(MutationType.NODE_REMOVED);
+        assertThat(listed).extracting(PathwayMutation::getType).contains(MutationType.NODE_REMOVED);
         assertThat(listed)
-                .as("the removed node keeps its constraints, so the removal writes no rows for them")
-                .doesNotContain(MutationType.CONSTRAINT_REMOVED);
+                .as("the constraints the removed node held are each taken off, so winding back puts them back")
+                .filteredOn(m -> MutationType.CONSTRAINT_REMOVED.equals(m.getType()))
+                .extracting(PathwayMutation::getConstraint)
+                .containsExactlyInAnyOrderElementsOf(commit.getConstraints().keySet());
+    }
+
+    @Test
+    void aWoundBackViewIsLaidOutWithTheNodesDeletedSince() throws IOException {
+        load(Instant.now(), 1, 20L, "Commit");
+        final PathNode commit = reader().fetchPathwayAsAt(doc, OPERATION, null, null)
+                .orElseThrow().getPathway().getRoot().getChildren().getFirst();
+        final long before = reader().findMutations(doc,
+                        new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
+                                null)).getValues().stream()
+                .filter(row -> row instanceof PathwayMutation)
+                .mapToLong(row -> ((PathwayMutation) row).getSequence())
+                .max()
+                .orElseThrow();
+        shardStore.withShard(doc, 0, localDir ->
+                new PathwaysService(null, null, null, null, BYTE_BUFFERS,
+                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                        new PathwaySerde(BYTE_BUFFER_FACTORY), null)
+                        .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit.getUuid()));
+
+        final PathwayAsAt wound = reader().fetchPathwayAsAt(doc, OPERATION, null, before).orElseThrow();
+
+        assertThat(wound.getPathway().getRoot().getChildren())
+                .extracting(PathNode::getUuid)
+                .containsExactly(commit.getUuid());
+        assertThat(wound.getLayout().getChildren())
+                .as("deleted from the model as it stands, but held by the one wound back to")
+                .extracting(PathNode::getUuid)
+                .containsExactly(commit.getUuid());
     }
 
     @Test

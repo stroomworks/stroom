@@ -259,7 +259,11 @@ public class PathwayNarrower {
 
         final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
         final List<PathwayMutation> mutations = new ArrayList<>();
-        final PathNode narrowedRoot = narrowNode(pathway.getRoot(), window, now, false, mutations);
+        final List<PathNode> gone = new ArrayList<>();
+        PathNode narrowedRoot = narrowNode(pathway.getRoot(), window, now, mutations, gone);
+        for (final PathNode node : gone) {
+            narrowedRoot = MutationLog.delete(narrowedRoot, node, MutationType.NODE_RETIRED, now, mutations);
+        }
         final Paths paths = stillTaken(pathway, oldestDay, now, mutations);
         // A dropped path is counted against the root by the change rows, so the root says when too.
         final PathNode root = narrowedRoot != null && paths != pathway.getPaths()
@@ -299,7 +303,6 @@ public class PathwayNarrower {
                                         + mutation.getConstraint() + " " + mutation.getNewValue()
                                         + " (was " + mutation.getOldValue() + ")";
             case NODE_RETIRED -> "Retiring node: " + where;
-            case NODE_RESTORED -> "Restoring node: " + where;
             case PATH_DROPPED -> "Dropping path: " + where;
             default -> mutation.getType().getDisplayValue() + ": " + where;
         };
@@ -340,16 +343,15 @@ public class PathwayNarrower {
         return expired.size();
     }
 
-    // Everything the window still covers, folded into one account per model, node and constraint, and
-    // the last day in it each node ran. Days that have fallen out of it leave on the way past, which is
-    // the only thing that bounds what this table holds.
+    // Everything the window still covers, folded into one account per model, node and constraint. Days
+    // that have fallen out of it leave on the way past, which is the only thing that bounds what this
+    // table holds.
     private Map<String, Window> valuesInWindow(final LmdbWriter writer,
                                                final PathwaysDb pathwaysDb,
                                                final int oldestDay,
                                                final Map<String, List<Row>> expired) {
         final SimpleDb db = pathwaysDb.getObservedValues();
         final Map<String, Map<List<String>, Map<String, ConstraintValue>>> byPathway = new LinkedHashMap<>();
-        final Map<String, Map<List<String>, Integer>> lastRanBy = new LinkedHashMap<>();
         final Map<String, Integer> droppedBy = new LinkedHashMap<>();
         db.iterate(writer.getWriteTxn(), (key, value) -> {
             final String owner = ownerOf(key);
@@ -362,11 +364,8 @@ public class PathwayNarrower {
                 droppedBy.merge(owner, 1, Integer::sum);
                 return;
             }
-            final int day = TraceProcessor.dayOf(key);
             final Map<List<String>, Map<String, ConstraintValue>> window =
                     byPathway.computeIfAbsent(owner, uuid -> new LinkedHashMap<>());
-            final Map<List<String>, Integer> lastRan =
-                    lastRanBy.computeIfAbsent(owner, uuid -> new LinkedHashMap<>());
             // Only the values are wanted here. What else a day record carries - what is optional,
             // how busy a node was, the trace behind a bound - is for building a model from the
             // records, which is not what holding one to its window does.
@@ -375,22 +374,14 @@ public class PathwayNarrower {
                         window.computeIfAbsent(path, reached -> new LinkedHashMap<>());
                 seen.constraints().forEach((name, observed) ->
                         node.merge(name, observed.value(), ObservedValues::add));
-                final DayRecord.ObservedConstraint occurrences = seen.constraints().get(OCCURRENCES);
-                if (occurrences != null && ranAtAll(occurrences.value())) {
-                    lastRan.merge(path, day, Math::max);
-                }
             });
         });
 
-
-
         final Map<String, Window> windows = new LinkedHashMap<>();
         byPathway.forEach((owner, values) ->
-                windows.put(owner, new Window(values,
-                        lastRanBy.getOrDefault(owner, Map.of()),
-                        droppedBy.getOrDefault(owner, 0))));
+                windows.put(owner, new Window(values, droppedBy.getOrDefault(owner, 0))));
         droppedBy.forEach((owner, dropped) ->
-                windows.computeIfAbsent(owner, key -> new Window(Map.of(), Map.of(), dropped)));
+                windows.computeIfAbsent(owner, key -> new Window(Map.of(), dropped)));
         return windows;
     }
 
@@ -477,13 +468,11 @@ public class PathwayNarrower {
         return sb.toString();
     }
 
-    // What the window still covers, the last day in it each node ran, and how many days were dropped
-    // on the way to working it out.
+    // What the window still covers, and how many days were dropped on the way to working it out.
     private record Window(Map<List<String>, Map<String, ConstraintValue>> values,
-                          Map<List<String>, Integer> lastRan,
                           int dropped) {
 
-        private static final Window NOTHING = new Window(Map.of(), Map.of(), 0);
+        private static final Window NOTHING = new Window(Map.of(), 0);
     }
 
     // The paths still being taken, with those nothing has taken within the window left out. A pathway
@@ -534,8 +523,8 @@ public class PathwayNarrower {
     private static PathNode narrowNode(final PathNode node,
                                        final Window window,
                                        final NanoTime time,
-                                       final boolean parentRetired,
-                                       final List<PathwayMutation> mutations) {
+                                       final List<PathwayMutation> mutations,
+                                       final List<PathNode> gone) {
         if (node == null) {
             return null;
         }
@@ -551,87 +540,50 @@ public class PathwayNarrower {
                 mutations.add(new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(),
                         node.getUuid(), name, MutationType.CONSTRAINT_NARROWED, constraint.isOptional(),
                         constraint.getValue(), narrowed));
-                return new Constraint(name, narrowed, constraint.isOptional(), constraint.getTimesUsed(),
-                        constraint.getLastUsedTime());
+                return new Constraint(name, narrowed, constraint.isOptional());
             });
         }
-
-        // Settled before the children are reached, because whether this node is still part of the work
-        // decides the same question for everything under it.
-        final NanoTime retiredTime = retirement(node, seen, window.lastRan().get(node.getNodePath()), time,
-                parentRetired, mutations);
         // The change rows count a narrowing as a change to the node, so the node says when it was too.
         final boolean changed = mutations.size() > changesBefore;
 
         final List<PathNode> children = new ArrayList<>();
-        NullSafe.list(node.getChildren())
-                .forEach(child -> children.add(
-                        narrowNode(child, window, time, retiredTime != null, mutations)));
+        for (final PathNode child : NullSafe.list(node.getChildren())) {
+            if (stopped(window.values().get(child.getNodePath()))) {
+                gone.add(child);
+                children.add(child);
+            } else {
+                children.add(narrowNode(child, window, time, mutations, gone));
+            }
+        }
 
         final PathNode.Builder builder = node.copy()
                 .children(children)
-                .constraints(constraints)
-                .retiredTime(retiredTime);
+                .constraints(constraints);
         if (changed) {
             builder.lastChangedTime(time);
         }
         return builder.build();
     }
 
-    // Whether a node is still part of the work, answered from how many times the window saw it run. A
+    // Whether the work no longer does a node, answered from how many times the window saw it run. A
     // trace that reaches a node's parent records how many times it carried the node, nought included,
-    // so a node every trace in the window went without is one the work no longer does.
-    //
-    // A node under one that has itself gone is gone too. Its own count cannot say so: a count is
-    // recorded by whatever reached its parent, and within the window nothing did, so it is left with
-    // no account of itself at all and would otherwise stay lit beneath a parent that is not.
-    //
-    // Keeps what it was given where nothing was recorded and the parent is still part of the work:
-    // that is a parent nothing reached either, which says nothing about this node one way or the
-    // other.
-    //
-    // Restores a retired node only where the window saw it run on a later day than the one it was
-    // retired on. Running before then is what the node did before it was retired or removed, and is
-    // no reason to bring it back.
-    private static NanoTime retirement(final PathNode node,
-                                       final Map<String, ConstraintValue> seen,
-                                       final Integer lastRan,
-                                       final NanoTime time,
-                                       final boolean parentRetired,
-                                       final List<PathwayMutation> mutations) {
+    // so a node every trace in the window went without is one the work no longer does. Where nothing
+    // was recorded, nothing reached the parent either, which says nothing about this node.
+    private static boolean stopped(final Map<String, ConstraintValue> seen) {
         final ConstraintValue occurrences = seen == null
                 ? null
                 : seen.get(OCCURRENCES);
-        if (occurrences == null && !parentRetired) {
-            return node.getRetiredTime();
-        }
-        final boolean ranAtAll = !parentRetired && occurrences != null && ranAtAll(occurrences);
-        if (!ranAtAll && !node.isRetired()) {
-            mutations.add(change(node, time, MutationType.NODE_RETIRED));
-            return time;
-        }
-        if (ranAtAll && node.isRetired() && lastRan != null && lastRan > dayOf(node.getRetiredTime())) {
-            mutations.add(change(node, time, MutationType.NODE_RESTORED));
-            return null;
-        }
-        return node.getRetiredTime();
+        return occurrences != null && !ranAtAll(occurrences);
     }
 
     // Whether the window ever saw this node run. Anything that is not a count says it did: a value
-    // this does not understand is no reason to retire a node.
+    // this does not understand is no reason to delete a node.
     private static boolean ranAtAll(final ConstraintValue occurrences) {
         return switch (occurrences) {
             case final IntegerValue value -> value.getValue() > 0;
             case final IntegerRange range -> range.getMax() > 0;
             default -> true;
         };
-    }
-
-    private static PathwayMutation change(final PathNode node,
-                                          final NanoTime time,
-                                          final MutationType type) {
-        return new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(), node.getUuid(),
-                null, type, false, null, null);
     }
 
     // What the model should hold instead, or null where the window gives no reason to change it.

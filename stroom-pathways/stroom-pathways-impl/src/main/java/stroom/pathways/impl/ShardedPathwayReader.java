@@ -30,7 +30,6 @@ import stroom.pathways.shared.pathway.HistoryBar;
 import stroom.pathways.shared.pathway.HistoryRow;
 import stroom.pathways.shared.pathway.MutationCounts;
 import stroom.pathways.shared.pathway.NodeChange;
-import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayDifference;
@@ -66,6 +65,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -1301,16 +1301,13 @@ public class ShardedPathwayReader {
         }
         final Pathway shown = wound(pathway, mutations);
         return new PathwayAsAt(shown, changesByUuid(shown, noneCounted, moment), Map.of(),
-                moment, changeCeiling, usageCeiling, false, pathway.getRoot());
+                moment, changeCeiling, usageCeiling, false, layout(pathway.getRoot(), shown.getRoot()));
     }
 
     // The model as it stood just after one change, with the figures a drawing of it needs. Both ways
     // in end here - by change number for a step through the history, by moment for a date - and they
-    // differ only in which change they wind back to and what moment the answer describes.
-    //
-    // Nodes have come off, so the answer carries the pathway's own tree as the layout: it is what
-    // says where the missing ones used to sit, and holding them open is what keeps the rest of the
-    // drawing still.
+    // differ only in which change they wind back to and what moment the answer describes. The
+    // reading kept at the moment shown says how busy each node was.
     private static PathwayAsAt woundTo(final Pathway pathway,
                                        final List<PathwayMutation> mutations,
                                        final List<PathwayUsage> usage,
@@ -1322,12 +1319,39 @@ public class ShardedPathwayReader {
         return new PathwayAsAt(
                 shown,
                 changesByUuid(shown, MutationCounts.of(mutations, sequence), moment),
-                usageByUuid(usage, sequence),
+                MutationLog.usageByUuid(usage, sequence),
                 moment,
                 changeCeiling,
                 usageCeiling,
                 false,
-                pathway.getRoot());
+                layout(pathway.getRoot(), shown.getRoot()));
+    }
+
+    private static PathNode layout(final PathNode current, final PathNode shown) {
+        if (current == null || shown == null) {
+            return current == null
+                    ? shown
+                    : current;
+        }
+        final List<PathNode> children = new ArrayList<>(NullSafe.list(current.getChildren()));
+        for (final PathNode child : NullSafe.list(shown.getChildren())) {
+            final int at = indexOf(children, child.getName());
+            if (at < 0) {
+                children.add(child);
+            } else {
+                children.set(at, layout(children.get(at), child));
+            }
+        }
+        return current.copy().children(children).build();
+    }
+
+    private static int indexOf(final List<PathNode> nodes, final String name) {
+        for (int i = 0; i < nodes.size(); i++) {
+            if (Objects.equals(name, nodes.get(i).getName())) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // Whether a change is one the plot is being counted over. A bar's height is a count of traces,
@@ -1373,8 +1397,8 @@ public class ShardedPathwayReader {
         return at < window.getFrom() || at > window.getTo();
     }
 
-    private static List<PathwayMutation> after(final List<PathwayMutation> mutations,
-                                               final long lastChange) {
+    static List<PathwayMutation> after(final List<PathwayMutation> mutations,
+                                       final long lastChange) {
         final List<PathwayMutation> later = new ArrayList<>();
         for (final PathwayMutation mutation : mutations) {
             if (mutation.getSequence() > lastChange) {
@@ -1423,25 +1447,6 @@ public class ShardedPathwayReader {
             byUuid.put(node.getUuid(), change);
         }
         NullSafe.list(node.getChildren()).forEach(child -> collectChanges(child, counts, momentMs, byUuid));
-    }
-
-    // The reading kept at the moment being shown, which is the earliest taken at or after the change
-    // picked. Empty for the model as it stands, where each node's own tally is what the drawing reads.
-    private static Map<String, NodeUsage> usageByUuid(final List<PathwayUsage> usage,
-                                                      final long lastChange) {
-        final Map<String, NodeUsage> byUuid = new HashMap<>();
-        PathwayUsage reading = null;
-        for (final PathwayUsage candidate : usage) {
-            if (candidate.getSequence() >= lastChange
-                && (reading == null || candidate.getSequence() < reading.getSequence())) {
-                reading = candidate;
-            }
-        }
-        if (reading != null) {
-            NullSafe.list(reading.getNodes())
-                    .forEach(node -> byUuid.put(node.getNodeUuid(), node));
-        }
-        return byUuid;
     }
 
     private static long mostChanged(final PathNode node) {

@@ -362,14 +362,6 @@ public class NodeMutatorImpl {
                 record(child, MutationType.NODE_ADDED);
             }
 
-            // A retired child this trace did not carry is left as it is. It learns nothing until a
-            // trace runs it again, so one a user removed starts afresh from that trace rather than
-            // already holding that it can be absent.
-            if (spans == null && child.isRetired()) {
-                children.add(child);
-                continue;
-            }
-
             // Fold every span of this name into the one child, then record how many there were. A
             // child the model knows about that this trace did not carry happened no times.
             if (spans != null) {
@@ -685,20 +677,6 @@ public class NodeMutatorImpl {
                 .timesUsed(pathNode.getTimesUsed() + 1)
                 .lastUsedTime(time);
 
-        // Something the model had stopped expecting, carried again. Said here rather than left to the
-        // narrowing: whether a node has gone takes a window to answer, because it is answered from
-        // what has not happened, but one span folded into it is the whole answer to its being back.
-        // Waiting would leave the model calling a node retired through every hour the changes beside
-        // it show traces running through it, and would hang the answer on where the trace's own time
-        // falls — a trace carrying it is a trace carrying it, whenever it ran. Its old constraints are
-        // taken off so it learns from this trace as a new node would.
-        if (pathNode.isRetired()) {
-            record(pathNode, MutationType.NODE_RESTORED);
-            NullSafe.map(pathNode.getConstraints()).forEach((name, constraint) ->
-                    record(pathNode, MutationType.CONSTRAINT_REMOVED, name, constraint.isOptional(),
-                            constraint.getValue(), null));
-            pathNodeBuilder.retiredTime(null);
-        }
 //        // Add additional span info if wanted.
 //        final List<Span> spans;
 //        if (pathNode.getSpans() != null) {
@@ -712,13 +690,13 @@ public class NodeMutatorImpl {
         // TODO : Expand min/max/average execution times.
         final Map<String, Constraint> constraints;
         final boolean optional;
-        if (pathNode.getConstraints() != null && !pathNode.isRetired()) {
+        if (pathNode.getConstraints() != null) {
             constraints = pathNode.getConstraints();
-            // A node that already holds constraints and is not being brought back learns new ones as optional.
+            // A node that already holds constraints learns new ones as optional.
             optional = true;
         } else {
             constraints = new HashMap<>();
-            // A new node, or one being brought back, learns its constraints as required.
+            // A new node learns its constraints as required.
             optional = false;
         }
 
@@ -1048,13 +1026,7 @@ public class NodeMutatorImpl {
             record(pathNode, MutationType.CONSTRAINT_IGNORED, name, optional,
                     NullSafe.get(was, Constraint::getValue), new AnyTypeValue());
         }
-        // The span carried the value whether or not it is being learnt, so it counts as a use like
-        // any other.
-        constraints.put(name, new Constraint(name, new AnyTypeValue(), optional,
-                was == null
-                        ? 1L
-                        : was.getTimesUsed() + 1,
-                time));
+        constraints.put(name, new Constraint(name, new AnyTypeValue(), optional));
     }
 
     // Records the constraint, noticing whether it is really different from the one already there.
@@ -1072,13 +1044,7 @@ public class NodeMutatorImpl {
             record(pathNode, widening(existing.getValue(), value), name, optional, existing.getValue(),
                     value);
         }
-        // Counted whether or not the value moved: this is how many values the constraint has been
-        // given, which is a different question from how often it has changed.
-        constraints.put(name, new Constraint(name, value, optional,
-                existing == null
-                        ? 1L
-                        : existing.getTimesUsed() + 1,
-                time));
+        constraints.put(name, new Constraint(name, value, optional));
     }
 
     // How a constraint loosened, worked out from the pair of values rather than passed down from the

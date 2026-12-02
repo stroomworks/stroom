@@ -71,13 +71,12 @@ import com.gwtplatform.mvp.client.View;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * One pathway open as a tab of its own. A tab rather than a dialog because reading a model is not a
@@ -705,9 +704,9 @@ public class PathwayEditPresenter
         final PathNode node = nodeIn(current, mutation.getNodeUuid());
         final String nodeName = NullSafe.last(mutation.getNodePath());
         final String constraintName = mutation.getConstraint();
-        if (node == null || node.isRetired()) {
+        if (node == null) {
             AlertEvent.fireWarn(this, "The constraint '" + constraintName + "' cannot be rolled back because the "
-                                      + "node '" + nodeName + "' has been removed or retired.",
+                                      + "node '" + nodeName + "' has been removed.",
                     null);
             return;
         }
@@ -742,54 +741,60 @@ public class PathwayEditPresenter
                 : ", required");
     }
 
-    // Checked against the model as it stands now, which is also what the node's current constraints
-    // and retired state are taken from, so the server can refuse if a trace changes either before OK is
-    // pressed. The target is every constraint the node held at the end of the trace or user action the
-    // change belongs to.
+    // Checked against the model as it stands now, which is also what the node's current constraints are
+    // taken from, so the server can refuse if a trace changes them before OK is pressed. The node goes
+    // back to how it stood at the end of the trace or user action the change belongs to, as the model
+    // wound back to there says: the deleted nodes above it come back with it, and a newer node of the
+    // same name standing where the first of them goes is replaced.
     private void confirmNodeRollback(final PathwayMutation mutation,
                                      final PathwayAsAt current,
                                      final PathwayAsAt then) {
         final String nodeName = NullSafe.last(mutation.getNodePath());
-        final PathNode node = nodeIn(current, mutation.getNodeUuid());
-        if (node == null) {
-            AlertEvent.fireWarn(this, "The node '" + nodeName + "' cannot be rolled back because it is no "
-                                      + "longer in the pathway.",
-                    null);
-            return;
-        }
-        final PathNode was = nodeIn(then, mutation.getNodeUuid());
-        if (was == null) {
+        final List<PathNode> chain = new ArrayList<>();
+        if (!chain(NullSafe.get(then, PathwayAsAt::getPathway, Pathway::getRoot), mutation.getNodeUuid(), chain)) {
             AlertEvent.fireWarn(this, "The node '" + nodeName + "' was not in the pathway at this change.",
                     null);
             return;
         }
-        final List<String> above = new ArrayList<>();
-        leadsTo(NullSafe.get(current, PathwayAsAt::getPathway, Pathway::getRoot), node.getUuid(), above);
-        final Map<String, Constraint> previous = NullSafe.map(node.getConstraints());
-        final Map<String, Constraint> target = NullSafe.map(was.getConstraints());
-        if (!node.isRetired() && above.isEmpty() && previous.equals(target)) {
-            AlertEvent.fireWarn(this, "The node '" + node.getName() + "' already stands as it did at this "
-                                      + "change.",
+        final PathNode was = chain.get(chain.size() - 1);
+        final PathNode node = nodeIn(current, mutation.getNodeUuid());
+        final Map<String, Constraint> previous = node == null
+                ? Collections.emptyMap()
+                : NullSafe.map(node.getConstraints());
+        if (node != null && previous.equals(NullSafe.map(was.getConstraints()))) {
+            AlertEvent.fireWarn(this, "The node '" + nodeName + "' already stands as it did at this change.",
                     null);
             return;
         }
-        final Set<String> names = new HashSet<>(previous.keySet());
-        names.addAll(target.keySet());
-        final long changes = names.stream()
-                .filter(constraintName -> !Objects.equals(previous.get(constraintName), target.get(constraintName)))
-                .count();
+        int first = 0;
+        while (first < chain.size() && nodeIn(current, chain.get(first).getUuid()) != null) {
+            first++;
+        }
+        final List<String> above = new ArrayList<>();
+        for (int i = first; i < chain.size() - 1; i++) {
+            above.add(chain.get(i).getName());
+        }
+        final List<String> path = first < chain.size()
+                ? chain.get(first).getNodePath()
+                : null;
+        final PathNode inTheWay = path == null
+                ? null
+                : nodeIn(current, candidate -> path.equals(candidate.getNodePath()));
+        final long toSequence = endOf(mutation).getSequence();
         ConfirmEvent.fire(this,
-                "Are you sure you want to rollback node '" + node.getName() + "' to how it stood at this "
-                + "change?"
-                + (node.isRetired()
+                "Are you sure you want to rollback node '" + nodeName + "' to how it stood at this change?"
+                + (node == null
                         ? " It will be restored."
                         : "")
                 + (above.isEmpty()
                         ? ""
-                        : " It will also restore '" + String.join("', '", above) + "'."),
+                        : " It will also restore '" + String.join("', '", above) + "'.")
+                + (inTheWay == null
+                        ? ""
+                        : " This replaces the current '" + inTheWay.getName() + "'."),
                 ok -> {
                     if (ok) {
-                        rollbackNode(node, previous, target);
+                        rollbackNode(mutation.getNodeUuid(), nodeName, previous, toSequence);
                     }
                 });
     }
@@ -814,7 +819,7 @@ public class PathwayEditPresenter
                         modelChanged();
                     } else {
                         AlertEvent.fireWarn(this, "'" + node.getName() + "' was not removed. It has "
-                                               + "already been removed or retired since this was drawn.",
+                                               + "already been removed since this was drawn.",
                                 null);
                     }
                     refresh();
@@ -852,18 +857,18 @@ public class PathwayEditPresenter
 
     // The model and the changes are asked for again whatever the answer, because a rollback adds
     // change rows and a refusal means the model on show is out of date.
-    private void rollbackNode(final PathNode node,
+    private void rollbackNode(final String uuid,
+                              final String nodeName,
                               final Map<String, Constraint> previous,
-                              final Map<String, Constraint> target) {
+                              final long toSequence) {
         restFactory
                 .create(PATHWAYS_RESOURCE)
-                .method(res -> res.rollbackNode(
-                        new RollbackNode(docRef, name, node.getUuid(), previous, node.isRetired(), target)))
+                .method(res -> res.rollbackNode(new RollbackNode(docRef, name, uuid, previous, toSequence)))
                 .onSuccess(changed -> {
                     if (Boolean.TRUE.equals(changed)) {
                         modelChanged();
                     } else {
-                        AlertEvent.fireWarn(this, "The node '" + node.getName() + "' already stands as it did "
+                        AlertEvent.fireWarn(this, "The node '" + nodeName + "' already stands as it did "
                                                   + "at this change.",
                                 null);
                     }
@@ -891,9 +896,8 @@ public class PathwayEditPresenter
                         modelChanged();
                     } else {
                         AlertEvent.fireWarn(this, "The constraints were not removed from '"
-                                                  + node.getName() + "'. The node has been removed or "
-                                                  + "retired, or the constraints have gone, since this "
-                                                  + "was drawn.",
+                                                  + node.getName() + "'. The node has been removed, or "
+                                                  + "the constraints have gone, since this was drawn.",
                                 null);
                     }
                     refresh();
@@ -956,36 +960,39 @@ public class PathwayEditPresenter
     }
 
     private static PathNode nodeIn(final PathwayAsAt asAt, final String uuid) {
+        return nodeIn(asAt, node -> Objects.equals(uuid, node.getUuid()));
+    }
+
+    private static PathNode nodeIn(final PathwayAsAt asAt, final Predicate<PathNode> test) {
         final PathNode root = NullSafe.get(asAt, PathwayAsAt::getPathway, Pathway::getRoot);
         return root == null
                 ? null
-                : find(root, uuid);
+                : find(root, test);
     }
 
-    private static boolean leadsTo(final PathNode node, final String uuid, final List<String> retired) {
+    private static boolean chain(final PathNode node, final String uuid, final List<PathNode> chain) {
         if (node == null) {
             return false;
         }
+        chain.add(node);
         if (Objects.equals(uuid, node.getUuid())) {
             return true;
         }
         for (final PathNode child : NullSafe.list(node.getChildren())) {
-            if (leadsTo(child, uuid, retired)) {
-                if (node.isRetired()) {
-                    retired.add(0, node.getName());
-                }
+            if (chain(child, uuid, chain)) {
                 return true;
             }
         }
+        chain.remove(chain.size() - 1);
         return false;
     }
 
-    private static PathNode find(final PathNode node, final String uuid) {
-        if (Objects.equals(uuid, node.getUuid())) {
+    private static PathNode find(final PathNode node, final Predicate<PathNode> test) {
+        if (test.test(node)) {
             return node;
         }
         for (final PathNode child : NullSafe.list(node.getChildren())) {
-            final PathNode found = find(child, uuid);
+            final PathNode found = find(child, test);
             if (found != null) {
                 return found;
             }
@@ -1068,7 +1075,7 @@ public class PathwayEditPresenter
     }
 
     // Offered on a change's node: the same node on the drawing. Greyed out where the drawing does not
-    // show it - wound back to before the change that added it, or with the node retired or removed.
+    // show it - wound back to before the change that added it, or with the node removed.
     // On a change, and where the pathway can be edited, also setting the node back to how it stood at
     // the end of the trace or user action the change belongs to, whatever moment the drawing shows,
     // because the rollback is made to the model as it stands now.
@@ -1212,7 +1219,7 @@ public class PathwayEditPresenter
 
     private PathNode shownNode() {
         final PathNode selected = pathwayTreePresenter.getSelectionModel().getSelectedObject();
-        // A retired or not-yet-added node keeps its selection but is not on the drawing.
+        // A removed or not-yet-added node keeps its selection but is not on the drawing.
         return selected == null
                 ? null
                 : pathwayTreePresenter.findNode(selected.getNodePath());
@@ -1224,11 +1231,10 @@ public class PathwayEditPresenter
                 readOnly,
                 !readOnly && latest(),
                 mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getNodePath)));
-        // How often the model has been taught something about this node is not on the node — the
-        // changes say it. Asked of the drawing, which has already worked it out to size the node by,
-        // so the two cannot disagree about it.
+        // Taken from the drawing's figures so the drawing and Node Info cannot disagree.
         nodeInfoPresenter.setData(node,
-                pathwayTreePresenter.getChange(node));
+                pathwayTreePresenter.getChange(node),
+                pathwayTreePresenter.getUsage(node));
     }
 
     // Only the selected one is built into the panel, so the other stops drawing rather than being

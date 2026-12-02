@@ -75,24 +75,23 @@ public enum MutationType implements HasDisplayValue, HasPrimitiveValue {
      */
     PATH_DROPPED("Path Dropped", 15),
     /**
-     * A node stopped being part of the work, because no trace within the window carried it. The node
-     * is kept, not removed — paths name nodes by position and a replay puts them back by uuid.
+     * A node deleted from the model because no trace within the window carried it. Its constraints are
+     * removed by rows of their own just before it, so undoing these puts it back by uuid as it was.
      */
     NODE_RETIRED("Node Retired", 16),
     /**
-     * A node that had stopped being part of the work is part of it again. The same node as before, so
-     * how it was used is still its own; a trace restoring it relearns its constraints from that trace.
+     * A deleted node a user rolled back, put back with its old uuid. Handled exactly as
+     * {@link #NODE_ADDED}; its constraints follow in rows of their own.
      */
     NODE_RESTORED("Node Restored", 17),
     /**
-     * A constraint taken off a node, either by a user or by a trace restoring a retired or removed node,
-     * which clears the node's constraints so it learns them again from that trace. Holds the value and
-     * the optional flag it had, so a replay can put both back.
+     * A constraint taken off a node, by a user or because the node is being deleted. Holds the value
+     * and the optional flag it had, so a replay can put both back.
      */
     CONSTRAINT_REMOVED("Constraint Removed", 18),
     /**
-     * A node a user removed from the model. Handled exactly as {@link #NODE_RETIRED}; it is a separate
-     * type only so the history says a user did it rather than traces no longer carrying the node.
+     * A node a user deleted from the model, or that a rollback replaced. Handled exactly as
+     * {@link #NODE_RETIRED}; it is a separate type only so the history says a user did it.
      */
     NODE_REMOVED("Node Removed", 19),
     /**

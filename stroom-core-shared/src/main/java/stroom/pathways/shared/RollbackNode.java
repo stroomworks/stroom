@@ -28,8 +28,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Asks for every constraint of one node of a learnt pathway to be set to the ones given, restoring the
- * node where it is retired.
+ * Asks for one node of a learnt pathway to be put back as it stood just after one change, restoring
+ * it and any deleted nodes above it where they have since been deleted.
  */
 @JsonInclude(Include.NON_NULL)
 public class RollbackNode {
@@ -43,23 +43,19 @@ public class RollbackNode {
     @JsonProperty
     private final Map<String, Constraint> previous;
     @JsonProperty
-    private final boolean retired;
-    @JsonProperty
-    private final Map<String, Constraint> constraints;
+    private final long toSequence;
 
     @JsonCreator
     public RollbackNode(@JsonProperty("docRef") final DocRef docRef,
                         @JsonProperty("name") final String name,
                         @JsonProperty("nodeUuid") final String nodeUuid,
                         @JsonProperty("previous") final Map<String, Constraint> previous,
-                        @JsonProperty("retired") final boolean retired,
-                        @JsonProperty("constraints") final Map<String, Constraint> constraints) {
+                        @JsonProperty("toSequence") final long toSequence) {
         this.docRef = docRef;
         this.name = name;
         this.nodeUuid = nodeUuid;
         this.previous = previous;
-        this.retired = retired;
-        this.constraints = constraints;
+        this.toSequence = toSequence;
     }
 
     public DocRef getDocRef() {
@@ -78,26 +74,18 @@ public class RollbackNode {
     }
 
     /**
-     * The node's constraints as the client last saw them, which the model must still hold for the
-     * rollback to be made.
+     * The node's constraints as the client last saw them, or none where the node is not in the model,
+     * which the model must still hold for the rollback to be made.
      */
     public Map<String, Constraint> getPrevious() {
         return previous;
     }
 
     /**
-     * Whether the client last saw the node retired, which the model must still agree with for the
-     * rollback to be made.
+     * The change the node is to stand as it did just after.
      */
-    public boolean isRetired() {
-        return retired;
-    }
-
-    /**
-     * The constraints the node is to hold.
-     */
-    public Map<String, Constraint> getConstraints() {
-        return constraints;
+    public long getToSequence() {
+        return toSequence;
     }
 
     @Override
@@ -109,17 +97,16 @@ public class RollbackNode {
             return false;
         }
         final RollbackNode that = (RollbackNode) o;
-        return retired == that.retired &&
+        return toSequence == that.toSequence &&
                Objects.equals(docRef, that.docRef) &&
                Objects.equals(name, that.name) &&
                Objects.equals(nodeUuid, that.nodeUuid) &&
-               Objects.equals(previous, that.previous) &&
-               Objects.equals(constraints, that.constraints);
+               Objects.equals(previous, that.previous);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(docRef, name, nodeUuid, previous, retired, constraints);
+        return Objects.hash(docRef, name, nodeUuid, previous, toSequence);
     }
 
     @Override
@@ -129,8 +116,7 @@ public class RollbackNode {
                ", name=" + name +
                ", nodeUuid=" + nodeUuid +
                ", previous=" + previous +
-               ", retired=" + retired +
-               ", constraints=" + constraints +
+               ", toSequence=" + toSequence +
                '}';
     }
 }

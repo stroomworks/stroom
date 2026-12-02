@@ -21,6 +21,7 @@ import stroom.pathways.client.presenter.PathwayTreePresenter.PathwayTreeView;
 import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.NodeChange;
+import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.svg.client.Preset;
@@ -108,6 +109,7 @@ public class PathwayTreePresenter
     private PathwayAsAt figures;
     private long asAt;
     private PathNode layout;
+    private final Map<String, String> spots = new HashMap<>();
     // Nodes to draw attention to, each path key against every place it takes in the order they were
     // figures in — every place, because a walk can reach one node more than once. Held rather than
     // applied once, because the drawing is rebuilt whenever the model is and the elements it was put
@@ -326,16 +328,12 @@ public class PathwayTreePresenter
     }
 
     /**
-     * The node at this path in the model on show, or null where it is not drawn: where the model is
-     * wound back to before the change that added the node, or the node is retired or removed at the
-     * moment shown.
+     * The node at this path in the model on show, or null where the model on show holds none there.
      */
     public PathNode findNode(final List<String> path) {
         for (final PathNode node : nodeMap.values()) {
             if (Objects.equals(node.getNodePath(), path)) {
-                return node.isRetired()
-                        ? null
-                        : node;
+                return node;
             }
         }
         return null;
@@ -346,8 +344,9 @@ public class PathwayTreePresenter
      * the size it is drawn at where the drawing is shown smaller, so it can be read.
      */
     public void showNode(final PathNode node) {
+        final String spot = spot(node);
         final Element element = ElementUtil.findChild(html.getElement(),
-                candidate -> node.getUuid().equals(candidate.getAttribute("uuid")));
+                candidate -> spot.equals(candidate.getAttribute("uuid")));
         select(node, element);
         if (element != null) {
             viewport.focus(element);
@@ -446,6 +445,15 @@ public class PathwayTreePresenter
                 : figures.getChanges().get(node.getUuid());
     }
 
+    NodeUsage getUsage(final PathNode node) {
+        if (node == null) {
+            return null;
+        }
+        return PathwayGraphRenderer.usage(node, figures == null
+                ? Collections.emptyMap()
+                : figures.getUsage());
+    }
+
     /**
      * Everything the drawing is made from, as the server worked it out for the moment being shown:
      * how large and how old each node is drawn, the time those ages are counted back from, and the
@@ -471,6 +479,8 @@ public class PathwayTreePresenter
         this.layout = sent != null
                 ? sent
                 : NullSafe.get(asAt, PathwayAsAt::getPathway, Pathway::getRoot);
+        spots.clear();
+        addSpots(layout);
 
         // The moment the drawing describes, which the server states on every answer. How long ago a
         // node changed is measured from here, so winding back an hour does not age every node by an
@@ -482,14 +492,25 @@ public class PathwayTreePresenter
         return String.join("\u0000", NullSafe.list(path));
     }
 
+    private void addSpots(final PathNode node) {
+        if (node != null) {
+            spots.put(key(node.getNodePath()), node.getUuid());
+            NullSafe.list(node.getChildren()).forEach(this::addSpots);
+        }
+    }
+
+    private String spot(final PathNode node) {
+        return spots.getOrDefault(key(node.getNodePath()), node.getUuid());
+    }
+
     private void selectRoot() {
         final PathNode root = NullSafe.get(pathway, Pathway::getRoot);
         if (root != null) {
             if (waiting()) {
                 // Nothing is drawn, so nothing is picked out. Remembered, and done once there is.
-                wantedSelection = root.getUuid();
+                wantedSelection = spot(root);
             } else {
-                reselect(root.getUuid());
+                reselect(spot(root));
             }
         }
     }
@@ -518,11 +539,13 @@ public class PathwayTreePresenter
 
     // Draws the whole thing. Only a new pathway needs this; selecting a node does not.
     private void refresh(final boolean keepScroll) {
-        // What was selected, so it can be picked out again once the drawing has been rebuilt. Kept
-        // here rather than at each place that redraws: a node keeps its uuid when the model is wound
-        // back, so the same node is still the same node, and a redraw that forgot to put the
-        // selection back would leave the node marked in one place and not in the other.
-        final String was = uuid(selectedNode);
+        // Where what was selected is drawn, so it can be picked out again once the drawing has been
+        // rebuilt. Kept here rather than at each place that redraws: a spot is found by path, so the
+        // same spot is picked out whichever node of that name stands there, and a redraw that forgot
+        // to put the selection back would leave the node marked in one place and not in the other.
+        final String was = selectedNode == null
+                ? null
+                : spot(selectedNode);
         selectedNode = null;
         nodeMap.clear();
         selectedElement = null;
@@ -651,10 +674,10 @@ public class PathwayTreePresenter
                 root.getUuid().equals(element.getAttribute("uuid")));
     }
 
-    // The nodes being picked out, by uuid and where each comes in the order. Looked up this way round
-    // rather than a search of the drawing for each of them in turn: picking a trace marks most of the
-    // model at once, and a search that starts again at the top for every node walks the whole drawing
-    // as many times as there are nodes in it.
+    // The nodes being picked out, by the uuid each is drawn under and where each comes in the order.
+    // Looked up this way round rather than a search of the drawing for each of them in turn: picking a
+    // trace marks most of the model at once, and a search that starts again at the top for every node
+    // walks the whole drawing as many times as there are nodes in it.
     private Map<String, List<Integer>> wanted() {
         if (highlighted.isEmpty()) {
             return Collections.emptyMap();
@@ -663,7 +686,7 @@ public class PathwayTreePresenter
         nodeMap.values().forEach(node -> {
             final List<Integer> places = highlighted.get(key(node.getNodePath()));
             if (places != null) {
-                wanted.put(node.getUuid(), places);
+                wanted.put(spot(node), places);
             }
         });
         return wanted;
@@ -965,7 +988,7 @@ public class PathwayTreePresenter
     }
 
     private void addNode(final PathNode node) {
-        nodeMap.put(node.getUuid(), node);
+        nodeMap.put(spot(node), node);
         NullSafe.list(node.getChildren()).forEach(this::addNode);
     }
 

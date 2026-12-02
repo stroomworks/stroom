@@ -39,14 +39,19 @@ import stroom.pathways.shared.pathway.AbstractSet;
 import stroom.pathways.shared.pathway.AbstractValue;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.ConstraintValue;
+import stroom.pathways.shared.pathway.MutationCounts;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NanoTimeRange;
+import stroom.pathways.shared.pathway.NodeChange;
+import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathStep;
 import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayReplay;
+import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.pathways.shared.pathway.Regex;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.ShardKeyRouter;
@@ -274,17 +279,15 @@ public class PathwaysService {
     }
 
     /**
-     * Removes one node of a learnt pathway, and everything under it, until a trace carries it again.
-     *
-     * <p>Each node is retired, with a change row for each, and keeps its constraints. The next trace to
-     * carry a node restores it and learns its constraints again from what that trace shows. Every path
-     * that runs through a removed node is dropped.
+     * Deletes one node of a learnt pathway, and everything under it, with change rows that let a wind
+     * back put each node back as it was. A trace that carries it again adds it as a new node. Every
+     * path that runs through a deleted node is dropped.
      *
      * <p>Takes the same shard lock as {@link #deletePathway}. Only the live shard is changed: the
      * week buckets hold history, which this adds to rather than rewrites.
      *
      * @return whether anything was removed. Never the root, because removing that is deleting the
-     * pathway, and never a node already retired, which the caller may not have seen retired.
+     * pathway, and never a node already gone.
      */
     public Boolean removeNode(final RemoveNode removeNode) {
         final PathwaysDoc doc = editable(removeNode.getDocRef());
@@ -326,30 +329,39 @@ public class PathwaysService {
                     return false;
                 }
                 final PathNode target = find(root, uuid);
-                if (target == null || target.isRetired()) {
+                if (target == null) {
                     return false;
                 }
 
-                final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
                 final List<PathwayMutation> mutations = new ArrayList<>();
-                final Set<String> gone = new HashSet<>();
-                PathNode newRoot = without(root, uuid, false, now, mutations, gone);
-                if (gone.isEmpty()) {
-                    return false;
-                }
-                final Paths paths = withoutPathsThrough(found[0].getPaths(), gone, root, now, mutations);
-                // A dropped path is counted against the root by the change rows, so the root says when.
-                if (paths != found[0].getPaths()) {
-                    newRoot = newRoot.copy().lastChangedTime(now).build();
-                }
-
-                final Pathway updated = found[0].copy().root(newRoot).paths(paths).build();
+                final Pathway updated = removed(found[0], target, NanoTimeUtil.fromInstant(Instant.now()),
+                        mutations);
                 save(writer, db, pathwayKey, updated, mutations);
                 LOGGER.info(() -> LogUtil.message("Removed {} node(s) from pathway {} in document {} at node {}",
-                        gone.size(), name, docUuid, uuid));
+                        uuids(target).size(), name, docUuid, uuid));
                 return true;
             }
         }
+    }
+
+    private static Pathway removed(final Pathway pathway,
+                                   final PathNode node,
+                                   final NanoTime now,
+                                   final List<PathwayMutation> mutations) {
+        PathNode root = MutationLog.delete(pathway.getRoot(), node, MutationType.NODE_REMOVED, now, mutations);
+        final Paths paths = withoutPathsThrough(pathway.getPaths(), uuids(node), root, now, mutations);
+        // A dropped path is counted against the root by the change rows, so the root says when.
+        if (paths != pathway.getPaths()) {
+            root = root.copy().lastChangedTime(now).build();
+        }
+        return pathway.copy().root(root).paths(paths).build();
+    }
+
+    private static Set<String> uuids(final PathNode node) {
+        final Set<String> uuids = new HashSet<>();
+        uuids.add(node.getUuid());
+        NullSafe.list(node.getChildren()).forEach(child -> uuids.addAll(uuids(child)));
+        return uuids;
     }
 
     private void save(final LmdbWriter writer,
@@ -372,8 +384,8 @@ public class PathwaysService {
      *
      * <p>Takes the same shard lock as {@link #removeNode}.
      *
-     * @return whether anything was removed. False when the node has been removed or retired, or holds
-     * none of the named constraints, since the caller last saw it.
+     * @return whether anything was removed. False when the node has been removed, or holds none of the
+     * named constraints, since the caller last saw it.
      */
     public Boolean removeConstraints(final RemoveConstraints removeConstraints) {
         final PathwaysDoc doc = editable(removeConstraints.getDocRef());
@@ -416,7 +428,7 @@ public class PathwaysService {
                 final PathNode target = root == null
                         ? null
                         : find(root, uuid);
-                if (target == null || target.isRetired()) {
+                if (target == null) {
                     return false;
                 }
 
@@ -426,7 +438,7 @@ public class PathwaysService {
                 for (final String constraintName : NullSafe.list(names)) {
                     final Constraint constraint = kept.remove(constraintName);
                     if (constraint != null) {
-                        mutations.add(removal(target, constraint, now));
+                        mutations.add(MutationLog.removal(target, constraint, now));
                     }
                 }
                 if (mutations.isEmpty()) {
@@ -501,10 +513,6 @@ public class PathwaysService {
                 if (target == null) {
                     throw new EntityServiceException("The node is no longer in pathway '" + name + "'");
                 }
-                if (target.isRetired()) {
-                    throw new EntityServiceException("The node '" + target.getName()
-                                                     + "' has been removed or retired");
-                }
 
                 final String constraintName = constraint.getName();
                 final Map<String, Constraint> constraints = new HashMap<>(NullSafe.map(target.getConstraints()));
@@ -540,19 +548,23 @@ public class PathwaysService {
     }
 
     /**
-     * Sets every constraint of one node of a learnt pathway to the ones given, removing any the node
-     * holds that are not given, and restores the node and every retired node above it, which keep their
-     * constraints. Nodes under it are left as they are, and paths dropped when it was removed are not
-     * put back.
+     * Puts one node of a learnt pathway back as it stood just after the change given: its uuid and
+     * constraints from the model wound back to that change, its use figures from the reading taken at
+     * it, and its change figures counted from the change rows up to it. A deleted node is restored,
+     * with any deleted nodes above it, and a node of the same name standing in its place is deleted
+     * first. Nodes under it are left as they are, and paths dropped when it was deleted are not put
+     * back.
      *
-     * <p>Takes the same shard lock as {@link #removeNode}, after checking the submitted constraints, so
-     * one with no name or an invalid value is refused without taking the lock.
+     * <p>Takes the same shard lock as {@link #removeNode}, and reads the pathway's change rows from the
+     * live shard and every week bucket while holding it, so none move between the two part way
+     * through. Rows leave a bucket only when the whole pathway is deleted, so every row after the change
+     * is there to wind back.
      *
-     * @return whether anything changed. False when the node and every node above it are live and the
-     * node already holds the constraints given.
+     * @return whether anything changed. False when the node is live and already holds the
+     * constraints it held at that change.
      * @throws EntityServiceException when the rollback is refused, with the reason as its message.
      */
-    public Boolean  rollbackNode(final RollbackNode rollbackNode) {
+    public Boolean rollbackNode(final RollbackNode rollbackNode) {
         final PathwaysDoc doc = editable(rollbackNode.getDocRef());
         final String name = rollbackNode.getName();
         final String uuid = rollbackNode.getNodeUuid();
@@ -563,33 +575,46 @@ public class PathwaysService {
         if (NullSafe.isBlankString(name) || NullSafe.isBlankString(uuid)) {
             throw new EntityServiceException("No pathway or node was named");
         }
-        check(NullSafe.map(rollbackNode.getConstraints()));
 
         final byte[] pathwayKey = name.getBytes(StandardCharsets.UTF_8);
         final AtomicBoolean changed = new AtomicBoolean();
-        locked(doc, name, shard -> shardStore.withShard(doc, shard, localDir -> {
-            changed.set(rollbackNodeInModel(localDir, doc.getUuid(), name, pathwayKey, uuid,
-                    rollbackNode.getPrevious(), rollbackNode.isRetired(), rollbackNode.getConstraints()));
-            return changed.get();
-        }));
+        locked(doc, name, shard -> {
+            final List<PathwayMutation> archivedChanges = new ArrayList<>();
+            final List<PathwayUsage> archivedUsage = new ArrayList<>();
+            for (final String week : shardStore.archivedWeeks(doc, shard)) {
+                shardStore.readBucket(doc, shard, week, db -> {
+                    archivedChanges.addAll(mutationLog.read(db.getMutations(), pathwayKey));
+                    archivedUsage.addAll(mutationLog.readUsage(db.getMutations(), pathwayKey));
+                    return null;
+                });
+            }
+            shardStore.withShard(doc, shard, localDir -> {
+                changed.set(rollbackNodeInModel(localDir, doc.getUuid(), name, pathwayKey, uuid,
+                        rollbackNode.getPrevious(), rollbackNode.getToSequence(), archivedChanges,
+                        archivedUsage));
+                return changed.get();
+            });
+        });
         return changed.get();
     }
 
     // Not private so that what it does to a shard can be tested without a cluster lock and a document
-    // store standing behind it. The restoration rows of the nodes above come first, root first, then the
-    // node's own restoration row and then its constraint rows, so a replay taking them off newest first puts
-    // the constraints back before retiring the node and then the nodes above it again.
+    // store standing behind it. Rows go root first, each restored node's own row before its constraint
+    // rows, so a wind back taking them off newest first deletes the restored nodes deepest first.
     boolean rollbackNodeInModel(final Path localDir,
                                 final String docUuid,
                                 final String name,
                                 final byte[] pathwayKey,
                                 final String uuid,
                                 final Map<String, Constraint> previous,
-                                final boolean retired,
-                                final Map<String, Constraint> target) {
-        final Map<String, Constraint> wanted = NullSafe.map(target);
-        check(wanted);
+                                final long toSequence,
+                                final List<PathwayMutation> archivedChanges,
+                                final List<PathwayUsage> archivedUsage) {
         try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
+            final List<PathwayMutation> rows = ShardedPathwayReader.joinedChanges(
+                    mutationLog.read(db.getMutations(), pathwayKey), archivedChanges);
+            final List<PathwayUsage> usage = ShardedPathwayReader.joinedUsage(
+                    mutationLog.readUsage(db.getMutations(), pathwayKey), archivedUsage);
             try (final LmdbWriter writer = db.createWriter()) {
                 final Pathway[] found = {null};
                 withKey(pathwayKey, key -> found[0] = db.getPathways().get(writer.getWriteTxn(), key,
@@ -597,48 +622,69 @@ public class PathwaysService {
                                 ? null
                                 : pathwaySerde.readPathway(value)));
                 final PathNode root = NullSafe.get(found[0], Pathway::getRoot);
-                final PathNode node = root == null
+                final PathNode then = root == null
                         ? null
-                        : find(root, uuid);
-                if (node == null) {
-                    throw new EntityServiceException("The node is no longer in pathway '" + name + "'");
+                        : PathwayReplay.rewind(root, ShardedPathwayReader.after(rows, toSequence));
+                final List<PathNode> chain = new ArrayList<>();
+                final boolean wasThere = chain(then, uuid, chain);
+                if (!wasThere || find(root, chain.getFirst().getUuid()) == null) {
+                    throw new EntityServiceException("The node was not in pathway '" + name
+                                                     + "' at this change");
                 }
-                final Map<String, Constraint> constraints = new HashMap<>(NullSafe.map(node.getConstraints()));
-                if (!constraints.equals(NullSafe.map(previous)) || node.isRetired() != retired) {
-                    throw new EntityServiceException("The node '" + node.getName() + "' has changed since it "
+                final PathNode was = chain.getLast();
+                final PathNode node = find(root, uuid);
+                final Map<String, Constraint> held = node == null
+                        ? Map.of()
+                        : NullSafe.map(node.getConstraints());
+                if (!held.equals(NullSafe.map(previous))) {
+                    throw new EntityServiceException("The node '" + was.getName() + "' has changed since it "
                                                      + "was drawn");
                 }
 
                 final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
                 final List<PathwayMutation> mutations = new ArrayList<>();
-                final PathNode.Builder builder = node.copy();
-                if (node.isRetired()) {
-                    mutations.add(restoration(node, now));
-                    builder.retiredTime(null);
-                }
-                NullSafe.map(node.getConstraints()).forEach((constraintName, held) -> {
-                    if (!wanted.containsKey(constraintName)) {
-                        constraints.remove(constraintName);
-                        mutations.add(removal(node, held, now));
+                final int first = missing(root, chain);
+                Pathway updated = found[0];
+                if (first < chain.size()) {
+                    final PathNode inTheWay = child(find(root, chain.get(first - 1).getUuid()),
+                            chain.get(first).getName());
+                    if (inTheWay != null) {
+                        updated = removed(updated, inTheWay, now, mutations);
                     }
-                });
-                wanted.values().forEach(constraint -> put(node, constraints, constraint, now, mutations));
-
-                final PathNode rolledBack = builder.constraints(constraints).lastChangedTime(now).build();
-                final PathNode newRoot = restored(root, uuid, rolledBack, now, mutations);
+                }
+                final int applied = mutations.size();
+                final List<PathNode> brought = chain.subList(Math.min(first, chain.size() - 1), chain.size());
+                for (final PathNode each : brought) {
+                    final PathNode live = find(updated.getRoot(), each.getUuid());
+                    if (live == null) {
+                        mutations.add(MutationLog.change(each, MutationType.NODE_RESTORED, now));
+                    }
+                    constraintRows(each, NullSafe.getOrElse(live, PathNode::getConstraints, Map.of()), now,
+                            mutations);
+                }
                 if (mutations.isEmpty()) {
                     return false;
                 }
-                save(writer, db, pathwayKey, found[0].copy().root(newRoot).build(), mutations);
-                LOGGER.info(() -> LogUtil.message("Rolled back node {} of pathway {} in document {}",
-                        uuid, name, docUuid));
+
+                PathNode newRoot = updated.getRoot();
+                for (final PathwayMutation row : mutations.subList(applied, mutations.size())) {
+                    newRoot = PathwayReplay.apply(newRoot, row);
+                }
+                final MutationCounts counts = MutationCounts.of(rows, toSequence);
+                final Map<String, NodeUsage> used = MutationLog.usageByUuid(usage, toSequence);
+                for (final PathNode each : brought) {
+                    newRoot = replace(newRoot, each.getUuid(), asItWas(find(newRoot, each.getUuid()), counts, used));
+                }
+                save(writer, db, pathwayKey, updated.copy().root(newRoot).build(), mutations);
+                LOGGER.info(() -> LogUtil.message("Rolled back node {} of pathway {} in document {} to change {}",
+                        uuid, name, docUuid, toSequence));
                 return true;
             }
         }
     }
 
     // Sets one constraint on a node's constraints, with a change row for its value and one for its
-    // optional flag where each differs from the one held. A constraint already held keeps its use counts.
+    // optional flag where each differs from the one held.
     private static void put(final PathNode node,
                             final Map<String, Constraint> constraints,
                             final Constraint constraint,
@@ -657,9 +703,69 @@ public class PathwaysService {
                     node.getUuid(), constraintName, MutationType.CONSTRAINT_OPTIONAL_EDITED,
                     constraint.isOptional(), constraint.getValue(), constraint.getValue()));
         }
-        constraints.put(constraintName, held == null
-                ? new Constraint(constraintName, constraint.getValue(), constraint.isOptional())
-                : held.copy().value(constraint.getValue()).optional(constraint.isOptional()).build());
+        constraints.put(constraintName, new Constraint(constraintName, constraint.getValue(), constraint.isOptional()));
+    }
+
+    private static void constraintRows(final PathNode was,
+                                       final Map<String, Constraint> held,
+                                       final NanoTime now,
+                                       final List<PathwayMutation> mutations) {
+        final Map<String, Constraint> wanted = NullSafe.map(was.getConstraints());
+        final Map<String, Constraint> constraints = new HashMap<>(held);
+        held.forEach((constraintName, constraint) -> {
+            if (!wanted.containsKey(constraintName)) {
+                mutations.add(MutationLog.removal(was, constraint, now));
+            }
+        });
+        wanted.values().forEach(constraint -> put(was, constraints, constraint, now, mutations));
+    }
+
+    private static PathNode asItWas(final PathNode node,
+                                    final MutationCounts counts,
+                                    final Map<String, NodeUsage> used) {
+        final NodeChange change = counts.node(node.getNodePath());
+        final NodeUsage usage = used.get(node.getUuid());
+        return node.copy()
+                .timesUsed(NullSafe.getOrElse(usage, NodeUsage::getTimesUsed, 0L))
+                .lastUsedTime(NullSafe.get(usage, NodeUsage::getLastUsedTime))
+                .timesChanged(NullSafe.getOrElse(change, NodeChange::getCount, 0L))
+                .lastChangedTime(NullSafe.get(change, NodeChange::getLastUpdated))
+                .build();
+    }
+
+    private static boolean chain(final PathNode node, final String uuid, final List<PathNode> chain) {
+        if (node == null) {
+            return false;
+        }
+        chain.add(node);
+        if (uuid.equals(node.getUuid())) {
+            return true;
+        }
+        for (final PathNode child : NullSafe.list(node.getChildren())) {
+            if (chain(child, uuid, chain)) {
+                return true;
+            }
+        }
+        chain.removeLast();
+        return false;
+    }
+
+    private static int missing(final PathNode root, final List<PathNode> chain) {
+        for (int i = 0; i < chain.size(); i++) {
+            if (find(root, chain.get(i).getUuid()) == null) {
+                return i;
+            }
+        }
+        return chain.size();
+    }
+
+    private static PathNode child(final PathNode node, final String name) {
+        for (final PathNode child : NullSafe.list(node.getChildren())) {
+            if (name.equals(child.getName())) {
+                return child;
+            }
+        }
+        return null;
     }
 
     private static void check(final Constraint previous, final Constraint constraint) {
@@ -673,18 +779,6 @@ public class PathwaysService {
         if (problem != null) {
             throw new EntityServiceException("Constraint '" + constraint.getName() + "' " + problem);
         }
-    }
-
-    // Each constraint checked as an added one would be, and refused where it is filed under a name other
-    // than its own.
-    private static void check(final Map<String, Constraint> constraints) {
-        constraints.forEach((constraintName, constraint) -> {
-            check(null, constraint);
-            if (!constraint.getName().equals(constraintName)) {
-                throw new EntityServiceException("Constraint '" + constraint.getName() + "' is given under the "
-                                                 + "name '" + constraintName + "'");
-            }
-        });
     }
 
     // What is wrong with a value, or null where it can be stored as it is.
@@ -742,42 +836,6 @@ public class PathwaysService {
         return node.copy().children(children).build();
     }
 
-    // Restoration rows go in front so a replay, newest first, restores the node before retiring those above.
-    private static PathNode restored(final PathNode node,
-                                     final String uuid,
-                                     final PathNode with,
-                                     final NanoTime now,
-                                     final List<PathwayMutation> mutations) {
-        if (uuid.equals(node.getUuid())) {
-            return with;
-        }
-        final List<PathNode> children = new ArrayList<>(NullSafe.list(node.getChildren()));
-        for (int i = 0; i < children.size(); i++) {
-            final PathNode child = children.get(i);
-            final PathNode built = restored(child, uuid, with, now, mutations);
-            if (built != child) {
-                children.set(i, built);
-                final PathNode.Builder builder = node.copy().children(children);
-                if (node.isRetired()) {
-                    mutations.addFirst(restoration(node, now));
-                    builder.retiredTime(null).lastChangedTime(now);
-                }
-                return builder.build();
-            }
-        }
-        return node;
-    }
-
-    private static PathwayMutation restoration(final PathNode node, final NanoTime now) {
-        return new PathwayMutation(0L, now, now, -1, null, null, node.getNodePath(), node.getUuid(), null,
-                MutationType.NODE_RESTORED, false, null, null);
-    }
-
-    private static PathwayMutation removal(final PathNode node, final Constraint held, final NanoTime now) {
-        return new PathwayMutation(0L, now, now, -1, null, null, node.getNodePath(), node.getUuid(),
-                held.getName(), MutationType.CONSTRAINT_REMOVED, held.isOptional(), held.getValue(), null);
-    }
-
     private static PathNode find(final PathNode node, final String uuid) {
         if (uuid.equals(node.getUuid())) {
             return node;
@@ -789,31 +847,6 @@ public class PathwaysService {
             }
         }
         return null;
-    }
-
-    // The tree with the named node, and everything under it, retired with its constraints kept. A node
-    // the narrowing had already retired keeps the time it was retired at and gets no removal row, so
-    // winding back past the removal leaves it retired as it was.
-    private static PathNode without(final PathNode node,
-                                    final String uuid,
-                                    final boolean inside,
-                                    final NanoTime now,
-                                    final List<PathwayMutation> mutations,
-                                    final Set<String> gone) {
-        final boolean here = inside || uuid.equals(node.getUuid());
-        final PathNode.Builder builder = node.copy();
-        if (here) {
-            gone.add(node.getUuid());
-            if (!node.isRetired()) {
-                mutations.add(new PathwayMutation(0L, now, now, -1, null, null, node.getNodePath(),
-                        node.getUuid(), null, MutationType.NODE_REMOVED, false, null, null));
-                builder.retiredTime(now).lastChangedTime(now);
-            }
-        }
-        final List<PathNode> children = new ArrayList<>();
-        NullSafe.list(node.getChildren()).forEach(child ->
-                children.add(without(child, uuid, here, now, mutations, gone)));
-        return builder.children(children).build();
     }
 
     // The paths with every one that runs through a removed node left out. The shapes they were built

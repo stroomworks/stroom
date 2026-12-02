@@ -288,23 +288,22 @@ class TestReadingArchivedChanges {
     }
 
     @Test
-    void aNodeRemovalIsListedAndWritesNoConstraintRows() throws IOException {
+    void aNodeRemovalIsListedWithARowForEachConstraintItHeld() throws IOException {
         apply(withChildren("a", 10, 5, 7));
         final PathNode commit = childOf(asAt(null), "Commit");
         final String constraint = commit.getConstraints().keySet().iterator().next();
         deleteConstraint(commit.getUuid(), constraint);
+        final PathNode fetch = childOf(asAt(null), "Fetch");
 
-        removeNode(childOf(asAt(null), "Fetch").getUuid());
+        removeNode(fetch.getUuid());
 
         assertThat(listed(MutationType.NODE_REMOVED)).hasSize(1);
-        assertThat(liveChanges())
-                .as("the removed node keeps its constraints, so only the one deleted on its own has a row")
-                .filteredOn(m -> MutationType.CONSTRAINT_REMOVED.equals(m.getType()))
-                .extracting(PathwayMutation::getConstraint)
-                .containsExactly(constraint);
+        final List<String> expected = new ArrayList<>(List.of(constraint));
+        expected.addAll(fetch.getConstraints().keySet());
         assertThat(listed(MutationType.CONSTRAINT_REMOVED))
+                .as("the one deleted on its own, then one for each constraint the removed node held")
                 .extracting(PathwayMutation::getConstraint)
-                .containsExactly(constraint);
+                .containsExactlyInAnyOrderElementsOf(expected);
     }
 
     @Test

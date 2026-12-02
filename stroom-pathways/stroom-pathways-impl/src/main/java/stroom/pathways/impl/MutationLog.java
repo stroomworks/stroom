@@ -24,9 +24,12 @@ import stroom.pathways.impl.PathwaySerde.StoredNode;
 import stroom.pathways.impl.PathwaySerde.StoredTrace;
 import stroom.pathways.impl.PathwaySerde.StoredUsage;
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.Constraint;
+import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
@@ -129,6 +132,72 @@ public class MutationLog {
 
         writeUsage(writer, db, pathwayKey, sequence, firstMutation.getTime(), root, history);
         recordHighest(writer, db, pathwayKey, sequence);
+    }
+
+    /**
+     * Deletes a node and everything under it from the tree, adding the rows that say so: for each node,
+     * deepest first, one row per constraint and then one of the type given. The tree returned is the
+     * one given with those rows run through {@link PathwayReplay#apply}, so winding back over them puts
+     * every node back with its uuid, constraints and optional flags.
+     */
+    static PathNode delete(final PathNode root,
+                           final PathNode node,
+                           final MutationType type,
+                           final NanoTime time,
+                           final List<PathwayMutation> mutations) {
+        final List<PathwayMutation> rows = new ArrayList<>();
+        deletions(node, type, time, rows);
+        PathNode tree = root;
+        for (final PathwayMutation row : rows) {
+            tree = PathwayReplay.apply(tree, row);
+        }
+        mutations.addAll(rows);
+        return tree;
+    }
+
+    private static void deletions(final PathNode node,
+                                  final MutationType type,
+                                  final NanoTime time,
+                                  final List<PathwayMutation> rows) {
+        NullSafe.list(node.getChildren()).forEach(child -> deletions(child, type, time, rows));
+        NullSafe.map(node.getConstraints()).values().forEach(held -> rows.add(removal(node, held, time)));
+        rows.add(change(node, type, time));
+    }
+
+    /**
+     * A row taking one constraint off a node, holding the value and optional flag it had.
+     */
+    static PathwayMutation removal(final PathNode node, final Constraint held, final NanoTime time) {
+        return new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(), node.getUuid(),
+                held.getName(), MutationType.CONSTRAINT_REMOVED, held.isOptional(), held.getValue(), null);
+    }
+
+    /**
+     * A row about the node itself rather than one of its constraints, made by no trace.
+     */
+    static PathwayMutation change(final PathNode node, final MutationType type, final NanoTime time) {
+        return new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(), node.getUuid(), null,
+                type, false, null, null);
+    }
+
+    /**
+     * How busy each node was just after one change, by uuid: the earliest reading taken at or after
+     * that change.
+     */
+    static Map<String, NodeUsage> usageByUuid(final List<PathwayUsage> usage, final long sequence) {
+        final Map<String, NodeUsage> byUuid = new HashMap<>();
+        PathwayUsage reading = null;
+        for (final PathwayUsage candidate : usage) {
+            if (candidate.getSequence() >= sequence
+                && (reading == null || candidate.getSequence() < reading.getSequence())) {
+                reading = candidate;
+            }
+        }
+        if (reading != null) {
+            NullSafe.list(reading.getNodes())
+                    .forEach(node -> byUuid.put(node.getNodeUuid(), node));
+        }
+        return byUuid;
     }
 
     /**

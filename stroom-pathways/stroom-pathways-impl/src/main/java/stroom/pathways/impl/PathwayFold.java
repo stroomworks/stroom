@@ -175,18 +175,15 @@ final class PathwayFold {
         }
         final List<PathNode> below = new ArrayList<>(node.children.size());
         node.children.forEach(child -> below.add(tree(child)));
-        // Nothing is retired, because retiring is what the narrowing does to a learnt model, and
-        // nothing has changed until the differences between days exist to count.
+        // Nothing has changed until the differences between days exist to count.
         return new PathNode(node.identity, node.path.get(node.path.size() - 1), node.path, below,
-                constraints(node), node.seen.timesUsed(), 0L, node.lastUsed, null, null);
+                constraints(node), node.seen.timesUsed(), 0L, node.lastUsed, null);
     }
 
-    // The counts and the time are left off each constraint: a day record says what a constraint was
-    // given and what justifies it, not how often it was checked, and a made-up figure reads as real.
     private Map<String, Constraint> constraints(final Node node) {
         final Map<String, Constraint> constraints = new LinkedHashMap<>();
         node.seen.constraints().forEach((name, observed) -> constraints.put(name,
-                new Constraint(name, observed.value(), observed.optional(), 0L, null)));
+                new Constraint(name, observed.value(), observed.optional())));
         return constraints;
     }
 

@@ -128,7 +128,8 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     @POST
     @Path("/rollbackNode")
     @Operation(
-            summary = "Set the constraints of a node of a learnt pathway, restoring it if retired",
+            summary = "Put a node of a learnt pathway back as it stood after the given change, restoring "
+                      + "any deleted nodes above it and replacing a newer node of the same name",
             operationId = "rollbackPathwayNode")
     Boolean rollbackNode(
             @Parameter(description = "change", required = true) RollbackNode rollbackNode);

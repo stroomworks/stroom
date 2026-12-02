@@ -21,6 +21,7 @@ import stroom.data.grid.client.MyDataGrid;
 import stroom.data.grid.client.PagerView;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.NodeChange;
+import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.util.client.DataGridUtil;
@@ -76,8 +77,10 @@ public class NodeInfoPresenter extends MyPresenterWidget<PagerView> {
      * @param change how often the model had been taught something about this node by the moment on
      *               show, and when it last was. Not read off the node, which holds those as they
      *               stand now rather than as they stood then.
+     * @param usage  how often the node had been used by the moment on show, and when it last was.
+     *               Not null where the node is not.
      */
-    public void setData(final PathNode node, final NodeChange change) {
+    public void setData(final PathNode node, final NodeChange change, final NodeUsage usage) {
         if (node == null) {
             dataGrid.setRowData(0, Collections.emptyList());
             dataGrid.setRowCount(0, true);
@@ -89,9 +92,9 @@ public class NodeInfoPresenter extends MyPresenterWidget<PagerView> {
         facts.add(new Fact("Path", String.join(" / ", NullSafe.list(node.getNodePath()))));
         facts.add(new Fact("Depth", NumberUtil.formatInt(NullSafe.list(node.getNodePath()).size())));
 
-        // How much work has gone through it, which is what the drawing sizes and colours it by.
-        facts.add(new Fact("Times Used", NumberUtil.formatLong(node.getTimesUsed())));
-        facts.add(new Fact("Last Used", when(node.getLastUsedTime())));
+        // How much work has gone through it, which sets the width and colour of the line drawn into it.
+        facts.add(new Fact("Times Used", NumberUtil.formatLong(usage.getTimesUsed())));
+        facts.add(new Fact("Last Used", when(usage.getLastUsedTime())));
 
         // How often the model has had to change its mind about it. A node that is still being taught
         // something is one whose behaviour has not settled.
