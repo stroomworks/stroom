@@ -36,9 +36,9 @@ import jakarta.inject.Provider;
 /// `stroom:format-date` take a missing year from the stream being judged rather than from the clock, and
 /// makes `stroom:meta` return that stream's metadata.
 ///
-/// Both holders are pipeline-scoped, so this must be called inside the scope the attempt runs in, and
-/// for **every** attempt: the worker runs a batch of attempts in one scope, and an attempt that did not
-/// replace the previous one's meta would silently use the previous stream's year.
+/// Both holders are pipeline-scoped, so this must be called inside the scope the attempt runs in. The worker
+/// gives each attempt a scope of its own, because attempts run at once on different threads, and one
+/// sharing another's holders would silently use the other stream's year.
 public class PipelineStreamHeld implements StreamHeld {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(PipelineStreamHeld.class);

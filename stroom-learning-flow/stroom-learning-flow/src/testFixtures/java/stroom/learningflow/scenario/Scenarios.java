@@ -88,6 +88,7 @@ import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -272,10 +273,23 @@ public final class Scenarios {
 
     /// Returns the background worker over this scenario's state, answering with a given advisor. The
     /// worker is the job that carries on the attempts that processing tasks leave waiting for the model.
-    /// It uses a new stage from this scenario, since a stage holds nothing about a stream between calls.
+    /// It carries one session at a time on the calling thread, and gives each a new stage from this
+    /// scenario, as a node gives each its own.
     public DeferredWorker worker(final Advisor answerer) {
-        return new DeferredWorker(stage(answerer), attempts, documents, inputs, StreamHeld.NONE, deletedPipelines,
-                document -> answerer,
+        return worker(document -> answerer, Runnable::run, 1);
+    }
+
+    /// Returns the background worker over this scenario's state, carrying up to `concurrency` sessions at
+    /// once on the given executor, each with a new stage from this scenario.
+    ///
+    /// @param advisors    Who answers each session's questions.
+    /// @param executor    Runs the sessions.
+    /// @param concurrency The most sessions carried on at once.
+    /// @return The worker.
+    public DeferredWorker worker(final Advisors advisors, final Executor executor, final int concurrency) {
+        return new DeferredWorker(
+                (taskName, work) -> () -> work.carry(stage(advisors, learnerBindings), StreamHeld.NONE),
+                attempts, documents, inputs, deletedPipelines, advisors, executor, concurrency,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

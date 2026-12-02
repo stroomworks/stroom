@@ -1106,7 +1106,8 @@ public final class Conversation {
     }
 
     private String ask(final Walk walk, final FlowStep step, final int candidate, final Question question) {
-        budget.check(clock.millis(), advisor.tokensUsed(), step, walk.transcript.size() + 1);
+        budget.check(clock.millis(), advisor.tokensUsed(), advisor.millisWaited(), step,
+                walk.transcript.size() + 1);
         heartbeat.run();
         final String reply;
         try {
@@ -1123,7 +1124,8 @@ public final class Conversation {
                 advisor.carried(standing));
         walk.transcript.add(exchange);
         onTurn.accept(walk.transcript.size(), exchange);
-        budget.check(clock.millis(), advisor.tokensUsed(), step, walk.transcript.size());
+        budget.check(clock.millis(), advisor.tokensUsed(), advisor.millisWaited(), step,
+                walk.transcript.size());
         return reply;
     }
 
@@ -1325,6 +1327,10 @@ public final class Conversation {
     // The session's budget: how many tokens it may spend over its life, and how long this run of it may take.
     // A resumed session gets the whole time budget again. `grantedTokens` and `grantedMs` are what a person
     // granted beyond the document's budgets.
+    //
+    // The time the advisor spent waiting out the provider's refusals for load is not counted against the run,
+    // because the session did nothing in that time. The advisor's whole count is taken, not the part since
+    // this round began, because an advisor is made for each run, and the rounds of one run share its time.
     private record Budget(LearningFlowDoc policy,
                           long startedMs,
                           long tokensAtStart,
@@ -1333,8 +1339,12 @@ public final class Conversation {
 
         // Throws BudgetExhausted if the run has taken too long or spent too many tokens. `step` and
         // `question` say where the run is, for the report.
-        void check(final long nowMs, final long tokensNow, final FlowStep step, final int question) {
-            final long elapsed = nowMs - startedMs;
+        void check(final long nowMs,
+                   final long tokensNow,
+                   final long waitedMs,
+                   final FlowStep step,
+                   final int question) {
+            final long elapsed = nowMs - startedMs - waitedMs;
             final long allowedMs = policy.getAttemptBudgetMs() + grantedMs;
             if (elapsed > allowedMs) {
                 throw new BudgetExhausted(StopReports.outOfTime(step, question, allowedMs, elapsed));

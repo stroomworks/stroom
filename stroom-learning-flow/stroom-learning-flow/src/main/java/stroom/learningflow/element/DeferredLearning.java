@@ -23,11 +23,16 @@ import stroom.learningflow.stage.DeferredWorker;
 import stroom.learningflow.stage.DeletedPipelines;
 import stroom.learningflow.stage.Documents;
 import stroom.learningflow.stage.Inputs;
+import stroom.learningflow.stage.SessionScope;
 import stroom.security.api.SecurityContext;
+import stroom.task.api.ExecutorProvider;
+import stroom.task.api.TaskContext;
+import stroom.task.api.TaskContextFactory;
+import stroom.task.api.ThreadPoolImpl;
+import stroom.task.shared.ThreadPool;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.logging.LogUtil;
-import stroom.util.pipeline.scope.PipelineScopeRunnable;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -44,17 +49,19 @@ import java.time.Clock;
 /// It runs as the processing user, because it reads streams and documents on nobody's behalf, and writes
 /// fragments and bindings just as an automatic promotion does.
 ///
-/// Each run takes a bounded batch rather than everything waiting. A job that tried to empty the queue
-/// would hold one thread for as long as the model takes multiplied by the length of the queue; the next
-/// run takes what is left. Each attempt's claim on its learner stops two nodes working on the same
-/// attempt at once.
+/// Each run takes a bounded batch rather than everything waiting, and carries on up to
+/// `deferredLearningConcurrency` of its sessions at once. Each session is a child task of the job, so it
+/// shows in the server tasks list and can be stopped, and it runs in its own pipeline scope with its own
+/// stage, because the components a stage uses (the error receiver, the stream held for the Stroom
+/// functions, the fragment runner's output) are not safe to share between threads. Each attempt's claim on
+/// its learner stops two nodes working on the same attempt at once.
 @Singleton
 public class DeferredLearning {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(DeferredLearning.class);
+    private static final ThreadPool THREAD_POOL = new ThreadPoolImpl("Learning Flow Deferred Learning");
 
     private final Provider<StageFactory> stageFactory;
-    private final PipelineScopeRunnable pipelineScope;
     private final Attempts attempts;
     private final Provider<PipelineStreamHeld> streamHeld;
     private final Documents documents;
@@ -62,11 +69,12 @@ public class DeferredLearning {
     private final DeletedPipelines deletedPipelines;
     private final Advisors advisors;
     private final SecurityContext securityContext;
+    private final TaskContextFactory taskContextFactory;
+    private final ExecutorProvider executorProvider;
     private final Provider<LearningFlowConfig> configProvider;
 
     @Inject
     public DeferredLearning(final Provider<StageFactory> stageFactory,
-                            final PipelineScopeRunnable pipelineScope,
                             final Attempts attempts,
                             final Provider<PipelineStreamHeld> streamHeld,
                             final Documents documents,
@@ -74,9 +82,10 @@ public class DeferredLearning {
                             final DeletedPipelines deletedPipelines,
                             final Advisors advisors,
                             final SecurityContext securityContext,
+                            final TaskContextFactory taskContextFactory,
+                            final ExecutorProvider executorProvider,
                             final Provider<LearningFlowConfig> configProvider) {
         this.stageFactory = stageFactory;
-        this.pipelineScope = pipelineScope;
         this.attempts = attempts;
         this.streamHeld = streamHeld;
         this.documents = documents;
@@ -84,21 +93,38 @@ public class DeferredLearning {
         this.deletedPipelines = deletedPipelines;
         this.advisors = advisors;
         this.securityContext = securityContext;
+        this.taskContextFactory = taskContextFactory;
+        this.executorProvider = executorProvider;
         this.configProvider = configProvider;
     }
 
+    /// Runs one pass: carries on a batch of the sessions awaiting the model, several at once, and returns
+    /// when all of them have finished.
     public void exec() {
-        securityContext.asProcessingUser(() -> pipelineScope.scopeRunnable(() -> {
-            // Run in a pipeline scope even though there is no pipeline, because the components a stage uses
-            // (e.g. the Data Splitter compiler and the schema scorer) report through the pipeline-scoped
-            // error receiver. This way a candidate configuration is compiled and run here exactly as it is
-            // in a processing task.
-            final DeferredWorker worker = new DeferredWorker(stageFactory.get().create(), attempts, documents,
-                    inputs, streamHeld.get(), deletedPipelines, advisors, Clock.systemUTC());
-            final int carried = worker.advance(configProvider.get().getDeferredLearningBatchSize());
+        final LearningFlowConfig config = configProvider.get();
+        final int batchSize = config.getDeferredLearningBatchSize();
+        final int concurrency = config.getDeferredLearningConcurrency();
+        if (batchSize < concurrency) {
+            LOGGER.warn("deferredLearningBatchSize ({}) is less than deferredLearningConcurrency ({}), so no more "
+                        + "than {} sessions will learn at once", batchSize, concurrency, batchSize);
+        }
+        securityContext.asProcessingUser(() -> {
+            final DeferredWorker worker = new DeferredWorker(sessionScope(taskContextFactory.current()), attempts,
+                    documents, inputs, deletedPipelines, advisors, executorProvider.get(THREAD_POOL),
+                    concurrency, Clock.systemUTC());
+            final int carried = worker.advance(batchSize);
             if (carried > 0) {
                 LOGGER.info(() -> LogUtil.message("Carried on {} attempt(s) awaiting the model", carried));
             }
-        }));
+        });
+    }
+
+    /// Runs each session as a child task of the job. A child task runs as the user it was created under, here
+    /// the processing user, and in a pipeline scope of its own, so the stage and stream holder made inside it
+    /// belong to that session alone. A candidate configuration is then compiled and run exactly as it is in
+    /// a processing task, whose components also report through a pipeline-scoped error receiver.
+    private SessionScope sessionScope(final TaskContext parent) {
+        return (taskName, work) -> taskContextFactory.childContextResult(parent, taskName,
+                taskContext -> work.carry(stageFactory.get().create(), streamHeld.get()));
     }
 }

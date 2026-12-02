@@ -807,6 +807,7 @@ appConfig:
         prepStmtCacheSize: 25
         prepStmtCacheSqlLimit: 256
     deferredLearningBatchSize: 10
+    deferredLearningConcurrency: 4
     learnerStateCache:
       expireAfterAccess: "PT10M"
       expireAfterWrite: "PT10M"

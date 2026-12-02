@@ -91,8 +91,8 @@ public interface Attempts {
     /// @return Whether this node may resume it: false if it has finished, or if it is running on another
     ///         node whose claim has not expired. A session already running on *this* node is taken again,
     ///         since that is what a node re-entering its own session does. Two threads of the same node are
-    ///         kept off one session because the job cannot run concurrently with itself, not by this
-    ///         method.
+    ///         kept off one session by the job, not by this method: the job cannot run concurrently with
+    ///         itself, and a pass carries each session, and each learner, on one thread only.
     boolean claimed(long attemptId, String node, long nowMs, long expiryMs);
 
     /// Gets the sessions waiting for the model, oldest first, for the worker to advance. Whether a waiting

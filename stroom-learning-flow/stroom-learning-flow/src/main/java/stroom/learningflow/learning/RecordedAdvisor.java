@@ -122,6 +122,12 @@ public final class RecordedAdvisor implements Advisor {
         return then.tokensUsed();
     }
 
+    @Override
+    public long millisWaited() {
+        // Recorded turns are replayed without asking, so only the next advisor can have waited.
+        return then.millisWaited();
+    }
+
 
     // --------------------------------------------------------------------------------
 

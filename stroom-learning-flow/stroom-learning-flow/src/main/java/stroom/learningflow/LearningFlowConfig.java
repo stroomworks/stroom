@@ -25,6 +25,7 @@ import stroom.util.time.StroomDuration;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
 /// Node configuration for Learning Flow as a whole, as opposed to the settings on each Learning Flow
@@ -39,11 +40,18 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
     // learnings an hour across every document on the cluster.
     private static final long DEFAULT_SPEND_TOKENS_PER_HOUR = 10_000_000L;
     private static final int DEFAULT_SPEND_CALLS_PER_HOUR = 1_000;
+    // Four sessions at once is well within any paid tier of a model provider's rate limits, and turns a
+    // queue of fifteen feeds from about twenty-five minutes into under ten.
+    private static final int DEFAULT_DEFERRED_LEARNING_CONCURRENCY = 4;
+    // A bound, because every session holds a thread, database connections in turn, and a share of the
+    // provider's rate limit.
+    private static final int MAX_DEFERRED_LEARNING_CONCURRENCY = 32;
 
     private final LearningFlowDbConfig dbConfig;
     private final CacheConfig bindingCache;
     private final CacheConfig learnerStateCache;
     private final int deferredLearningBatchSize;
+    private final int deferredLearningConcurrency;
     private final StroomDuration attemptRetention;
     private final StroomDuration sessionLease;
     private final long spendTokensPerHour;
@@ -69,6 +77,7 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
                 .expireAfterWrite(StroomDuration.ofMinutes(10))
                 .build();
         deferredLearningBatchSize = 10;
+        deferredLearningConcurrency = DEFAULT_DEFERRED_LEARNING_CONCURRENCY;
         attemptRetention = StroomDuration.ofDays(90);
         sessionLease = StroomDuration.ofMinutes(10);
         spendTokensPerHour = DEFAULT_SPEND_TOKENS_PER_HOUR;
@@ -81,6 +90,8 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
                                 @JsonProperty("bindingCache") final CacheConfig bindingCache,
                                 @JsonProperty("learnerStateCache") final CacheConfig learnerStateCache,
                                 @JsonProperty("deferredLearningBatchSize") final int deferredLearningBatchSize,
+                                @JsonProperty("deferredLearningConcurrency")
+                                final Integer deferredLearningConcurrency,
                                 @JsonProperty("attemptRetention") final StroomDuration attemptRetention,
                                 @JsonProperty("sessionLease") final StroomDuration sessionLease,
                                 @JsonProperty("spendTokensPerHour") final Long spendTokensPerHour,
@@ -89,6 +100,9 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
         this.bindingCache = bindingCache;
         this.learnerStateCache = learnerStateCache;
         this.deferredLearningBatchSize = deferredLearningBatchSize;
+        this.deferredLearningConcurrency = deferredLearningConcurrency == null
+                ? DEFAULT_DEFERRED_LEARNING_CONCURRENCY
+                : deferredLearningConcurrency;
         this.attemptRetention = attemptRetention;
         this.sessionLease = sessionLease;
         this.spendTokensPerHour = spendTokensPerHour == null
@@ -137,6 +151,21 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
                              + "silently.")
     public int getDeferredLearningBatchSize() {
         return deferredLearningBatchSize;
+    }
+
+    @Min(1)
+    @Max(MAX_DEFERRED_LEARNING_CONCURRENCY)
+    @JsonProperty("deferredLearningConcurrency")
+    @JsonPropertyDescription("How many of the attempts a pass of the Learning Flow Deferred Learning job "
+                             + "takes on are carried on at once on this node. A session spends nearly all its "
+                             + "time waiting for the model, so several at once cost the node little; what they "
+                             + "multiply is the request rate at the model's provider, whose refusals for load "
+                             + "are waited out and retried. One carries them one after another. The spend "
+                             + "ceilings stop new sessions opening, not running ones, so a ceiling can be "
+                             + "overshot by this many sessions' budgets. Should be no more than "
+                             + "deferredLearningBatchSize, which bounds how many a pass takes on.")
+    public int getDeferredLearningConcurrency() {
+        return deferredLearningConcurrency;
     }
 
     @JsonProperty("attemptRetention")

@@ -99,6 +99,11 @@ public final class HeartbeatingAdvisor implements Advisor {
     }
 
     @Override
+    public long millisWaited() {
+        return delegate.millisWaited();
+    }
+
+    @Override
     public boolean replaying() {
         return delegate.replaying();
     }

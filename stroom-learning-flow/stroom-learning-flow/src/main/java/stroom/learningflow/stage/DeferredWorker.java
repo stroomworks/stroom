@@ -28,8 +28,14 @@ import stroom.util.logging.LogUtil;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Semaphore;
 
 /// The deferred learning worker, run by the Learning Flow Deferred Learning job, which resumes the sessions
 /// that are waiting for the model.
@@ -43,42 +49,58 @@ import java.util.Optional;
 /// it up means taking its learner's claim, and the session then belongs to that node until it finishes or
 /// the claim's lease expires. The worker does not loop over a learner's streams: one pass advances each
 /// waiting session once, and a session left waiting again is advanced by the next pass.
+///
+/// A pass carries several sessions at once, up to its concurrency, because a session spends nearly all its
+/// time waiting for the model, and one slow session would otherwise hold up every session behind it. Each
+/// runs with a stage of its own from the [SessionScope]. A pass carries at most one session per learner, so
+/// two threads never learn for one learner, and it ends only when every session it started has finished.
 public final class DeferredWorker {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(DeferredWorker.class);
 
-    private final Stage stage;
+    private final SessionScope sessionScope;
     private final Attempts attempts;
     private final Documents documents;
     private final Inputs inputs;
-    private final StreamHeld streamHeld;
     private final DeletedPipelines deletedPipelines;
     private final Advisors advisors;
+    private final Executor executor;
+    private final int concurrency;
     private final Clock clock;
 
-    /// @param streamHeld Puts each session's stream into the pipeline's state before the session is resumed,
-    ///                   so that the Stroom functions used by a judged run read the stream being judged.
-    public DeferredWorker(final Stage stage,
+    /// @param sessionScope Gives each session, and the sweep after them, a stage and stream holder of its own.
+    /// @param executor     Runs the sessions. It must be able to run `concurrency` of them at once.
+    /// @param concurrency  The most sessions carried on at once; at least one.
+    public DeferredWorker(final SessionScope sessionScope,
                           final Attempts attempts,
                           final Documents documents,
                           final Inputs inputs,
-                          final StreamHeld streamHeld,
                           final DeletedPipelines deletedPipelines,
                           final Advisors advisors,
+                          final Executor executor,
+                          final int concurrency,
                           final Clock clock) {
-        this.stage = stage;
+        if (concurrency < 1) {
+            throw new IllegalArgumentException("A pass must carry at least one session at a time, not "
+                                               + concurrency);
+        }
+        this.sessionScope = sessionScope;
         this.attempts = attempts;
         this.documents = documents;
         this.inputs = inputs;
-        this.streamHeld = streamHeld;
         this.deletedPipelines = deletedPipelines;
         this.advisors = advisors;
+        this.executor = executor;
+        this.concurrency = concurrency;
         this.clock = clock;
     }
 
     /// Advances up to `limit` sessions, oldest first. These are the sessions waiting for the model, and the
     /// sessions whose node's claim has expired. A session whose node died is resumed by this node from the
     /// turns it recorded, rather than started again from nothing.
+    ///
+    /// Sessions are started oldest first, up to the worker's concurrency at once, and the next starts as soon
+    /// as one finishes. The pass returns when every session it started has finished.
     ///
     /// A failure affects only its own session. A deleted pipeline or document, a stream removed by
     /// retention, or a model error closes or skips that session and the pass moves on to the next, because a
@@ -88,26 +110,107 @@ public final class DeferredWorker {
     /// @return How many sessions this pass advanced. A session another node took first, or one that is no
     ///         longer needed for its learner, is not counted, because nothing was learned for it here.
     public int advance(final int limit) {
+        final List<Recorded> waiting = waiting(limit);
+        final List<CompletableFuture<Boolean>> carrying = new ArrayList<>();
+        final Semaphore running = new Semaphore(concurrency);
+        try {
+            for (final Recorded attempt : waiting) {
+                // Only an Error completes a session's future exceptionally, and after one nothing more is started.
+                if (carrying.stream().anyMatch(CompletableFuture::isCompletedExceptionally)) {
+                    break;
+                }
+                // Taken here, before the session is handed to the executor, so that sessions start in order
+                // and no more than the concurrency run at once whatever the executor allows.
+                running.acquire();
+                carrying.add(carryAsync(attempt).whenComplete((advanced, failure) -> running.release()));
+            }
+        } catch (final InterruptedException e) {
+            // The job is being stopped. The sessions already started are left to finish, below; the rest wait
+            // for the next pass.
+            Thread.currentThread().interrupt();
+            LOGGER.warn(() -> LogUtil.message("Deferred learning stopped after starting {} of {} attempts",
+                    carrying.size(), waiting.size()));
+        }
+        int count = 0;
+        Error fatal = null;
+        for (final CompletableFuture<Boolean> session : carrying) {
+            try {
+                if (session.join()) {
+                    count++;
+                }
+            } catch (final CompletionException e) {
+                // Only an Error gets here: carryAsync turns every other failure into "not advanced". The other
+                // sessions are still waited for, so none is left running when the Error leaves the pass.
+                if (fatal == null && e.getCause() instanceof final Error error) {
+                    fatal = error;
+                } else {
+                    LOGGER.error(() -> LogUtil.message("A session failed: {}", e.getMessage()), e);
+                }
+            }
+        }
+        if (fatal != null) {
+            // An Error (out of memory, or a dying node) is not a session's failure to record and move past; it
+            // leaves the pass as it would have had the session run on this thread.
+            throw fatal;
+        }
+        final int advanced = count;
+        LOGGER.debug(() -> LogUtil.message("Carried on {} of {} attempts awaiting the model or lapsed",
+                advanced, waiting.size()));
+        wakeSuperseded();
+        return advanced;
+    }
+
+    /// Returns the sessions this pass takes on: up to `limit` of those waiting for the model or lapsed, oldest
+    /// first, and only the oldest of any learner's.
+    private List<Recorded> waiting(final int limit) {
         // Oldest first across both kinds, because a session with an expired claim has streams waiting on it
         // too, and a cluster that always has a full batch of waiting sessions must not leave it behind for
         // ever.
-        final List<Recorded> waiting = new ArrayList<>(attempts.awaiting(limit));
-        waiting.addAll(attempts.lapsed(clock.millis(), limit));
-        waiting.sort(Comparator.comparingLong(Recorded::id));
-        if (waiting.size() > limit) {
-            waiting.subList(limit, waiting.size()).clear();
-        }
-        int advanced = 0;
-        for (final Recorded attempt : waiting) {
-            if (carry(attempt)) {
-                advanced++;
+        final List<Recorded> candidates = new ArrayList<>(attempts.awaiting(limit));
+        candidates.addAll(attempts.lapsed(clock.millis(), limit));
+        candidates.sort(Comparator.comparingLong(Recorded::id));
+        // One session per learner, because sessions now run at once and a learner learns in one session at a
+        // time. A learner normally has only one, since opening a session closes the one it replaces; this
+        // keeps a second, however it arose, for the next pass. An attempt in both lists is taken once.
+        final Set<Long> ids = new HashSet<>();
+        final Set<Learner> learners = new HashSet<>();
+        final List<Recorded> waiting = new ArrayList<>();
+        for (final Recorded candidate : candidates) {
+            if (waiting.size() < limit
+                && ids.add(candidate.id())
+                && learners.add(candidate.attempt().learner())) {
+                waiting.add(candidate);
             }
         }
-        final int carried = advanced;
-        LOGGER.debug(() -> LogUtil.message("Carried on {} of {} attempts awaiting the model or lapsed",
-                carried, waiting.size()));
-        wakeSuperseded();
-        return advanced;
+        return waiting;
+    }
+
+    /// Starts carrying on one session, in a scope of its own. A session that fails with an exception is logged
+    /// and counted as not advanced, so that one failure cannot hide the others' results. An Error is not
+    /// caught: the future completes with it, and the pass throws it once the other sessions have finished.
+    private CompletableFuture<Boolean> carryAsync(final Recorded attempt) {
+        final String taskName = "Learning Flow attempt " + attempt.id();
+        try {
+            return CompletableFuture
+                    .supplyAsync(sessionScope.scoped(taskName,
+                            (stage, streamHeld) -> carry(attempt, stage, streamHeld)), executor)
+                    .exceptionally(failure -> {
+                        final Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                                ? failure.getCause()
+                                : failure;
+                        if (cause instanceof final Error error) {
+                            throw error;
+                        }
+                        LOGGER.error(() -> LogUtil.message("Attempt {} could not be carried on: {}",
+                                attempt.id(), failure.getMessage()), failure);
+                        return false;
+                    });
+        } catch (final RuntimeException e) {
+            // The executor refused the session. It is left waiting for the next pass.
+            LOGGER.error(() -> LogUtil.message("Attempt {} could not be started: {}",
+                    attempt.id(), e.getMessage()), e);
+            return CompletableFuture.completedFuture(false);
+        }
     }
 
     /// Wakes the streams that are waiting against a transform that has since been replaced, which no
@@ -115,7 +218,10 @@ public final class DeferredWorker {
     /// anything this pass promoted is in force.
     private void wakeSuperseded() {
         try {
-            stage.wakeSuperseded();
+            sessionScope.scoped("Learning Flow wake superseded", (stage, streamHeld) -> {
+                stage.wakeSuperseded();
+                return true;
+            }).get();
         } catch (final RuntimeException e) {
             // A failed sweep is tried again by the next pass; the sessions advanced before it are not
             // affected.
@@ -124,7 +230,7 @@ public final class DeferredWorker {
         }
     }
 
-    private boolean carry(final Recorded attempt) {
+    private boolean carry(final Recorded attempt, final Stage stage, final StreamHeld streamHeld) {
         // A deleted pipeline's learning stops at once, because resuming its session would spend money on
         // the model for a pipeline that will never run what it learns.
         if (deletedPipelines.isDeleted(attempt.attempt().learner().pipelineUuid())) {
@@ -148,8 +254,8 @@ public final class DeferredWorker {
                     : "The stream this attempt was learning from is no longer held");
         }
         try {
-            // Done for every session, not once per pass: the batch runs in one pipeline scope, and a session
-            // that left the previous session's meta in place would silently use the previous stream's year
+            // Each session has its own holder, so this stream's year and time zone are what the Stroom functions
+            // a judged stylesheet calls see, whatever other sessions are running.
             if (!attempt.attempt().isImprovement()) {
                 streamHeld.hold(inputId, attempt.attempt().learner());
             }

@@ -46,9 +46,10 @@ import java.util.concurrent.atomic.AtomicLong;
 /// data itself is not written to the audit: samples are never redacted, so writing them would put a
 /// second copy of the feed's data in the audit log.
 ///
-/// Transport retries are handled by the chat model's client (it retries a dropped connection before
-/// this class sees it), so an HTTP 503 does not count as a failed candidate. The attempt's token budget is
-/// fed by [#tokensUsed()].
+/// A call the provider refuses for load (a rate limit, or the provider unavailable or overloaded) is made
+/// again after a wait by [ModelBackoff], because several sessions learning at once meet the provider's rate
+/// limit first, and a refusal would otherwise end the whole session. The attempt's token budget is fed by
+/// [#tokensUsed()], and its time budget leaves out [#millisWaited()].
 ///
 /// There is no response cache between this and the model, because asking again with the same words
 /// must reach the model.
@@ -61,6 +62,7 @@ public final class ModelAdvisor implements Advisor {
     private final DocRef document;
     private final QuestionText words;
     private final DocumentEventLog eventLog;
+    private final ModelBackoff backoff;
     private final AtomicLong tokens = new AtomicLong();
 
     public ModelAdvisor(final ChatModel model,
@@ -68,6 +70,17 @@ public final class ModelAdvisor implements Advisor {
                         final DocRef document,
                         final QuestionText words,
                         final DocumentEventLog eventLog) {
+        this(model, modelName, document, words, eventLog, new ModelBackoff());
+    }
+
+    /// Creates an advisor with a given back-off, so that a test of the retries need not wait.
+    ModelAdvisor(final ChatModel model,
+                 final String modelName,
+                 final DocRef document,
+                 final QuestionText words,
+                 final DocumentEventLog eventLog,
+                 final ModelBackoff backoff) {
+        this.backoff = backoff;
         this.model = model;
         this.modelName = modelName;
         this.document = document;
@@ -98,7 +111,7 @@ public final class ModelAdvisor implements Advisor {
 
         final String kind = question.getClass().getSimpleName();
         try {
-            final ChatResponse response = model.chat(messages);
+            final ChatResponse response = backoff.call(() -> model.chat(messages));
             final long used = response.tokenUsage() == null || response.tokenUsage().totalTokenCount() == null
                     ? 0
                     : response.tokenUsage().totalTokenCount();
@@ -119,5 +132,10 @@ public final class ModelAdvisor implements Advisor {
     @Override
     public long tokensUsed() {
         return tokens.get();
+    }
+
+    @Override
+    public long millisWaited() {
+        return backoff.waitedMs();
     }
 }

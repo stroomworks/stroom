@@ -32,8 +32,6 @@ import stroom.learningflow.stage.Attempts.Attempt;
 
 import org.junit.jupiter.api.Test;
 
-import java.time.Clock;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -93,9 +91,7 @@ class TestAParkedRunResumesInItsOwnWords {
     }
 
     private static DeferredWorker worker(final Scenarios scenarios, final Advisors advisors) {
-        return new DeferredWorker(scenarios.stage(advisors, scenarios.learnerBindings), scenarios.attempts,
-                scenarios.documents, scenarios.inputs, StreamHeld.NONE, scenarios.deletedPipelines, advisors,
-                Clock.fixed(Scenarios.NOW, ZoneOffset.UTC));
+        return scenarios.worker(advisors, Runnable::run, 1);
     }
 
     private static LearningFlowDoc doc(final String instructions) {

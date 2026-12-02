@@ -186,6 +186,39 @@ class TestConversation {
     }
 
     @Test
+    void timeSpentWaitingOutTheProvidersRefusalsIsNotCountedAgainstTheBudget() {
+        // The same conversation, clock and budget as above, which ran out of time after its first question.
+        // This time the advisor says it spent ten minutes of each question waiting out a rate limit, which
+        // more than covers the minutes the clock moves on, so the run is not stopped for time and learns.
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT)) {
+            private long waitedMs;
+
+            @Override
+            public String ask(final List<Exchange> transcript, final Question question) {
+                waitedMs += 600_000;
+                return super.ask(transcript, question);
+            }
+
+            @Override
+            public long millisWaited() {
+                return waitedMs;
+            }
+        };
+        final Conversation conversation = new Conversation(model,
+                List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE)),
+                        List.of(new CompileScorer())), ticking(60_000));
+
+        final Outcome outcome = conversation.run(policy().copy().attemptBudgetMs(90_000).build(), SAMPLE);
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions()).hasSize(3);
+    }
+
+    @Test
     void anAttemptThatOutrunsItsTokenBudgetIsAbandoned() {
         final CannedAdvisor model = new CannedAdvisor(
                 "DSParser -> XSLTFilter",

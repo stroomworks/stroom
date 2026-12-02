@@ -1,6 +1,6 @@
 # Learning Flow: run deferred learning sessions in parallel
 
-*Written 1 December 2026 · branch `ai_translations_server` · a proposal, not yet built*
+*Written 1 December 2026 · branch `ai_translations_server` · built 2 December 2026, see [As built](#as-built)*
 
 ## The problem
 
@@ -124,6 +124,45 @@ About 80 lines of main code and 150 of tests:
 - `DeferredLearning` and `DeferredWorker`: the executor, a scope and `Stage` per session, waiting for the
   pass, about 60 lines.
 - Tests: most of it is the blocking advisor and the scenario with two streams.
+
+## As built
+
+*2 December 2026.* Built as proposed, with these differences and additions:
+
+- **`SessionScope`** (`stage/SessionScope.java`) is how the worker gets a stage per session. On a node,
+  `DeferredLearning` runs each session through `TaskContextFactory.childContextResult`, which already
+  opens a fresh pipeline scope and runs the child as the user it was created under. So each session is a
+  child task of the job in the server tasks list, runs as the processing user, and has its own error
+  receiver, `PipelineStreamHeld` and fragment runner. The wrapped work is created on the pass's thread,
+  so it keeps that thread's user. The pass itself no longer opens a pipeline scope; the sweep after it
+  (`wakeSuperseded`) runs through the same scope, on the pass's thread.
+- **Concurrency** is bounded by a semaphore in `DeferredWorker.advance`, taken before each session is
+  handed to the executor. The executor is Stroom's thread pool *Learning Flow Deferred Learning*. Sessions
+  still start oldest first, and the pass waits for all of them. An exception stays with its session, as
+  before; an `Error` (out of memory, or the dying node of `TestScenario58`) stops new sessions starting and
+  is thrown from the pass once the running ones have finished.
+- **One session per learner per pass**, and an attempt in both the awaiting and lapsed lists is taken once.
+  In practice a learner has only one open session, so this is defensive; the in-memory attempts store
+  can't produce two, so it has no test.
+- **`deferredLearningConcurrency`**: default 4, at least 1, at most 32. `DeferredLearning` logs a warning
+  when `deferredLearningBatchSize` is smaller.
+- **Retrying a refusal for load** (`element/ModelBackoff.java`). `ModelAdvisor` makes a call again after
+  15, 30, 60 and 120 seconds when the provider refuses it with 429 (langchain4j's `RateLimitException`),
+  503 or 529 (Anthropic's overloaded); anything else is thrown at once. The waits total 3¾ minutes, inside
+  the 10-minute claim lease.
+- **The time budget leaves the waits out.** `Advisor.millisWaited()` is new (`HeartbeatingAdvisor` and
+  `RecordedAdvisor` pass it on), and the conversation's time budget subtracts it, so a session isn't parked
+  for running out of time because the provider was busy.
+
+**Tests:** `TestDeferredLearningConcurrency` (four of six at once and the rest after; one at a time with a
+concurrency of 1; a failing session doesn't stop the others; a concurrency of 0 is refused),
+`TestModelBackoff`, a retry case in `TestModelAdvisor`, and a budget case in `TestConversation`.
+**Not tested:** the stylesheet of each of two feeds learning at once seeing its own stream's year. That
+depends on `childContextResult` giving each session its own pipeline scope, which only runs on a node;
+the in-memory harness uses `StreamHeld.NONE`. Check it on the dev instance.
+
+**On the dev instance**, to learn 15 feeds at once, set `deferredLearningConcurrency: 15` and
+`deferredLearningBatchSize: 15` (or more).
 
 ## Not proposed
 

@@ -74,6 +74,15 @@ public interface Advisor {
         return 0;
     }
 
+    /// The milliseconds this advisor has spent waiting to put a question again after the model's provider
+    /// refused it for load, such as a rate limit. The conversation leaves this time out of an attempt's time
+    /// budget, because an attempt should not run out of time while the provider was too busy to answer.
+    ///
+    /// @return The time waited so far; zero for an advisor that never waits.
+    default long millisWaited() {
+        return 0;
+    }
+
     /// Whether the next question will be answered from a recorded turn rather than put to the model. It is
     /// true for an advisor that is replaying a resumed attempt while recorded turns remain, and false for
     /// every other.

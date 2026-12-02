@@ -29,6 +29,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.RateLimitException;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -55,7 +56,7 @@ class TestModelAdvisor {
 
     /// A chat model that answers from a list of canned replies, or throws a given failure, and keeps every
     /// request it receives.
-    private static final class Recording implements ChatModel {
+    private static class Recording implements ChatModel {
 
         private final List<List<ChatMessage>> requests = new ArrayList<>();
         private final List<String> replies;
@@ -124,5 +125,35 @@ class TestModelAdvisor {
         Mockito.verify(eventLog).process(Mockito.eq(DOCUMENT), Mockito.eq(ModelAdvisor.EVENT_TYPE),
                 Mockito.contains("failed"), Mockito.same(boom));
         assertThat(advisor.tokensUsed()).isZero();
+    }
+
+    @Test
+    void aRateLimitedQuestionIsAskedAgainAndTheWaitIsReported() {
+        final RateLimitException refusal = new RateLimitException("429 too many requests");
+        final List<Long> slept = new ArrayList<>();
+        final Recording limitedOnce = new Recording(List.of("DSParser -> XSLTFilter"), null) {
+            private boolean refused;
+
+            @Override
+            public ChatResponse doChat(final ChatRequest request) {
+                if (!refused) {
+                    refused = true;
+                    throw refusal;
+                }
+                return super.doChat(request);
+            }
+        };
+        final DocumentEventLog eventLog = Mockito.mock(DocumentEventLog.class);
+        final ModelAdvisor advisor = new ModelAdvisor(limitedOnce, "test-model", DOCUMENT,
+                QuestionText.builtIn(null), eventLog, new ModelBackoff(slept::add));
+
+        final String reply = advisor.ask(List.of(), new Chain(SAMPLE, List.of("DSParser"), List.of()));
+
+        assertThat(reply).isEqualTo("DSParser -> XSLTFilter");
+        assertThat(slept).containsExactly(15_000L);
+        assertThat(advisor.millisWaited()).isEqualTo(15_000L);
+        assertThat(advisor.tokensUsed()).describedAs("only the answered call is charged").isEqualTo(120);
+        Mockito.verify(eventLog, Mockito.times(1)).process(Mockito.eq(DOCUMENT),
+                Mockito.eq(ModelAdvisor.EVENT_TYPE), Mockito.contains("120 tokens"), Mockito.isNull());
     }
 }
