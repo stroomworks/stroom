@@ -54,6 +54,7 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 1.6 The declared unseen-value check | Done | `Check.UNSEEN`, a gate except under Lenient; `UnseenValuesScorer`. It compares against the unchanged document, because the transform may be given every record at once |
 | 1.7 Run reports carry the mapping | Done | A turn's answer is the model's reply, so in mapping mode it is already the mapping; the answer dialog now highlights it as JSON (`TurnAnswerEditorController.modeFor`). The compiled stylesheet, with the mapping embedded at its top, is what the draft's translation view shows |
 | 1.8 Measure | Not done | |
+| — Times, and relearning on the unexpected | Planned | See [learning-flow-mapping-time-and-relearning-plan.md](learning-flow-mapping-time-and-relearning-plan.md): `otherwise` and `unmatched` become `relearn`, and times move into the compiler |
 | — Production prompt | Done | The built-in transformation rules now tell the model to skip a record holding a code its sample did not show (built-ins version 12) |
 
 ### Review (2 December 2026)
