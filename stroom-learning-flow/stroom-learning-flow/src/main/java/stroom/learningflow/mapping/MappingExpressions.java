@@ -32,17 +32,20 @@ import net.sf.saxon.expr.QuantifiedExpression;
 import net.sf.saxon.expr.StaticContext;
 import net.sf.saxon.expr.StringLiteral;
 import net.sf.saxon.expr.VariableReference;
+import net.sf.saxon.expr.instruct.Block;
 import net.sf.saxon.expr.instruct.Choose;
 import net.sf.saxon.expr.parser.Token;
 import net.sf.saxon.expr.parser.XPathParser;
 import net.sf.saxon.functions.FunctionLibrary;
 import net.sf.saxon.functions.FunctionLibraryList;
 import net.sf.saxon.om.AxisInfo;
+import net.sf.saxon.om.GroundedValue;
 import net.sf.saxon.om.StructuredQName;
 import net.sf.saxon.query.AnnotationList;
 import net.sf.saxon.sxpath.IndependentContext;
 import net.sf.saxon.trans.SymbolicName;
 import net.sf.saxon.trans.XPathException;
+import net.sf.saxon.value.StringValue;
 import net.sf.saxon.z.IntSet;
 
 import java.util.ArrayList;
@@ -61,9 +64,13 @@ import java.util.Set;
 ///   neighbours is how a translation works around a parser that put several rows into one record, and the
 ///   fault then never reaches the parser where it belongs.
 /// - **A decision**, where the expression is a value rather than a test: `if … then … else`, `some` or
-///   `every`, a comparison with a string literal, or a string test (`contains`, `starts-with`, `ends-with`,
-///   `matches`) with a literal. A decision about a code belongs in a table, which must say what a value the
-///   sample did not hold means. Comparisons inside a predicate (`data[@name='action']`) are not decisions:
+///   `every`, a comparison with a string literal or a sequence holding one, a predicate on a literal or a
+///   sequence of literals (`('Logon'[$event = 'CONNECT'], 'Logoff')[1]`), a string test (`contains`,
+///   `starts-with`, `ends-with`, `matches`) or `index-of` with a literal, or a `replace` or `translate`
+///   that writes letters or digits of its own. A decision about a code belongs in a table, which must say
+///   what a value the sample did not hold means. This is a guard against the usual ways, not a proof that
+///   none is left: the behavioural marker check is the backstop. Comparisons inside a predicate on nodes
+///   (`data[@name='action']`) are not decisions:
 ///   they say which field to read. A comparison with a number is not refused either, because a range (an
 ///   HTTP status of 400 or more) is a rule, not a guess about codes.
 ///
@@ -196,8 +203,8 @@ public final class MappingExpressions {
                 within = true;
             } else if (expression instanceof final ComparisonExpression comparison
                        && use == Use.VALUE && !exempt
-                       && (comparison.getLhsExpression() instanceof StringLiteral
-                           || comparison.getRhsExpression() instanceof StringLiteral)) {
+                       && (holdsString(comparison.getLhsExpression())
+                           || holdsString(comparison.getRhsExpression()))) {
                 decision("a comparison with a string");
             } else if (expression instanceof final AxisExpression axis) {
                 axis(axis.getAxis());
@@ -209,12 +216,80 @@ public final class MappingExpressions {
             }
             if (expression instanceof final FilterExpression filter) {
                 visit(filter.getBase(), within);
-                visit(filter.getFilter(), true);
+                // A predicate on nodes says which node to read. A predicate on a literal or a sequence of
+                // literals, as in ('Logon'[$event = 'CONNECT'], 'Logoff')[1], chooses a value instead, which is
+                // a decision
+                visit(filter.getFilter(), within || !(filter.getBase() instanceof Literal
+                                                       || filter.getBase() instanceof Block));
                 return;
             }
             for (final Operand operand : expression.operands()) {
                 visit(operand.getChildExpression(), within);
             }
+        }
+
+        // Refuses the standard functions that, given literals, map a code to a word: the string tests, a
+        // replace() or translate() whose output holds letters or digits of its own, and index-of() with a
+        // literal. A replace() that only rearranges what it matched ('$1') or removes characters is not a
+        // decision, and is how a quoted value is unwrapped.
+        private void decidingCall(final String function, final Expression[] arguments) {
+            if (STRING_TESTS.contains(function)) {
+                for (int i = 1; i < arguments.length; i++) {
+                    if (holdsString(arguments[i])) {
+                        decision(function + "() with a string");
+                        return;
+                    }
+                }
+            } else if (function.equals("replace") && arguments.length >= 3
+                       && writesWords(arguments[2], true)) {
+                decision("replace() that writes a word of its own");
+            } else if (function.equals("translate") && arguments.length >= 3
+                       && writesWords(arguments[2], false)) {
+                decision("translate() that writes letters of its own");
+            } else if (function.equals("index-of")) {
+                for (final Expression argument : arguments) {
+                    if (holdsString(argument)) {
+                        decision("index-of() with a string");
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Whether a literal argument writes letters or digits of its own: in a replacement, what is left
+        // once its group references ($1) are taken out
+        private static boolean writesWords(final Expression argument, final boolean replacement) {
+            if (!(argument instanceof final StringLiteral literal)) {
+                return false;
+            }
+            final String text = replacement
+                    ? literal.getStringValue().replaceAll("\\$\\d+", "")
+                    : literal.getStringValue();
+            return text.chars().anyMatch(Character::isLetterOrDigit);
+        }
+
+        // Whether an operand is a string literal, or a sequence holding one, such as ('CONNECT', 'X')
+        private static boolean holdsString(final Expression operand) {
+            if (operand instanceof StringLiteral) {
+                return true;
+            }
+            if (operand instanceof final Literal literal) {
+                final GroundedValue<?> value = literal.getValue();
+                for (int i = 0; i < value.getLength(); i++) {
+                    if (value.itemAt(i) instanceof StringValue) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (operand instanceof final Block block) {
+                for (final Operand child : block.operands()) {
+                    if (holdsString(child.getChildExpression())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         private void axis(final byte axis) {
@@ -250,15 +325,8 @@ public final class MappingExpressions {
                         ? ", because it is not on the list of functions a translation may call."
                         : ": " + reason + "."));
             }
-            if (use == Use.VALUE
-                && AiXsltAllowList.FUNCTIONS_NAMESPACE.equals(name.getURI())
-                && STRING_TESTS.contains(name.getLocalPart())) {
-                for (int i = 1; i < staticArgs.length; i++) {
-                    if (staticArgs[i] instanceof StringLiteral) {
-                        decision(name.getLocalPart() + "() with a string");
-                        break;
-                    }
-                }
+            if (use == Use.VALUE && AiXsltAllowList.FUNCTIONS_NAMESPACE.equals(name.getURI())) {
+                decidingCall(name.getLocalPart(), staticArgs);
             }
             for (final Expression argument : staticArgs) {
                 visit(argument, false);

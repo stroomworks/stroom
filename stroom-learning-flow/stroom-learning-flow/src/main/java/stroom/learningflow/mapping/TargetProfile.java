@@ -24,6 +24,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /// What a target schema allows a mapping's event to hold, read from the schema's own XSD: which paths exist,
 /// what order an element's children must be written in, and which children are required.
@@ -38,6 +39,9 @@ import java.util.Optional;
 /// name as one element holding the union of their children: it accepts a little more than the schema does,
 /// and the schema conformance check, which validates the compiled output for real, catches the rest.
 public final class TargetProfile {
+
+    /// An attribute step: @ and a plain name, with nothing an attribute value template would evaluate.
+    private static final Pattern ATTRIBUTE = Pattern.compile("@[A-Za-z_][\\w.-]*");
 
     private final TargetSchema schema;
     private final ContentModels models;
@@ -90,7 +94,10 @@ public final class TargetProfile {
                                    + ", e.g. \"EventDetail/TypeId\", with no leading or doubled '/'.");
             }
             if (step.startsWith("@") && i == steps.length - 1) {
-                return Optional.empty();
+                return ATTRIBUTE.matcher(step).matches()
+                        ? Optional.empty()
+                        : Optional.of("\"" + step + "\" is not an attribute name. An attribute step is @ "
+                                      + "followed by a plain name, e.g. \"@Name\".");
             }
             if (isChosen(step)) {
                 return Optional.empty();

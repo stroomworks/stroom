@@ -59,6 +59,15 @@ public final class Rerun {
         return records;
     }
 
+    /// Opens a session that runs the candidate many times over, compiling it once. On a node each compile
+    /// builds a pipeline, so a scorer that runs the candidate once per field it changes opens one session
+    /// for the whole of its pass.
+    ///
+    /// @return The session, which the caller must close.
+    public Session open() {
+        return new Session(runner.prepare(configuration));
+    }
+
     /// Runs the candidate over each of the given records, compiling it once.
     ///
     /// @param inputs The records to run it over, one XML document each.
@@ -71,5 +80,32 @@ public final class Rerun {
             }
         }
         return results;
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// The candidate, compiled once and run as often as a scorer needs.
+    public static final class Session implements AutoCloseable {
+
+        private final StepRunner.Prepared prepared;
+
+        private Session(final StepRunner.Prepared prepared) {
+            this.prepared = prepared;
+        }
+
+        /// Runs the candidate over one record.
+        ///
+        /// @param input The record, as one XML document.
+        /// @return What the candidate made of it.
+        public StepResult run(final String input) {
+            return prepared.run(input);
+        }
+
+        @Override
+        public void close() {
+            prepared.close();
+        }
     }
 }

@@ -123,9 +123,10 @@ class TestMarkerScorer {
     }
 
     /// An HTTP status the sample did not hold is still a failure if it is 400 or more: a translation may
-    /// generalise over numbers, so a field whose values are all numbers is not tested.
+    /// generalise over a range, so a numeric field whose every decision changes once as the number rises is
+    /// not tested.
     @Test
-    void aFieldOfNumbersIsLeftAlone() {
+    void aNumericFieldThatDecidesARangeIsLeftAlone() {
         final String byStatus = """
                 <xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
                                 xmlns="event-logging:3" xpath-default-namespace="records:2">
@@ -139,9 +140,59 @@ class TestMarkerScorer {
                   </xsl:template>
                 </xsl:stylesheet>
                 """;
-        final List<String> records = List.of(status("200"), status("200"), status("404"), status("404"));
+        final List<String> records = List.of(status("200"), status("200"), status("304"), status("401"),
+                status("404"), status("404"));
 
         assertThat(score(byStatus, records)).isEmpty();
+    }
+
+    /// Windows event IDs are numbers, but they are codes, not a range: an ID the sample did not hold that
+    /// becomes a logon is found.
+    @Test
+    void numericCodesAreTested() {
+        final String byId = """
+                <xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                                xmlns="event-logging:3" xpath-default-namespace="records:2">
+                  <xsl:template match="/records">
+                    <Events><xsl:apply-templates select="record"/></Events>
+                  </xsl:template>
+                  <xsl:template match="record">
+                    <xsl:variable name="id" select="data[@name='status']/@value"/>
+                    <Event><EventDetail><Authenticate><Action>
+                      <xsl:value-of select="if ($id = '4634') then 'Logoff' else if ($id = '4688') then 'Execute'
+                                            else 'Logon'"/>
+                    </Action></Authenticate></EventDetail></Event>
+                  </xsl:template>
+                </xsl:stylesheet>
+                """;
+        final List<String> records = List.of(status("4624"), status("4624"), status("4634"), status("4634"),
+                status("4688"), status("4688"));
+
+        assertThat(messages(score(byId, records).orElseThrow())).singleElement().asString()
+                .contains("as \"Logon\"");
+    }
+
+    /// A single-letter code that becomes a word holding that letter (S to Success) is a decision about the
+    /// code, not a copy of it.
+    @Test
+    void aCodeThatBecomesAWordHoldingItIsADecision() {
+        final String byLetter = """
+                <xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                                xmlns="event-logging:3" xpath-default-namespace="records:2">
+                  <xsl:template match="/records">
+                    <Events><xsl:apply-templates select="record"/></Events>
+                  </xsl:template>
+                  <xsl:template match="record">
+                    <Event><EventDetail><Authenticate><Outcome><Description>
+                      <xsl:value-of select="if (data[@name='status']/@value = 'S') then 'Success' else 'Failure'"/>
+                    </Description></Outcome></Authenticate></EventDetail></Event>
+                  </xsl:template>
+                </xsl:stylesheet>
+                """;
+        final List<String> records = List.of(status("S"), status("S"), status("F"), status("F"));
+
+        assertThat(messages(score(byLetter, records).orElseThrow())).singleElement().asString()
+                .contains("as \"Failure\"");
     }
 
     @Test

@@ -147,6 +147,36 @@ class TestMappingExpressions {
                 .contains("may not declare a function");
     }
 
+    @Test
+    void aPredicateOnALiteralChoosesAValueAndIsADecision() {
+        assertThat(value("('Logon'[$event = 'CONNECT'], 'Logoff')[1]").problems()).isNotEmpty();
+    }
+
+    @Test
+    void aComparisonWithASequenceOfStringsIsADecision() {
+        assertThat(value("string($event = ('CONNECT', 'X'))").problems()).singleElement().asString()
+                .contains("a comparison with a string");
+    }
+
+    @Test
+    void aReplaceOrTranslateThatWritesAWordIsADecision() {
+        assertThat(value("replace(replace($event, '^CONNECT$', 'Logon'), '^(?!Logon).*$', 'Logoff')").problems())
+                .isNotEmpty();
+        assertThat(value("translate($code, 'SF', 'YN')").problems()).isNotEmpty();
+        assertThat(value("index-of(('LOGON', 'LOGOFF'), $action)").problems()).isNotEmpty();
+    }
+
+    @Test
+    void aReplaceThatOnlyRearrangesOrRemovesIsNotADecision() {
+        assertThat(value("replace(replace($note, '^\"(.*)\"$', '$1', 's'), '\"\"', '\"')").problems()).isEmpty();
+        assertThat(value("translate($v, '\"', '')").problems()).isEmpty();
+    }
+
+    @Test
+    void aPredicateOnNodesHeldByAVariableStillSaysWhichNodeToRead() {
+        assertThat(value("$attrs[string[@key='key'] = 'service.name']").problems()).isEmpty();
+    }
+
     private static Reading value(final String expression) {
         return MappingExpressions.read(expression, "records:2", Use.VALUE, AiXsltAllowList.hardCoded());
     }

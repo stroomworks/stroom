@@ -77,6 +77,62 @@ final class ComparisonHarness {
     private static final int MOST_FEEDBACK = 12;
     private static final Pattern FENCED = Pattern.compile("```[\\w-]*[ \\t]*\\R(.*?)\\R[ \\t]*```", Pattern.DOTALL);
 
+    /// The made-up record both worked examples translate.
+    static final String EXAMPLE_RECORD = """
+            <records xmlns="records:2"><record><data name="when" value="2026-03-01 08:00:01"/>\
+            <data name="who" value="jsmith"/><data name="gateway" value="vpn02"/>\
+            <data name="event" value="CONNECT"/><data name="status" value="OK"/></record></records>""";
+
+    private static final String RULES = """
+            Rules: write every datetime as an ISO 8601 instant in UTC with milliseconds, e.g. \
+            2026-11-11T09:18:19.000Z; where the input leaves out the year or the zone, parse it with \
+            stroom:format-date(value, pattern) rather than guessing. Every record must become an Event, or, \
+            where it is deliberately not an event, a <Skipped xmlns="learningflow:skips" reason="..."/> marker \
+            saying why.""";
+
+    /// The sentence about values the sample did not hold, which the production question does not have.
+    static final String UNSEEN_RULE = """
+            Where a record holds a value you have not seen in these records, skip it the same way: do not give \
+            a value you have not seen the meaning of one you have, because the translation will meet values \
+            these records do not hold.""";
+
+    private static final String XSLT_LANGUAGE = """
+            Write an XSLT 2.0 stylesheet. Declare xmlns:stroom="stroom" for stroom:format-date and \
+            stroom:meta. Do not use document(), unparsed-text() or other functions that read outside the \
+            record.""";
+
+    /// The mapping language's advice on unseen values, left out with [#UNSEEN_RULE] so that the arms are
+    /// told the same.
+    static final String PREFER_SKIP = " Prefer skip unless you are sure what an unseen value means.";
+
+    private static final String MAPPING_LANGUAGE = """
+            Write a mapping, which Stroom compiles into a stylesheet. A mapping is one JSON object with:
+            - "input": "records:2" for Data Splitter records, "json" for JSON (as Stroom's JSON parser writes \
+            it, in the http://www.w3.org/2013/XSL/json namespace), or "xml " followed by the records' own \
+            namespace (just "xml" for none).
+            - "record": the element that is one record, e.g. "record".
+            - "values": named XPath expressions over one record. A value called x is used elsewhere as $x, \
+            and may use only the values written before it.
+            - "tables": named tables. Each has "from" (the value it reads, e.g. "$action"), optionally \
+            "match": "contains" (the default is equals), "rows" (each code the records hold and what it \
+            means), and a required "otherwise": {"skip": "why"} or {"value": "..."}. Prefer skip unless you are \
+            sure what an unseen value means. A table called t is used as $t.
+            - "event": event-logging paths below Event, e.g. "EventDetail/Authenticate/Action", each holding \
+            an XPath expression (a constant is a quoted string, e.g. "'Logon'"), or {"remaining": "data"} for \
+            the record's fields no value reads. A step written {$t} is an element named by table t, e.g. \
+            "EventDetail/{$detail}/Document/Name". Stroom writes the event's elements in schema order and \
+            leaves out any whose value is empty.
+            - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
+            others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": {...}} \
+            or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; \
+            the top-level "event" then holds only what every kind shares, and each kind's "event" adds its own \
+            paths. With kinds, "unmatched": {"skip": "why"} is required, for a record no kind matches. A \
+            kind's "when" may compare with a string, e.g. "$id = '4624'": it is the only place that may.
+            A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), \
+            starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a \
+            table. Comparing with a number is allowed. Do not read a record's neighbours (no sibling, \
+            preceding or following axes). Use only fields these records hold.""";
+
     private ComparisonHarness() {
     }
 
@@ -117,7 +173,11 @@ final class ComparisonHarness {
                         ? " " + UNSEEN_RULE
                         : "").append("\n\n");
         if (arm == Arm.MAPPING) {
-            question.append(MAPPING_LANGUAGE).append("\n\n");
+            // Without the sentence about unseen values, the mapping arm is not told to prefer skipping
+            // either, so that neither arm is told what to do with a value it has not seen
+            question.append(unseenRule
+                    ? MAPPING_LANGUAGE
+                    : MAPPING_LANGUAGE.replace(PREFER_SKIP, "")).append("\n\n");
         } else {
             question.append(XSLT_LANGUAGE).append("\n\n");
         }
@@ -206,6 +266,22 @@ final class ComparisonHarness {
         final Rerun rerun = Rerun.of(new StandInXsltStep(FACTS), stylesheet, feed.records());
         return new MarkerScorer().score(null, new Attempted(XsltStep.ELEMENT_TYPE, false, "",
                 new StepResult("", List.of()), null, stylesheet, FACTS, rerun), null);
+    }
+
+    /// How many of a feed's records a valid stylesheet declares skipped or makes no event of. A translation
+    /// that skips what its sample holds scores well on every other measure, so this is reported beside them.
+    static int skipped(final Feed feed, final String stylesheet) {
+        final StandInXsltStep step = new StandInXsltStep(FACTS);
+        int skipped = 0;
+        for (final String record : feed.records()) {
+            final StepResult result = step.run(stylesheet, record);
+            if (!result.passed() || events(result.output() == null
+                    ? ""
+                    : result.output()).isEmpty()) {
+                skipped++;
+            }
+        }
+        return skipped;
     }
 
     /// Whether a valid stylesheet makes the same events as the feed's reference, judged on what the feed
@@ -342,59 +418,6 @@ final class ComparisonHarness {
             throw new IllegalStateException(e);
         }
     }
-
-    /// The made-up record both worked examples translate.
-    static final String EXAMPLE_RECORD = """
-            <records xmlns="records:2"><record><data name="when" value="2026-03-01 08:00:01"/>\
-            <data name="who" value="jsmith"/><data name="gateway" value="vpn02"/>\
-            <data name="event" value="CONNECT"/><data name="status" value="OK"/></record></records>""";
-
-    private static final String RULES = """
-            Rules: write every datetime as an ISO 8601 instant in UTC with milliseconds, e.g. \
-            2026-11-11T09:18:19.000Z; where the input leaves out the year or the zone, parse it with \
-            stroom:format-date(value, pattern) rather than guessing. Every record must become an Event, or, \
-            where it is deliberately not an event, a <Skipped xmlns="learningflow:skips" reason="..."/> marker \
-            saying why.""";
-
-    /// The sentence about values the sample did not hold, which the production question does not have.
-    static final String UNSEEN_RULE = """
-            Where a record holds a value you have not seen in these records, skip it the same way: do not give \
-            a value you have not seen the meaning of one you have, because the translation will meet values \
-            these records do not hold.""";
-
-    private static final String XSLT_LANGUAGE = """
-            Write an XSLT 2.0 stylesheet. Declare xmlns:stroom="stroom" for stroom:format-date and \
-            stroom:meta. Do not use document(), unparsed-text() or other functions that read outside the \
-            record.""";
-
-    private static final String MAPPING_LANGUAGE = """
-            Write a mapping, which Stroom compiles into a stylesheet. A mapping is one JSON object with:
-            - "input": "records:2" for Data Splitter records, "json" for JSON (as Stroom's JSON parser writes \
-            it, in the http://www.w3.org/2013/XSL/json namespace), or "xml " followed by the records' own \
-            namespace (just "xml" for none).
-            - "record": the element that is one record, e.g. "record".
-            - "values": named XPath expressions over one record. A value called x is used elsewhere as $x, \
-            and may use only the values written before it.
-            - "tables": named tables. Each has "from" (the value it reads, e.g. "$action"), optionally \
-            "match": "contains" (the default is equals), "rows" (each code the records hold and what it \
-            means), and a required "otherwise": {"skip": "why"} or {"value": "..."}. Prefer skip unless you are \
-            sure what an unseen value means. A table called t is used as $t.
-            - "event": event-logging paths below Event, e.g. "EventDetail/Authenticate/Action", each holding \
-            an XPath expression (a constant is a quoted string, e.g. "'Logon'"), or {"remaining": "data"} for \
-            the record's fields no value reads. A step written {$t} is an element named by table t, e.g. \
-            "EventDetail/{$detail}/Document/Name". Stroom writes the event's elements in schema order and \
-            leaves out any whose value is empty.
-            - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
-            others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": {...}} \
-            or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; \
-            the top-level "event" then holds only what every kind shares, and each kind's "event" adds its own \
-            paths. With kinds, "unmatched": {"skip": "why"} is required, for a record no kind matches. A \
-            kind's "when" may compare with a string, e.g. "$id = '4624'": it is the only place that may.
-            A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), \
-            starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a \
-            table. Comparing with a number is allowed. Do not read a record's neighbours (no sibling, \
-            preceding or following axes). Use only fields these records hold.""";
-
 
     // --------------------------------------------------------------------------------
 

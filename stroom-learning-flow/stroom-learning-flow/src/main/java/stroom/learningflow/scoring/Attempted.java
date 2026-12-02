@@ -50,6 +50,15 @@ public record Attempted(String elementType,
                 : facts;
     }
 
+    /// Creates a step that cannot be run again, as every step was before [Rerun] existed.
+    ///
+    /// @param elementType   The element's type.
+    /// @param parser        Whether the element is a parser.
+    /// @param input         What the step was given.
+    /// @param result        What it produced.
+    /// @param boundary      What one record is, or null.
+    /// @param configuration What the model wrote for the element, or null.
+    /// @param facts         Facts about the stream, or null.
     public Attempted(final String elementType,
                      final boolean parser,
                      final String input,

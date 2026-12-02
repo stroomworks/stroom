@@ -44,6 +44,11 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
             Pattern.DOTALL);
     private static final String FENCE = "```";
 
+    /// Creates a candidate, copying its problems so that they cannot change after.
+    ///
+    /// @param json       The mapping as the model wrote it.
+    /// @param stylesheet The compiled stylesheet, or null.
+    /// @param problems   What is wrong.
     public MappingCandidate {
         problems = List.copyOf(problems);
     }

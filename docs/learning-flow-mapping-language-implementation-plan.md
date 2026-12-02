@@ -45,7 +45,7 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 0.3 The profile | Done, simplified | One class, `TargetProfile`, built from any `TargetSchema`'s XSD through `ContentModels` (which gained `requiredChildrenOf`), instead of an interface and an `EventLoggingProfile`. Paths, child order and required children all come from the schema the document names |
 | 0.4 The validator and the compiler | Done | `MappingValidator` (references, unused tables, required children, `{$table}` choices, values run over the sample with Stroom's functions stood in for), `MappingCompiler`, `EmbeddedMapping` (digest for hand edits). The compiled stylesheet passes `LearnedStylesheetCheck`, `TemplateTies` and `MarkerScorer` |
 | 0.5 Mappings against the reference events | Partly done | fixed-width, csv-multiline and windows-security (with kinds) match their `*.events.xml`; fixed-width and csv-multiline pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl |
-| 0.6 The comparison with XSLT | Done: go | See [Phase 0.6 results](#phase-06-results). Kinds (feature 6) built early, since two "simple" feeds need them |
+| 0.6 The comparison with XSLT | Rerun needed (review) | See [Phase 0.6 results](#phase-06-results). Kinds (feature 6) built early, since two "simple" feeds need them |
 | 1.1 The document setting | Done | `TransformLanguage` (`XSLT`, `MAPPING`) on `LearningFlowDoc`, defaulting to `XSLT`; chosen under "Learning steps" on the Setup tab (story `SetupTransformLanguage`; all 130 Learning Flow stories pass the leak check) |
 | 1.2 The question and the reply | Done | `Template.CONFIGURATION_MAPPING` and `MAPPING_RULES` (built-ins version 13), chosen by `QuestionText` for the transform; `MappingCandidate` reads, validates and compiles the reply inside `Conversation.configure`, and the next question shows the model its mapping. The exhaustion step still asks for XSLT. `TestScenario66LearnsWithAMapping` runs a refused and then a promoted mapping end to end |
 | 1.3 The target question | Done | Under "agree the events first" a mapping is held to the agreed targets by the fidelity gate, as a stylesheet is; one that differs falls short and is put right (two more cases in `TestScenario66LearnsWithAMapping`). No code change was needed |
@@ -55,6 +55,19 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 1.7 Run reports carry the mapping | Done | A turn's answer is the model's reply, so in mapping mode it is already the mapping; the answer dialog now highlights it as JSON (`TurnAnswerEditorController.modeFor`). The compiled stylesheet, with the mapping embedded at its top, is what the draft's translation view shows |
 | 1.8 Measure | Not done | |
 | — Production prompt | Done | The built-in transformation rules now tell the model to skip a record holding a code its sample did not show (built-ins version 12) |
+
+### Review (2 December 2026)
+
+An independent review (Fable) of the branch found the following, now fixed unless marked otherwise:
+
+- **The `UNSEEN` gate failed correct mappings**: it judged each table alone and the first time a field reached it, so two tables on one field, or a table only one kind uses, gave false failures. It now reads each record's kind and tables with `MappingProbe`, judges only the tables that record's event uses, judges the reached tables together (one skip means a skip is expected), and leaves a field that changes a record's kind to the `unmatched` rule.
+- **Three inputs bypassed the XPath rules**: `record` must now be a plain path of names or `*`, `remaining` one element name, and an attribute step `@` and a plain name. Paths below a `{$table}` step are checked for each element the table can give.
+- **Decisions in values**: a predicate on a literal or a sequence of literals, a comparison with a sequence holding a string, `index-of` with a literal, and a `replace` or `translate` that writes letters or digits of its own are now refused. The design note says plainly that this is a guard, not a proof.
+- **Skipping what the sample holds**: the validator now refuses a table where a value the sample holds falls to `otherwise`, and sample records no kind matches. The harness reports the records a valid translation skips.
+- **Marker check blind spots**: numeric fields are tested unless what they decide looks like a range (at least three values, each decided part changing once as the number rises); a part counts as a copy only where it equals the field's value.
+- **Cost**: the scorers run the candidate through one `Rerun.Session` per pass, and `MappingProbe` sets Saxon up and compiles each expression once.
+- **The comparison**: the "untold" run told the mapping arm to prefer skipping; the sentence is now left out of both arms together. Provider errors are counted apart and left out of rates and medians.
+- **Not fixed**: a chain with two stylesheets would ask for a mapping at both, since the configuration question does not say which step is last. The digest that detects hand edits is advisory, not tamper-proof. Model-written XPath in the validator runs without a time bound, as learned XSLT does.
 
 ### Phase 0.6 results
 
@@ -95,7 +108,7 @@ What it shows:
 | **Total** | **31/35** | **33/35** | **15 of 23 measured** | **1 of 28 measured** | | |
 
 - **Untold, XSLT makes the run-6 fault again.** All 15 XSLT findings are the same silent decision: `Success = ($result = 'GRANTED')`, so an unseen result becomes a failure that nothing states. It appeared in every measured draft of fixed-width, records-json and records-jsonl.
-- **Untold, the mapping does not.** Its one finding is a table with `"otherwise": {"value": "Other"}` for an unseen failure reason: a choice the model stated, in a row a reviewer can read. The behavioural check cannot tell a stated choice from a silent one, which is why phase 1.6 adds the declared check.
+- **Untold, the mapping does not — but it was told.** *Corrected after review (2 December 2026):* the mapping arm's description of the language says "Prefer skip unless you are sure what an unseen value means", which the XSLT arm was never told, so this row compares a told arm with an untold one. Its one finding is a table with `"otherwise": {"value": "Other"}` for an unseen failure reason: a choice the model stated, in a row a reviewer can read. The behavioural check cannot tell a stated choice from a silent one, which is why phase 1.6 adds the declared check.
 - **The mapping was valid as often or more often on every feed, and cheaper on all seven.**
 
 **Kinds**, brought forward from phase 2 (`Mapping.Kind`, `when` read as a test, `unmatched` required), with the original question: windows-security 5/5 valid and 5/5 matching the reference; nested-audit 5/5 valid. Both had been 0/5. A hand-written windows-security mapping with three kinds reproduces the reference events (`TestMappingsAgainstReferenceEvents`).
@@ -104,12 +117,12 @@ What it shows:
 
 | Criterion | Result |
 |---|---|
-| Valid within three candidates, at least as often as XSLT | Met: 33/35 against 31/35 on the production-like question |
-| Fewer semantic faults | Met: 1 stated choice against 15 silent decisions |
+| Valid within three candidates, at least as often as XSLT | No worse: 33/35 against 31/35, which with 5 attempts a feed supports parity, not an advantage. Provider errors were counted as invalid attempts, and yield (records skipped) was not measured |
+| Fewer semantic faults | **Not shown.** 1 stated choice against 15 silent decisions, but confounded: only the mapping arm was told to prefer skipping. The 15 findings are also one fault on three feeds, two of which share a reference file |
 | No more tokens at the median | Met on all seven feeds |
 | Invented constructs in under one candidate in five | Met: none in any run |
 
-**Recommendation for M10: go**, with kinds in phase 1 rather than phase 2. Separately, the sentence about unseen values, or an example that shows a skip, nearly removed the fault from XSLT too. It costs one sentence, so it is worth adding to the production question now, whatever the mapping's future.
+**Recommendation for M10: not yet decided.** *Corrected after review:* the runs support parity on validity and lower token use on single-shape feeds, not fewer semantic faults. The comparison is to be rerun with the skipping instruction given to both arms or neither, provider errors counted apart, and the skip rate reported. Kinds belong in phase 1 rather than phase 2 whatever the outcome. Separately, the sentence about unseen values, or an example that shows a skip, nearly removed the fault from XSLT too. It costs one sentence, so it is worth adding to the production question now, whatever the mapping's future.
 
 ## Ground rules
 

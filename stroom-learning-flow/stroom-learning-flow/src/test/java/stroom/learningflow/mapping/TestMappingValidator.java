@@ -170,10 +170,71 @@ class TestMappingValidator {
     }
 
     @Test
+    void aRecordPatternWithAPredicateOrFunctionIsRefused() {
+        final List<MappingProblem> problems = validate(FIXED_WIDTH.replace("\"record\": \"record\"",
+                "\"record\": \"record[data[@name='action']/@value = 'LOGON' or system-property('xsl:vendor')]\""),
+                List.of());
+
+        assertThat(problems).anySatisfy(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/record");
+            assertThat(problem.message()).contains("no predicates or functions");
+        });
+    }
+
+    @Test
+    void remainingFieldsNameOneElementOnly() {
+        final List<MappingProblem> problems = validate(FIXED_WIDTH.replace(
+                "\"EventDetail/Authenticate/Outcome/Description\": \"$reason\"",
+                "\"EventDetail/Description\": { \"remaining\": "
+                + "\"data[if (@value = 'OK') then true() else false()]\" }"),
+                List.of());
+
+        assertThat(problems).anySatisfy(problem -> assertThat(problem.message())
+                .contains("one element name, with no predicate or function"));
+    }
+
+    @Test
+    void anAttributeStepIsAPlainName() {
+        final List<MappingProblem> problems = validate(FIXED_WIDTH.replace(
+                "\"EventDetail/TypeId\": \"concat($action, '_', $result)\"",
+                "\"EventDetail/TypeId\": \"concat($action, '_', $result)\", "
+                + "\"EventDetail/Authenticate/@{if ($action = 'LOGON') then 'a' else 'b'}\": \"'1'\""), List.of());
+
+        assertThat(problems).anySatisfy(problem -> assertThat(problem.message())
+                .contains("is not an attribute name"));
+    }
+
+    @Test
+    void theStepsBelowAnElementATableChoosesAreChecked() {
+        final List<MappingProblem> problems = validate(FIXED_WIDTH.replace(
+                "\"EventDetail/Authenticate/Action\": \"$authAction\"",
+                "\"EventDetail/Authenticate/Action\": \"$authAction\", \"EventDetail/{$detail}/Nonsense\": \"'1'\"")
+                .replace("\"tables\": {", "\"tables\": { \"detail\": { \"from\": \"$action\", "
+                         + "\"rows\": { \"LOGON\": \"Authenticate\" }, \"otherwise\": { \"skip\": \"x\" } },"),
+                List.of());
+
+        assertThat(problems).anySatisfy(problem -> assertThat(problem.message())
+                .startsWith("Where the table gives EventDetail/Authenticate/Nonsense")
+                .contains("Authenticate has no \"Nonsense\""));
+    }
+
+    @Test
+    void aSampleValueNoRowCoversIsRefused() {
+        final List<MappingProblem> problems = validate(FIXED_WIDTH.replace(
+                "\"rows\": { \"GRANTED\": \"true\", \"DENIED\": \"false\" }", "\"rows\": { \"GRANTED\": \"true\" }"),
+                TestMappingCompiler.RECORDS);
+
+        assertThat(problems).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/tables/granted/rows");
+            assertThat(problem.message()).contains("The sample holds \"DENIED\", which no row covers");
+        });
+    }
+
+    @Test
     void aKindNoRecordOfTheSampleIsOfIsRefused() {
         final String mapping = KINDS.replace("$action = 'LOGOFF'", "$action = 'CHGPASS'");
 
-        assertThat(validate(mapping, TestMappingCompiler.RECORDS)).singleElement().satisfies(problem -> {
+        assertThat(validate(mapping, TestMappingCompiler.RECORDS)).anySatisfy(problem -> {
             assertThat(problem.pointer()).isEqualTo("/kinds/1/when");
             assertThat(problem.message()).contains("No record of the sample is of this kind");
         });

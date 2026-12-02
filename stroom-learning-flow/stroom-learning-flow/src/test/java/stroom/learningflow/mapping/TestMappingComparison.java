@@ -21,6 +21,9 @@ import stroom.learningflow.mapping.ComparisonHarness.Feed;
 import stroom.learningflow.mapping.ComparisonHarness.Judged;
 import stroom.learningflow.scenario.LiveAdvisor;
 import stroom.learningflow.scoring.Score;
+import stroom.util.logging.LambdaLogger;
+import stroom.util.logging.LambdaLoggerFactory;
+import stroom.util.logging.LogUtil;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -30,8 +33,6 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -68,7 +69,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @EnabledIfEnvironmentVariable(named = LiveAdvisor.BASE_URL, matches = ".+")
 class TestMappingComparison {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(TestMappingComparison.class);
+    private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(TestMappingComparison.class);
     private static final int CANDIDATES = 3;
     private static final boolean UNSEEN_RULE = !"false".equalsIgnoreCase(
             System.getenv("LEARNING_FLOW_COMPARISON_UNSEEN_RULE"));
@@ -161,7 +162,9 @@ class TestMappingComparison {
         Optional<Score> markers = Optional.empty();
         boolean measured = false;
         Optional<Boolean> reference = Optional.empty();
+        int skipped = 0;
         if (valid) {
+            skipped = ComparisonHarness.skipped(feed, judged.stylesheet());
             markers = ComparisonHarness.markers(feed, judged.stylesheet());
             measured = markers.isPresent();
             reference = ComparisonHarness.matchesReference(feed, judged.stylesheet());
@@ -173,9 +176,11 @@ class TestMappingComparison {
         write(feed.name() + "-" + arm.name().toLowerCase() + "-" + number + ".md", transcript.toString());
         return new Attempt(feed.name(), arm, number, valid, candidates, tokens, invented,
                 markers.map(score -> score.diagnostics().size()).orElse(0), measured,
-                reference.orElse(null), error);
+                reference.orElse(null), skipped, feed.records().size(), error);
     }
 
+    /// Writes the report. An attempt the provider failed (an error rather than a reply) is counted apart and
+    /// left out of every rate and median, so that provider trouble is not read as the model's.
     private static String report(final List<Attempt> results) {
         final StringBuilder report = new StringBuilder("# Mapping or XSLT: phase 0.6"
                                                        + (UNSEEN_RULE
@@ -184,18 +189,21 @@ class TestMappingComparison {
                                                        + (EXAMPLE
                 ? ""
                 : ", without the worked example") + "\n\n")
+                .append("Rates are over the attempts the provider answered; provider errors are counted apart.\n\n")
                 .append("| Feed | Arm | Valid in ").append(CANDIDATES).append(" | Mean candidates | Marker findings "
-                        + "(valid only) | Matches reference | Median tokens | Invented constructs | Errors |\n")
-                .append("|---|---|---|---|---|---|---|---|---|\n");
+                        + "(valid only) | Records skipped (valid only) | Matches reference | Median tokens | "
+                        + "Invented constructs | Provider errors |\n")
+                .append("|---|---|---|---|---|---|---|---|---|---|\n");
         final List<String> feeds = results.stream().map(Attempt::feed).distinct().toList();
         for (final String feed : feeds) {
             for (final Arm arm : Arm.values()) {
-                final List<Attempt> rows = results.stream()
+                final List<Attempt> all = results.stream()
                         .filter(attempt -> attempt.feed().equals(feed) && attempt.arm() == arm)
                         .toList();
-                if (rows.isEmpty()) {
+                if (all.isEmpty()) {
                     continue;
                 }
+                final List<Attempt> rows = all.stream().filter(attempt -> attempt.error() == null).toList();
                 final List<Attempt> valid = rows.stream().filter(Attempt::valid).toList();
                 final List<Long> tokens = rows.stream().map(Attempt::tokens).sorted().toList();
                 report.append("| ").append(feed).append(" | ").append(arm)
@@ -206,13 +214,17 @@ class TestMappingComparison {
                         .append(" in ").append(valid.stream().filter(attempt -> attempt.markerFindings() > 0)
                                 .count()).append('/').append(valid.stream().filter(Attempt::measured).count())
                         .append(" measured")
+                        .append(" | ").append(valid.stream().mapToInt(Attempt::skipped).sum()).append(" of ")
+                        .append(valid.stream().mapToInt(Attempt::records).sum())
                         .append(" | ").append(valid.stream().anyMatch(attempt -> attempt.reference() != null)
                                 ? valid.stream().filter(attempt -> Boolean.TRUE.equals(attempt.reference())).count()
                                   + "/" + valid.size()
                                 : "n/a")
-                        .append(" | ").append(tokens.get(tokens.size() / 2))
+                        .append(" | ").append(tokens.isEmpty()
+                                ? "n/a"
+                                : String.valueOf(tokens.get(tokens.size() / 2)))
                         .append(" | ").append(rows.stream().mapToInt(Attempt::invented).sum())
-                        .append(" | ").append(rows.stream().filter(attempt -> attempt.error() != null).count())
+                        .append(" | ").append(all.size() - rows.size())
                         .append(" |\n");
             }
         }
@@ -223,7 +235,7 @@ class TestMappingComparison {
         try {
             Files.writeString(OUT.resolve(name), text, StandardCharsets.UTF_8);
         } catch (final IOException e) {
-            LOGGER.warn("Could not write {}: {}", name, e.getMessage());
+            LOGGER.warn(() -> LogUtil.message("Could not write {}: {}", name, e.getMessage()));
         }
     }
 
@@ -245,6 +257,8 @@ class TestMappingComparison {
                            int markerFindings,
                            boolean measured,
                            Boolean reference,
+                           int skipped,
+                           int records,
                            String error) {
 
     }

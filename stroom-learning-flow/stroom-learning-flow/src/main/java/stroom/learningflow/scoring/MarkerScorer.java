@@ -59,8 +59,12 @@ import java.util.regex.Pattern;
 ///    values the sample did hold, the translation has made a silent decision about a value it has never
 ///    seen. Declaring the record skipped, failing it, or carrying the marker through are all fine.
 ///
-/// Fields whose values are all numbers are left alone, because a translation may rightly generalise over
-/// them: an HTTP status it has not seen is still a failure if it is 400 or more.
+/// A field whose values are all numbers is left alone only where what it decides looks like a range rule
+/// (at least three values, and every part it decides changes at most once as the number rises), because a
+/// translation may rightly generalise one: an HTTP status it has not seen is still a failure if it is 400 or
+/// more. Numeric codes such as event IDs are tested like any others. A part of the event counts as a copy of
+/// the field, not a decision about it, only where it equals the field's value exactly: a copy that changes the
+/// value's case still carries the marker, so it is never taken for a silent decision.
 ///
 /// It runs only where the candidate can be run again ([Attempted#rerun]), on a stylesheet that writes
 /// events, so it says nothing about a parser or a served fragment.
@@ -92,15 +96,21 @@ public final class MarkerScorer implements Scorer {
             return Optional.empty();
         }
         final List<String> records = rerun.records().subList(0, Math.min(MOST_RECORDS, rerun.records().size()));
-        final List<StepResult> results = rerun.run(records);
+        // One session for the whole pass: on a node each compile builds a pipeline
+        try (Rerun.Session session = rerun.open()) {
+            return score(records, session);
+        }
+    }
+
+    private Optional<Score> score(final List<String> records, final Rerun.Session session) {
         final List<Sampled> sampled = new ArrayList<>();
-        for (int i = 0; i < records.size(); i++) {
-            final StepResult result = results.get(i);
+        for (final String record : records) {
+            final StepResult result = session.run(record);
             final Optional<Map<String, String>> events = result.passed()
                     ? Leaves.events(result.output())
                     : Optional.empty();
             if (events.isPresent()) {
-                sampled.add(new Sampled(records.get(i), Leaves.fields(records.get(i)), events.get()));
+                sampled.add(new Sampled(record, Leaves.fields(record), events.get()));
             }
         }
         if (sampled.isEmpty()) {
@@ -109,12 +119,12 @@ public final class MarkerScorer implements Scorer {
         int decisions = 0;
         final List<StoredError> findings = new ArrayList<>();
         for (final String field : fieldsOf(sampled)) {
-            final Optional<Decision> decision = decision(field, sampled).flatMap(found -> causal(found, rerun));
+            final Optional<Decision> decision = decision(field, sampled).flatMap(found -> causal(found, session));
             if (decision.isEmpty()) {
                 continue;
             }
             decisions++;
-            final Optional<String> finding = tryUnseen(decision.get(), rerun);
+            final Optional<String> finding = tryUnseen(decision.get(), session);
             finding.ifPresent(message -> findings.add(
                     new StoredError(Severity.WARNING, null, MARKERS, message)));
         }
@@ -150,10 +160,10 @@ public final class MarkerScorer implements Scorer {
         }
         if (groups.size() < 2
             || groups.size() > MOST_VALUES
-            || groups.size() >= holding
-            || groups.keySet().stream().allMatch(value -> NUMBER.matcher(value.strip()).matches())) {
+            || groups.size() >= holding) {
             return Optional.empty();
         }
+        final boolean numeric = groups.keySet().stream().allMatch(value -> NUMBER.matcher(value.strip()).matches());
         final Set<String> paths = new LinkedHashSet<>();
         groups.values().forEach(group -> group.forEach(record -> paths.addAll(record.events().keySet())));
         final Map<String, Map<String, String>> decided = new LinkedHashMap<>();
@@ -163,13 +173,39 @@ public final class MarkerScorer implements Scorer {
                 decided.put(path, byValue);
             }
         }
-        if (decided.isEmpty()) {
+        if (decided.isEmpty() || (numeric && isRange(decided))) {
             return Optional.empty();
         }
         final Map.Entry<String, List<Sampled>> largest = groups.entrySet().stream()
                 .max(Comparator.comparingInt(group -> group.getValue().size()))
                 .orElseThrow();
         return Optional.of(new Decision(field, largest.getValue().getFirst(), largest.getKey(), decided));
+    }
+
+    /// Whether what a numeric field decides looks like a range rule rather than a list of codes: with at least
+    /// three values, every part it decides changes at most once as the number rises. An HTTP status of 400
+    /// or more being a failure is such a rule, and a translation may rightly apply it to a status it has not
+    /// seen; event IDs 4624, 4634 and 4688 becoming a logon, a logoff and a process are codes, and are tested.
+    private static boolean isRange(final Map<String, Map<String, String>> decided) {
+        for (final Map<String, String> byValue : decided.values()) {
+            if (byValue.size() < 3) {
+                return false;
+            }
+            final List<String> ordered = byValue.keySet().stream()
+                    .sorted(Comparator.comparingDouble(value -> Double.parseDouble(value.strip())))
+                    .map(byValue::get)
+                    .toList();
+            int changes = 0;
+            for (int i = 1; i < ordered.size(); i++) {
+                if (!ordered.get(i).equals(ordered.get(i - 1))) {
+                    changes++;
+                }
+            }
+            if (changes > 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// Keeps only the parts of the events that the field really decides, rather than ones that merely
@@ -179,9 +215,9 @@ public final class MarkerScorer implements Scorer {
     /// sample held, and a part is kept only where it then holds what it holds for that value.
     ///
     /// @param decision The field and what varies with it.
-    /// @param rerun    The candidate.
+    /// @param session  The candidate, compiled.
     /// @return The decision narrowed to what the field decides, or empty where it decides nothing.
-    private static Optional<Decision> causal(final Decision decision, final Rerun rerun) {
+    private static Optional<Decision> causal(final Decision decision, final Rerun.Session session) {
         final Map<String, Map<String, String>> decided = decision.decided();
         final String from = decision.value();
         // The other value that moves the most parts, so that one run tests as much as it can
@@ -196,7 +232,7 @@ public final class MarkerScorer implements Scorer {
         if (to == null) {
             return Optional.empty();
         }
-        final Optional<Map<String, String>> moved = runWith(decision, to, rerun);
+        final Optional<Map<String, String>> moved = runWith(decision, to, session);
         if (moved.isEmpty()) {
             return Optional.empty();
         }
@@ -218,12 +254,12 @@ public final class MarkerScorer implements Scorer {
     /// @return The leaves of the events that came out, or empty where none did.
     private static Optional<Map<String, String>> runWith(final Decision decision,
                                                          final String value,
-                                                         final Rerun rerun) {
+                                                         final Rerun.Session session) {
         final Optional<String> changed = Leaves.withField(decision.record().record(), decision.field(), value);
         if (changed.isEmpty()) {
             return Optional.empty();
         }
-        final StepResult result = rerun.run(List.of(changed.get())).getFirst();
+        final StepResult result = session.run(changed.get());
         return result.passed()
                 ? Leaves.events(result.output())
                 : Optional.empty();
@@ -241,8 +277,9 @@ public final class MarkerScorer implements Scorer {
             String held = null;
             for (final Sampled record : group.getValue()) {
                 final String value = record.events().getOrDefault(path, Leaves.ABSENT);
-                if (value.contains(group.getKey())) {
-                    // A part that carries the field's own value is a copy of it, not a decision about it
+                if (value.equals(group.getKey())) {
+                    // A part that holds the field's own value is a copy of it, not a decision about it; one that
+                    // merely contains it (S in Success) may well be a decision
                     return null;
                 }
                 if (held == null) {
@@ -261,10 +298,10 @@ public final class MarkerScorer implements Scorer {
     /// Puts the marker into the field of one record, runs the candidate again, and sees what it decided.
     ///
     /// @param decision The field and what it decides.
-    /// @param rerun    The candidate.
+    /// @param session  The candidate, compiled.
     /// @return What is wrong, or empty where the candidate made no silent decision.
-    private static Optional<String> tryUnseen(final Decision decision, final Rerun rerun) {
-        final Optional<Map<String, String>> events = runWith(decision, MARKER, rerun);
+    private static Optional<String> tryUnseen(final Decision decision, final Rerun.Session session) {
+        final Optional<Map<String, String>> events = runWith(decision, MARKER, session);
         if (events.isEmpty()) {
             return Optional.empty();
         }

@@ -21,33 +21,10 @@ import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
 import stroom.learningflow.mapping.MappingExpressions.Reading;
 import stroom.learningflow.mapping.MappingExpressions.Use;
-import stroom.learningflow.scoring.ConfinedXml;
 import stroom.learningflow.transformation.AiXsltAllowList;
-import stroom.util.xml.SaxonPolicy;
-import stroom.util.xml.SaxonSecurity;
 
-import net.sf.saxon.Configuration;
-import net.sf.saxon.expr.XPathContext;
-import net.sf.saxon.lib.ExtensionFunctionCall;
-import net.sf.saxon.lib.ExtensionFunctionDefinition;
-import net.sf.saxon.om.Item;
-import net.sf.saxon.om.Sequence;
-import net.sf.saxon.om.StructuredQName;
-import net.sf.saxon.s9api.DocumentBuilder;
-import net.sf.saxon.s9api.Processor;
-import net.sf.saxon.s9api.QName;
-import net.sf.saxon.s9api.SaxonApiException;
-import net.sf.saxon.s9api.XPathCompiler;
-import net.sf.saxon.s9api.XPathSelector;
-import net.sf.saxon.s9api.XdmAtomicValue;
-import net.sf.saxon.s9api.XdmEmptySequence;
-import net.sf.saxon.s9api.XdmItem;
 import net.sf.saxon.s9api.XdmNode;
 import net.sf.saxon.s9api.XdmValue;
-import net.sf.saxon.sxpath.IndependentContext;
-import net.sf.saxon.trans.XPathException;
-import net.sf.saxon.value.SequenceType;
-import net.sf.saxon.value.StringValue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /// Checks that a mapping read without problems can be compiled and means something: its XPath keeps to the
 /// language's rules, its names refer to what it declares, its event's paths are in the target schema with
@@ -70,12 +48,13 @@ import java.util.Set;
 /// shows, and a field the sample does not show is exactly what nobody can check.
 public final class MappingValidator {
 
-    /// Stroom functions a value may call, stood in for while the sample is read. The stand-in returns its
-    /// first argument, which is enough to tell whether the path it was given found anything.
-    private static final List<String> STOOD_IN = List.of("format-date", "meta", "feed-name", "pipeline-name",
-            "stream-id", "source-id", "part-no", "record-no", "hash", "numeric-ip", "hex-to-dec", "dec-to-hex",
-            "hex-to-string", "encode-url", "decode-url", "parse-date", "to-date", "to-dateTime");
-
+    /// The record pattern: a plain path of element names, or `*`, with no predicate or function.
+    private static final Pattern RECORD = Pattern.compile(
+            "/?(\\*|[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?)(/(\\*|[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?))*");
+    /// One element name, as `remaining` takes.
+    private static final Pattern NAME = Pattern.compile("[A-Za-z_][\\w.-]*");
+    /// The most concrete paths one path with chosen steps is checked as.
+    private static final int MOST_EXPANSIONS = 50;
     /// Keeps the parts of a pointer apart in a key, since a path holds '/'.
     private static final String SEPARATOR = "\u0001";
 
@@ -97,6 +76,11 @@ public final class MappingValidator {
         final List<MappingProblem> problems = new ArrayList<>();
         final String namespace = mapping.input().namespace();
         final Set<String> used = new LinkedHashSet<>();
+        if (!RECORD.matcher(mapping.record()).matches()) {
+            problems.add(new MappingProblem(MappingProblem.pointer("record"), "\"record\" names the element that "
+                    + "is one record, as a plain path of element names or *, e.g. \"record\" or \"batch/*\": no "
+                    + "predicates or functions. Which records become events is said by kinds."));
+        }
 
         // Values, each of which may refer only to the values before it, because each becomes a variable in
         // the order written
@@ -177,6 +161,17 @@ public final class MappingValidator {
                     used.add(step.substring(2, step.length() - 1));
                 }
             }
+            // The steps below an element a table chooses are checked once for each element it can give
+            for (final String expanded : expanded(path, mapping)) {
+                if (!expanded.equals(path)) {
+                    profile.problem(expanded).ifPresent(problem -> problems.add(new MappingProblem(at,
+                            "Where the table gives " + expanded + ": " + problem)));
+                }
+            }
+            if (slot.isRemaining() && !NAME.matcher(slot.remaining()).matches()) {
+                problems.add(new MappingProblem(at, "\"remaining\" names the element whose fields are listed, "
+                        + "e.g. \"data\": one element name, with no predicate or function."));
+            }
             if (!slot.isRemaining()) {
                 final Reading reading = MappingExpressions.read(slot.expression(), namespace, Use.VALUE, allowList);
                 reading.problems().forEach(problem -> problems.add(new MappingProblem(at, problem)));
@@ -221,6 +216,41 @@ public final class MappingValidator {
                         + String.join(", ", allowed) + "."));
             }
         }
+    }
+
+    /// The concrete paths a path stands for: each `{$table}` step replaced by each element the table can give.
+    ///
+    /// @return The paths; the path itself where it chooses nothing, or where a table it names is missing.
+    private static List<String> expanded(final String path, final Mapping mapping) {
+        List<String> paths = List.of("");
+        for (final String step : path.split("/", -1)) {
+            final List<String> options;
+            if (TargetProfile.isChosen(step)) {
+                final Table table = mapping.tables().get(step.substring(2, step.length() - 1));
+                if (table == null) {
+                    return List.of(path);
+                }
+                final Set<String> gives = new LinkedHashSet<>(table.rows().values());
+                if (!table.otherwise().skips()) {
+                    gives.add(table.otherwise().value());
+                }
+                options = List.copyOf(gives);
+            } else {
+                options = List.of(step);
+            }
+            final List<String> next = new ArrayList<>();
+            for (final String prefix : paths) {
+                for (final String option : options) {
+                    next.add(prefix.isEmpty()
+                            ? option
+                            : prefix + "/" + option);
+                }
+            }
+            paths = next.size() > MOST_EXPANSIONS
+                    ? next.subList(0, MOST_EXPANSIONS)
+                    : next;
+        }
+        return paths;
     }
 
     /// @return The element above a chosen step, or null where the path names none.
@@ -308,20 +338,16 @@ public final class MappingValidator {
                + String.join(", ", mapping.values().keySet().stream().map(name -> "$" + name).toList()) + ".";
     }
 
-    /// Runs the mapping's values over the sample's records, and reports each value and each direct path in
-    /// the event that is empty for every record.
+    /// Runs the mapping over the sample's records. It reports each value, and each direct path in the event,
+    /// that is empty for every record; each kind no record of the sample is of; each value of the sample a
+    /// table has no row for, which would send records the sample holds to the table's `otherwise`; and the
+    /// records of the sample no kind matches, which would be skipped. A mapping must cover what its sample
+    /// shows: a skip is for values the sample did not hold.
     private static List<MappingProblem> againstSample(final Mapping mapping, final List<String> sample) {
         final List<MappingProblem> problems = new ArrayList<>();
-        final Processor processor = processor();
-        // Records are found with a compiler that declares no variables, because an expression compiled
-        // where variables are declared must be given a value for each of them
-        final List<XdmNode> records = records(processor, compiler(processor, mapping), mapping.record(), sample);
-        final XPathCompiler compiler = compiler(processor, mapping);
-        final Set<String> declared = new LinkedHashSet<>(mapping.values().keySet());
-        declared.addAll(mapping.tables().keySet());
-        for (final String name : declared) {
-            compiler.declareVariable(new QName(name));
-        }
+        final MappingProbe probe = new MappingProbe(mapping);
+        final List<XdmNode> records = new ArrayList<>();
+        sample.forEach(document -> records.addAll(probe.records(document)));
         if (records.isEmpty()) {
             problems.add(new MappingProblem(MappingProblem.pointer("record"), "No element in the sample matches "
                     + "\"" + mapping.record() + "\". Name the element that is one record."));
@@ -329,34 +355,35 @@ public final class MappingValidator {
         }
         final Map<String, Boolean> found = new LinkedHashMap<>();
         final Map<String, Boolean> unreadable = new HashMap<>();
+        final Map<String, Set<String>> uncovered = new LinkedHashMap<>();
+        int unmatched = 0;
         for (final XdmNode record : records) {
-            final Map<String, XdmValue> bound = new LinkedHashMap<>();
-            mapping.values().forEach((name, expression) -> {
-                final Optional<XdmValue> value = evaluate(compiler, expression, record, declared, bound);
-                bound.put(name, value.orElse(XdmEmptySequence.getInstance()));
-                note(key("values", name), value, found, unreadable);
-            });
-            mapping.tables().forEach((name, table) -> {
-                final Optional<XdmValue> from = evaluate(compiler, table.from(), record, declared, bound);
-                bound.put(name, from.map(value -> lookUp(table, string(value))).orElse(XdmEmptySequence.getInstance()));
-            });
-            noteSlots(mapping.event(), compiler, record, declared, bound, found, unreadable, "event");
-            // A record is of the first kind whose test it passes; only that kind's paths are tried on it
-            for (int i = 0; i < mapping.kinds().size(); i++) {
-                final Kind kind = mapping.kinds().get(i);
-                final Optional<XdmValue> matches = evaluate(compiler, "boolean(" + kind.when() + ")", record,
-                        declared, bound);
-                final String index = String.valueOf(i);
-                final boolean is = matches.isPresent() && "true".equals(string(matches.get()));
-                note(key("kinds", index, "when"), matches.map(value -> is
-                        ? value
-                        : (XdmValue) XdmEmptySequence.getInstance()), found, unreadable);
-                if (is) {
-                    noteSlots(kind.event(), compiler, record, declared, bound, found, unreadable, "kinds", index,
-                            "event");
-                    break;
+            final MappingProbe.Read read = probe.read(record);
+            read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable));
+            noteSlots(mapping.event(), probe, read, found, unreadable, "event");
+            if (!mapping.kinds().isEmpty()) {
+                for (int i = 0; i < mapping.kinds().size(); i++) {
+                    found.putIfAbsent(key("kinds", String.valueOf(i), "when"), false);
+                }
+                if (read.kind() == MappingProbe.Read.UNKNOWN) {
+                    mapping.kinds().forEach(kind -> unreadable.put(
+                            key("kinds", String.valueOf(mapping.kinds().indexOf(kind)), "when"), true));
+                } else if (read.kind() == MappingProbe.Read.UNMATCHED) {
+                    unmatched++;
+                } else {
+                    final String index = String.valueOf(read.kind());
+                    found.put(key("kinds", index, "when"), true);
+                    noteSlots(mapping.kinds().get(read.kind()).event(), probe, read, found, unreadable, "kinds",
+                            index, "event");
                 }
             }
+            // The tables this record's event uses, each of which must have a row for the value it reads here
+            final Set<String> used = probe.tablesUsedBy(probe.eventOf(read.kind()));
+            read.inputs().forEach((name, value) -> {
+                if (used.contains(name) && !covers(mapping.tables().get(name), value)) {
+                    uncovered.computeIfAbsent(name, ignored -> new LinkedHashSet<>()).add(value);
+                }
+            });
         }
         found.forEach((key, any) -> {
             if (!any && !unreadable.getOrDefault(key, false)) {
@@ -369,54 +396,42 @@ public final class MappingValidator {
                           + "sample, and read only fields the sample holds."));
             }
         });
+        uncovered.forEach((name, values) -> problems.add(new MappingProblem(MappingProblem.pointer("tables", name,
+                "rows"), "The sample holds " + quoted(values) + ", which no row covers, so those records would "
+                + "fall to \"otherwise\". Add a row for each value the sample holds; \"otherwise\" is for values "
+                + "it does not.")));
+        if (unmatched > 0) {
+            problems.add(new MappingProblem(MappingProblem.pointer("kinds"), unmatched + " record(s) of the "
+                    + "sample match no kind, so they would be skipped as \"unmatched\". Add a kind for each kind of "
+                    + "record the sample holds."));
+        }
         return problems;
     }
 
-    /// Reads the value each table of a mapping reads, for one record, with Stroom's own functions stood in
-    /// for as they are when the mapping is checked against the sample. The declared unseen-value check uses
-    /// this to find which table a field of a record reaches.
-    ///
-    /// @param mapping A mapping.
-    /// @param record  One record, as the transform is given it.
-    /// @return Each table's name and the value it reads, for the tables whose `from` could be read here;
-    ///         empty where the record holds no element the mapping takes for a record.
-    public static Optional<Map<String, String>> tableInputs(final Mapping mapping, final String record) {
-        final Processor processor = processor();
-        final List<XdmNode> records = records(processor, compiler(processor, mapping), mapping.record(),
-                List.of(record));
-        if (records.isEmpty()) {
-            return Optional.empty();
+    /// @return Whether a table has a row for a value.
+    private static boolean covers(final Table table, final String value) {
+        for (final String code : table.rows().keySet()) {
+            final boolean matches = switch (table.match()) {
+                case EQUALS -> value.equals(code);
+                case CONTAINS -> value.contains(code);
+            };
+            if (matches) {
+                return true;
+            }
         }
-        final XPathCompiler compiler = compiler(processor, mapping);
-        final Set<String> declared = new LinkedHashSet<>(mapping.values().keySet());
-        declared.addAll(mapping.tables().keySet());
-        for (final String name : declared) {
-            compiler.declareVariable(new QName(name));
-        }
-        final XdmNode node = records.getFirst();
-        final Map<String, XdmValue> bound = new LinkedHashMap<>();
-        mapping.values().forEach((name, expression) -> bound.put(name,
-                evaluate(compiler, expression, node, declared, bound).orElse(XdmEmptySequence.getInstance())));
-        final Map<String, String> inputs = new LinkedHashMap<>();
-        mapping.tables().forEach((name, table) -> evaluate(compiler, table.from(), node, declared, bound)
-                .ifPresent(value -> inputs.put(name, string(value))));
-        return Optional.of(inputs);
+        return false;
     }
 
-    private static Processor processor() {
-        final Configuration configuration = SaxonSecurity.newConfiguration(SaxonPolicy.LOCKED);
-        final Processor processor = new Processor(configuration);
-        for (final String name : STOOD_IN) {
-            processor.registerExtensionFunction(new Probe(name));
-        }
-        return processor;
+    private static String quoted(final Set<String> values) {
+        final List<String> shown = values.stream().limit(10).map(value -> "\"" + value + "\"").toList();
+        return String.join(", ", shown) + (values.size() > shown.size()
+                ? " and " + (values.size() - shown.size()) + " more"
+                : "");
     }
 
     private static void noteSlots(final Map<String, Slot> slots,
-                                  final XPathCompiler compiler,
-                                  final XdmNode record,
-                                  final Set<String> declared,
-                                  final Map<String, XdmValue> bound,
+                                  final MappingProbe probe,
+                                  final MappingProbe.Read read,
                                   final Map<String, Boolean> found,
                                   final Map<String, Boolean> unreadable,
                                   final String... where) {
@@ -424,7 +439,8 @@ public final class MappingValidator {
             if (!slot.isRemaining() && !slot.expression().startsWith("$")) {
                 final String[] parts = Arrays.copyOf(where, where.length + 1);
                 parts[where.length] = path;
-                note(key(parts), evaluate(compiler, slot.expression(), record, declared, bound), found, unreadable);
+                note(key(parts), probe.evaluate(slot.expression(), read.record(), read.bound()), found,
+                        unreadable);
             }
         });
     }
@@ -432,17 +448,6 @@ public final class MappingValidator {
     /// @return A key for the found map that keeps the parts of a JSON pointer apart.
     private static String key(final String... parts) {
         return String.join(SEPARATOR, parts);
-    }
-
-    private static XPathCompiler compiler(final Processor processor, final Mapping mapping) {
-        final XPathCompiler compiler = processor.newXPathCompiler();
-        // Saxon 9.9's XPathCompiler has no setter for the default element namespace, so it is set on the
-        // static context the compiler wraps, which is an IndependentContext
-        ((IndependentContext) compiler.getUnderlyingStaticContext())
-                .setDefaultElementNamespace(mapping.input().namespace());
-        compiler.declareNamespace("stroom", AiXsltAllowList.STROOM_NAMESPACE);
-        compiler.declareNamespace("xs", AiXsltAllowList.SCHEMA_NAMESPACE);
-        return compiler;
     }
 
     private static void note(final String key,
@@ -454,140 +459,7 @@ public final class MappingValidator {
             found.putIfAbsent(key, false);
             return;
         }
-        final boolean any = !string(value.get()).isBlank();
+        final boolean any = !MappingProbe.string(value.get()).isBlank();
         found.merge(key, any, Boolean::logicalOr);
-    }
-
-    private static XdmValue lookUp(final Table table, final String from) {
-        for (final Map.Entry<String, String> row : table.rows().entrySet()) {
-            final boolean matches = switch (table.match()) {
-                case EQUALS -> from.equals(row.getKey());
-                case CONTAINS -> from.contains(row.getKey());
-            };
-            if (matches) {
-                return new XdmAtomicValue(row.getValue());
-            }
-        }
-        return table.otherwise().skips()
-                ? XdmEmptySequence.getInstance()
-                : new XdmAtomicValue(table.otherwise().value());
-    }
-
-    private static List<XdmNode> records(final Processor processor,
-                                         final XPathCompiler compiler,
-                                         final String record,
-                                         final List<String> sample) {
-        final List<XdmNode> records = new ArrayList<>();
-        final DocumentBuilder builder = processor.newDocumentBuilder();
-        final String select = record.startsWith("/")
-                ? record
-                : "//" + record;
-        for (final String text : sample) {
-            try {
-                final XdmNode document = builder.build(ConfinedXml.source(text));
-                final XPathSelector selector = compiler.compile(select).load();
-                selector.setContextItem(document);
-                for (final XdmItem item : selector.evaluate()) {
-                    if (item instanceof final XdmNode node) {
-                        records.add(node);
-                    }
-                }
-            } catch (final SaxonApiException | RuntimeException e) {
-                // A record that does not parse, or a pattern that is not a path, finds nothing here
-            }
-        }
-        return records;
-    }
-
-    /// Evaluates an expression with a record as its context.
-    ///
-    /// @return The value, or empty where it could not be evaluated here (a function with no stand-in, or a
-    ///         type the stand-ins cannot give), in which case nothing is said about it.
-    private static Optional<XdmValue> evaluate(final XPathCompiler compiler,
-                                               final String expression,
-                                               final XdmNode record,
-                                               final Set<String> declared,
-                                               final Map<String, XdmValue> bound) {
-        try {
-            final XPathSelector selector = compiler.compile(expression).load();
-            selector.setContextItem(record);
-            // Every declared variable must have a value, so one not bound yet (a value written later) is
-            // given an empty sequence
-            for (final String name : declared) {
-                selector.setVariable(new QName(name), bound.getOrDefault(name, XdmEmptySequence.getInstance()));
-            }
-            return Optional.of(selector.evaluate());
-        } catch (final SaxonApiException | RuntimeException e) {
-            return Optional.empty();
-        }
-    }
-
-    private static String string(final XdmValue value) {
-        final StringBuilder text = new StringBuilder();
-        for (final XdmItem item : value) {
-            text.append(item.getStringValue());
-        }
-        return text.toString();
-    }
-
-
-    // --------------------------------------------------------------------------------
-
-
-    // Stands in for one of Stroom's functions while the sample is read: it returns its first argument, or a
-    // word where it has none, which is enough to tell whether the path it was given found anything.
-    private static final class Probe extends ExtensionFunctionDefinition {
-
-        private final StructuredQName name;
-
-        private Probe(final String localName) {
-            this.name = new StructuredQName("", AiXsltAllowList.STROOM_NAMESPACE, localName);
-        }
-
-        @Override
-        public StructuredQName getFunctionQName() {
-            return name;
-        }
-
-        @Override
-        public int getMinimumNumberOfArguments() {
-            return 0;
-        }
-
-        @Override
-        public int getMaximumNumberOfArguments() {
-            return 5;
-        }
-
-        @Override
-        public SequenceType[] getArgumentTypes() {
-            final SequenceType[] types = new SequenceType[5];
-            for (int i = 0; i < types.length; i++) {
-                types[i] = SequenceType.OPTIONAL_STRING;
-            }
-            return types;
-        }
-
-        @Override
-        public SequenceType getResultType(final SequenceType[] suppliedArgumentTypes) {
-            return SequenceType.OPTIONAL_STRING;
-        }
-
-        @Override
-        public ExtensionFunctionCall makeCallExpression() {
-            return new ExtensionFunctionCall() {
-                @Override
-                public Sequence call(final XPathContext context, final Sequence[] arguments)
-                        throws XPathException {
-                    if (arguments.length == 0) {
-                        return new StringValue("probe");
-                    }
-                    final Item first = arguments[0].head();
-                    return first == null
-                            ? StringValue.EMPTY_STRING
-                            : new StringValue(first.getStringValue());
-                }
-            };
-        }
     }
 }

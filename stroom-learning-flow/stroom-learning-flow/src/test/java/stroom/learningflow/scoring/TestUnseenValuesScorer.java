@@ -85,6 +85,75 @@ class TestUnseenValuesScorer {
         assertThat(score.value()).isEqualTo(1.0);
     }
 
+    /// Two tables read the action: one skips a value it has not seen, the other gives a stated value. The
+    /// record is skipped, as the first declares, and that is right for both: the second is not judged on a
+    /// record the first has already skipped.
+    @Test
+    void twoTablesOnOneFieldAreJudgedTogether() {
+        final String twoTables = MAPPING
+                .replace("\"tables\": {", """
+                        "tables": {
+                            "typeId": { "from": "$action", "rows": { "LOGON": "Sign-on", "LOGOFF": "Sign-off" },
+                                        "otherwise": { "value": "Other" } },""")
+                .replace("\"EventDetail/TypeId\": \"$action\"", "\"EventDetail/TypeId\": \"$typeId\"");
+
+        final Score score = score(compiled(twoTables)).orElseThrow();
+
+        assertThat(score.diagnostics()).isEmpty();
+        assertThat(score.value()).isEqualTo(1.0);
+    }
+
+    /// A table only the logon kind uses is not reached by a logoff record, whose event does not use it, so
+    /// changing that record's result is not taken for the table failing to skip it.
+    @Test
+    void aTableOneKindUsesIsJudgedOnlyOnThatKindsRecords() {
+        final String kinds = """
+                {
+                  "input": "records:2",
+                  "record": "record",
+                  "values": {
+                    "time": "data[@name='time']/@value",
+                    "user": "normalize-space(data[@name='user']/@value)",
+                    "action": "normalize-space(data[@name='action']/@value)",
+                    "result": "normalize-space(data[@name='result']/@value)"
+                  },
+                  "tables": {
+                    "granted": { "from": "$result", "rows": { "GRANTED": "true", "DENIED": "false" },
+                                 "otherwise": { "skip": "a result the sample did not hold" } }
+                  },
+                  "event": {
+                    "EventTime/TimeCreated": "stroom:format-date($time, 'yyyyMMddHHmmss')",
+                    "EventSource/System/Name": "'Mainframe'",
+                    "EventSource/System/Environment": "'Test'",
+                    "EventSource/Generator": "'Sign-on log'",
+                    "EventSource/Device/Name": "data[@name='terminal']/@value",
+                    "EventSource/User/Id": "$user",
+                    "EventDetail/TypeId": "$action"
+                  },
+                  "kinds": [
+                    { "name": "logoff", "when": "$action = 'LOGOFF'",
+                      "event": { "EventDetail/Authenticate/Action": "'Logoff'",
+                                 "EventDetail/Authenticate/User/Id": "$user" } },
+                    { "name": "logon", "when": "$action = 'LOGON'",
+                      "event": { "EventDetail/Authenticate/Action": "'Logon'",
+                                 "EventDetail/Authenticate/User/Id": "$user",
+                                 "EventDetail/Authenticate/Outcome/Success": "$granted" } }
+                  ],
+                  "unmatched": { "skip": "an action the sample did not hold" }
+                }
+                """;
+        // A logoff record first, so that the table would be reached first on a record whose kind does not use it
+        final String stylesheet = compiled(kinds);
+        final Rerun rerun = Rerun.of(new StandInXsltStep(FACTS), stylesheet,
+                List.of(RECORDS.get(2), RECORDS.get(0), RECORDS.get(1)));
+
+        final Score score = new UnseenValuesScorer().score(null, new Attempted(XsltStep.ELEMENT_TYPE, false, "",
+                new StepResult("", List.of()), null, stylesheet, FACTS, rerun), null).orElseThrow();
+
+        assertThat(score.diagnostics()).isEmpty();
+        assertThat(score.value()).isEqualTo(1.0);
+    }
+
     @Test
     void aTableThatGivesAStatedValueIsHeldToThatValue() {
         final String stated = MAPPING.replace("{ \"skip\": \"an action the sample did not hold\" }",
