@@ -14,8 +14,9 @@ the changes to Learning Flow that would catch each kind of fault, and
 `stroom-learning-flow/stroom-learning-flow/src/testFixtures/resources/stroom/learningflow/scenario/` are
 loaded into the development instance, one feed and one pipeline each, all learning under the Learning
 Flow document **Smart Pipelines MCP** in review mode. Fifteen are learned (events-fragments is not in the
-current set). The learning has been wiped and run again five times on the same data: 26, 27 and
-30 November, and twice on 1 December.
+current set). The learning has been wiped and run again six times on the same data: 26, 27 and
+30 November, twice on 1 December, and on 2 December. The sixth run tested
+[concurrency](#sixth-run-2-december-sessions-in-parallel); its drafts have not been reviewed.
 
 **Built so far.**
 
@@ -84,7 +85,7 @@ are the ones to fix first. See [The way forward](#the-way-forward).
 | 4 | **Sample every kind of record** ([B3](#b3-sample-every-kind-of-record-item-4)). Before that, test the cause by raising gateway-audit's `sampleSizeLimit` above 17 KB and relearning it | The only fix for gateway-audit's five-time fault; the experiment needs no code | Experiment: none. B3: about 230 + 150 |
 | 5 | **Coverage counts what reaches the output**, not what the parser matched, and completeness compares with lines or records the data defines, not the parser's own count | csv-mixed: a parser that swallows rows passes today | About 100 + 100 |
 | 6 | **An automated review for the approver.** After a draft passes, one model call reviews it against the sample and perturbed values, as this review did, and its findings are shown beside the draft (with [D2](#d2-show-the-approver-what-the-numbers-dont-say-items-1-and-14)) | This review found every fault above by reading and running the drafts; a person approving cannot do that for 15 feeds | About 200 + 150 |
-| 7 | [Concurrency](learning-flow-deferred-learning-concurrency.md) | Throughput only: 25 minutes a run | About 80 + 150 |
+| 7 | [Concurrency](learning-flow-deferred-learning-concurrency.md) | Throughput only: 25 minutes a run | **Built 2 December**, moved ahead of 1: a run now takes 6 minutes, which makes 1's repeat runs practical on the instance |
 
 **Lower priority now:**
 
@@ -98,6 +99,55 @@ are the ones to fix first. See [The way forward](#the-way-forward).
 those that are good for the sample and whose unseen values become invalid events, which the pipeline's
 Schema Filter refuses rather than storing: syslog, records-jsonl, csv-multiline. The others either make
 valid but false events for values their sample did not hold, or lose records.
+
+## Sixth run (2 December): sessions in parallel
+
+Everything was wiped again and the same 15 streams learned again (attempts 186 to 201), with
+[concurrency](learning-flow-deferred-learning-concurrency.md) built and the instance set to
+`deferredLearningConcurrency: 15` and `deferredLearningBatchSize: 15`. Same data, model
+(`claude-sonnet-5-5`), document and *Standard* checks as the fourth and fifth runs. The purpose was to
+measure the run, not the drafts, which have not been reviewed.
+
+- **All 15 sessions opened within ten seconds (09:46:00 to 09:46:10) and ran at once.** The last finished
+  at 09:51:52: **5 minutes 52 seconds**, against about 22 for the fifth run. Thirteen had a draft within
+  three minutes.
+- **No call was refused for load.** The Stroom log has no "refused a call for load", and no session ended
+  in error.
+- **gateway-audit was parked for time**, the first session parked by B1's time budget in any run: "Each
+  run may take 5 minutes; this one had taken 5 minutes 32 seconds". Its first XSLT reply (about 18 KB)
+  took 3 minutes 45 seconds to arrive; the next three, the same size, about 40 seconds each. The slow
+  reply came while all 15 sessions were asking at once, so the likeliest cause is the provider answering
+  slowly under the parallel load, which is not a refusal and so is not left out of the time budget. With
+  10 minutes granted, it resumed, judged the fourth candidate it already had, and passed (1.0, no new
+  tokens).
+- **All 15 now have a draft at 1.0** (csv-mixed 0.984). 1,510,171 tokens (fifth run 1,123,176): netfilter
+  495,710 and auditd-ausearch 306,950 account for most of it, the run-to-run variation described under
+  [What the two runs show](#what-the-two-runs-show), not an effect of concurrency.
+
+| Feed | Tokens | Seconds | Turns |
+|---|---|---|---|
+| fixed-width | 16,016 | 37 | 3 |
+| nested-entries | 12,735 | 41 | 3 |
+| syslog | 18,557 | 51 | 3 |
+| records-json | 22,515 | 56 | 3 |
+| otel-traces | 14,440 | 59 | 2 |
+| csv-multiline | 32,683 | 59 | 4 |
+| records-jsonl | 37,472 | 61 | 4 |
+| csv-mixed | 19,513 | 67 | 4 |
+| nested-audit | 36,750 | 82 | 4 |
+| windows-security | 43,464 | 92 | 3 |
+| auditd | 137,995 | 152 | 6 |
+| netfilter | 495,710 | 164 | 8 |
+| apache-access | 105,270 | 168 | 5 |
+| auditd-ausearch | 306,950 | 236 | 6 |
+| gateway-audit | 210,101 | 342, parked | 5 |
+
+**Not shown by this run:** that each session's stylesheet reads its own stream's year. All 15 streams
+are from 2026, so a session reading another's year would still be right. The harness should load two
+yearless feeds with streams dated in different years to test it.
+
+**For the harness:** if parallel runs keep showing slow first replies, a concurrency of about 8 may suit
+this account better than 15, at little cost in time.
 
 ## Fifth run (1 December, afternoon): after B1 step 1 and B2
 
