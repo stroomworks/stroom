@@ -16,6 +16,7 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.learningflow.mapping.Mapping.Kind;
 import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
 import stroom.learningflow.scoring.DeclaredSkips;
@@ -104,43 +105,109 @@ public final class MappingCompiler {
         out.append(INDENT).append("<xsl:template match=\"").append(attribute(mapping.record())).append("\">\n");
         final String in = INDENT.repeat(2);
         mapping.values().forEach((name, expression) -> variable(in, name, expression, out));
-        final Set<String> skipping = new LinkedHashSet<>();
         mapping.tables().forEach((name, table) -> {
             variable(in, "lfm:from." + name, joined(table.from()), out);
             variable(in, name, chain(name, table), out);
-            if (table.otherwise().skips()) {
-                skipping.add(name);
-            }
         });
-        final Node event = tree(mapping, profile);
+        // One variable per slot, the shared part's first, then each kind's
+        final Map<String, String> shared = slotVariables(mapping.event(), "", mapping, in, out);
+        if (mapping.kinds().isEmpty()) {
+            event(mapping, profile, mapping.event(), shared, in, out);
+        } else {
+            out.append(in).append("<xsl:choose>\n");
+            for (int i = 0; i < mapping.kinds().size(); i++) {
+                final Kind kind = mapping.kinds().get(i);
+                out.append(in).append(INDENT).append("<xsl:when test=\"").append(attribute(kind.when()))
+                        .append("\">\n");
+                if (kind.skips()) {
+                    skipped(in + INDENT.repeat(2), "kind " + kind.name() + ": " + kind.skip(), out);
+                } else {
+                    final Map<String, String> slots = new LinkedHashMap<>(shared);
+                    final StringBuilder inner = new StringBuilder();
+                    slots.putAll(slotVariables(kind.event(), i + ".", mapping, in + INDENT.repeat(2), inner));
+                    out.append(inner);
+                    event(mapping, profile, mapping.eventOf(kind), slots, in + INDENT.repeat(2), out);
+                }
+                out.append(in).append(INDENT).append("</xsl:when>\n");
+            }
+            out.append(in).append(INDENT).append("<xsl:otherwise>\n");
+            skipped(in + INDENT.repeat(2), "unmatched: " + mapping.unmatched().skip(), out);
+            out.append(in).append(INDENT).append("</xsl:otherwise>\n")
+                    .append(in).append("</xsl:choose>\n");
+        }
+        out.append(INDENT).append("</xsl:template>\n\n");
+    }
+
+    /// Declares a variable for each slot, holding its value as one string.
+    ///
+    /// @return Each slot's path and the name of its variable.
+    private static Map<String, String> slotVariables(final Map<String, Slot> event,
+                                                     final String prefix,
+                                                     final Mapping mapping,
+                                                     final String in,
+                                                     final StringBuilder out) {
         final Map<String, String> slots = new LinkedHashMap<>();
         int index = 0;
-        for (final Map.Entry<String, Slot> slot : mapping.event().entrySet()) {
-            final String variable = "lfm:slot." + index++;
+        for (final Map.Entry<String, Slot> slot : event.entrySet()) {
+            final String variable = "lfm:slot." + prefix + index++;
             slots.put(slot.getKey(), variable);
             variable(in, variable, slot.getValue().isRemaining()
                     ? remaining(slot.getValue().remaining(), mapping)
                     : joined(slot.getValue().expression()), out);
         }
-        if (skipping.isEmpty()) {
-            write(event, slots, in, out);
-        } else {
-            out.append(in).append("<xsl:choose>\n");
-            for (final String name : skipping) {
-                final Table table = mapping.tables().get(name);
-                out.append(in).append(INDENT).append("<xsl:when test=\"empty($").append(name).append(")\">\n")
-                        .append(in).append(INDENT.repeat(2)).append("<Skipped xmlns=\"").append(DeclaredSkips.NAMESPACE)
-                        .append("\" reason=\"").append(attribute(template("table " + name + ": "
-                                                                          + table.otherwise().skip() + " (")))
-                        .append("{$lfm:from.").append(name).append("})\"/>\n")
-                        .append(in).append(INDENT).append("</xsl:when>\n");
+        return slots;
+    }
+
+    /// Writes one event, first declaring the record skipped where a table it uses has no row for the
+    /// record's value and its `otherwise` skips.
+    private static void event(final Mapping mapping,
+                              final TargetProfile profile,
+                              final Map<String, Slot> event,
+                              final Map<String, String> slots,
+                              final String in,
+                              final StringBuilder out) {
+        final Node tree = tree(event, profile);
+        final List<String> skipping = new ArrayList<>();
+        for (final Map.Entry<String, Table> table : mapping.tables().entrySet()) {
+            if (table.getValue().otherwise().skips() && uses(event, table.getKey())) {
+                skipping.add(table.getKey());
             }
-            out.append(in).append(INDENT).append("<xsl:otherwise>\n");
-            write(event, slots, in + INDENT.repeat(2), out);
-            out.append(in).append(INDENT).append("</xsl:otherwise>\n")
-                    .append(in).append("</xsl:choose>\n");
         }
-        out.append(INDENT).append("</xsl:template>\n\n");
+        if (skipping.isEmpty()) {
+            write(tree, slots, in, out);
+            return;
+        }
+        out.append(in).append("<xsl:choose>\n");
+        for (final String name : skipping) {
+            final Table table = mapping.tables().get(name);
+            out.append(in).append(INDENT).append("<xsl:when test=\"empty($").append(name).append(")\">\n")
+                    .append(in).append(INDENT.repeat(2)).append("<Skipped xmlns=\"").append(DeclaredSkips.NAMESPACE)
+                    .append("\" reason=\"").append(attribute(template("table " + name + ": "
+                                                                      + table.otherwise().skip() + " (")))
+                    .append("{$lfm:from.").append(name).append("})\"/>\n")
+                    .append(in).append(INDENT).append("</xsl:when>\n");
+        }
+        out.append(in).append(INDENT).append("<xsl:otherwise>\n");
+        write(tree, slots, in + INDENT.repeat(2), out);
+        out.append(in).append(INDENT).append("</xsl:otherwise>\n")
+                .append(in).append("</xsl:choose>\n");
+    }
+
+    private static void skipped(final String in, final String reason, final StringBuilder out) {
+        out.append(in).append("<Skipped xmlns=\"").append(DeclaredSkips.NAMESPACE).append("\" reason=\"")
+                .append(attribute(template(reason))).append("\"/>\n");
+    }
+
+    /// @return Whether an event uses a table, as `$name` in an expression or `{$name}` in a path.
+    private static boolean uses(final Map<String, Slot> event, final String table) {
+        final Pattern reference = Pattern.compile("\\$" + Pattern.quote(table) + "(?![\\w.-])");
+        for (final Map.Entry<String, Slot> slot : event.entrySet()) {
+            if (reference.matcher(slot.getKey()).find()
+                || (!slot.getValue().isRemaining() && reference.matcher(slot.getValue().expression()).find())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Writes an element and everything below it, leaving out each leaf whose value is empty.
@@ -186,9 +253,9 @@ public final class MappingCompiler {
     }
 
     /// Builds the event's elements from the mapping's paths, each element's children in schema order.
-    private static Node tree(final Mapping mapping, final TargetProfile profile) {
+    private static Node tree(final Map<String, Slot> slots, final TargetProfile profile) {
         final Node event = new Node(profile.record(), null);
-        for (final String path : mapping.event().keySet()) {
+        for (final String path : slots.keySet()) {
             Node node = event;
             final String[] steps = path.split("/");
             for (int i = 0; i < steps.length; i++) {
@@ -250,7 +317,12 @@ public final class MappingCompiler {
         final Set<String> named = new LinkedHashSet<>();
         final List<String> expressions = new ArrayList<>(mapping.values().values());
         mapping.tables().values().forEach(table -> expressions.add(table.from()));
-        mapping.event().values().stream()
+        final List<Slot> slots = new ArrayList<>(mapping.event().values());
+        mapping.kinds().forEach(kind -> {
+            slots.addAll(kind.event().values());
+            expressions.add(kind.when());
+        });
+        slots.stream()
                 .filter(slot -> !slot.isRemaining())
                 .forEach(slot -> expressions.add(slot.expression()));
         for (final String expression : expressions) {

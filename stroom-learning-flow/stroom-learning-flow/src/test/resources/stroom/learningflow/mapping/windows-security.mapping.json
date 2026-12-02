@@ -1,0 +1,61 @@
+{
+  "input": "xml http://schemas.microsoft.com/win/2004/08/events/event",
+  "record": "Event",
+  "values": {
+    "id": "string(System/EventID)",
+    "target": "EventData/Data[@Name='TargetUserName']",
+    "subject": "EventData/Data[@Name='SubjectUserName']"
+  },
+  "tables": {
+    "logonType": {
+      "from": "EventData/Data[@Name='LogonType']",
+      "rows": { "2": "Interactive", "3": "Network" },
+      "otherwise": { "value": "Other" }
+    }
+  },
+  "event": {
+    "EventTime/TimeCreated": "concat(substring(System/TimeCreated/@SystemTime, 1, 23), 'Z')",
+    "EventSource/System/Name": "'Windows Security'",
+    "EventSource/System/Environment": "'Test'",
+    "EventSource/Generator": "'Microsoft-Windows-Security-Auditing'",
+    "EventSource/Device/Name": "System/Computer",
+    "EventDetail/TypeId": "$id"
+  },
+  "kinds": [
+    {
+      "name": "logon",
+      "when": "$id = '4624'",
+      "event": {
+        "EventSource/Client/IPAddress": "EventData/Data[@Name='IpAddress']",
+        "EventSource/Client/Port": "EventData/Data[@Name='IpPort']",
+        "EventSource/User/Id": "$target",
+        "EventDetail/Authenticate/Action": "'Logon'",
+        "EventDetail/Authenticate/LogonType": "$logonType",
+        "EventDetail/Authenticate/User/Id": "$target",
+        "EventDetail/Authenticate/Outcome/Success": "'true'"
+      }
+    },
+    {
+      "name": "logoff",
+      "when": "$id = '4634'",
+      "event": {
+        "EventSource/User/Id": "$target",
+        "EventDetail/Authenticate/Action": "'Logoff'",
+        "EventDetail/Authenticate/User/Id": "$target"
+      }
+    },
+    {
+      "name": "process",
+      "when": "$id = '4688'",
+      "event": {
+        "EventSource/User/Id": "$subject",
+        "EventDetail/Process/Action": "'Execute'",
+        "EventDetail/Process/Type": "'OS'",
+        "EventDetail/Process/Command": "EventData/Data[@Name='NewProcessName']",
+        "EventDetail/Process/Arguments": "EventData/Data[@Name='CommandLine']",
+        "EventDetail/Process/ProcessId": "EventData/Data[@Name='NewProcessId']"
+      }
+    }
+  ],
+  "unmatched": { "skip": "an event ID the sample did not hold" }
+}

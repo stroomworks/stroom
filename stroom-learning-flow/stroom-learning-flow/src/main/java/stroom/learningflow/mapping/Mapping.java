@@ -18,6 +18,7 @@ package stroom.learningflow.mapping;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -37,13 +38,19 @@ import java.util.Objects;
 ///               followed by the default namespace of native XML, e.g. `xml urn:example:audit:1`.
 /// @param record The element that is one record, as an XSLT match pattern, e.g. `record`.
 /// @param values Named XPath expressions, each read once per record and used elsewhere as `$name`.
-/// @param tables Named tables, each used elsewhere as `$name` like a value.
-/// @param event  The event each record becomes: event-logging paths, and what each one holds.
+/// @param tables    Named tables, each used elsewhere as `$name` like a value.
+/// @param event     The event each record becomes, or, where there are kinds, the part of it every kind
+///                  shares: event-logging paths, and what each one holds.
+/// @param kinds     The kinds of record, tried in order, each adding its own part of the event or declaring
+///                  its records skipped; empty where every record becomes the same shape of event.
+/// @param unmatched What a record no kind matches becomes: always a skip. Null where there are no kinds.
 public record Mapping(Input input,
                       String record,
                       Map<String, String> values,
                       Map<String, Table> tables,
-                      Map<String, Slot> event) {
+                      Map<String, Slot> event,
+                      List<Kind> kinds,
+                      Fallback unmatched) {
 
     public Mapping {
         Objects.requireNonNull(input);
@@ -51,6 +58,28 @@ public record Mapping(Input input,
         values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
         tables = Collections.unmodifiableMap(new LinkedHashMap<>(tables));
         event = Collections.unmodifiableMap(new LinkedHashMap<>(event));
+        kinds = List.copyOf(kinds);
+    }
+
+    /// Creates a mapping with no kinds, whose every record becomes the same shape of event.
+    public Mapping(final Input input,
+                   final String record,
+                   final Map<String, String> values,
+                   final Map<String, Table> tables,
+                   final Map<String, Slot> event) {
+        this(input, record, values, tables, event, List.of(), null);
+    }
+
+    /// Every path of the event a kind's records become: the shared part, then the kind's own.
+    ///
+    /// @param kind A kind of this mapping, or null where there are none.
+    /// @return The paths and what each holds.
+    public Map<String, Slot> eventOf(final Kind kind) {
+        final Map<String, Slot> all = new LinkedHashMap<>(event);
+        if (kind != null) {
+            all.putAll(kind.event());
+        }
+        return all;
     }
 
 
@@ -118,6 +147,31 @@ public record Mapping(Input input,
         EQUALS,
         /// The value contains the row's code.
         CONTAINS
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A kind of record: a test that picks out its records, and either the part of the event they become
+    /// or the reason they are skipped.
+    ///
+    /// @param name  The kind's name, for the reader and for skip reasons.
+    /// @param when  An XPath test over one record. This is where a comparison with a code belongs.
+    /// @param event The kind's own part of the event; empty where the kind is skipped.
+    /// @param skip  Why the kind's records are skipped, or null where they become events.
+    public record Kind(String name, String when, Map<String, Slot> event, String skip) {
+
+        public Kind {
+            Objects.requireNonNull(name);
+            Objects.requireNonNull(when);
+            event = Collections.unmodifiableMap(new LinkedHashMap<>(event));
+        }
+
+        /// @return Whether the kind's records are skipped rather than becoming events.
+        public boolean skips() {
+            return skip != null;
+        }
     }
 
 

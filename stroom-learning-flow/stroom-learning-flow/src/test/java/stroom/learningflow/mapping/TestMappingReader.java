@@ -149,7 +149,7 @@ class TestMappingReader {
     @Test
     void aPartTheLanguageWillHaveLaterIsRefusedAsNotYetPartOfIt() {
         final MappingReader.Read read = MappingReader.read(FIXED_WIDTH.replace("\"input\"",
-                "\"kinds\": [], \"input\""));
+                "\"patterns\": {}, \"input\""));
 
         assertThat(read.problems()).singleElement().satisfies(problem ->
                 assertThat(problem.message()).contains("not yet part of the language"));
@@ -219,6 +219,65 @@ class TestMappingReader {
         assertThat(read.problems()).singleElement().satisfies(problem ->
                 assertThat(problem.message()).contains("Duplicate field 'action'"));
     }
+
+    @Test
+    void kindsAreReadInOrderWithTheirOwnEventsAndUnmatched() {
+        final Mapping mapping = MappingReader.read(KINDS).mapping();
+
+        assertThat(mapping.kinds()).extracting(Mapping.Kind::name).containsExactly("logon", "heartbeat");
+        assertThat(mapping.kinds().getFirst().when()).isEqualTo("$did = 'login'");
+        assertThat(mapping.kinds().getFirst().event()).containsKey("EventDetail/Authenticate/Action");
+        assertThat(mapping.kinds().get(1).skips()).isTrue();
+        assertThat(mapping.unmatched()).isEqualTo(Fallback.skip("a kind of record the sample did not hold"));
+        assertThat(mapping.eventOf(mapping.kinds().getFirst()).keySet())
+                .containsExactly("EventTime/TimeCreated", "EventDetail/Authenticate/Action");
+    }
+
+    @Test
+    void kindsNeedUnmatched() {
+        final String noUnmatched = KINDS.replace(
+                ",\n  \"unmatched\": { \"skip\": \"a kind of record the sample did not hold\" }", "");
+
+        assertThat(problemsFor(noUnmatched)).containsExactly("/unmatched");
+    }
+
+    @Test
+    void unmatchedNeedsKinds() {
+        assertThat(problemsFor(FIXED_WIDTH.replace("\"input\"", "\"unmatched\": { \"skip\": \"x\" }, \"input\"")))
+                .containsExactly("/unmatched");
+    }
+
+    @Test
+    void aKindWithBothAnEventAndASkipIsRefused() {
+        assertThat(problemsFor(KINDS.replace("\"skip\": \"a health metric\"",
+                "\"skip\": \"a health metric\", \"event\": {}"))).contains("/kinds/1");
+    }
+
+    @Test
+    void twoKindsWithOneNameAreRefused() {
+        assertThat(problemsFor(KINDS.replace("\"name\": \"heartbeat\"", "\"name\": \"logon\"")))
+                .containsExactly("/kinds/1/name");
+    }
+
+    @Test
+    void aKindWithNoTestIsRefused() {
+        assertThat(problemsFor(KINDS.replace("\"when\": \"$did = 'login'\",", ""))).containsExactly("/kinds/0/when");
+    }
+
+    private static final String KINDS = """
+            {
+              "input": "xml",
+              "record": "entry",
+              "values": { "did": "string(did)" },
+              "event": { "EventTime/TimeCreated": "when" },
+              "kinds": [
+                { "name": "logon", "when": "$did = 'login'",
+                  "event": { "EventDetail/Authenticate/Action": "'Logon'" } },
+                { "name": "heartbeat", "when": "$did = 'ping'", "skip": "a health metric" }
+              ],
+              "unmatched": { "skip": "a kind of record the sample did not hold" }
+            }
+            """;
 
     private static Mapping read(final String input) {
         final MappingReader.Read read = MappingReader.read(FIXED_WIDTH.replace("\"records:2\"", input));

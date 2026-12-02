@@ -169,6 +169,59 @@ class TestMappingValidator {
                 .noneMatch(message -> message.contains("finds nothing"));
     }
 
+    @Test
+    void aKindNoRecordOfTheSampleIsOfIsRefused() {
+        final String mapping = KINDS.replace("$action = 'LOGOFF'", "$action = 'CHGPASS'");
+
+        assertThat(validate(mapping, TestMappingCompiler.RECORDS)).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/kinds/1/when");
+            assertThat(problem.message()).contains("No record of the sample is of this kind");
+        });
+    }
+
+    @Test
+    void eachKindMustHoldWhatItsOwnEventRequires() {
+        final String mapping = KINDS.replace("\"EventDetail/Authenticate/Action\": \"'Logoff'\",", "");
+
+        assertThat(validate(mapping, List.of())).singleElement().satisfies(problem -> assertThat(problem.message())
+                .startsWith("Kind \"logoff\": EventDetail/Authenticate must hold Action"));
+    }
+
+    @Test
+    void aMappingWithKindsIsValid() {
+        assertThat(validate(KINDS, TestMappingCompiler.RECORDS)).isEmpty();
+    }
+
+    /// The fixed-width feed as kinds: a logon and a logoff, each with its own Authenticate.
+    private static final String KINDS = """
+            {
+              "input": "records:2",
+              "record": "record",
+              "values": {
+                "action": "upper-case(normalize-space(data[@name='action']/@value))",
+                "user": "normalize-space(data[@name='user']/@value)"
+              },
+              "event": {
+                "EventTime/TimeCreated": "stroom:format-date(data[@name='time']/@value, 'yyyyMMddHHmmss')",
+                "EventSource/System/Name": "'Mainframe'",
+                "EventSource/System/Environment": "'Test'",
+                "EventSource/Generator": "'Sign-on log'",
+                "EventSource/Device/Name": "data[@name='terminal']/@value",
+                "EventSource/User/Id": "$user",
+                "EventDetail/TypeId": "$action"
+              },
+              "kinds": [
+                { "name": "logon", "when": "$action = 'LOGON'",
+                  "event": { "EventDetail/Authenticate/Action": "'Logon'",
+                             "EventDetail/Authenticate/User/Id": "$user" } },
+                { "name": "logoff", "when": "$action = 'LOGOFF'",
+                  "event": { "EventDetail/Authenticate/Action": "'Logoff'",
+                             "EventDetail/Authenticate/User/Id": "$user" } }
+              ],
+              "unmatched": { "skip": "an action the sample did not hold" }
+            }
+            """;
+
     private static List<MappingProblem> validate(final String json, final List<String> sample) {
         return MappingValidator.validate(TestMappingCompiler.mapping(json), PROFILE, AiXsltAllowList.hardCoded(),
                 sample);

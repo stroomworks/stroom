@@ -19,6 +19,7 @@ package stroom.learningflow.mapping;
 import stroom.learningflow.mapping.Mapping.Fallback;
 import stroom.learningflow.mapping.Mapping.Input;
 import stroom.learningflow.mapping.Mapping.InputKind;
+import stroom.learningflow.mapping.Mapping.Kind;
 import stroom.learningflow.mapping.Mapping.Match;
 import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
@@ -29,6 +30,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,9 +54,11 @@ public final class MappingReader {
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     /// The parts a mapping may have in this version of the language.
-    private static final Set<String> PARTS = Set.of("input", "record", "values", "tables", "event");
+    private static final Set<String> PARTS = Set.of("input", "record", "values", "tables", "event", "kinds",
+            "unmatched");
     /// Parts the language will have, but does not yet.
-    private static final Set<String> LATER = Set.of("kinds", "unmatched", "patterns", "noValue");
+    private static final Set<String> LATER = Set.of("patterns", "noValue");
+    private static final Set<String> KIND_PARTS = Set.of("name", "when", "event", "skip");
     private static final Set<String> TABLE_PARTS = Set.of("from", "match", "rows", "otherwise");
     /// A name a value or table may have: it becomes an XSLT variable, so it must be an XML name without a
     /// colon.
@@ -87,7 +92,7 @@ public final class MappingReader {
             final String name = part.getKey();
             if (LATER.contains(name)) {
                 problems.add(new MappingProblem(MappingProblem.pointer(name), "\"" + name + "\" is not yet "
-                        + "part of the language. Treat every record alike, and put each decision in a table."));
+                        + "part of the language. Use values, tables and kinds."));
             } else if (!PARTS.contains(name)) {
                 problems.add(new MappingProblem(MappingProblem.pointer(name), "\"" + name + "\" is not part of "
                         + "a mapping. A mapping has only these parts: " + String.join(", ", ordered(PARTS))
@@ -99,7 +104,10 @@ public final class MappingReader {
                 "the element that is one record, e.g. \"record\"", problems);
         final Map<String, String> values = values(root.get("values"), problems);
         final Map<String, Table> tables = tables(root.get("tables"), problems);
-        final Map<String, Slot> event = event(root.get("event"), problems);
+        final List<Kind> kinds = kinds(root.get("kinds"), problems);
+        final Map<String, Slot> event = slots(root.get("event"), kinds.isEmpty() && !root.has("kinds"), problems,
+                "event");
+        final Fallback unmatched = unmatched(root.get("unmatched"), root.has("kinds"), problems);
         for (final String name : tables.keySet()) {
             if (values.containsKey(name)) {
                 problems.add(new MappingProblem(MappingProblem.pointer("tables", name), "A value is also "
@@ -109,7 +117,7 @@ public final class MappingReader {
         if (!problems.isEmpty() || input == null || record == null) {
             return new Read(null, problems);
         }
-        return new Read(new Mapping(input, record, values, tables, event), List.of());
+        return new Read(new Mapping(input, record, values, tables, event, kinds, unmatched), List.of());
     }
 
     private static Input input(final JsonNode node, final List<MappingProblem> problems) {
@@ -271,16 +279,30 @@ public final class MappingReader {
         return Fallback.value(node.get("value").asText());
     }
 
-    private static Map<String, Slot> event(final JsonNode node, final List<MappingProblem> problems) {
+    /// Reads an object of event-logging paths and what each holds.
+    ///
+    /// @param node     The object, or null.
+    /// @param required Whether it must be there and hold at least one path.
+    /// @param problems Where problems go.
+    /// @param at       The parts of the pointer to the object, e.g. `event` or `kinds`, `0`, `event`.
+    private static Map<String, Slot> slots(final JsonNode node,
+                                           final boolean required,
+                                           final List<MappingProblem> problems,
+                                           final String... at) {
         final Map<String, Slot> event = new LinkedHashMap<>();
-        final String at = MappingProblem.pointer("event");
-        if (node == null || !node.isObject() || node.isEmpty()) {
-            problems.add(new MappingProblem(at, "A mapping needs an \"event\": an object of event-logging "
-                    + "paths and what each holds, e.g. {\"EventDetail/Authenticate/Action\": \"$authAction\"}."));
+        if (node == null && !required) {
+            return event;
+        }
+        if (node == null || !node.isObject() || (required && node.isEmpty())) {
+            problems.add(new MappingProblem(MappingProblem.pointer(at), "This needs an \"event\": an object of "
+                    + "event-logging paths and what each holds, e.g. "
+                    + "{\"EventDetail/Authenticate/Action\": \"$authAction\"}."));
             return event;
         }
         node.properties().forEach(field -> {
-            final String slotAt = MappingProblem.pointer("event", field.getKey());
+            final String[] parts = Arrays.copyOf(at, at.length + 1);
+            parts[at.length] = field.getKey();
+            final String slotAt = MappingProblem.pointer(parts);
             final JsonNode value = field.getValue();
             if (value.isTextual() && !value.asText().isBlank()) {
                 event.put(field.getKey(), Slot.of(value.asText()));
@@ -294,6 +316,85 @@ public final class MappingReader {
             }
         });
         return event;
+    }
+
+    private static List<Kind> kinds(final JsonNode node, final List<MappingProblem> problems) {
+        final List<Kind> kinds = new ArrayList<>();
+        if (node == null) {
+            return kinds;
+        }
+        if (!node.isArray() || node.isEmpty()) {
+            problems.add(new MappingProblem(MappingProblem.pointer("kinds"), "\"kinds\" is a list of kinds of "
+                    + "record, each {\"name\": …, \"when\": an XPath test, \"event\": {…}} or {\"name\": …, "
+                    + "\"when\": …, \"skip\": \"why\"}."));
+            return kinds;
+        }
+        final Set<String> names = new HashSet<>();
+        for (int i = 0; i < node.size(); i++) {
+            final String index = String.valueOf(i);
+            final JsonNode kind = node.get(i);
+            final int before = problems.size();
+            if (!kind.isObject()) {
+                problems.add(new MappingProblem(MappingProblem.pointer("kinds", index), "A kind is an object with "
+                        + "\"name\", \"when\", and either \"event\" or \"skip\"."));
+                continue;
+            }
+            for (final Map.Entry<String, JsonNode> entry : kind.properties()) {
+                if (!KIND_PARTS.contains(entry.getKey())) {
+                    problems.add(new MappingProblem(MappingProblem.pointer("kinds", index, entry.getKey()), "\""
+                            + entry.getKey() + "\" is not part of a kind. A kind has \"name\", \"when\", and "
+                            + "either \"event\" or \"skip\"."));
+                }
+            }
+            final String name = text(kind.get("name"), MappingProblem.pointer("kinds", index, "name"),
+                    "the kind's name, e.g. \"logon\"", problems);
+            if (name != null) {
+                name(name, MappingProblem.pointer("kinds", index, "name"), problems);
+                if (!names.add(name)) {
+                    problems.add(new MappingProblem(MappingProblem.pointer("kinds", index, "name"), "Another kind "
+                            + "is called \"" + name + "\". Give each kind a name of its own."));
+                }
+            }
+            final String when = text(kind.get("when"), MappingProblem.pointer("kinds", index, "when"),
+                    "an XPath test that picks out this kind's records, e.g. \"$eventId = ('4624', '4634')\"",
+                    problems);
+            final boolean skips = kind.has("skip");
+            if (skips == kind.has("event")) {
+                problems.add(new MappingProblem(MappingProblem.pointer("kinds", index), "A kind has either an "
+                        + "\"event\" (the part of the event its records become) or a \"skip\" (why its records "
+                        + "are not events), not both or neither."));
+            }
+            final String skip = skips
+                    ? text(kind.get("skip"), MappingProblem.pointer("kinds", index, "skip"), "why the kind's "
+                                                                                         + "records are skipped",
+                            problems)
+                    : null;
+            final Map<String, Slot> event = skips
+                    ? Map.of()
+                    : slots(kind.get("event"), true, problems, "kinds", index, "event");
+            if (problems.size() == before && name != null && when != null) {
+                kinds.add(new Kind(name, when, event, skip));
+            }
+        }
+        return kinds;
+    }
+
+    private static Fallback unmatched(final JsonNode node, final boolean kinds, final List<MappingProblem> problems) {
+        final String at = MappingProblem.pointer("unmatched");
+        if (!kinds) {
+            if (node != null) {
+                problems.add(new MappingProblem(at, "\"unmatched\" says what a record no kind matches becomes, "
+                        + "so it needs \"kinds\"."));
+            }
+            return null;
+        }
+        if (node == null || !node.isObject() || node.size() != 1 || !node.has("skip")
+            || !node.get("skip").isTextual() || node.get("skip").asText().isBlank()) {
+            problems.add(new MappingProblem(at, "With kinds, say what a record no kind matches becomes: "
+                    + "{\"skip\": \"why\"}, e.g. {\"skip\": \"a kind of record the sample did not hold\"}."));
+            return null;
+        }
+        return Fallback.skip(node.get("skip").asText().strip());
     }
 
     private static void name(final String name, final String at, final List<MappingProblem> problems) {
@@ -315,7 +416,7 @@ public final class MappingReader {
     }
 
     private static List<String> ordered(final Set<String> parts) {
-        return List.of("input", "record", "values", "tables", "event").stream()
+        return List.of("input", "record", "values", "tables", "event", "kinds", "unmatched").stream()
                 .filter(parts::contains)
                 .toList();
     }

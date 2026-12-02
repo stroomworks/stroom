@@ -44,8 +44,8 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 0.2 The reader and the expressions | Done | `Mapping`, `MappingReader`, `MappingProblem`, `MappingExpressions`. Kinds, patterns, `noValue` and `unmatched` are refused as "not yet part of the language" until phase 2. Numeric comparisons are allowed in values (a range is a rule); string comparisons and string tests with a literal are not |
 | 0.3 The profile | Done, simplified | One class, `TargetProfile`, built from any `TargetSchema`'s XSD through `ContentModels` (which gained `requiredChildrenOf`), instead of an interface and an `EventLoggingProfile`. Paths, child order and required children all come from the schema the document names |
 | 0.4 The validator and the compiler | Done | `MappingValidator` (references, unused tables, required children, `{$table}` choices, values run over the sample with Stroom's functions stood in for), `MappingCompiler`, `EmbeddedMapping` (digest for hand edits). The compiled stylesheet passes `LearnedStylesheetCheck`, `TemplateTies` and `MarkerScorer` |
-| 0.5 Mappings against the reference events | Partly done | fixed-width and csv-multiline match their `*.events.xml` and pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl, windows-security |
-| 0.6 The comparison with XSLT | Run once; not yet decisive | See [Phase 0.6 results](#phase-06-results) |
+| 0.5 Mappings against the reference events | Partly done | fixed-width, csv-multiline and windows-security (with kinds) match their `*.events.xml`; fixed-width and csv-multiline pass `MarkerScorer`. csv-multiline's note is unquoted with `replace()`, since the fixture's `if starts-with(…)` is a decision. Still to write: csv-logon, records-json, records-jsonl |
+| 0.6 The comparison with XSLT | Done: go | See [Phase 0.6 results](#phase-06-results). Kinds (feature 6) built early, since two "simple" feeds need them |
 
 ### Phase 0.6 results
 
@@ -68,10 +68,39 @@ What it shows:
 2. **windows-security and nested-audit need record kinds.** They turn some records into `Authenticate` and others into `Process` or `View`, each with its own required children. A tier-1 mapping has one event shape, so every candidate failed schema validation. These two feeds were wrongly put in tier 1: kinds (feature 6) are needed for them, and the validator should also check required choices such as `Device`/`Door`, which it does not yet.
 3. **The marker check found nothing in either arm, and the question's rules are why.** Both arms were told "do not give a value you have not seen the meaning of one you have", and every final draft in both declares skips. The production question has no such sentence, and run 6's drafts made the silent decisions the marker check catches. So the run does not separate the arms on semantic faults, and suggests that the sentence alone may fix much of the fallback lottery for XSLT.
 
-Next, before deciding M10:
+#### Follow-up runs (2 December 2026)
 
-- Run the XSLT arm with the production rules (without the sentence), to measure how much the sentence does on its own.
-- Bring kinds forward from phase 2, and rerun windows-security and nested-audit in the mapping arm.
+**Without the sentence, with the worked example:** every final draft in both arms still declared skips. The worked VPN example itself skips an event it has not seen, so it teaches the behaviour as surely as the sentence does.
+
+**Without the sentence or the worked example**, the question closest to the production one. The mapping arm had kinds available (see below).
+
+| Feed | XSLT valid | Mapping valid | XSLT marker findings | Mapping marker findings | XSLT median tokens | Mapping median tokens |
+|---|---|---|---|---|---|---|
+| fixed-width | 5/5 | 5/5 | **5 of 5 drafts** | 1 of 5 | 9,866 | 9,697 |
+| csv-multiline | 4/5 | 4/5 | 0 of 4 | 0 of 4 | 19,777 | 14,036 |
+| nested-entries | 5/5 | 5/5 | nothing to measure | nothing to measure | 7,742 | 6,312 |
+| records-json | 5/5 | 5/5 | **5 of 5** | 0 of 5 | 17,745 | 14,972 |
+| records-jsonl | 5/5 | 5/5 | **5 of 5** | 0 of 5 | 17,624 | 10,936 |
+| nested-audit | 3/5 | 5/5 | 0 of 3 | 0 of 5 | 17,953 | 13,796 |
+| windows-security | 4/5 | 4/5 | nothing to measure | nothing to measure | 28,262 | 22,334 |
+| **Total** | **31/35** | **33/35** | **15 of 23 measured** | **1 of 28 measured** | | |
+
+- **Untold, XSLT makes the run-6 fault again.** All 15 XSLT findings are the same silent decision: `Success = ($result = 'GRANTED')`, so an unseen result becomes a failure that nothing states. It appeared in every measured draft of fixed-width, records-json and records-jsonl.
+- **Untold, the mapping does not.** Its one finding is a table with `"otherwise": {"value": "Other"}` for an unseen failure reason: a choice the model stated, in a row a reviewer can read. The behavioural check cannot tell a stated choice from a silent one, which is why phase 1.6 adds the declared check.
+- **The mapping was valid as often or more often on every feed, and cheaper on all seven.**
+
+**Kinds**, brought forward from phase 2 (`Mapping.Kind`, `when` read as a test, `unmatched` required), with the original question: windows-security 5/5 valid and 5/5 matching the reference; nested-audit 5/5 valid. Both had been 0/5. A hand-written windows-security mapping with three kinds reproduces the reference events (`TestMappingsAgainstReferenceEvents`).
+
+**Against the go criteria of 0.6:**
+
+| Criterion | Result |
+|---|---|
+| Valid within three candidates, at least as often as XSLT | Met: 33/35 against 31/35 on the production-like question |
+| Fewer semantic faults | Met: 1 stated choice against 15 silent decisions |
+| No more tokens at the median | Met on all seven feeds |
+| Invented constructs in under one candidate in five | Met: none in any run |
+
+**Recommendation for M10: go**, with kinds in phase 1 rather than phase 2. Separately, the sentence about unseen values, or an example that shows a skip, nearly removed the fault from XSLT too. It costs one sentence, so it is worth adding to the production question now, whatever the mapping's future.
 
 ## Ground rules
 

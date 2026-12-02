@@ -60,12 +60,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - `LEARNING_FLOW_COMPARISON_ATTEMPTS`: attempts per feed per arm (default 5).
 /// - `LEARNING_FLOW_COMPARISON_FEEDS`: a regular expression over feed names (default all).
 /// - `LEARNING_FLOW_COMPARISON_THREADS`: conversations held at once (default 6).
+/// - `LEARNING_FLOW_COMPARISON_UNSEEN_RULE`: `false` to leave out the sentence about unseen values, as the
+///   production question does (default `true`). The results then go to `build/live/mapping-comparison-no-rule`.
+/// - `LEARNING_FLOW_COMPARISON_EXAMPLE`: `false` to leave out the worked example, as the production XSLT
+///   question does (default `true`).
+/// - `LEARNING_FLOW_COMPARISON_ARMS`: a regular expression over the arms, `XSLT` and `MAPPING` (default both).
 @EnabledIfEnvironmentVariable(named = LiveAdvisor.BASE_URL, matches = ".+")
 class TestMappingComparison {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TestMappingComparison.class);
     private static final int CANDIDATES = 3;
-    private static final Path OUT = Paths.get("build", "live", "mapping-comparison");
+    private static final boolean UNSEEN_RULE = !"false".equalsIgnoreCase(
+            System.getenv("LEARNING_FLOW_COMPARISON_UNSEEN_RULE"));
+    private static final boolean EXAMPLE = !"false".equalsIgnoreCase(
+            System.getenv("LEARNING_FLOW_COMPARISON_EXAMPLE"));
+    private static final Path OUT = Paths.get("build", "live", "mapping-comparison"
+                                                               + (UNSEEN_RULE
+            ? ""
+            : "-no-rule") + (EXAMPLE
+            ? ""
+            : "-no-example"));
     private static final String SYSTEM = "You write translations for Stroom, which turns security logs into "
                                          + "event-logging XML. Reply with exactly what is asked for, in one "
                                          + "fenced block, and nothing else.";
@@ -78,6 +92,9 @@ class TestMappingComparison {
         final Pattern feeds = Pattern.compile(Optional.ofNullable(System.getenv("LEARNING_FLOW_COMPARISON_FEEDS"))
                 .filter(text -> !text.isBlank())
                 .orElse(".*"));
+        final Pattern arms = Pattern.compile(Optional.ofNullable(System.getenv("LEARNING_FLOW_COMPARISON_ARMS"))
+                .filter(text -> !text.isBlank())
+                .orElse(".*"));
         Files.createDirectories(OUT);
         final ExecutorService pool = Executors.newFixedThreadPool(threads);
         final List<Future<Attempt>> futures = new ArrayList<>();
@@ -86,6 +103,9 @@ class TestMappingComparison {
                 continue;
             }
             for (final Arm arm : Arm.values()) {
+                if (!arms.matcher(arm.name()).matches()) {
+                    continue;
+                }
                 for (int i = 1; i <= attempts; i++) {
                     final int number = i;
                     futures.add(pool.submit(() -> attempt(model, arm, feed, number)));
@@ -107,7 +127,7 @@ class TestMappingComparison {
     private static Attempt attempt(final ChatModel model, final Arm arm, final Feed feed, final int number) {
         final List<ChatMessage> messages = new ArrayList<>();
         messages.add(SystemMessage.from(SYSTEM));
-        messages.add(UserMessage.from(ComparisonHarness.question(arm, feed)));
+        messages.add(UserMessage.from(ComparisonHarness.question(arm, feed, UNSEEN_RULE, EXAMPLE)));
         final StringBuilder transcript = new StringBuilder();
         long tokens = 0;
         int invented = 0;
@@ -138,25 +158,32 @@ class TestMappingComparison {
             transcript.append("## Error\n\n").append(error).append("\n");
         }
         final boolean valid = judged != null && judged.valid();
-        Score markers = null;
+        Optional<Score> markers = Optional.empty();
+        boolean measured = false;
         Optional<Boolean> reference = Optional.empty();
         if (valid) {
             markers = ComparisonHarness.markers(feed, judged.stylesheet());
+            measured = markers.isPresent();
             reference = ComparisonHarness.matchesReference(feed, judged.stylesheet());
-            transcript.append("## Marker check\n\n").append(markers.value()).append("\n\n");
-            markers.diagnostics().forEach(diagnostic -> transcript.append("- ").append(diagnostic.getMessage())
-                    .append('\n'));
+            transcript.append("## Marker check\n\n").append(markers.map(score -> String.valueOf(score.value()))
+                    .orElse("nothing to measure")).append("\n\n");
+            markers.ifPresent(score -> score.diagnostics().forEach(diagnostic -> transcript.append("- ")
+                    .append(diagnostic.getMessage()).append('\n')));
         }
         write(feed.name() + "-" + arm.name().toLowerCase() + "-" + number + ".md", transcript.toString());
         return new Attempt(feed.name(), arm, number, valid, candidates, tokens, invented,
-                markers == null
-                        ? -1
-                        : markers.diagnostics().size(),
+                markers.map(score -> score.diagnostics().size()).orElse(0), measured,
                 reference.orElse(null), error);
     }
 
     private static String report(final List<Attempt> results) {
-        final StringBuilder report = new StringBuilder("# Mapping or XSLT: phase 0.6\n\n")
+        final StringBuilder report = new StringBuilder("# Mapping or XSLT: phase 0.6"
+                                                       + (UNSEEN_RULE
+                ? ""
+                : ", without the sentence about unseen values")
+                                                       + (EXAMPLE
+                ? ""
+                : ", without the worked example") + "\n\n")
                 .append("| Feed | Arm | Valid in ").append(CANDIDATES).append(" | Mean candidates | Marker findings "
                         + "(valid only) | Matches reference | Median tokens | Invented constructs | Errors |\n")
                 .append("|---|---|---|---|---|---|---|---|---|\n");
@@ -177,7 +204,8 @@ class TestMappingComparison {
                                 .mapToInt(Attempt::candidates).average().orElse(0)))
                         .append(" | ").append(valid.stream().mapToInt(Attempt::markerFindings).sum())
                         .append(" in ").append(valid.stream().filter(attempt -> attempt.markerFindings() > 0)
-                                .count()).append('/').append(valid.size())
+                                .count()).append('/').append(valid.stream().filter(Attempt::measured).count())
+                        .append(" measured")
                         .append(" | ").append(valid.stream().anyMatch(attempt -> attempt.reference() != null)
                                 ? valid.stream().filter(attempt -> Boolean.TRUE.equals(attempt.reference())).count()
                                   + "/" + valid.size()
@@ -215,6 +243,7 @@ class TestMappingComparison {
                            long tokens,
                            int invented,
                            int markerFindings,
+                           boolean measured,
                            Boolean reference,
                            String error) {
 

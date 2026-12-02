@@ -16,6 +16,7 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.learningflow.mapping.Mapping.Kind;
 import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
 import stroom.learningflow.mapping.MappingExpressions.Reading;
@@ -49,6 +50,7 @@ import net.sf.saxon.value.SequenceType;
 import net.sf.saxon.value.StringValue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -73,6 +75,9 @@ public final class MappingValidator {
     private static final List<String> STOOD_IN = List.of("format-date", "meta", "feed-name", "pipeline-name",
             "stream-id", "source-id", "part-no", "record-no", "hash", "numeric-ip", "hex-to-dec", "dec-to-hex",
             "hex-to-string", "encode-url", "decode-url", "parse-date", "to-date", "to-dateTime");
+
+    /// Keeps the parts of a pointer apart in a key, since a path holds '/'.
+    private static final String SEPARATOR = "\u0001";
 
     private MappingValidator() {
     }
@@ -122,9 +127,49 @@ public final class MappingValidator {
             }
         });
 
-        // The event: each path in the schema, each expression keeping to the rules and naming what exists
-        mapping.event().forEach((path, slot) -> {
-            final String at = MappingProblem.pointer("event", path);
+        // The event: each path in the schema, each expression keeping to the rules and naming what exists,
+        // for the part every kind shares and for each kind's own
+        slots(mapping.event(), mapping, profile, allowList, used, problems, "event");
+        for (int i = 0; i < mapping.kinds().size(); i++) {
+            final Kind kind = mapping.kinds().get(i);
+            final String at = MappingProblem.pointer("kinds", String.valueOf(i), "when");
+            final Reading reading = MappingExpressions.read(kind.when(), namespace, Use.TEST, allowList);
+            reading.problems().forEach(problem -> problems.add(new MappingProblem(at, problem)));
+            for (final String variable : reading.variables()) {
+                used.add(variable);
+                if (!mapping.values().containsKey(variable) && !mapping.tables().containsKey(variable)) {
+                    problems.add(new MappingProblem(at, referenceProblem(variable, mapping, false)));
+                }
+            }
+            slots(kind.event(), mapping, profile, allowList, used, problems, "kinds", String.valueOf(i), "event");
+        }
+        for (final String table : mapping.tables().keySet()) {
+            if (!used.contains(table)) {
+                problems.add(new MappingProblem(MappingProblem.pointer("tables", table), "The table is not used. "
+                        + "Use it in the event as $" + table + ", or leave it out."));
+            }
+        }
+        required(mapping, profile, problems);
+        if (problems.isEmpty() && !sample.isEmpty()) {
+            problems.addAll(againstSample(mapping, sample));
+        }
+        return problems;
+    }
+
+    /// Checks one object of event paths: each path in the schema, each expression keeping to the rules and
+    /// naming what exists.
+    private static void slots(final Map<String, Slot> slots,
+                              final Mapping mapping,
+                              final TargetProfile profile,
+                              final AiXsltAllowList allowList,
+                              final Set<String> used,
+                              final List<MappingProblem> problems,
+                              final String... where) {
+        final String namespace = mapping.input().namespace();
+        slots.forEach((path, slot) -> {
+            final String[] parts = Arrays.copyOf(where, where.length + 1);
+            parts[where.length] = path;
+            final String at = MappingProblem.pointer(parts);
             profile.problem(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
             for (final String step : path.split("/")) {
                 if (TargetProfile.isChosen(step)) {
@@ -143,17 +188,6 @@ public final class MappingValidator {
                 }
             }
         });
-        for (final String table : mapping.tables().keySet()) {
-            if (!used.contains(table)) {
-                problems.add(new MappingProblem(MappingProblem.pointer("tables", table), "The table is not used. "
-                        + "Use it in the event as $" + table + ", or leave it out."));
-            }
-        }
-        required(mapping, profile, problems);
-        if (problems.isEmpty() && !sample.isEmpty()) {
-            problems.addAll(againstSample(mapping, sample));
-        }
-        return problems;
     }
 
     /// Checks an element chosen by a table: the table exists, and every value it can give is an element the
@@ -205,9 +239,25 @@ public final class MappingValidator {
     private static void required(final Mapping mapping,
                                  final TargetProfile profile,
                                  final List<MappingProblem> problems) {
+        if (mapping.kinds().isEmpty()) {
+            required(mapping.event(), "", profile, problems);
+            return;
+        }
+        for (final Kind kind : mapping.kinds()) {
+            if (!kind.skips()) {
+                required(mapping.eventOf(kind), "Kind \"" + kind.name() + "\": ", profile, problems);
+            }
+        }
+    }
+
+    /// Checks that every element one event writes has the children its schema requires.
+    private static void required(final Map<String, Slot> event,
+                                 final String prefix,
+                                 final TargetProfile profile,
+                                 final List<MappingProblem> problems) {
         final Map<String, Set<String>> children = new LinkedHashMap<>();
         children.put("", new LinkedHashSet<>());
-        for (final String path : mapping.event().keySet()) {
+        for (final String path : event.keySet()) {
             String parent = "";
             for (final String step : path.split("/")) {
                 if (step.isEmpty() || step.startsWith("@") || TargetProfile.isChosen(step)) {
@@ -227,11 +277,11 @@ public final class MappingValidator {
             final List<String> missing = new ArrayList<>(profile.requiredChildren(element));
             missing.removeAll(written);
             // An element that is itself a slot holds text, so its required children do not apply
-            if (!missing.isEmpty() && !mapping.event().containsKey(parent)) {
+            if (!missing.isEmpty() && !event.containsKey(parent)) {
                 final String where = parent.isEmpty()
                         ? element
                         : parent;
-                problems.add(new MappingProblem(MappingProblem.pointer("event"), where + " must hold "
+                problems.add(new MappingProblem(MappingProblem.pointer("event"), prefix + where + " must hold "
                         + String.join(", ", missing) + ". Add " + (missing.size() == 1
                         ? "a path"
                         : "paths") + " for " + String.join(", ", missing.stream()
@@ -288,28 +338,64 @@ public final class MappingValidator {
             mapping.values().forEach((name, expression) -> {
                 final Optional<XdmValue> value = evaluate(compiler, expression, record, declared, bound);
                 bound.put(name, value.orElse(XdmEmptySequence.getInstance()));
-                note("values/" + name, value, found, unreadable);
+                note(key("values", name), value, found, unreadable);
             });
             mapping.tables().forEach((name, table) -> {
                 final Optional<XdmValue> from = evaluate(compiler, table.from(), record, declared, bound);
                 bound.put(name, from.map(value -> lookUp(table, string(value))).orElse(XdmEmptySequence.getInstance()));
             });
-            mapping.event().forEach((path, slot) -> {
-                if (!slot.isRemaining() && !slot.expression().startsWith("$")) {
-                    note("event/" + path, evaluate(compiler, slot.expression(), record, declared, bound),
-                            found, unreadable);
+            noteSlots(mapping.event(), compiler, record, declared, bound, found, unreadable, "event");
+            // A record is of the first kind whose test it passes; only that kind's paths are tried on it
+            for (int i = 0; i < mapping.kinds().size(); i++) {
+                final Kind kind = mapping.kinds().get(i);
+                final Optional<XdmValue> matches = evaluate(compiler, "boolean(" + kind.when() + ")", record,
+                        declared, bound);
+                final String index = String.valueOf(i);
+                final boolean is = matches.isPresent() && "true".equals(string(matches.get()));
+                note(key("kinds", index, "when"), matches.map(value -> is
+                        ? value
+                        : (XdmValue) XdmEmptySequence.getInstance()), found, unreadable);
+                if (is) {
+                    noteSlots(kind.event(), compiler, record, declared, bound, found, unreadable, "kinds", index,
+                            "event");
+                    break;
                 }
-            });
+            }
         }
         found.forEach((key, any) -> {
             if (!any && !unreadable.getOrDefault(key, false)) {
-                final String[] parts = key.split("/", 2);
-                problems.add(new MappingProblem(MappingProblem.pointer(parts[0], parts[1]), "This finds nothing "
-                        + "in any record of the sample. Check the field's name against the sample, and read only "
-                        + "fields the sample holds."));
+                final String[] parts = key.split(SEPARATOR);
+                final boolean test = parts[parts.length - 1].equals("when");
+                problems.add(new MappingProblem(MappingProblem.pointer(parts), test
+                        ? "No record of the sample is of this kind. Describe only the kinds of record the sample "
+                          + "holds; a record no kind matches is skipped as \"unmatched\"."
+                        : "This finds nothing in any record of the sample. Check the field's name against the "
+                          + "sample, and read only fields the sample holds."));
             }
         });
         return problems;
+    }
+
+    private static void noteSlots(final Map<String, Slot> slots,
+                                  final XPathCompiler compiler,
+                                  final XdmNode record,
+                                  final Set<String> declared,
+                                  final Map<String, XdmValue> bound,
+                                  final Map<String, Boolean> found,
+                                  final Map<String, Boolean> unreadable,
+                                  final String... where) {
+        slots.forEach((path, slot) -> {
+            if (!slot.isRemaining() && !slot.expression().startsWith("$")) {
+                final String[] parts = Arrays.copyOf(where, where.length + 1);
+                parts[where.length] = path;
+                note(key(parts), evaluate(compiler, slot.expression(), record, declared, bound), found, unreadable);
+            }
+        });
+    }
+
+    /// @return A key for the found map that keeps the parts of a JSON pointer apart.
+    private static String key(final String... parts) {
+        return String.join(SEPARATOR, parts);
     }
 
     private static XPathCompiler compiler(final Processor processor, final Mapping mapping) {

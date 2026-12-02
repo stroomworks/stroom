@@ -89,7 +89,7 @@ class TestComparisonHarness {
 
         assertThat(judged.feedback()).isEmpty();
         assertThat(ComparisonHarness.matchesReference(feed, judged.stylesheet())).contains(true);
-        assertThat(ComparisonHarness.markers(feed, judged.stylesheet()).diagnostics()).isEmpty();
+        assertThat(ComparisonHarness.markers(feed, judged.stylesheet()).orElseThrow().diagnostics()).isEmpty();
     }
 
     @Test

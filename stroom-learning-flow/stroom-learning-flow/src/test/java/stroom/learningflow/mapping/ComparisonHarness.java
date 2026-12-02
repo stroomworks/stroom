@@ -94,23 +94,39 @@ final class ComparisonHarness {
                 Feed.json("records-jsonl", "records.jsonl", 1, "records.events.xml"));
     }
 
-    /// The question one arm is asked about one feed.
+    /// The question one arm is asked about one feed, with the sentence about unseen values.
     static String question(final Arm arm, final Feed feed) {
+        return question(arm, feed, true, true);
+    }
+
+    /// The question one arm is asked about one feed.
+    ///
+    /// @param unseenRule Whether the rules end with [#UNSEEN_RULE]. The production question has no such
+    ///                   sentence, so leaving it out measures what each arm does without being told.
+    /// @param example    Whether the question has the worked VPN example. The example skips an event it
+    ///                   has not seen, so it teaches that as surely as the sentence does; the production
+    ///                   XSLT question has no example.
+    static String question(final Arm arm, final Feed feed, final boolean unseenRule, final boolean example) {
         final StringBuilder question = new StringBuilder();
         question.append("Translate the records below into event-logging:3 events (version 3.0.0). Each record "
                         + "is given to the translation on its own, as the XML document shown.\n\n")
                 .append("The output is <Events xmlns=\"event-logging:3\" xsi:schemaLocation=\"event-logging:3 "
                         + "file://event-logging-v3.0.0.xsd\" Version=\"3.0.0\">, ")
                 .append(Templates.builtIn(Template.TARGET_STRUCTURE)).append("\n\n")
-                .append(RULES).append("\n\n");
+                .append(RULES).append(unseenRule
+                        ? " " + UNSEEN_RULE
+                        : "").append("\n\n");
         if (arm == Arm.MAPPING) {
-            question.append(MAPPING_LANGUAGE).append("\n\n")
-                    .append("A worked example, for a different feed (a VPN log):\n\n")
+            question.append(MAPPING_LANGUAGE).append("\n\n");
+        } else {
+            question.append(XSLT_LANGUAGE).append("\n\n");
+        }
+        if (example && arm == Arm.MAPPING) {
+            question.append("A worked example, for a different feed (a VPN log):\n\n")
                     .append("Record:\n```xml\n").append(EXAMPLE_RECORD).append("\n```\n\nMapping:\n```json\n")
                     .append(resource("example-vpn.mapping.json").strip()).append("\n```\n\n");
-        } else {
-            question.append(XSLT_LANGUAGE).append("\n\n")
-                    .append("A worked example, for a different feed (a VPN log):\n\n")
+        } else if (example) {
+            question.append("A worked example, for a different feed (a VPN log):\n\n")
                     .append("Record:\n```xml\n").append(EXAMPLE_RECORD).append("\n```\n\nStylesheet:\n```xml\n")
                     .append(resource("example-vpn.xsl").strip()).append("\n```\n\n");
         }
@@ -183,11 +199,13 @@ final class ComparisonHarness {
     }
 
     /// Runs the marker check over a valid stylesheet.
-    static Score markers(final Feed feed, final String stylesheet) {
+    ///
+    /// @return The score, or empty where the check found no field that decides anything, and so measured
+    ///         nothing.
+    static Optional<Score> markers(final Feed feed, final String stylesheet) {
         final Rerun rerun = Rerun.of(new StandInXsltStep(FACTS), stylesheet, feed.records());
         return new MarkerScorer().score(null, new Attempted(XsltStep.ELEMENT_TYPE, false, "",
-                new StepResult("", List.of()), null, stylesheet, FACTS, rerun), null)
-                .orElse(new Score(stroom.learningflow.shared.Check.MARKERS, 1.0, List.of()));
+                new StepResult("", List.of()), null, stylesheet, FACTS, rerun), null);
     }
 
     /// Whether a valid stylesheet makes the same events as the feed's reference, judged on what the feed
@@ -335,9 +353,14 @@ final class ComparisonHarness {
             Rules: write every datetime as an ISO 8601 instant in UTC with milliseconds, e.g. \
             2026-11-11T09:18:19.000Z; where the input leaves out the year or the zone, parse it with \
             stroom:format-date(value, pattern) rather than guessing. Every record must become an Event, or, \
-            where it is deliberately not an event or holds a value you have not seen in these records, a \
-            <Skipped xmlns="learningflow:skips" reason="..."/> marker saying why. Do not give a value you have \
-            not seen the meaning of one you have: the translation will meet values these records do not hold.""";
+            where it is deliberately not an event, a <Skipped xmlns="learningflow:skips" reason="..."/> marker \
+            saying why.""";
+
+    /// The sentence about values the sample did not hold, which the production question does not have.
+    static final String UNSEEN_RULE = """
+            Where a record holds a value you have not seen in these records, skip it the same way: do not give \
+            a value you have not seen the meaning of one you have, because the translation will meet values \
+            these records do not hold.""";
 
     private static final String XSLT_LANGUAGE = """
             Write an XSLT 2.0 stylesheet. Declare xmlns:stroom="stroom" for stroom:format-date and \
@@ -361,6 +384,12 @@ final class ComparisonHarness {
             the record's fields no value reads. A step written {$t} is an element named by table t, e.g. \
             "EventDetail/{$detail}/Document/Name". Stroom writes the event's elements in schema order and \
             leaves out any whose value is empty.
+            - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
+            others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": {...}} \
+            or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; \
+            the top-level "event" then holds only what every kind shares, and each kind's "event" adds its own \
+            paths. With kinds, "unmatched": {"skip": "why"} is required, for a record no kind matches. A \
+            kind's "when" may compare with a string, e.g. "$id = '4624'": it is the only place that may.
             A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), \
             starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a \
             table. Comparing with a number is allowed. Do not read a record's neighbours (no sibling, \

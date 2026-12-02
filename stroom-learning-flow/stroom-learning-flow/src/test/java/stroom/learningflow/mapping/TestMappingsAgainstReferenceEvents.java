@@ -83,6 +83,24 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
+    void windowsSecurityMakesTheReferenceEventsWithAKindForEachEventId() {
+        final Compiled compiled = compiledXml("windows-security.mapping.json", "windows-security.xml");
+
+        assertThat(events(compiled.output())).isEqualTo(events(Scenarios.resource("windows-security.events.xml")));
+    }
+
+    @Test
+    void windowsSecurityDeclaresAnUnseenEventIdUnmatched() {
+        final Compiled compiled = compiledXml("windows-security.mapping.json", "windows-security.xml");
+        final String unseen = compiled.records().getFirst().replaceFirst("<EventID>\\d+</EventID>",
+                "<EventID>4625</EventID>");
+
+        final String output = new StandInXsltStep(FACTS).run(compiled.stylesheet(), unseen).output();
+
+        assertThat(output).doesNotContain("<Event>").contains("unmatched: an event ID the sample did not hold");
+    }
+
+    @Test
     void bothCompiledMappingsPassTheMarkerCheck() {
         for (final Compiled compiled : List.of(
                 compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log"),
@@ -102,7 +120,14 @@ class TestMappingsAgainstReferenceEvents {
         final String parsed = new DataSplitterStep(NODE.compiler())
                 .run(Scenarios.resource(parser), Scenarios.resource(data))
                 .output();
-        final List<String> records = RecordSplit.split(parsed, 1);
+        return compiled(mappingName, RecordSplit.split(parsed, 1));
+    }
+
+    private static Compiled compiledXml(final String mappingName, final String data) {
+        return compiled(mappingName, RecordSplit.split(Scenarios.resource(data), 1));
+    }
+
+    private static Compiled compiled(final String mappingName, final List<String> records) {
         assertThat(records).isNotEmpty();
         final MappingReader.Read read = MappingReader.read(resource(mappingName));
         assertThat(read.problems()).isEmpty();
