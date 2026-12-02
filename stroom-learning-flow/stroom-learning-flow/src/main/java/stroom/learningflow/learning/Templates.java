@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 11;
+    public static final int VERSION = 12;
 
     private static final Map<Template, String> BUILT_IN = new EnumMap<>(Template.class);
 
@@ -267,7 +267,11 @@ public final class Templates {
             Every field the input carries should land in a typed element. ${untypedRule}\
             Every record must be accounted for: produce ${aTargetRecord} for each one. Where a record is \
             deliberately not an event - a header line, a column banner, a heartbeat, a comment - write \
-            <Skipped xmlns="learningflow:skips" reason="..."/> in its place, saying briefly why. The marker \
+            <Skipped xmlns="learningflow:skips" reason="..."/> in its place, saying briefly why. A record \
+            whose action, result, outcome, event type or other code is one these records do not hold is skipped \
+            the same way, naming the value: never give a value you have not seen the meaning of one you have \
+            (an unknown action is not a logon, an unknown result is not a failure), because the translation \
+            will serve streams holding values the sample did not. The marker \
             is counted, shown to the reviewer and removed before anything is written, so it is never a way \
             to make an awkward record go away: a record you cannot read is a record to ask about, not to \
             skip.""");

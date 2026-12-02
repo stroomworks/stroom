@@ -74,9 +74,13 @@ class TestTheTargetSchemaDrivesTheWords {
             Unknown branch: output that validates but says nothing scores as nothing. Every record must be \
             accounted for: produce an Event for each one. Where a record is deliberately not an event - a header \
             line, a column banner, a heartbeat, a comment - write <Skipped xmlns="learningflow:skips" \
-            reason="..."/> in its place, saying briefly why. The marker is counted, shown to the reviewer and \
-            removed before anything is written, so it is never a way to make an awkward record go away: a record \
-            you cannot read is a record to ask about, not to skip.""";
+            reason="..."/> in its place, saying briefly why. A record whose action, result, outcome, event type or \
+            other code is one these records do not hold is skipped the same way, naming the value: never give a \
+            value you have not seen the meaning of one you have (an unknown action is not a logon, an unknown \
+            result is not a failure), because the translation will serve streams holding values the sample did \
+            not. The marker is counted, shown to the reviewer and removed before anything is written, so it is \
+            never a way to make an awkward record go away: a record you cannot read is a record to ask about, not \
+            to skip.""";
 
     /// A schema that is not event-logging, to prove nothing is hard-coded.
     private static final TargetSchema SIGHTINGS = new TargetSchema(
