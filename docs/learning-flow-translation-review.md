@@ -16,7 +16,8 @@ loaded into the development instance, one feed and one pipeline each, all learni
 Flow document **Smart Pipelines MCP** in review mode. Fifteen are learned (events-fragments is not in the
 current set). The learning has been wiped and run again six times on the same data: 26, 27 and
 30 November, twice on 1 December, and on 2 December. The sixth run tested
-[concurrency](#sixth-run-2-december-sessions-in-parallel); its drafts have not been reviewed.
+[concurrency](#sixth-run-2-december-sessions-in-parallel), and its drafts were reviewed against the fourth
+and fifth runs' (see [The drafts against runs 4 and 5](#the-drafts-against-runs-4-and-5)).
 
 **Built so far.**
 
@@ -105,8 +106,8 @@ valid but false events for values their sample did not hold, or lose records.
 Everything was wiped again and the same 15 streams learned again (attempts 186 to 201), with
 [concurrency](learning-flow-deferred-learning-concurrency.md) built and the instance set to
 `deferredLearningConcurrency: 15` and `deferredLearningBatchSize: 15`. Same data, model
-(`claude-sonnet-5-5`), document and *Standard* checks as the fourth and fifth runs. The purpose was to
-measure the run, not the drafts, which have not been reviewed.
+(`claude-sonnet-5-5`), document and *Standard* checks as the fourth and fifth runs. Its first purpose was
+to measure the run; the drafts were then reviewed against runs 4 and 5 (below).
 
 - **All 15 sessions opened within ten seconds (09:46:00 to 09:46:10) and ran at once.** The last finished
   at 09:51:52: **5 minutes 52 seconds**, against about 22 for the fifth run. Thirteen had a draft within
@@ -148,6 +149,47 @@ yearless feeds with streams dated in different years to test it.
 
 **For the harness:** if parallel runs keep showing slow first replies, a concurrency of about 8 may suit
 this account better than 15, at little cost in time.
+
+### The drafts against runs 4 and 5
+
+Every parser and XSLT of runs 4, 5 and 6 was recovered from the deleted documents and run side by side
+outside Stroom: the real `DS3Parser`, Saxon 9.9 with `stroom:format-date` and `stroom:feed-name` stubbed,
+and the event-logging 4.1.0 schema, over the sample and over records the sample did not hold (the fifth
+review's, plus new ones). Stroom's JSON parser was imitated with `json-to-xml` input. Every draft differs
+from both earlier runs, in the XSLT and, where there is one, the parser.
+
+| Data set | Verdict | Against runs 4 and 5 |
+|---|---|---|
+| gateway-audit | **Poor** for the second batch | The sixth time: a user given in attributes is `<User><Id/></User>`, now written empty again (so A3 would see all 9) rather than left out. Unseen record types are valid false events: `deleteUser` a `View`, a transfer in any direction (even `delete`) a `Copy`. Fixed: no outcome is no longer asserted as success. Session ends are still `View`s |
+| csv-mixed | **Poor** | Unchanged since run 5: first row lost, the stream one record, nothing past about 20,000 characters, an empty action borrows the next row's. Fixed: an unseen action is declared skipped |
+| netfilter | Acceptable with gaps, near Poor | Fixed: ICMP errors no longer take the quoted packet's ports. Worse: every packet detail dropped (protocol, ICMP type, MACs, flags, interfaces), scans and `PING-LIMIT` Permit again, `REJECT` still Permit (Deny is `contains($rule, 'DROP')`) |
+| fixed-width | Acceptable with gaps (worse) | An unseen action such as `CHGPASS` is now a **valid, successful Logon**; runs 4 and 5 made it invalid. An unseen result is still a failure |
+| records-jsonl | Good for the sample (worse) | An unknown `kind` is a valid false Logon again (run 4's fault back; run 5 made it invalid) |
+| records-json | Good for the sample (better) | An unknown `kind` is now invalid, not a Logon. **The two JSON feeds swapped faults between runs 5 and 6** |
+| otel-traces | Acceptable with gaps | Resource still reached. Status still never read; `db.user` still the user. A missing start time loses the stream again (run 5 wrote 1970). Now a `View` of an object, not an `Execute` |
+| auditd | Acceptable with gaps | Fixed: a generic key=value parser (13 of 14 unseen lines parse, run 5 3). Still one event per line and frank's double logon. New: the client is only in `Description`; a quoted value with a space is cut short |
+| auditd-ausearch | Acceptable with gaps | Fixed: a crash is not a success; an unknown account is not root. New: unlisted types are `Execute` of the type name (run 4's fault back), `USER_LOGOUT` an `Execute`, an unparsable line lost (run 5 skipped it), `acct=?` a user called `?` |
+| apache-access | Acceptable with gaps (better) | The event follows the request (Create, Update, Delete, failed Logon on 401), not every request a `Receive`. Still: the claimed user is the event's user; a host-name client an invalid `IPAddress` |
+| nested-audit | Acceptable with gaps | Fixed: the client is in `Client` again (as run 4). Still: an unseen action is invalid, a denied login a successful logon (all three runs). Now `View/Object`, not `File` |
+| windows-security | Acceptable with gaps, near Sound (better) | Fixed: the person is the user, not `WS01$`; the client in `Client`; `-` placeholders filtered. Unknown event IDs still declared skipped. New: only logon types 2 and 3 mapped; a missing domain gives `\carol` |
+| syslog | Acceptable with gaps (better) | A publickey or keyboard-interactive login is now a proper logon (run 5 made it invalid). Other sshd lines are still invalid events, not false logons |
+| csv-multiline | Good for the sample (better) | An unseen action is declared skipped again (run 4 yes, run 5 invalid, run 6 yes). The file is now `File/Path`, not `Document` |
+| nested-entries | Good for the sample, the best of the three | Only login, logout and logoff become events; anything else is declared skipped. Fixed: "anything not `logout` is a logon". Still: a failed login is a success |
+
+**What the comparison shows.**
+
+- **Seven feeds better, three worse, five much the same.** The changes go both ways in most feeds, and the
+  JSON pair swapped a fault outright. This is the fifth run's lesson again: each run is a draw, and only
+  a repeated, scored run can show whether a change helps.
+- **A value the sample did not hold** was declared skipped in five feeds (csv-multiline, csv-mixed,
+  windows-security, nested-entries, auditd-ausearch's `----`), an invalid event in five (records-json,
+  syslog, nested-audit, apache-access's host name, otel's missing time as a lost stream), and a valid
+  false event in five (fixed-width, records-jsonl, gateway-audit, netfilter's `REJECT`, auditd's and
+  auditd-ausearch's unlisted types). That is the fallback lottery of
+  [The way forward](#the-way-forward), item 3, unchanged.
+- **The faults with a systematic cause recurred again**: gateway-audit's attribute users (six runs out of
+  six), one event per auditd line, csv-mixed's parser trusted by the checks, and a failed result recorded
+  as a success (nested-audit and nested-entries, all three runs).
 
 ## Fifth run (1 December, afternoon): after B1 step 1 and B2
 
