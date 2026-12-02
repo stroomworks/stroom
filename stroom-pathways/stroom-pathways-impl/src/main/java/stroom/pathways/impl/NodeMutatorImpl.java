@@ -63,10 +63,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public class NodeMutatorImpl {
 
@@ -75,6 +73,7 @@ public class NodeMutatorImpl {
     // this is not one a reader would follow as a repeat.
     private static final int MAX_GROUP = 64;
     private static final String ATTRIBUTE_PREFIX = "attribute.";
+    private static final String EVENT_PREFIX = "event.";
     // What the configuration adds to a constraint's name to leave one end of its range open, as in
     // "duration.max" for a span whose slowest runs are outliers worth nothing to the model.
     private static final String MIN_SUFFIX = ".min";
@@ -751,23 +750,15 @@ public class NodeMutatorImpl {
         // Set or expand kind.
         setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false, messageReceiver, pathwaysDoc);
 
-        // Create attribute sets. A span can legitimately carry no attributes at all, and then arrives
-        // with a null list rather than an empty one.
-        // A span may carry the same key twice: the wire format allows it and nothing on the way in
-        // deduplicates. Last one wins, as it does in the OTel SDKs — the alternative, which is what
-        // Collectors.toMap does without a merge function, is to throw and lose the whole trace.
-        final Map<String, KeyValue> attributes = NullSafe.list(span.getAttributes())
-                .stream()
-                .collect(Collectors.toMap(kv -> ATTRIBUTE_PREFIX + kv.getKey(), Function.identity(),
-                        (first, second) -> second));
+        final Map<String, Object> carried = carriedValues(span);
 
         // Make required constraints optional if they don't exist in this set.
         final Map<String, Constraint> newConstraints = new HashMap<>(constraints.size());
         constraints.forEach((key, value) -> {
-            if (!attributes.containsKey(key) && !value.isOptional() && key.startsWith(ATTRIBUTE_PREFIX)) {
+            if (!carried.containsKey(key) && !value.isOptional() && isCarried(key)) {
                 if (!pathwaysDoc.isAllowConstraintMutation()) {
                     messageReceiver.log(Severity.ERROR, () ->
-                            "Attribute required: " + pathNode.getNodePath() + " " + key);
+                            "Constraint required: " + pathNode.getNodePath() + " " + key);
                 } else {
                     messageReceiver.log(Severity.INFO, () -> "Making constraint optional: " +
                                                              pathNode.getNodePath() + " " +
@@ -781,13 +772,38 @@ public class NodeMutatorImpl {
             }
         });
 
-        // Set or expand attributes.
-        attributes.forEach((key, value) ->
-                setOrExpand(newConstraints, pathNode, key, value.getValue(), optional,
-                        messageReceiver, pathwaysDoc));
+        carried.forEach((key, value) ->
+                setOrExpand(newConstraints, pathNode, key, value, optional, messageReceiver, pathwaysDoc));
 
         pathNodeBuilder.constraints(newConstraints);
         return pathNodeBuilder;
+    }
+
+    // The wire format allows a key more than once; the last value wins, as in the OTel SDKs.
+    private static Map<String, Object> carriedValues(final Span span) {
+        final Map<String, Object> values = new HashMap<>();
+        putAll(values, ATTRIBUTE_PREFIX, span.getAttributes());
+        final Map<String, Long> counts = new HashMap<>();
+        NullSafe.list(span.getEvents())
+                .stream()
+                .filter(event -> event != null && NullSafe.isNonBlankString(event.getName()))
+                .forEach(event -> {
+                    final String prefix = EVENT_PREFIX + event.getName() + ".";
+                    counts.merge(prefix + "count", 1L, Long::sum);
+                    putAll(values, prefix, event.getAttributes());
+                });
+        values.putAll(counts);
+        return values;
+    }
+
+    private static void putAll(final Map<String, Object> values,
+                               final String prefix,
+                               final List<KeyValue> attributes) {
+        NullSafe.list(attributes).forEach(kv -> values.put(prefix + kv.getKey(), kv.getValue()));
+    }
+
+    private static boolean isCarried(final String name) {
+        return name.startsWith(ATTRIBUTE_PREFIX) || name.startsWith(EVENT_PREFIX);
     }
 
     private void setOrExpand(final Map<String, Constraint> constraints,

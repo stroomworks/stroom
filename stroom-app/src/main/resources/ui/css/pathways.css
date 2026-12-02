@@ -467,6 +467,15 @@
     border-top: 1px solid var(--border-color);
 }
 
+.span-info-event {
+    font-weight: 500;
+    margin: 8px 0 2px;
+}
+
+.span-info-event-rows {
+    padding-left: 12px;
+}
+
 .operation-item {
     display: flex;
     align-items: center;
