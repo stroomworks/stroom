@@ -152,6 +152,16 @@ A second independent review (Fable) of the branch up to `7ea4a42a0d`. Fixed:
 
 Still open: an expression the probe cannot evaluate passes silently (6); a `contains` table with a `""` row is a catch-all (7); a sample whose every date has day equal to month settles day-first without asking (8); an `Unexpected` marker nested inside an event is stripped and not acted on (9); and the nits (the time field listed again among remaining fields, marker text matching short `contains` rows, variable scoping in the expression walker, element order for `{$table}` steps, `$name` in a string literal counted as use, empty parents written, stale swagger for `transformLanguage`).
 
+### Third review (3 December 2026)
+
+A review of the fixes above (Fable) found five things, now fixed:
+
+- **A relearning resumed after its first answer lost the held records**, because the full pass ran only while nothing had been answered. It now runs for any session that began as a relearning, known by its first recorded question having been told of shortfalls, which a first learning's first question never is. A session that began as a first learning (whose binding came from its own first round) is still judged as it always was, so its replay is unchanged. `TestScenario67` parks a relearning after its chain and parser answers and resumes it.
+- **Mixed offsets made a relearning unsatisfiable**: a mapping has one time form, and no single Java pattern reads `+05:00` and `+0500` alike (an optional section does not backtrack). The first form for each layout now takes the offset's colon out before reading, in the compiled stylesheet and in the validator alike, and reads the rest with `XX`, so `+05:00`, `+0500`, `+05` and `Z` are all read by one form, with or without a space before the offset. The colon-only forms are kept after it so that a stylesheet compiled with one is still understood. Where times are written in ways no one form reads, the message now quotes two times that differ, not a readable one.
+- **The dropped-offset check:** a word starting with `Z` after the time is no longer taken for an offset; an offset after a fraction of a second, and a zone name, are now caught. Zone names that mean one zone only (`UTC`, `GMT`, and the US zones) are read by new forms; others, such as `BST`, are not, because Java reads some of them as a zone the record did not mean.
+- **Cost:** `HiddenDecisions` changes each field at most ten times, not in every record of a document given whole. `UndecidedOutcomes` still changes it in every record, since leaving records out there could turn a decided field into a false refusal; its cost on a large single document remains.
+- **Codes that are not plain words** (`ACCESS GRANTED`, `E0`) are now tested by `HiddenDecisions`, up to 12 distinct values; numbers stay out, since comparing a number is how a range is written. A shortened or filtered copy (`substring`, digits taken out), whose characters all appear in order in the marker, is a copy, not a decision. Over the 470 earlier model-written mappings it still refuses none.
+
 #### More harnesses (2 December 2026)
 
 *After relearning on the unexpected and times in the compiler ([the follow-on plan](learning-flow-mapping-time-and-relearning-plan.md)). `claude-sonnet-5-5`.*

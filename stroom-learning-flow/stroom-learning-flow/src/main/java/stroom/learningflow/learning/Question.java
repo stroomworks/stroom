@@ -101,6 +101,16 @@ public sealed interface Question {
                 : summary;
     }
 
+    /// Whether a recorded question had been told of shortfalls when it was asked. A session's first question
+    /// has been only where the session opened on something that fell short, as a relearning does; a first
+    /// learning's first question has not.
+    ///
+    /// @param summary The recorded [#summary()].
+    /// @return True if it records shortfalls.
+    static boolean toldOfShortfalls(final String summary) {
+        return !identityOf(summary).equals(summary);
+    }
+
     /// Asks which chain of pipeline elements fits the sample, chosen from the document's allowed elements.
     /// This is the first question of a session. The sample's feed and type are shown with it, as they can
     /// hint at the format before the text is read.

@@ -162,6 +162,43 @@ class TestScenario67AnUnseenCodeIsRelearned {
         assertThat(sink.text()).contains("<Action>ChangePassword</Action>").doesNotContain("Unexpected");
     }
 
+    @Test
+    void aRelearningParkedAfterItsFirstAnswersIsStillHeldToTheRecordsBeyondTheSampleWhenResumed() {
+        // The relearning parks for its budget after the chain and parser are answered; resumed, it replays them
+        // and must still validate the kind against the held record, or the mapping would be refused
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc().copy().sampleSizeLimit(TEN_RECORDS).build();
+        scenarios.documents.put(doc);
+        final Binding learned = learn(scenarios, doc, KINDS);
+        final LearningFlowDoc budgeted = doc.copy().tokenBudget(1L).build();
+        scenarios.documents.put(budgeted);
+        final Script silent = Script.of();
+        final Input stream = new Input(2L, FEED, "Raw Events", Map.of(), LAST_NEW_ACTION, "pipeline-1");
+        scenarios.inputs.put(stream);
+        assertThatThrownBy(() -> task(scenarios, silent).stream(budgeted, Scenarios.LEARNER, learned, stream,
+                new TextSink()))
+                .isInstanceOf(DeferTaskException.class);
+
+        final Script firstAnswers = scenarios.script(SIX, XSLT).charging(1L)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(SIX));
+        assertThat(scenarios.worker(firstAnswers).advance(10)).isEqualTo(1);
+        firstAnswers.verifyExhausted();
+        final Recorded parked = scenarios.attempts.forDocument(doc.getUuid(), 10).stream()
+                .filter(attempt -> attempt.status() == AttemptStatus.PARKED)
+                .findFirst()
+                .orElseThrow();
+
+        scenarios.supervisorActions().grant(budgeted, parked.id(), 10L, 0L);
+        final Script resumed = scenarios.script(SIX, XSLT).charging(1L)
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(WITH_KIND));
+        assertThat(scenarios.worker(resumed).advance(10)).isEqualTo(1);
+        resumed.verifyExhausted();
+        assertThat(scenarios.attempts.byId(parked.id()).orElseThrow().status())
+                .describedAs(String.valueOf(scenarios.attempts.byId(parked.id()).orElseThrow().decision()))
+                .isEqualTo(AttemptStatus.PROMOTED);
+    }
+
     private static String kind(final String name, final String when, final String action) {
         return "{\"name\": \"" + name + "\", \"when\": \"" + when + "\", \"event\": "
                + "{\"EventDetail/Authenticate/Action\": \"" + action + "\"}}";

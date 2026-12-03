@@ -173,6 +173,34 @@ class TestMappingValidator {
     }
 
     @Test
+    void anOffsetAfterAFractionOrAZoneNameIsMissedNoLongerAndAWordStartingWithZIsNoOffset() {
+        final String cutAtTheFraction = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"substring-before($time, '.')\" }");
+        final String cutAtTheZone = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"substring-before($time, ' EST')\" }");
+        final String cutAtTheWord = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"substring-before($time, ' Zeus')\" }");
+        assertThat(List.of(cutAtTheFraction, cutAtTheZone, cutAtTheWord)).allMatch(json -> json.contains("before("));
+
+        assertThat(validate(cutAtTheFraction, twoTimes("2024-03-04T10:00:00.123+0500")))
+                .singleElement().extracting(MappingProblem::message).asString()
+                .contains("leaving out the offset +0500");
+        assertThat(validate(cutAtTheZone, twoTimes("2024-03-04 10:00:00 EST")))
+                .singleElement().extracting(MappingProblem::message).asString()
+                .contains("leaving out the offset EST");
+        assertThat(validate(FIXED_WIDTH, twoTimes("2024-03-04 10:00:00 EST"))).isEmpty();
+        assertThat(validate(cutAtTheWord, twoTimes("2024-03-04 10:00:00 Zeus sshd"))).isEmpty();
+    }
+
+    /// Two records whose time field is written as given, with a minute between them.
+    private static List<String> twoTimes(final String time) {
+        return List.of(
+                TestMappingCompiler.fixedWidth(time, "ALICE", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"),
+                TestMappingCompiler.fixedWidth(time.replace("10:00:00", "10:01:00"), "BOB", "TSO01", "LOGOFF",
+                        "GRANTED", "NORMAL END"));
+    }
+
+    @Test
     void sampleRecordsWithNoTimeAreReported() {
         final List<String> sample = List.of(TestMappingCompiler.RECORDS.getFirst(),
                 TestMappingCompiler.fixedWidth("", "BOB", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));

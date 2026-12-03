@@ -73,20 +73,31 @@ public final class TimeForms {
     private static final String CLOCK = "\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?";
     /// An offset with a colon, as `XXX` reads it, or `Z`.
     private static final String COLON_OFFSET = "(Z|[+-]\\d{2}:\\d{2})";
-    /// An offset without a colon, as `XX` reads it, or `Z`.
-    private static final String PLAIN_OFFSET = "(Z|[+-]\\d{4})";
+    /// An offset with or without a colon, in hours alone, or `Z`.
+    private static final String ANY_OFFSET = "(Z|[+-]\\d{2}(:?\\d{2})?)";
+    /// The zone names a form reads: those that mean one zone only.
+    public static final String NAMED_ZONE = "(UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)";
+    /// The colon of an offset at the end of a time, which a form that drops it takes out before reading.
+    private static final String OFFSET_COLON = "([+-]\\d{2}):(\\d{2})$";
 
     /// The forms, in the order they are preferred where several agree.
     static final List<Form> FORMS = List.of(
-            // Each offset form's guard matches only what its pattern reads: XXX reads +05:00, XX reads +0500,
-            // and a space before the offset must be in the pattern too
-            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX", DATE + "T" + CLOCK + COLON_OFFSET),
-            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", DATE + "T" + CLOCK + PLAIN_OFFSET),
+            // One form per layout reads an offset however it is written, +05:00, +0500, +05 or Z, so that a
+            // stream mixing them, or a relearning whose held records write it another way, has a form. No
+            // single pattern reads +05:00 and +0500 alike (an optional section does not backtrack), so the
+            // offset's colon is taken out before the time is read, and XX reads the rest. A space before the
+            // offset is optional. Each guard matches only what its pattern reads once the colon is out.
+            colonless("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", DATE + "T" + CLOCK + ANY_OFFSET),
             pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]", DATE + "T" + CLOCK),
+            colonless("yyyy-MM-dd HH:mm:ss[.SSS][ ]XX", DATE + " " + CLOCK + " ?" + ANY_OFFSET),
+            // A zone named after the time, only where the name means one zone: others, such as BST or IST,
+            // name more than one, and Java reads some of them as a zone the record did not mean
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS] z", DATE + "T" + CLOCK + " " + NAMED_ZONE),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS] z", DATE + " " + CLOCK + " " + NAMED_ZONE),
+            // The forms that read one way of writing the offset only, kept so that a stylesheet compiled
+            // with one is still understood; the form above reads whatever they read, and is chosen first
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX", DATE + "T" + CLOCK + COLON_OFFSET),
             pattern("yyyy-MM-dd HH:mm:ss[.SSS]XXX", DATE + " " + CLOCK + COLON_OFFSET),
-            pattern("yyyy-MM-dd HH:mm:ss[.SSS]XX", DATE + " " + CLOCK + PLAIN_OFFSET),
-            pattern("yyyy-MM-dd HH:mm:ss[.SSS] XXX", DATE + " " + CLOCK + " " + COLON_OFFSET),
-            pattern("yyyy-MM-dd HH:mm:ss[.SSS] XX", DATE + " " + CLOCK + " " + PLAIN_OFFSET),
             pattern("yyyy-MM-dd HH:mm:ss[.SSS]", "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
             pattern("yyyy/MM/dd HH:mm:ss", "\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}"),
             pattern("yyyyMMddHHmmss", "\\d{14}"),
@@ -179,8 +190,17 @@ public final class TimeForms {
             return Resolution.of(readers.keySet().iterator().next());
         }
         if (readers.isEmpty()) {
+            final Optional<String> unreadable = unreadable(times, received);
+            if (unreadable.isEmpty()) {
+                // Each time is read by some form, but no form reads them all
+                return Resolution.problem("The sample's times are written in more than one way, such as "
+                                          + mixed(times, received) + ", and no time form Stroom knows reads "
+                                          + "them all. Point \"from\" at the time itself, written the same way "
+                                          + "in every record, or give records that write it differently a kind "
+                                          + "of their own.");
+            }
             return Resolution.problem("None of the time forms Stroom knows reads every time in the sample, "
-                                      + "such as \"" + unreadable(times, received) + "\". Point \"from\" at the "
+                                      + "such as \"" + unreadable.get() + "\". Point \"from\" at the "
                                       + "time itself, or, where its date and its time are in separate fields, "
                                       + "join them with concat() and a space.");
         }
@@ -210,7 +230,9 @@ public final class TimeForms {
             if (EPOCH_SECONDS.equals(form.name())) {
                 return Optional.of(Instant.ofEpochMilli(Math.round(Double.parseDouble(value) * 1000)));
             }
-            return Optional.of(parse(form.name(), value, reference == null
+            return Optional.of(parse(form.name(), form.dropsOffsetColon()
+                    ? value.replaceFirst(OFFSET_COLON, "$1$2")
+                    : value, reference == null
                     ? Instant.now()
                     : reference));
         } catch (final RuntimeException e) {
@@ -262,13 +284,22 @@ public final class TimeForms {
     }
 
     // A time from the sample that no form reads, or the first where each is read by some form
-    private static String unreadable(final List<String> times, final Instant received) {
-        for (final String time : times) {
-            if (FORMS.stream().noneMatch(form -> read(form, time, received).isPresent())) {
-                return time;
-            }
-        }
-        return times.getFirst();
+    // The first time no form reads, if any
+    private static Optional<String> unreadable(final List<String> times, final Instant received) {
+        return times.stream()
+                .filter(time -> FORMS.stream().noneMatch(form -> read(form, time, received).isPresent()))
+                .findFirst();
+    }
+
+    // The first time, and the first after it that none of the forms reading the first one reads, quoted
+    private static String mixed(final List<String> times, final Instant received) {
+        final String first = times.getFirst();
+        final List<Form> readers = FORMS.stream().filter(form -> read(form, first, received).isPresent()).toList();
+        final String other = times.stream()
+                .filter(time -> readers.stream().noneMatch(form -> read(form, time, received).isPresent()))
+                .findFirst()
+                .orElse(times.getLast());
+        return "\"" + first + "\" and \"" + other + "\"";
     }
 
     private static String names(final Map<Form, List<Instant>> readers) {
@@ -294,7 +325,11 @@ public final class TimeForms {
     }
 
     private static Form pattern(final String pattern, final String guard) {
-        return new Form(pattern, guard);
+        return new Form(pattern, Pattern.compile(guard), false);
+    }
+
+    private static Form colonless(final String pattern, final String guard) {
+        return new Form(pattern, Pattern.compile(guard), true);
     }
 
 
@@ -307,10 +342,22 @@ public final class TimeForms {
     /// @param guard What a time in this form looks like, once its spaces are normalised. The compiled
     ///              stylesheet tests it before calling `format-date`, so that a time in some other form marks
     ///              the record unexpected rather than failing the call.
-    public record Form(String name, Pattern guard) {
+    /// @param dropsOffsetColon Whether the colon of an offset at the end of the time is taken out before the
+    ///                         time is read, so that one pattern reads `+05:00` and `+0500` alike.
+    public record Form(String name, Pattern guard, boolean dropsOffsetColon) {
 
         private Form(final String name, final String guard) {
-            this(name, Pattern.compile(guard));
+            this(name, Pattern.compile(guard), false);
+        }
+
+        /// What the time is given to `format-date` as, in XPath.
+        ///
+        /// @param time An XPath expression for the time, its spaces normalised.
+        /// @return The expression, with the offset's colon taken out where this form drops it.
+        public String xpathPrepared(final String time) {
+            return dropsOffsetColon
+                    ? "replace(" + time + ", '" + OFFSET_COLON + "', '$1$2')"
+                    : time;
         }
 
         /// @return The guard as XPath `matches()` takes it, anchored at both ends.

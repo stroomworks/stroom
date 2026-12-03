@@ -27,6 +27,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class TestTimeForms {
 
+    private static final String T_OFFSET = "yyyy-MM-dd'T'HH:mm:ss[.SSS]XX";
+    private static final String SPACE_OFFSET = "yyyy-MM-dd HH:mm:ss[.SSS][ ]XX";
+
     private static final Instant RECEIVED = Instant.parse("2026-09-21T12:00:00Z");
     private static final Long RECEIVED_MS = RECEIVED.toEpochMilli();
 
@@ -58,14 +61,38 @@ class TestTimeForms {
     void anOffsetWithoutAColonOrAfterASpaceIsReadAndKept() {
         // Each is read by a form whose guard matches what its pattern reads, so none is refused and none can
         // be served to format-date as text its pattern cannot read
-        assertThat(resolve("2024-03-04T10:00:00+0500").form().name()).isEqualTo("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX");
-        assertThat(resolve("2024-03-04 10:00:00+0500").form().name()).isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS]XX");
-        assertThat(resolve("2024-03-04 10:00:00 +05:00").form().name())
-                .isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS] XXX");
-        assertThat(resolve("2024-03-04 10:00:00 Z").form().name()).isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS] XXX");
-        assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", "2024-03-04T10:00:00+0500")).isEqualTo("2024-03-04T05:00:00Z");
-        assertThat(read("yyyy-MM-dd HH:mm:ss[.SSS] XX", "2024-03-04 10:00:00 -0130"))
-                .isEqualTo("2024-03-04T11:30:00Z");
+        assertThat(resolve("2024-03-04T10:00:00+0500").form().name()).isEqualTo(T_OFFSET);
+        assertThat(resolve("2024-03-04 10:00:00+0500").form().name()).isEqualTo(SPACE_OFFSET);
+        assertThat(resolve("2024-03-04 10:00:00 +05:00").form().name()).isEqualTo(SPACE_OFFSET);
+        assertThat(resolve("2024-03-04 10:00:00 Z").form().name()).isEqualTo(SPACE_OFFSET);
+        assertThat(read(T_OFFSET, "2024-03-04T10:00:00+0500")).isEqualTo("2024-03-04T05:00:00Z");
+        assertThat(read(T_OFFSET, "2024-03-04T10:00:00.250+05:00")).isEqualTo("2024-03-04T05:00:00.250Z");
+        assertThat(read(SPACE_OFFSET, "2024-03-04 10:00:00 -0130")).isEqualTo("2024-03-04T11:30:00Z");
+        assertThat(read(SPACE_OFFSET, "2024-03-04 10:00:00-01:30")).isEqualTo("2024-03-04T11:30:00Z");
+    }
+
+    @Test
+    void aZoneNameThatMeansOneZoneIsRead() {
+        assertThat(resolve("2024-03-04 10:00:00 EST").form().name()).isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS] z");
+        assertThat(read("yyyy-MM-dd HH:mm:ss[.SSS] z", "2024-03-04 10:00:00 EST")).isEqualTo("2024-03-04T15:00:00Z");
+        assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS] z", "2024-03-04T10:00:00 UTC")).isEqualTo("2024-03-04T10:00:00Z");
+        assertThat(resolve("2024-07-04 10:00:00 BST").form()).describedAs("BST names more than one zone").isNull();
+    }
+
+    @Test
+    void timesWrittenInTwoWaysNoFormReadsTogetherAreNamedBoth() {
+        final Resolution resolution = resolve("2024-03-04T10:00:00Z", "04/03/2024 10:00:00");
+
+        assertThat(resolution.form()).isNull();
+        assertThat(resolution.problem()).startsWith("The sample's times are written in more than one way, such as "
+                + "\"2024-03-04T10:00:00Z\" and \"04/03/2024 10:00:00\"");
+    }
+
+    @Test
+    void aStreamMixingTheWaysOfWritingAnOffsetHasOneFormThatReadsThemAll() {
+        assertThat(resolve("2024-03-04T10:00:00Z", "2024-03-04T10:00:00+0500", "2024-03-04T10:00:00+05:00",
+                "2024-03-04T10:00:00+05").form().name()).isEqualTo(T_OFFSET);
+        assertThat(read(T_OFFSET, "2024-03-04T10:00:00+05")).isEqualTo("2024-03-04T05:00:00Z");
     }
 
     @Test
@@ -79,9 +106,9 @@ class TestTimeForms {
     void theOneFormThatReadsEveryTimeIsChosen() {
         assertThat(resolve("20260921091500", "20260921091618").form().name()).isEqualTo("yyyyMMddHHmmss");
         assertThat(resolve("2026-09-21T09:16:37.000Z").form().name())
-                .isEqualTo("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX");
+                .isEqualTo(T_OFFSET);
         assertThat(resolve("2026-09-21T09:16:37.1234567Z").form().name())
-                .isEqualTo("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX");
+                .isEqualTo(T_OFFSET);
         assertThat(resolve("Sep  20 10:00:00").form().name()).describedAs("spaces are normalised")
                 .isEqualTo("MMM d HH:mm:ss");
     }

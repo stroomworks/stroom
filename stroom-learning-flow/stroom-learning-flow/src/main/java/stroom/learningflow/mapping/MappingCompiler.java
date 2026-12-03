@@ -352,7 +352,7 @@ public final class MappingCompiler {
         } else if (TimeForms.EPOCH_SECONDS.equals(form.name())) {
             read = "stroom:format-date(string(xs:integer(round(number(" + in + ") * 1000))))";
         } else {
-            read = "stroom:format-date(" + in + ", " + literal(form.name())
+            read = "stroom:format-date(" + form.xpathPrepared(in) + ", " + literal(form.name())
                    + ", (stroom:meta('ResolvedTimeZone')[. != ''], 'UTC')[1])";
         }
         return "if (matches(" + in + ", " + literal(form.xpathGuard()) + ")) then string(" + read + ") else ''";

@@ -61,8 +61,11 @@ public final class MappingValidator {
             + "text, as name=value pairs; write it into an element that holds text, e.g. "
             + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
             + "element of the event.";
-    /// An offset at the end of a time, e.g. `+05:00`, `-0130` or `Z`.
-    private static final Pattern OFFSET_AT_END = Pattern.compile("(Z|[+-]\\d{2}:?\\d{2})$");
+    /// An offset or a zone a time form reads: `+05:00`, `-0130`, `+05`, `Z` or a zone name that means one zone.
+    private static final String OFFSET = "(?<offset>Z(?![\\p{L}\\d])|[+-]\\d{2}(?::?\\d{2})?(?![\\d:])|"
+                                         + TimeForms.NAMED_ZONE + "(?![\\p{L}\\d]))";
+    /// An offset at the end of a time.
+    private static final Pattern OFFSET_AT_END = Pattern.compile(OFFSET + "$");
     /// One element name, as `remaining` takes.
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][\\w.-]*");
     /// The most concrete paths one path with chosen steps is checked as.
@@ -633,13 +636,14 @@ public final class MappingValidator {
         if (!time.contains(":") || OFFSET_AT_END.matcher(time).find()) {
             return Optional.empty();
         }
+        // The offset may follow a fraction of a second the time also leaves out
         final Pattern followed = Pattern.compile(Pattern.quote(time.replaceAll("\\s+", " "))
-                                                 + "\\s*(Z|[+-]\\d{2}:?\\d{2})(?![\\d:])");
+                                                 + "(\\.\\d+)?\\s*" + OFFSET);
         for (final String text : texts(record)) {
             final Matcher matcher = followed.matcher(text.replaceAll("\\s+", " "));
             if (matcher.find()) {
                 return Optional.of("The record writes \"" + matcher.group().strip() + "\", but \"from\" gives "
-                        + "only \"" + time + "\", leaving out the offset " + matcher.group(1) + ", so every "
+                        + "only \"" + time + "\", leaving out the offset " + matcher.group("offset") + ", so every "
                         + "time would be read in the stream's time zone instead. Select the time with its offset, "
                         + "exactly as the record writes it.");
             }

@@ -23,8 +23,10 @@ import stroom.learningflow.scoring.MarkerScorer;
 import net.sf.saxon.s9api.XdmNode;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -44,7 +46,13 @@ final class HiddenDecisions {
 
     /// The most records changed, so that the check costs a bounded number of evaluations.
     private static final int MOST_DOCUMENTS = 30;
+    /// The most times one field is changed, across the documents and the records of each.
+    private static final int MOST_TRIES = 10;
     private static final Pattern NUMBERED = Pattern.compile("\\[\\d+]");
+    /// A code: a word that starts with a letter, and may hold digits, spaces, `_` and `-`.
+    private static final Pattern CODE = Pattern.compile("\\p{L}[\\p{L}\\p{N} _-]{0,31}");
+    /// The most distinct values a field of codes holds in a sample.
+    private static final int MOST_CODES = 12;
 
     private HiddenDecisions() {
     }
@@ -59,12 +67,20 @@ final class HiddenDecisions {
         final List<String> documents = sample.subList(0, Math.min(MOST_DOCUMENTS, sample.size()));
         final Map<String, List<String>> values = UndecidedOutcomes.values(documents);
         final Map<String, String> found = new LinkedHashMap<>();
+        final Map<String, Integer> tried = new HashMap<>();
         for (final String document : documents) {
             final List<XdmNode> records = probe.records(document);
             final List<MappingProbe.Read> before = records.stream().map(probe::read).toList();
             for (final String path : Leaves.fields(document).keySet()) {
                 final String field = NUMBERED.matcher(path).replaceAll("");
-                if (!UndecidedOutcomes.codes(values.getOrDefault(field, List.of()))) {
+                if (!codes(values.getOrDefault(field, List.of()))) {
+                    continue;
+                }
+                // A field's experiment is repeated over a few records only, not every record of a document
+                // given whole, or the cost would grow with the square of the document's records. A decision
+                // shows on any record whose event reads the field, so a record left out can only hide one
+                // that shows on no other, never report one that is not there
+                if (tried.merge(field, 1, Integer::sum) > MOST_TRIES) {
                     continue;
                 }
                 final Optional<String> changed = Leaves.withField(document, path, MarkerScorer.MARKER);
@@ -117,11 +133,44 @@ final class HiddenDecisions {
             final String after = probe.evaluate(slot.expression(), now.record(), now.bound())
                     .map(MappingProbe::string)
                     .orElse(null);
-            if (before != null && after != null && !before.equals(after) && !UndecidedOutcomes.marked(after)) {
+            if (before != null && after != null && !before.equals(after) && !copied(after)) {
                 decided.add(pointer(mapping, kind, path));
             }
         });
         return decided;
+    }
+
+    /// Whether a field's values look like codes: words that start with a letter and may hold digits and
+    /// spaces (`GRANTED`, `E0`, `ACCESS GRANTED`), a few of them, at least one repeated. Numbers are left out:
+    /// comparing a number is how a range is written, which the language allows.
+    private static boolean codes(final List<String> values) {
+        if (values.size() < 2 || !values.stream().allMatch(value -> CODE.matcher(value).matches())) {
+            return false;
+        }
+        final long distinct = values.stream().map(value -> value.toLowerCase(Locale.ROOT)).distinct().count();
+        return distinct <= MOST_CODES && distinct < values.size();
+    }
+
+    /// Whether a value changed by the marker came from it: it holds the marker, or its characters all appear,
+    /// in order, in the marker, as a shortened or filtered copy does (`substring`, digits taken out). What a
+    /// decision writes, such as `true`, `false` or a word, shares no such run with the marker.
+    private static boolean copied(final String value) {
+        if (UndecidedOutcomes.marked(value)) {
+            return true;
+        }
+        final String upper = value.strip().toUpperCase(Locale.ROOT);
+        if (upper.isEmpty()) {
+            return false;
+        }
+        int at = 0;
+        for (final char c : upper.toCharArray()) {
+            at = MarkerScorer.MARKER.indexOf(c, at);
+            if (at < 0) {
+                return false;
+            }
+            at++;
+        }
+        return true;
     }
 
     /// Where a slot is written: in the shared event, or in a kind's.

@@ -126,6 +126,19 @@ class TestMappingCompiler {
     }
 
     @Test
+    void timesWritingTheirOffsetEitherWayAreReadByOneCompiledForm() {
+        final List<String> sample = List.of(
+                fixedWidth("2024-03-04T10:00:00+05:00", "ALICE", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"),
+                fixedWidth("2024-03-04T10:00:00-0130", "BOB", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"),
+                fixedWidth("2024-03-04T10:00:00Z", "CAROL", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));
+        final String stylesheet = compile(FIXED_WIDTH, sample);
+
+        assertThat(run(stylesheet, sample.get(0))).contains("<TimeCreated>2024-03-04T05:00:00.000Z</TimeCreated>");
+        assertThat(run(stylesheet, sample.get(1))).contains("<TimeCreated>2024-03-04T11:30:00.000Z</TimeCreated>");
+        assertThat(run(stylesheet, sample.get(2))).contains("<TimeCreated>2024-03-04T10:00:00.000Z</TimeCreated>");
+    }
+
+    @Test
     void aTimeWithNoOffsetIsReadInTheStreamsResolvedTimeZone() {
         final StreamFacts london = new StreamFacts(1L, "FEED", "Raw Events", FACTS.receivedMs(),
                 Map.of("System", "Mainframe", "ResolvedTimeZone", "Europe/London"));

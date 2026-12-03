@@ -32,6 +32,7 @@ import stroom.learningflow.learning.Outcome;
 import stroom.learningflow.learning.Outcome.Abandoned;
 import stroom.learningflow.learning.Outcome.Learned;
 import stroom.learningflow.learning.PromptCapture;
+import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.QuestionText;
 import stroom.learningflow.learning.RecordedAdvisor;
 import stroom.learningflow.learning.Sample;
@@ -283,12 +284,17 @@ public final class Learning {
         // first.
         if (matched.isPresent()) {
             final Binding binding = matched.get();
-            // A relearning that has had nothing answered yet runs the whole stream, as a later round does, so that
-            // its first round is held to the records that fell short even where they lie beyond the sample: a
-            // mapping's kind or time form for such a record is validated over them, and without them could not
-            // be written at all. A session with turns recorded is judged as before, so that replaying them
-            // judges each candidate as it was judged when it was asked.
-            final HeldPass pass = recorded.turns().stream().allMatch(turn -> turn.answer() == null)
+            // A relearning runs the whole stream, as a later round does, so that its first round is held to the
+            // records that fell short even where they lie beyond the sample: a mapping's kind or time form for
+            // such a record is validated over them, and without them could not be written at all. Replaying
+            // must judge each candidate as it was judged when it was asked, so this is done only for a session
+            // that began as a relearning: one with nothing answered yet, or whose first question was told of
+            // shortfalls, as a relearning's opening tells it. A session that began as a first learning, whose
+            // binding came from its own first round, is judged as it always was.
+            final List<Attempts.Turn> turns = recorded.turns();
+            final boolean beganRelearning = turns.stream().allMatch(turn -> turn.answer() == null)
+                                            || Question.toldOfShortfalls(turns.getFirst().question());
+            final HeldPass pass = beganRelearning
                     ? fullPass(doc, binding, input)
                     : null;
             final Judged served = pass == null || pass.clear()

@@ -75,6 +75,34 @@ class TestHiddenDecisions {
     }
 
     @Test
+    void codesWithSpacesOrDigitsAreTestedToo() {
+        for (final String code : List.of("ACCESS GRANTED", "E0")) {
+            final List<String> sample = List.of(
+                    TestMappingCompiler.fixedWidth("20260921091500", "ALICE", "TSO01", "LOGON", code, "OK"),
+                    TestMappingCompiler.fixedWidth("20260921091538", "BOB", "TSO01", "LOGON", code, "OK"),
+                    TestMappingCompiler.fixedWidth("20260921091618", "CAROL", "TSO01", "LOGON", "OTHER", "OK"));
+            final String json = withSuccess("exists(data[@name='result'][normalize-space(@value) = '" + code
+                                            + "'])");
+
+            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), sample)).describedAs(code)
+                    .hasSize(1);
+        }
+    }
+
+    @Test
+    void aShortenedCopyOfACodeIsACopyNotADecision() {
+        for (final String shortened : List.of("substring($result, 1, 3)", "translate($result, '0123456789', '')")) {
+            final String json = TestMappingCompiler.FIXED_WIDTH.replace(
+                    "\"EventDetail/Authenticate/Outcome/Description\": \"$reason\"",
+                    "\"EventDetail/Authenticate/Outcome/Description\": \"" + shortened + "\"");
+            assertThat(json).contains(shortened);
+
+            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), RECORDS)).describedAs(shortened)
+                    .isEmpty();
+        }
+    }
+
+    @Test
     void theValidatorRefusesIt() {
         final String json = withSuccess("compare($result, 'GRANTED') = 0");
 
