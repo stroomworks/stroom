@@ -44,6 +44,32 @@ class TestTimeForms {
     }
 
     @Test
+    void aSlashDateWithAFractionOfASecondIsRead() {
+        // LF18F: ausearch -i writes 09/21/2025 23:58:02.114, which no form read, so no mapping could be written
+        // for the feed at all
+        final Resolution resolution = resolve("09/21/2026 23:58:02.114", "09/21/2026 23:58:02.118");
+
+        assertThat(resolution.form().name()).isEqualTo("M/d/yyyy H:mm:ss[.SSS]");
+        assertThat(read("M/d/yyyy H:mm:ss[.SSS]", "09/21/2026 23:58:02.114")).isEqualTo("2026-09-21T23:58:02.114Z");
+        assertThat(read("d.M.yyyy H:mm:ss[.SSS]", "21.9.2026 23:58:02.5")).isEqualTo("2026-09-21T23:58:02.500Z");
+        assertThat(read("yyyy/MM/dd HH:mm:ss[.SSS]", "2026/09/21 23:58:02.114"))
+                .isEqualTo("2026-09-21T23:58:02.114Z");
+    }
+
+    @Test
+    void aSlashDateWithoutAFractionKeepsTheFormItAlwaysHad() {
+        // A stored mapping names its form, so a time with no fraction must still settle on the old one
+        assertThat(resolve("09/21/2026 23:58:02", "09/22/2026 01:00:00").form().name())
+                .isEqualTo("M/d/yyyy H:mm:ss");
+    }
+
+    @Test
+    void aDayAbove12TellsTheDayFromTheMonthWithAFractionToo() {
+        assertThat(resolve("09/20/2026 10:00:00.5").form().name()).isEqualTo("M/d/yyyy H:mm:ss[.SSS]");
+        assertThat(resolve("20/09/2026 10:00:00.5").form().name()).isEqualTo("d/M/yyyy H:mm:ss[.SSS]");
+    }
+
+    @Test
     void anOffsetTheTimeCarriesIsUsed() {
         assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX", "2026-03-01T08:00:01.5+01:00"))
                 .isEqualTo("2026-03-01T07:00:01.500Z");

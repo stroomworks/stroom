@@ -71,7 +71,9 @@ public final class TimeForms {
     static final Duration NEWEST = Duration.ofDays(1);
 
     private static final String DATE = "\\d{4}-\\d{2}-\\d{2}";
-    private static final String CLOCK = "\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?";
+    /// An optional fraction of a second, as `[.SSS]` reads it leniently.
+    private static final String FRACTION = "(\\.\\d{1,9})?";
+    private static final String CLOCK = "\\d{2}:\\d{2}:\\d{2}" + FRACTION;
     /// An offset with a colon, as `XXX` reads it, or `Z`.
     private static final String COLON_OFFSET = "(Z|[+-]\\d{2}:\\d{2})";
     /// An offset with or without a colon, in hours alone, or `Z`.
@@ -123,6 +125,18 @@ public final class TimeForms {
             pattern("d-M-yyyy H:mm:ss", "\\d{1,2}-\\d{1,2}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
             pattern("d-MMM-yyyy H:mm:ss", "\\d{1,2}-[A-Za-z]{3}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
             pattern("d-MMM-yy H:mm:ss", "\\d{1,2}-[A-Za-z]{3}-\\d{2} \\d{1,2}:\\d{2}:\\d{2}"),
+            // The same with a fraction of a second, as auditd's ausearch -i writes it (09/21/2025 23:58:02.114).
+            // They are new forms rather than the forms above changed, because a stored mapping names its form,
+            // and they come after them, so that a time with no fraction is read by the form it always was
+            pattern("yyyy/MM/dd HH:mm:ss[.SSS]", "\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("d/M/yyyy H:mm:ss[.SSS]", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("M/d/yyyy H:mm:ss[.SSS]", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("d/M/yy H:mm:ss[.SSS]", "\\d{1,2}/\\d{1,2}/\\d{2} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("M/d/yy H:mm:ss[.SSS]", "\\d{1,2}/\\d{1,2}/\\d{2} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("d.M.yyyy H:mm:ss[.SSS]", "\\d{1,2}\\.\\d{1,2}\\.\\d{4} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("d-M-yyyy H:mm:ss[.SSS]", "\\d{1,2}-\\d{1,2}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("d-MMM-yyyy H:mm:ss[.SSS]", "\\d{1,2}-[A-Za-z]{3}-\\d{4} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
+            pattern("d-MMM-yy H:mm:ss[.SSS]", "\\d{1,2}-[A-Za-z]{3}-\\d{2} \\d{1,2}:\\d{2}:\\d{2}" + FRACTION),
             pattern("dd/MMM/yyyy:HH:mm:ss Z", "\\d{2}/[A-Za-z]{3}/\\d{4}:\\d{2}:\\d{2}:\\d{2} [+-]\\d{4}"),
             pattern("MMM d HH:mm:ss", "[A-Za-z]{3} \\d{1,2} \\d{2}:\\d{2}:\\d{2}"),
             pattern("MMM d yyyy HH:mm:ss", "[A-Za-z]{3} \\d{1,2} \\d{4} \\d{2}:\\d{2}:\\d{2}"),

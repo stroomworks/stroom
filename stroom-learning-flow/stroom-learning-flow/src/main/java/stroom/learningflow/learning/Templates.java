@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 19;
+    public static final int VERSION = 20;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -321,8 +321,9 @@ public final class Templates {
                 there is no "otherwise" to write.
                 - "output": what one record becomes, as paths in the target schema below ${outputRecord}, \
                 e.g. "${outputExample}", each holding an XPath expression (a constant is a quoted string, \
-                e.g. "'Logon'"), or {"remaining": "*"} for the record's fields no value reads (fields named \
-                by @name or @key, at any depth), joined as name=value pairs into a text \
+                e.g. "'Logon'"), or {"remaining": "*"} for the record's fields no value reads (at any depth: \
+                fields named by @name or @key, or in XML each element and attribute holding text), joined as \
+                name=value pairs into a text \
                 element${remainingExample}. Lose no field: one with no typed element of its own goes there. \
                 A step written {$t} is an element \
                 named by table t${chosenExample}. Stroom writes the elements in schema order and leaves out any \

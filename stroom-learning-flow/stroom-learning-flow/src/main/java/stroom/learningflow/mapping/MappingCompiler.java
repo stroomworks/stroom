@@ -16,6 +16,7 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.learningflow.mapping.Mapping.InputKind;
 import stroom.learningflow.mapping.Mapping.Kind;
 import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
@@ -70,6 +71,10 @@ public final class MappingCompiler {
     private static final Pattern NAMED = Pattern.compile("@(?:name|key)\\s*(?:=|eq)\\s*(['\"])(.*?)\\1");
     /// What `remaining` names to list every field of the record, whatever its element and depth.
     static final String ANY_FIELD = "*";
+    /// A relative path an expression reads: names and attributes joined by `/`, not followed by `(`, so not a
+    /// function's name, and not preceded by a character that would make it part of something else.
+    private static final Pattern PATH = Pattern.compile(
+            "(?<![\\w.:@/-])(@?[A-Za-z_][\\w.-]*(?:\\s*/\\s*@?[A-Za-z_][\\w.-]*)*)(?![\\w.-]|\\s*\\(|\\s*::)");
 
     private MappingCompiler() {
     }
@@ -428,21 +433,11 @@ public final class MappingCompiler {
 
     /// The record's fields that no value reads, as `name=value` pairs.
     private static String remaining(final String element, final Mapping mapping) {
-        final Set<String> named = new LinkedHashSet<>();
-        final List<String> expressions = new ArrayList<>(mapping.values().values());
-        mapping.tables().values().forEach(table -> expressions.add(table.from()));
-        // The time is written in TimeCreated, so its field is not one of those remaining
-        if (mapping.time() != null) {
-            expressions.add(mapping.time().from());
+        final List<String> expressions = readExpressions(mapping);
+        if (ANY_FIELD.equals(element) && mapping.input().kind() == InputKind.XML) {
+            return remainingXml(expressions);
         }
-        final List<Slot> slots = new ArrayList<>(mapping.event().values());
-        mapping.kinds().forEach(kind -> {
-            slots.addAll(kind.event().values());
-            expressions.add(kind.when());
-        });
-        slots.stream()
-                .filter(slot -> !slot.isRemaining())
-                .forEach(slot -> expressions.add(slot.expression()));
+        final Set<String> named = new LinkedHashSet<>();
         for (final String expression : expressions) {
             final Matcher matcher = NAMED.matcher(expression);
             while (matcher.find()) {
@@ -458,20 +453,76 @@ public final class MappingCompiler {
                 ? "string-join(($lfm:field/ancestor-or-self::*[@name or @key] intersect descendant::*)"
                   + "/(@name, @key)[1], '.')"
                 : "($lfm:field/@name, $lfm:field/@key)[1]";
-        return "string-join(for $lfm:field in " + fields(element) + not + " return concat(" + name + ", '=', "
-               + "($lfm:field/@value, string($lfm:field))[1]), ' ')";
+        return "string-join(for $lfm:field in " + fields(element, mapping.input().kind()) + not + " return concat("
+               + name + ", '=', ($lfm:field/@value, string($lfm:field))[1]), ' ')";
+    }
+
+    /// The record's unread fields where the record is plain XML: each leaf element and attribute that holds
+    /// text, named by its path down from the record with dots (`session.client.ip` for
+    /// `session/client/@ip`), leaving out those whose path a value reads.
+    private static String remainingXml(final List<String> expressions) {
+        final Set<String> read = new LinkedHashSet<>();
+        expressions.forEach(expression -> read.addAll(readPaths(expression)));
+        final String name = "string-join((($lfm:field/ancestor-or-self::* intersect descendant::*)/local-name(), "
+                            + "$lfm:field/self::attribute()/local-name()), '.')";
+        final String pair = "concat($lfm:name, '=', string($lfm:field))";
+        final String listed = read.isEmpty()
+                ? pair
+                : "if ($lfm:name = (" + String.join(", ", read.stream().map(MappingCompiler::literal).toList())
+                  + ")) then () else " + pair;
+        return "string-join(for $lfm:field in " + fields(ANY_FIELD, InputKind.XML) + ", $lfm:name in " + name
+               + " return " + listed + ", ' ')";
+    }
+
+    /// The paths below the record that an expression reads, written with dots: `actor/login` as `actor.login`,
+    /// `session/client/@ip` as `session.client.ip`, `@id` as `id`. Read from the text rather than parsed, so a
+    /// path written another way (`.//login`) is not recognised, and its field is listed as well as read.
+    static Set<String> readPaths(final String expression) {
+        // Literals and variables are not paths
+        final String bare = expression.replaceAll("'[^']*'|\"[^\"]*\"", "''").replaceAll("\\$[\\w.:-]+", "");
+        final Set<String> paths = new LinkedHashSet<>();
+        final Matcher matcher = PATH.matcher(bare);
+        while (matcher.find()) {
+            paths.add(matcher.group(1).replaceAll("\\s", "").replace("@", "").replace('/', '.'));
+        }
+        return paths;
+    }
+
+    /// The expressions whose fields "remaining" leaves out: values, the tables' values, the time, the kinds'
+    /// tests, and every slot but the remaining ones.
+    private static List<String> readExpressions(final Mapping mapping) {
+        final List<String> expressions = new ArrayList<>(mapping.values().values());
+        mapping.tables().values().forEach(table -> expressions.add(table.from()));
+        // The time is written in TimeCreated, so its field is not one of those remaining
+        if (mapping.time() != null) {
+            expressions.add(mapping.time().from());
+        }
+        final List<Slot> slots = new ArrayList<>(mapping.event().values());
+        mapping.kinds().forEach(kind -> {
+            slots.addAll(kind.event().values());
+            expressions.add(kind.when());
+        });
+        slots.stream()
+                .filter(slot -> !slot.isRemaining())
+                .forEach(slot -> expressions.add(slot.expression()));
+        return expressions;
     }
 
     /// The record's fields that `remaining` lists, as an XPath expression over the record: the elements it
-    /// names, or for `*` every field the record holds at any depth that holds no other field, as a JSON
-    /// record's `client` holds `ip` and `port`.
+    /// names, or for `*` every field at any depth. A Data Splitter or JSON record names its fields with `@name`
+    /// or `@key`, and `*` takes those that hold no other field, as a JSON record's `client` holds `ip` and
+    /// `port`; a plain XML record's fields are its leaf elements and its attributes that hold text.
     ///
     /// @param element What `remaining` names: an element name, or `*`.
+    /// @param input   The kind of record.
     /// @return The expression.
-    static String fields(final String element) {
-        return ANY_FIELD.equals(element)
-                ? "descendant::*[@name or @key][not(*)]"
-                : element;
+    static String fields(final String element, final InputKind input) {
+        if (!ANY_FIELD.equals(element)) {
+            return element;
+        }
+        return input == InputKind.XML
+                ? "(descendant::*[not(*)][normalize-space()], descendant-or-self::*/@*[normalize-space()])"
+                : "descendant::*[@name or @key][not(*)]";
     }
 
     /// Wraps an expression so that its value is one string, whatever it yields.

@@ -16,6 +16,7 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.learningflow.mapping.Mapping.InputKind;
 import stroom.learningflow.mapping.Mapping.Kind;
 import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
@@ -64,10 +65,10 @@ public final class MappingValidator {
             + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
             + "element of the event: \"*\" lists them all.";
     /// Which form of `remaining` fits which input.
-    private static final String REMAINING_FORMS = "Write {\"remaining\": \"*\"}, which lists every field a "
-            + "record names with @name or @key at any depth (Data Splitter's data, and JSON's string, number and "
-            + "map, nested keys joined as client.ip). XML whose fields are plain elements has no named fields: "
-            + "write each of those to an element of its own.";
+    private static final String REMAINING_FORMS = "Write {\"remaining\": \"*\"}, which lists every field of "
+            + "the record at any depth: for Data Splitter and JSON, those named with @name or @key (nested keys "
+            + "joined as client.ip); for XML, each element and attribute that holds text (session/client/@ip as "
+            + "session.client.ip).";
     /// An offset or a zone a time form reads: `+05:00`, `-0130`, `+05`, `Z` or a zone name that means one zone.
     private static final String OFFSET = "(?<offset>Z(?![\\p{L}\\d])|[+-]\\d{2}:?\\d{2}(?![\\d:])"
                                          // Hours alone only where nothing follows but punctuation: "-12 bytes"
@@ -585,7 +586,8 @@ public final class MappingValidator {
             final MappingProbe.Read read = probe.read(record);
             read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable,
                     evaluated));
-            noteSlots(mapping.event(), probe, read, found, unreadable, evaluated, MappingReader.OUTPUT);
+            noteSlots(mapping.event(), mapping.input().kind(), probe, read, found, unreadable, evaluated,
+                    MappingReader.OUTPUT);
             // A table's value is read for every record; one that is never read is reported as a value is
             mapping.tables().keySet().forEach(name -> {
                 final String key = key("tables", name, "from");
@@ -615,7 +617,8 @@ public final class MappingValidator {
                         evaluated.add(key("kinds", String.valueOf(i), "when"));
                     }
                     found.put(key("kinds", index, "when"), true);
-                    noteSlots(mapping.kinds().get(read.kind()).event(), probe, read, found, unreadable, evaluated,
+                    noteSlots(mapping.kinds().get(read.kind()).event(), mapping.input().kind(), probe, read, found,
+                            unreadable, evaluated,
                             "kinds", index, MappingReader.OUTPUT);
                 }
             }
@@ -830,6 +833,7 @@ public final class MappingValidator {
     }
 
     private static void noteSlots(final Map<String, Slot> slots,
+                                  final InputKind input,
                                   final MappingProbe probe,
                                   final MappingProbe.Read read,
                                   final Map<String, Boolean> found,
@@ -841,7 +845,7 @@ public final class MappingValidator {
             parts[where.length] = path;
             if (slot.isRemaining()) {
                 // Whether it lists any field at all; that it leaves out the fields values read is the compiler's
-                note(key(parts), probe.evaluate("if (exists(" + MappingCompiler.fields(slot.remaining())
+                note(key(parts), probe.evaluate("if (exists(" + MappingCompiler.fields(slot.remaining(), input)
                         + ")) then 'found' else ''", read.record(), read.bound()), found, unreadable, evaluated);
             } else if (!slot.expression().startsWith("$")) {
                 note(key(parts), probe.evaluate(slot.expression(), read.record(), read.bound()), found,

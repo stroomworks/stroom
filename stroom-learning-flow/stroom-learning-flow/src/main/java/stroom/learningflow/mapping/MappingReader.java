@@ -326,7 +326,8 @@ public final class MappingReader {
     /// Reads an object of event-logging paths and what each holds.
     ///
     /// @param node     The object, or null.
-    /// @param required Whether it must be there and hold at least one path.
+    /// @param required Whether it must be there and hold at least one path. A kind's output need not: it may
+    ///                 add nothing to what every kind shares.
     /// @param problems Where problems go.
     /// @param at       The parts of the pointer to the object, e.g. `event` or `kinds`, `0`, `event`.
     private static Map<String, Slot> slots(final JsonNode node,
@@ -338,8 +339,8 @@ public final class MappingReader {
             return event;
         }
         if (node == null || !node.isObject() || (required && node.isEmpty())) {
-            problems.add(new MappingProblem(MappingProblem.pointer(at), "This needs an \"event\": an object of "
-                    + "event-logging paths and what each holds, e.g. "
+            problems.add(new MappingProblem(MappingProblem.pointer(at), "This needs an \"output\": an object of "
+                    + "the target's paths and what each holds, e.g. "
                     + "{\"EventDetail/Authenticate/Action\": \"$authAction\"}."));
             return event;
         }
@@ -416,7 +417,10 @@ public final class MappingReader {
                     : null;
             final Map<String, Slot> event = skips
                     ? Map.of()
-                    : slots(kind.get(output), true, problems, "kinds", index, output);
+                    // A kind may add nothing to what every kind shares (LF18D's model wrote {} and was told only
+                    // that an output was needed); what such an event then lacks, the required-children check
+                    // says
+                    : slots(kind.get(output), false, problems, "kinds", index, output);
             if (problems.size() == before && name != null && when != null) {
                 kinds.add(new Kind(name, when, event, skip));
             }

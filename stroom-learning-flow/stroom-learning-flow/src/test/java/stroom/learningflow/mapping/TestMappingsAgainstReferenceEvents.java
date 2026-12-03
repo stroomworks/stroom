@@ -152,6 +152,49 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
+    void remainingStarListsAnXmlRecordsUnreadElementsAndAttributesByTheirPaths() {
+        // LF18E/F: a plain XML record's fields are elements and attributes, which "*" did not list, so the
+        // mapping had to write each by hand or lose it
+        final String json = """
+                {
+                  "input": "xml",
+                  "record": "entry",
+                  "values": {
+                    "user": "normalize-space(actor/login)",
+                    "host": "string(session/host)",
+                    "did": "string(did)"
+                  },
+                  "time": { "from": "when" },
+                  "output": {
+                    "EventSource/System/Name": "'DocVault'",
+                    "EventSource/System/Environment": "'Test'",
+                    "EventSource/Generator": "'DocVault'",
+                    "EventSource/Device/HostName": "$host",
+                    "EventSource/User/Id": "$user",
+                    "EventDetail/TypeId": "$did",
+                    "EventDetail/Description": { "remaining": "*" }
+                  },
+                  "kinds": [
+                    { "name": "logon", "when": "$did = 'login'", "output": {
+                        "EventDetail/Authenticate/Action": "'Logon'", "EventDetail/Authenticate/User/Id": "$user" } },
+                    { "name": "logoff", "when": "$did = 'logout'", "output": {
+                        "EventDetail/Authenticate/Action": "'Logoff'", "EventDetail/Authenticate/User/Id": "$user" } },
+                    { "name": "open", "when": "$did = 'open'", "output": {
+                        "EventDetail/View/Document/Name": "string(document/@path)" } }
+                  ]
+                }
+                """;
+
+        final Compiled compiled = compiledText(json, RecordSplit.split(Scenarios.resource("nested-audit.xml"), 1));
+
+        // What the values read (login, host, did, the time, the path) is left out; the rest is listed
+        assertThat(compiled.output())
+                .contains("<Description>actor.department=ops id=a1 session.client.ip=10.1.2.3</Description>")
+                .contains("<Description>actor.department=ops id=a2 session.client.ip=10.1.2.3 document.size=48213 "
+                          + "document.classification=internal</Description>");
+    }
+
+    @Test
     void remainingThatListsNoFieldOfTheSampleIsRefusedSayingWhichFormFits() {
         final String json = resource("records-jsonl.mapping.json").replace(
                 "\"EventDetail/Authenticate/User/Id\": \"$user\"",

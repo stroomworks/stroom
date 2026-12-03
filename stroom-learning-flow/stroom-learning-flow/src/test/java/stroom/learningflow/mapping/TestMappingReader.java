@@ -235,6 +235,23 @@ class TestMappingReader {
     }
 
     @Test
+    void aKindMayAddNothingToWhatEveryKindShares() {
+        // LF18D: {} for a kind was refused as "needs an event", though the shared output was the whole event
+        final MappingReader.Read read = MappingReader.read(KINDS.replace(
+                "\"output\": { \"EventDetail/Authenticate/Action\": \"'Logon'\" }", "\"output\": {}"));
+
+        assertThat(read.problems()).isEmpty();
+        assertThat(read.mapping().kinds().getFirst().event()).isEmpty();
+        assertThat(read.mapping().kinds().getFirst().skips()).isFalse();
+    }
+
+    @Test
+    void aKindWhoseOutputIsNotAnObjectIsRefused() {
+        assertThat(problemsFor(KINDS.replace("\"output\": { \"EventDetail/Authenticate/Action\": \"'Logon'\" }",
+                "\"output\": []"))).containsExactly("/kinds/0/output");
+    }
+
+    @Test
     void twoKindsWithOneNameAreRefused() {
         assertThat(problemsFor(KINDS.replace("\"name\": \"heartbeat\"", "\"name\": \"logon\"")))
                 .containsExactly("/kinds/1/name");

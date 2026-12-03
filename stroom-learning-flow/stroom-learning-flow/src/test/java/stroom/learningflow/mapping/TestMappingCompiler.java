@@ -236,6 +236,16 @@ class TestMappingCompiler {
     }
 
     @Test
+    void thePathsAnExpressionReadsAreNamedWithDots() {
+        assertThat(MappingCompiler.readPaths("normalize-space(actor/login)")).containsExactly("actor.login");
+        assertThat(MappingCompiler.readPaths("concat(@id, '-', session/client/@ip)"))
+                .containsExactly("id", "session.client.ip");
+        // A function's name, a variable and a literal are not paths
+        assertThat(MappingCompiler.readPaths("upper-case($did)")).isEmpty();
+        assertThat(MappingCompiler.readPaths("concat('actor/login', $x)")).isEmpty();
+    }
+
+    @Test
     void anElementChosenByATableIsWrittenAsTheTableSays() {
         final String mapping = """
                 {
