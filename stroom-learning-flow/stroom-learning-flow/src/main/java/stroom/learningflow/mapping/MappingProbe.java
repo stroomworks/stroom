@@ -81,6 +81,8 @@ public final class MappingProbe {
     private final XPathCompiler compiler;
     private final Set<String> declared;
     private final Map<String, Optional<XPathExecutable>> compiled = new HashMap<>();
+    /// Why each expression that could not be evaluated failed, the last time it did.
+    private final Map<String, String> failures = new HashMap<>();
 
     /// Makes a probe for a mapping.
     ///
@@ -177,6 +179,7 @@ public final class MappingProbe {
             try {
                 return Optional.of(compiler.compile(text));
             } catch (final SaxonApiException | RuntimeException e) {
+                failures.put(text, String.valueOf(e.getMessage()));
                 return Optional.empty();
             }
         });
@@ -193,8 +196,21 @@ public final class MappingProbe {
             }
             return Optional.of(selector.evaluate());
         } catch (final SaxonApiException | RuntimeException e) {
+            failures.put(expression, String.valueOf(e.getMessage()));
             return Optional.empty();
         }
+    }
+
+    /// Why an expression could not be evaluated, where the fault is the expression's own: one that calls a
+    /// `stroom:` function is left out, since its stand-in here may not do all the function does when served.
+    ///
+    /// @param expression An expression [#evaluate] was given.
+    /// @return The error, or empty where it did not fail or may have failed for want of a stand-in.
+    public Optional<String> failure(final String expression) {
+        if (expression.contains("stroom:")) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(failures.get(expression));
     }
 
     /// The tables an event uses, as `$name` in an expression or `{$name}` in a path.
@@ -204,12 +220,8 @@ public final class MappingProbe {
     public Set<String> tablesUsedBy(final Map<String, Slot> event) {
         final Set<String> used = new LinkedHashSet<>();
         for (final String table : mapping.tables().keySet()) {
-            final Pattern reference = Pattern.compile("\\$" + Pattern.quote(table) + "(?![\\w.-])");
-            for (final Map.Entry<String, Slot> slot : event.entrySet()) {
-                if (reference.matcher(slot.getKey()).find()
-                    || (!slot.getValue().isRemaining() && reference.matcher(slot.getValue().expression()).find())) {
-                    used.add(table);
-                }
+            if (Mapping.refersTo(event, table)) {
+                used.add(table);
             }
         }
         return used;
@@ -246,7 +258,7 @@ public final class MappingProbe {
         for (final Map.Entry<String, String> row : table.rows().entrySet()) {
             final boolean matches = switch (table.match()) {
                 case EQUALS -> from.equals(row.getKey());
-                case CONTAINS -> from.contains(row.getKey());
+                case CONTAINS -> Mapping.containsCode(from, row.getKey());
             };
             if (matches) {
                 return new XdmAtomicValue(row.getValue());

@@ -22,6 +22,7 @@ import stroom.learningflow.transformation.AiXsltAllowList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -83,6 +84,25 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
                                       final AiXsltAllowList allowList,
                                       final List<String> records,
                                       final Long receivedMs) {
+        return of(reply, target, allowList, records, receivedMs, null);
+    }
+
+    /// Reads, checks and compiles a reply that replaces a mapping, keeping the kinds that mapping learned.
+    ///
+    /// @param reply      The model's reply.
+    /// @param target     The schema the translation must produce, or null where the document names none.
+    /// @param allowList  The functions a learned translation may call.
+    /// @param records    The records the transform is given, one XML document each.
+    /// @param receivedMs When the sample's stream was received; null where that is not known.
+    /// @param replacing  The mapping the reply replaces, as JSON, or null where it replaces none. Its kinds
+    ///                   need no record in this sample ([MappingValidator#validate]).
+    /// @return The candidate.
+    public static MappingCandidate of(final String reply,
+                                      final TargetSchema target,
+                                      final AiXsltAllowList allowList,
+                                      final List<String> records,
+                                      final Long receivedMs,
+                                      final String replacing) {
         final Optional<String> json = json(reply);
         if (json.isEmpty()) {
             return new MappingCandidate(reply == null
@@ -104,7 +124,13 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
         final List<String> problems = new ArrayList<>();
         read.problems().forEach(problem -> problems.add(problem.toString()));
         if (read.isMapping()) {
-            MappingValidator.validate(read.mapping(), profile.get(), allowList, records, receivedMs)
+            final MappingReader.Read replaced = replacing == null
+                    ? null
+                    : MappingReader.read(replacing);
+            final Set<String> carried = replaced != null && replaced.isMapping()
+                    ? MappingValidator.kindTests(replaced.mapping())
+                    : Set.of();
+            MappingValidator.validate(read.mapping(), profile.get(), allowList, records, receivedMs, carried)
                     .forEach(problem -> problems.add(problem.toString()));
         }
         if (!problems.isEmpty()) {

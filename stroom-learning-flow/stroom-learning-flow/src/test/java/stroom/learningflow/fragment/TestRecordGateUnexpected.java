@@ -18,6 +18,8 @@ package stroom.learningflow.fragment;
 
 import stroom.learningflow.scoring.ConfinedXml;
 import stroom.learningflow.scoring.DeclaredSkips;
+import stroom.learningflow.scoring.OutputRecords;
+import stroom.learningflow.scoring.Records;
 import stroom.learningflow.scoring.Verdict;
 import stroom.util.xml.XMLUtil;
 
@@ -97,6 +99,37 @@ class TestRecordGateUnexpected {
             assertThat(kept.parsed()).isEqualTo(PARSED);
             assertThat(kept.output()).contains("CHGPASS");
         });
+    }
+
+    @Test
+    void aMarkerInsideAnEventMakesTheWholeRecordUnexpected() throws Exception {
+        // The XSLT prompt says to write the marker in place of what cannot be given; written inside an
+        // Outcome, the event would otherwise be served without its Success, which reads as true
+        final String nested = """
+                <Events xmlns="event-logging:3">
+                  <Event><Id>1</Id></Event>
+                  <Event><Id>2</Id><Outcome>
+                    <Unexpected xmlns="learningflow:skips" reason="result value: LOCKED"/>
+                  </Outcome></Event>
+                  <Event><Id>3</Id></Event>
+                </Events>""";
+        final Shortfalls shortfalls = new Shortfalls((index, record, parsed) -> CLEARS, 10);
+        final StringWriter served = new StringWriter();
+        final TransformerHandler downstream = XMLUtil.createTransformerHandler(false);
+        downstream.setResult(new StreamResult(served));
+        final RecordGate gate = new RecordGate(shortfalls, downstream, index -> Optional.of(PARSED));
+
+        run(gate, nested);
+
+        assertThat(gate.records()).isEqualTo(3);
+        assertThat(shortfalls.shortCount()).isEqualTo(1);
+        assertThat(shortfalls.kept()).singleElement().satisfies(kept -> assertThat(kept.index()).isEqualTo(1));
+        assertThat(served.toString()).contains("<Id>1</Id>").contains("<Id>3</Id>").doesNotContain("<Id>2</Id>")
+                .doesNotContain("Unexpected");
+        assertThat(Records.unexpected(nested)).containsExactly("result value: LOCKED");
+        assertThat(Records.count(nested)).isEqualTo(2);
+        assertThat(OutputRecords.parse(nested).orElseThrow().records()).describedAs("the events the scorers judge")
+                .hasSize(2);
     }
 
     @Test

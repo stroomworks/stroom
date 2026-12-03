@@ -99,10 +99,20 @@ public final class UnseenValuesScorer implements Scorer {
         final MappingProbe probe = new MappingProbe(mapping);
         final Map<String, Boolean> judged = new LinkedHashMap<>();
         final List<StoredError> failures = new ArrayList<>();
+        // A table matching by "contains" with a row the marker itself contains (a short code such as "A")
+        // would take the marker for that row, so this experiment cannot test it, and it is left unjudged
+        // rather than failed
+        final Set<String> blind = new LinkedHashSet<>();
+        mapping.tables().forEach((name, table) -> {
+            if (table.match() == Mapping.Match.CONTAINS && table.rows().keySet().stream()
+                    .anyMatch(code -> !code.isEmpty() && MarkerScorer.MARKER.contains(code))) {
+                blind.add(name);
+            }
+        });
         final List<String> records = rerun.records().subList(0, Math.min(MOST_RECORDS, rerun.records().size()));
         try (Rerun.Session session = rerun.open()) {
             for (final String record : records) {
-                if (judged.size() == mapping.tables().size()) {
+                if (judged.size() + blind.size() >= mapping.tables().size()) {
                     break;
                 }
                 final List<Context> contexts = contexts(probe, record);
@@ -115,7 +125,9 @@ public final class UnseenValuesScorer implements Scorer {
                     if (changed.isEmpty()) {
                         continue;
                     }
-                    final Optional<List<String>> reached = reached(contexts, contexts(probe, changed.get()));
+                    final Optional<List<String>> reached = reached(contexts, contexts(probe, changed.get()))
+                            .map(tables -> tables.stream().filter(table -> !blind.contains(table)).toList())
+                            .filter(tables -> !tables.isEmpty());
                     // Every table reached decides what to expect, but one already judged is not judged again
                     if (reached.isPresent() && !judged.keySet().containsAll(reached.get())) {
                         final List<String> tables = reached.get();

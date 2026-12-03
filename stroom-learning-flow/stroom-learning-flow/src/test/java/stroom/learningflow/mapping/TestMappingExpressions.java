@@ -149,6 +149,12 @@ class TestMappingExpressions {
     @Test
     void aPredicateOnALiteralChoosesAValueAndIsADecision() {
         assertThat(value("('Logon'[$event = 'CONNECT'], 'Logoff')[1]").problems()).isNotEmpty();
+        assertThat(value("('Logon'[$event = 'CONNECT'], 'Logoff'[$event = 'X'])[1]").problems()).isNotEmpty();
+    }
+
+    @Test
+    void aPredicateOnASequenceOfFieldsSaysWhichToReadAndIsNotADecision() {
+        assertThat(value("(data[@name='a'], data[@name='b'])[@value != ''][1]/@value").problems()).isEmpty();
     }
 
     @Test

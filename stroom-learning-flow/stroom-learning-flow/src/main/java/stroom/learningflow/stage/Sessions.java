@@ -187,7 +187,8 @@ public final class Sessions {
             // waits for what that session learns rather than learning the same thing beside it.
             return waiting.apply(waitingFor(attempts.open(learner, clock.millis())));
         }
-        return carrying(doc, learner, input, opened.get(), 0L, Grant.NONE, false, Map.of(), advisor, false, waiting,
+        return carrying(doc, learner, input, opened.get(), 0L, Grant.NONE, false, Map.of(), Map.of(), advisor, false,
+                waiting,
                 attempt);
     }
 
@@ -201,13 +202,14 @@ public final class Sessions {
                               final Grant grant,
                               final boolean exhaustNext,
                               final Map<Integer, String> answeredBefore,
+                              final Map<Integer, String> askedBefore,
                               final Advisor advisor,
                               final boolean worker,
                               final Function<String, StageRun> waiting,
                               final Function<Recorder, StageRun> attempt) {
         final long before = advisor.tokensUsed();
         final Recorder recorder = new Recorder(doc, advisor, attemptId, alreadySpent, grant, exhaustNext,
-                answeredBefore, answeredBy(doc));
+                answeredBefore, askedBefore, answeredBy(doc));
         recorder.worker = worker;
         final StageRun run;
         try {
@@ -423,6 +425,10 @@ public final class Sessions {
         final long attemptId;
         final long alreadySpent;
         final Map<Integer, String> answeredBefore;
+        /// What each turn answered before was recorded as asking, by turn number. A replayed turn keeps it:
+        /// the replay may be told of shortfalls the first asking was not, and a resumed session reads from
+        /// its first turn whether it began as a relearning.
+        final Map<Integer, String> askedBefore;
         final String answeredBy;
         /// Whether this is the worker running a session. In the worker, a session that cannot finish parks
         /// for a person rather than giving up, and runs its held stream in full before it ends.
@@ -447,6 +453,7 @@ public final class Sessions {
                          final Grant grant,
                          final boolean exhaustNext,
                          final Map<Integer, String> answeredBefore,
+                         final Map<Integer, String> askedBefore,
                          final String answeredBy) {
             this.doc = doc;
             this.advisor = advisor;
@@ -457,6 +464,7 @@ public final class Sessions {
             this.tokensBefore = advisor.tokensUsed();
             this.startedMs = clock.millis();
             this.answeredBefore = Map.copyOf(answeredBefore);
+            this.askedBefore = Map.copyOf(askedBefore);
             this.answeredBy = answeredBy;
         }
 
@@ -495,9 +503,19 @@ public final class Sessions {
             // mistaken for a dead one, however long the model took.
             heartbeat();
             Bookkeeping.record(LOGGER, () -> attempts.turn(attemptId, new Attempts.Turn(numbered, exchange.step(),
-                    exchange.candidate(), Question.kindOf(exchange.question()), exchange.question().summary(),
+                    exchange.candidate(), Question.kindOf(exchange.question()),
+                    asked(numbered, exchange),
                     exchange.reply(), answeredBefore.getOrDefault(numbered, answeredBy),
                     exchange.outcome(), exchange.score(), exchange.carried())));
+        }
+
+        /// What a turn is recorded as asking: what it was first recorded as, where it asks the same question
+        /// again in a replay, or what it asks now.
+        private String asked(final int numbered, final Exchange exchange) {
+            final String before = askedBefore.get(numbered);
+            return before != null && Question.identityOf(before).equals(exchange.question().identity())
+                    ? before
+                    : exchange.question().summary();
         }
 
         /// Converts a turn's number in the walk that asked it to its number in the session. A session runs

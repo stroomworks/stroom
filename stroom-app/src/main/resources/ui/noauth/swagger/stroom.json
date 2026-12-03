@@ -25672,6 +25672,10 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "transformLanguage" : {
+            "type" : "string",
+            "enum" : [ "XSLT", "MAPPING" ]
+          },
           "type" : {
             "type" : "string"
           },

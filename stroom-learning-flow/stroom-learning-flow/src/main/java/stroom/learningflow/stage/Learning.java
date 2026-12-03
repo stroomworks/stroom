@@ -252,6 +252,11 @@ public final class Learning {
                 .filter(turn -> turn.answeredBy() != null)
                 .collect(Collectors.toMap(Attempts.Turn::number, Attempts.Turn::answeredBy,
                         (first, second) -> first));
+        // What each answered turn was recorded as asking, which a replay keeps
+        final Map<Integer, String> askedBefore = recorded.turns().stream()
+                .filter(turn -> turn.answer() != null)
+                .collect(Collectors.toMap(Attempts.Turn::number, Attempts.Turn::question,
+                        (first, second) -> first));
         // An improvement cannot be recognised from the bindings: its learner is served, as a relearning's
         // is, but a person asked for it, and it opens with "it is not failing: make it better" rather than
         // with what a stream fell short on. So the session records that it is an improvement, and is
@@ -273,7 +278,7 @@ public final class Learning {
                 return StageRun.refused(doc, learner, gone);
             }
             return sessions.carrying(doc, learner, input, attemptId, recorded.tokensSpent(), recorded.grant(),
-                    recorded.exhaustNext(), answeredBefore, replay, true,
+                    recorded.exhaustNext(), answeredBefore, askedBefore, replay, true,
                     reason -> StageRun.refused(doc, learner, reason),
                     recorder -> improveUnderClaim(doc, learner, incumbent.get(), input, scorecard, accepted,
                             corpusFeed.get(), recorder));
@@ -303,14 +308,14 @@ public final class Learning {
             final String marked = states.relearnReason(learner)
                     .orElse("the learner was marked to learn again");
             return sessions.carrying(doc, learner, input, attemptId, recorded.tokensSpent(), recorded.grant(),
-                    recorded.exhaustNext(), answeredBefore, replay, true,
+                    recorded.exhaustNext(), answeredBefore, askedBefore, replay, true,
                     reason -> emit(doc, new Kept(binding, reason), learner, input, binding, served, List.of()),
                     recorder -> settle(doc, learner, input, scorecard, recorder,
                             relearnUnderClaim(doc, learner, binding, input, scorecard, served, marked,
                                     recorder)));
         }
         return sessions.carrying(doc, learner, input, attemptId, recorded.tokensSpent(), recorded.grant(),
-                recorded.exhaustNext(), answeredBefore, replay, true,
+                recorded.exhaustNext(), answeredBefore, askedBefore, replay, true,
                 reason -> StageRun.refused(doc, learner, reason),
                 recorder -> settle(doc, learner, input, scorecard, recorder,
                         learnAndBind(doc, learner, input, scorecard, recorder)));

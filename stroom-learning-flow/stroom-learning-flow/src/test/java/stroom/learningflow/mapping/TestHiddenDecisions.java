@@ -32,7 +32,7 @@ class TestHiddenDecisions {
 
     @Test
     void aMappingThatDecidesThroughATableIsLeftAlone() {
-        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(), RECORDS)).isEmpty();
+        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(), PROFILE, RECORDS)).isEmpty();
     }
 
     @Test
@@ -46,7 +46,7 @@ class TestHiddenDecisions {
             assertThat(MappingExpressions.read(decision, "records:2", MappingExpressions.Use.VALUE,
                     AiXsltAllowList.hardCoded()).problems()).describedAs(decision).isEmpty();
 
-            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), RECORDS)).describedAs(decision)
+            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, RECORDS)).describedAs(decision)
                     .singleElement().satisfies(problem -> {
                         assertThat(problem.pointer()).isEqualTo("/event/EventDetail~1Authenticate~1Outcome~1Success");
                         assertThat(problem.message()).contains("changes when the field result changes")
@@ -61,7 +61,7 @@ class TestHiddenDecisions {
                 "\"values\": {\n    \"yes\": \"'GRANTED'\",");
         assertThat(json).contains("\"yes\": \"'GRANTED'\"");
 
-        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), RECORDS)).hasSize(1);
+        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, RECORDS)).hasSize(1);
     }
 
     @Test
@@ -71,7 +71,7 @@ class TestHiddenDecisions {
                 "\"EventDetail/Authenticate/Outcome/Description\": \"lower-case($result)\"");
         assertThat(json).contains("lower-case($result)");
 
-        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), RECORDS)).isEmpty();
+        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, RECORDS)).isEmpty();
     }
 
     @Test
@@ -84,7 +84,7 @@ class TestHiddenDecisions {
             final String json = withSuccess("exists(data[@name='result'][normalize-space(@value) = '" + code
                                             + "'])");
 
-            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), sample)).describedAs(code)
+            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, sample)).describedAs(code)
                     .hasSize(1);
         }
     }
@@ -97,7 +97,35 @@ class TestHiddenDecisions {
                     "\"EventDetail/Authenticate/Outcome/Description\": \"" + shortened + "\"");
             assertThat(json).contains(shortened);
 
-            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), RECORDS)).describedAs(shortened)
+            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, RECORDS)).describedAs(shortened)
+                    .isEmpty();
+        }
+    }
+
+    @Test
+    void aDecisionOnARareValueAfterARunOfCommonOnesIsFound() {
+        final List<String> sample = new java.util.ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            sample.add(TestMappingCompiler.fixedWidth("20260921091500", "USER" + (i % 3), "TSO01", "LOGON",
+                    i < 12 || i % 4 != 0
+                            ? "SUCCESS"
+                            : "FAILURE", "OK"));
+        }
+        final String json = withSuccess("string(not(exists(data[@name='result'][normalize-space(@value) = "
+                                        + "'FAILURE'])))");
+
+        assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, sample)).hasSize(1);
+    }
+
+    @Test
+    void partOfACodeIsACopyNotADecision() {
+        for (final String part : List.of("substring-after($action, 'LOG')", "substring($action, 1, 3)")) {
+            final String json = TestMappingCompiler.FIXED_WIDTH.replace(
+                    "\"EventDetail/Authenticate/Outcome/Description\": \"$reason\"",
+                    "\"EventDetail/Authenticate/Outcome/Description\": \"" + part + "\"");
+            assertThat(json).contains(part);
+
+            assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, RECORDS)).describedAs(part)
                     .isEmpty();
         }
     }

@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /// The ways a record's time may be written that Stroom knows, and the work of deciding, from a sample,
@@ -76,7 +77,17 @@ public final class TimeForms {
     /// An offset with or without a colon, in hours alone, or `Z`.
     private static final String ANY_OFFSET = "(Z|[+-]\\d{2}(:?\\d{2})?)";
     /// The zone names a form reads: those that mean one zone only.
-    public static final String NAMED_ZONE = "(UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)";
+    /// The zone names a form reads, in any case: those that mean one fixed offset only. Each is read as that
+    /// offset all year (EST is UTC-5 in summer too), as a system writing a fixed name means it; names such as
+    /// CST, BST or IST, which name more than one zone, are left out.
+    public static final String NAMED_ZONE = "([Uu][Tt][Cc]|[Gg][Mm][Tt]|[Ee][Ss][Tt]|[Ee][Dd][Tt]"
+                                            + "|[Mm][Ss][Tt]|[Mm][Dd][Tt]|[Pp][Ss][Tt]|[Pp][Dd][Tt])";
+    /// The offset each zone name in [#NAMED_ZONE] stands for.
+    private static final Map<String, String> ZONE_OFFSETS = Map.of(
+            "UTC", "+0000", "GMT", "+0000",
+            "EST", "-0500", "EDT", "-0400",
+            "MST", "-0700", "MDT", "-0600",
+            "PST", "-0800", "PDT", "-0700");
     /// The colon of an offset at the end of a time, which a form that drops it takes out before reading.
     private static final String OFFSET_COLON = "([+-]\\d{2}):(\\d{2})$";
 
@@ -92,8 +103,8 @@ public final class TimeForms {
             colonless("yyyy-MM-dd HH:mm:ss[.SSS][ ]XX", DATE + " " + CLOCK + " ?" + ANY_OFFSET),
             // A zone named after the time, only where the name means one zone: others, such as BST or IST,
             // name more than one, and Java reads some of them as a zone the record did not mean
-            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS] z", DATE + "T" + CLOCK + " " + NAMED_ZONE),
-            pattern("yyyy-MM-dd HH:mm:ss[.SSS] z", DATE + " " + CLOCK + " " + NAMED_ZONE),
+            zoneNamed("yyyy-MM-dd'T'HH:mm:ss[.SSS] XX", DATE + "T" + CLOCK + " " + NAMED_ZONE),
+            zoneNamed("yyyy-MM-dd HH:mm:ss[.SSS] XX", DATE + " " + CLOCK + " " + NAMED_ZONE),
             // The forms that read one way of writing the offset only, kept so that a stylesheet compiled
             // with one is still understood; the form above reads whatever they read, and is chosen first
             pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX", DATE + "T" + CLOCK + COLON_OFFSET),
@@ -162,7 +173,12 @@ public final class TimeForms {
                 }
                 readings.add(reading.get());
             }
-            if (readings.size() == times.size() && !all.containsValue(readings)) {
+            // Forms that read every time alike are the same form for this sample, and the first is kept;
+            // but not a form with its day and month swapped, which reads alike only because no day in the
+            // sample is above 12, and reads the next stream's 03/04 as another date
+            if (readings.size() == times.size()
+                && (!all.containsValue(readings) || all.keySet().stream().anyMatch(other ->
+                    all.get(other).equals(readings) && swapped(other.name()).equals(form.name())))) {
                 all.put(form, readings);
             }
         }
@@ -188,6 +204,14 @@ public final class TimeForms {
         }
         if (readers.size() == 1) {
             return Resolution.of(readers.keySet().iterator().next());
+        }
+        // Only day-first and month-first are left: the sample cannot tell them apart (no day above 12). The
+        // reading nearer to when the stream was received wins where that is clear, since a live log's times
+        // lie close to it and a swap moves a date by weeks; otherwise day-first is assumed, as it is for the
+        // feeds this is used on
+        final Optional<Form> dayOrMonth = dayOrMonth(readers, received);
+        if (dayOrMonth.isPresent()) {
+            return Resolution.of(dayOrMonth.get());
         }
         if (readers.isEmpty()) {
             final Optional<String> unreadable = unreadable(times, received);
@@ -230,9 +254,7 @@ public final class TimeForms {
             if (EPOCH_SECONDS.equals(form.name())) {
                 return Optional.of(Instant.ofEpochMilli(Math.round(Double.parseDouble(value) * 1000)));
             }
-            return Optional.of(parse(form.name(), form.dropsOffsetColon()
-                    ? value.replaceFirst(OFFSET_COLON, "$1$2")
-                    : value, reference == null
+            return Optional.of(parse(form.name(), form.prepared(value), reference == null
                     ? Instant.now()
                     : reference));
         } catch (final RuntimeException e) {
@@ -324,12 +346,55 @@ public final class TimeForms {
         return String.join(", ", parts.subList(0, Math.min(SHOWN, parts.size())));
     }
 
+    // Where the forms left are one pattern day-first and the same month-first, the one to settle: the one
+    // whose readings lie nearer to when the stream was received, by more than a day on average, or else the
+    // day-first one
+    private static Optional<Form> dayOrMonth(final Map<Form, List<Instant>> readers, final Instant received) {
+        if (readers.size() != 2) {
+            return Optional.empty();
+        }
+        final List<Form> forms = List.copyOf(readers.keySet());
+        if (!swapped(forms.get(0).name()).equals(forms.get(1).name())) {
+            return Optional.empty();
+        }
+        if (received != null) {
+            final double first = meanDistance(readers.get(forms.get(0)), received);
+            final double second = meanDistance(readers.get(forms.get(1)), received);
+            if (Math.abs(first - second) > Duration.ofDays(1).toMillis()) {
+                return Optional.of(first < second
+                        ? forms.get(0)
+                        : forms.get(1));
+            }
+        }
+        return forms.stream().filter(TimeForms::dayFirst).findFirst();
+    }
+
+    private static double meanDistance(final List<Instant> readings, final Instant received) {
+        return readings.stream()
+                .mapToLong(reading -> Math.abs(Duration.between(received, reading).toMillis()))
+                .average()
+                .orElse(0);
+    }
+
+    private static boolean dayFirst(final Form form) {
+        return form.name().indexOf('d') < form.name().indexOf('M');
+    }
+
+    // A pattern with its day and month swapped, as d/M/yyyy for M/d/yyyy
+    private static String swapped(final String pattern) {
+        return pattern.replace('d', '\u0000').replace('M', 'd').replace('\u0000', 'M');
+    }
+
     private static Form pattern(final String pattern, final String guard) {
-        return new Form(pattern, Pattern.compile(guard), false);
+        return new Form(pattern, Pattern.compile(guard), Preparation.NONE);
     }
 
     private static Form colonless(final String pattern, final String guard) {
-        return new Form(pattern, Pattern.compile(guard), true);
+        return new Form(pattern, Pattern.compile(guard), Preparation.OFFSET_COLON);
+    }
+
+    private static Form zoneNamed(final String pattern, final String guard) {
+        return new Form(pattern, Pattern.compile(guard), Preparation.ZONE_NAME);
     }
 
 
@@ -342,22 +407,47 @@ public final class TimeForms {
     /// @param guard What a time in this form looks like, once its spaces are normalised. The compiled
     ///              stylesheet tests it before calling `format-date`, so that a time in some other form marks
     ///              the record unexpected rather than failing the call.
-    /// @param dropsOffsetColon Whether the colon of an offset at the end of the time is taken out before the
-    ///                         time is read, so that one pattern reads `+05:00` and `+0500` alike.
-    public record Form(String name, Pattern guard, boolean dropsOffsetColon) {
+    /// @param preparation What is done to the time before it is read: nothing, its offset's colon taken out
+    ///                    (so that one pattern reads `+05:00` and `+0500` alike), or its zone name written as
+    ///                    the offset it stands for.
+    public record Form(String name, Pattern guard, Preparation preparation) {
 
         private Form(final String name, final String guard) {
-            this(name, Pattern.compile(guard), false);
+            this(name, Pattern.compile(guard), Preparation.NONE);
         }
 
         /// What the time is given to `format-date` as, in XPath.
         ///
         /// @param time An XPath expression for the time, its spaces normalised.
-        /// @return The expression, with the offset's colon taken out where this form drops it.
+        /// @return The expression, prepared as this form prepares it.
         public String xpathPrepared(final String time) {
-            return dropsOffsetColon
-                    ? "replace(" + time + ", '" + OFFSET_COLON + "', '$1$2')"
-                    : time;
+            return switch (preparation) {
+                case NONE -> time;
+                case OFFSET_COLON -> "replace(" + time + ", '" + OFFSET_COLON + "', '$1$2')";
+                case ZONE_NAME -> {
+                    String prepared = time;
+                    for (final Map.Entry<String, String> zone : new TreeMap<>(ZONE_OFFSETS).entrySet()) {
+                        prepared = "replace(" + prepared + ", ' " + zone.getKey() + "$', ' " + zone.getValue()
+                                   + "', 'i')";
+                    }
+                    yield prepared;
+                }
+            };
+        }
+
+        /// The time as it is given to `format-date`, prepared as [#xpathPrepared] prepares it.
+        String prepared(final String value) {
+            return switch (preparation) {
+                case NONE -> value;
+                case OFFSET_COLON -> value.replaceFirst(OFFSET_COLON, "$1$2");
+                case ZONE_NAME -> {
+                    String prepared = value;
+                    for (final Map.Entry<String, String> zone : ZONE_OFFSETS.entrySet()) {
+                        prepared = prepared.replaceFirst("(?i) " + zone.getKey() + "$", " " + zone.getValue());
+                    }
+                    yield prepared;
+                }
+            };
         }
 
         /// @return The guard as XPath `matches()` takes it, anchored at both ends.
@@ -383,5 +473,19 @@ public final class TimeForms {
         static Resolution problem(final String problem) {
             return new Resolution(null, problem);
         }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// What is done to a time before `format-date` reads it.
+    public enum Preparation {
+        /// Nothing.
+        NONE,
+        /// The colon of an offset at the end is taken out.
+        OFFSET_COLON,
+        /// A zone name at the end is written as the offset it stands for.
+        ZONE_NAME
     }
 }

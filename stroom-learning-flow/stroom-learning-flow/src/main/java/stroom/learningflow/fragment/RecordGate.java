@@ -67,6 +67,9 @@ public final class RecordGate implements ContentHandler {
     private final List<String> skipReasons = new ArrayList<>();
     /// How many elements deep inside a declared skip marker the run is, or zero where it is not in one.
     private int skipping;
+    /// Whether the record being read holds an unexpected marker inside it, and the marker's reason.
+    private boolean nestedUnexpected;
+    private String nestedReason;
     private double totals;
     private String rootUri;
     private String rootLocalName;
@@ -190,6 +193,12 @@ public final class RecordGate implements ContentHandler {
             // Nothing inside the marker is kept; the record falls short as soon as it is seen
             skipping = 1;
             unexpected(DeclaredSkips.reason(atts));
+        } else if (depth > 2 && DeclaredSkips.isUnexpected(uri, localName)) {
+            // A marker written inside an event, in place of the one value it could not give: the whole record
+            // is unexpected, since the event without that value would be served as if it were complete
+            skipping = 1;
+            nestedUnexpected = true;
+            nestedReason = DeclaredSkips.reason(atts);
         } else {
             if (depth == 2) {
                 record = new SimpleEventListBuilder();
@@ -207,7 +216,12 @@ public final class RecordGate implements ContentHandler {
             if (depth == 2) {
                 final List<Event> events = ((SimpleEventList) record.getEventList()).getEvents();
                 record = null;
-                judged(events);
+                if (nestedUnexpected) {
+                    nestedUnexpected = false;
+                    unexpected(nestedReason);
+                } else {
+                    judged(events);
+                }
             }
         }
         depth--;

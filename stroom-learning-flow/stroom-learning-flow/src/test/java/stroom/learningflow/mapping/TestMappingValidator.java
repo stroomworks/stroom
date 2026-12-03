@@ -190,6 +190,10 @@ class TestMappingValidator {
                 .contains("leaving out the offset EST");
         assertThat(validate(FIXED_WIDTH, twoTimes("2024-03-04 10:00:00 EST"))).isEmpty();
         assertThat(validate(cutAtTheWord, twoTimes("2024-03-04 10:00:00 Zeus sshd"))).isEmpty();
+        final String cutAtTheCount = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"substring-before($time, ' -')\" }");
+        assertThat(validate(cutAtTheCount, twoTimes("2024-03-04 10:00:00 -12 bytes"))).describedAs("a count")
+                .isEmpty();
     }
 
     /// Two records whose time field is written as given, with a minute between them.
@@ -198,6 +202,83 @@ class TestMappingValidator {
                 TestMappingCompiler.fixedWidth(time, "ALICE", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"),
                 TestMappingCompiler.fixedWidth(time.replace("10:00:00", "10:01:00"), "BOB", "TSO01", "LOGOFF",
                         "GRANTED", "NORMAL END"));
+    }
+
+    @Test
+    void anExpressionThatFailsOnEveryRecordIsRefusedWithWhy() {
+        final String cast = FIXED_WIDTH.replace("\"EventSource/User/Id\": \"$user\"",
+                "\"EventSource/User/Id\": \"string(xs:integer($user))\"");
+        final String arity = FIXED_WIDTH.replace("\"EventSource/User/Id\": \"$user\"",
+                "\"EventSource/User/Id\": \"normalize-space($user, 1, 2)\"");
+        assertThat(cast).contains("xs:integer");
+        assertThat(arity).contains("normalize-space($user, 1, 2)");
+
+        for (final String json : List.of(cast, arity)) {
+            assertThat(validate(json, TestMappingCompiler.RECORDS)).describedAs(json)
+                    .anySatisfy(problem -> {
+                        assertThat(problem.pointer()).isEqualTo("/event/EventSource~1User~1Id");
+                        assertThat(problem.message()).startsWith("This cannot be evaluated on any record of the "
+                                                                 + "sample: ");
+                    });
+        }
+    }
+
+    @Test
+    void anExpressionBuiltOnAStroomFunctionIsNotRefusedForFailingHere() {
+        // The stand-in gives a string where record-no() gives a number when served
+        final String json = FIXED_WIDTH.replace("\"values\": {", "\"values\": {\n    \"no\": \"stroom:record-no()\",\n"
+                                                + "    \"n\": \"$no + 1\",")
+                .replace("\"EventSource/User/Id\": \"$user\"",
+                        "\"EventSource/User/Id\": \"$user\",\n    \"EventDetail/Description\": \"string($n)\"");
+        assertThat(json).contains("$no + 1").contains("string($n)");
+
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).noneSatisfy(problem -> assertThat(problem.message())
+                .startsWith("This cannot be evaluated"));
+    }
+
+    @Test
+    void aTablesValueThatFailsOnEveryRecordIsRefused() {
+        final String json = FIXED_WIDTH.replace("\"from\": \"$action\"", "\"from\": \"string(xs:integer($action))\"");
+        assertThat(json).contains("xs:integer($action)");
+
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).anySatisfy(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/tables/authAction/from");
+            assertThat(problem.message()).startsWith("This cannot be evaluated on any record of the sample: ");
+        });
+    }
+
+    @Test
+    void anExpressionThatFailsOnSomeRecordsOnlyIsNotRefusedForIt() {
+        final List<String> sample = List.of(
+                TestMappingCompiler.fixedWidth("20260921091500", "123", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"),
+                TestMappingCompiler.fixedWidth("20260921091538", "BOB", "TSO01", "LOGOFF", "GRANTED", "NORMAL END"));
+        final String cast = FIXED_WIDTH.replace("\"EventSource/User/Id\": \"$user\"",
+                "\"EventSource/User/Id\": \"string(xs:integer($user))\"");
+
+        assertThat(validate(cast, sample)).noneSatisfy(problem -> assertThat(problem.message())
+                .startsWith("This cannot be evaluated"));
+    }
+
+    @Test
+    void aKindKeptFromTheMappingBeingReplacedNeedsNoRecordInThisSample() {
+        // Learned from an earlier stream's CHGPASS records; this stream's sample holds none
+        final String json = FIXED_WIDTH
+                .replace("    \"EventDetail/Authenticate/Action\": \"$authAction\",\n", "")
+                .replaceFirst("\n}\\s*$", java.util.regex.Matcher.quoteReplacement(",\n  \"kinds\": ["
+                        + "{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                        + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                        + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHGPASS'\", "
+                        + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\"}}]\n}\n"));
+        assertThat(json).contains("passwordChange")
+                .doesNotContain("\"EventDetail/Authenticate/Action\": \"$authAction\",");
+        final Mapping mapping = TestMappingCompiler.mapping(json);
+
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).anySatisfy(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/kinds/1/when");
+            assertThat(problem.message()).startsWith("No record of the sample is of this kind");
+        });
+        assertThat(MappingValidator.validate(mapping, PROFILE, AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS,
+                null, MappingValidator.kindTests(mapping))).isEmpty();
     }
 
     @Test
@@ -212,17 +293,18 @@ class TestMappingValidator {
     }
 
     @Test
-    void timesTheSampleCannotSettleAreReportedOnTime() {
+    void timesThatDoNotTellDayFromMonthAreReadDayFirstUnlessThePatternSaysOtherwise() {
         final List<String> sample = List.of(
                 TestMappingCompiler.fixedWidth("01/09/2026 10:00:00", "A", "TSO01", "LOGON", "GRANTED", "OK"),
                 TestMappingCompiler.fixedWidth("02/09/2026 10:00:00", "B", "TSO01", "LOGON", "GRANTED", "OK"));
 
-        assertThat(validate(FIXED_WIDTH, sample)).singleElement().satisfies(problem -> {
-            assertThat(problem.pointer()).isEqualTo("/time");
-            assertThat(problem.message()).contains("can be read more than one way");
-        });
-        assertThat(validate(FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
-                "\"time\": { \"from\": \"$time\", \"pattern\": \"d/M/yyyy H:mm:ss\" }"), sample)).isEmpty();
+        assertThat(validate(FIXED_WIDTH, sample)).isEmpty();
+        assertThat(MappingValidator.settled(TestMappingCompiler.mapping(FIXED_WIDTH), sample, null).time().pattern())
+                .isEqualTo("d/M/yyyy H:mm:ss");
+        assertThat(MappingValidator.settled(TestMappingCompiler.mapping(FIXED_WIDTH.replace(
+                "\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"$time\", \"pattern\": \"M/d/yyyy H:mm:ss\" }")), sample, null)
+                .time().pattern()).isEqualTo("M/d/yyyy H:mm:ss");
     }
 
     @Test

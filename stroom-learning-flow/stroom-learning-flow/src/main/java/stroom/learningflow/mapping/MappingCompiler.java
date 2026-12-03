@@ -67,7 +67,7 @@ public final class MappingCompiler {
     private static final String XSI = "http://www.w3.org/2001/XMLSchema-instance";
     private static final String INDENT = "  ";
     /// A field a record names with `[@name='…']` or `[@key='…']`, which "remaining" leaves out.
-    private static final Pattern NAMED = Pattern.compile("@(?:name|key)\\s*=\\s*(['\"])(.*?)\\1");
+    private static final Pattern NAMED = Pattern.compile("@(?:name|key)\\s*(?:=|eq)\\s*(['\"])(.*?)\\1");
 
     private MappingCompiler() {
     }
@@ -189,7 +189,7 @@ public final class MappingCompiler {
             written.put(Mapping.TIME_PATH, Slot.of("$" + TIME));
             variables.put(Mapping.TIME_PATH, TIME);
         }
-        final Node tree = tree(written, profile);
+        final Node tree = tree(written, profile, mapping);
         final List<String> used = new ArrayList<>();
         for (final String table : mapping.tables().keySet()) {
             if (uses(event, table)) {
@@ -197,7 +197,7 @@ public final class MappingCompiler {
             }
         }
         if (used.isEmpty() && mapping.time() == null) {
-            write(tree, variables, in, out);
+            write(tree, variables, profile, in, out);
             return;
         }
         out.append(in).append("<xsl:choose>\n");
@@ -223,7 +223,7 @@ public final class MappingCompiler {
                     .append(in).append(INDENT).append("</xsl:when>\n");
         }
         out.append(in).append(INDENT).append("<xsl:otherwise>\n");
-        write(tree, variables, in + INDENT.repeat(2), out);
+        write(tree, variables, profile, in + INDENT.repeat(2), out);
         out.append(in).append(INDENT).append("</xsl:otherwise>\n")
                 .append(in).append("</xsl:choose>\n");
     }
@@ -241,19 +241,39 @@ public final class MappingCompiler {
 
     /// @return Whether an event uses a table, as `$name` in an expression or `{$name}` in a path.
     private static boolean uses(final Map<String, Slot> event, final String table) {
-        final Pattern reference = Pattern.compile("\\$" + Pattern.quote(table) + "(?![\\w.-])");
-        for (final Map.Entry<String, Slot> slot : event.entrySet()) {
-            if (reference.matcher(slot.getKey()).find()
-                || (!slot.getValue().isRemaining() && reference.matcher(slot.getValue().expression()).find())) {
-                return true;
-            }
-        }
-        return false;
+        return Mapping.refersTo(event, table);
     }
 
     /// Writes an element and everything below it, leaving out each leaf whose value is empty.
+    /// Whether a child must be written in its parent: one the schema requires there, or one of a choice it
+    /// requires (EventSource's Device or Door). An element chosen by a table, or the child of one, is taken
+    /// as required, since which element it will be is not known here.
+    private static boolean required(final Node parent, final Node child, final TargetProfile profile) {
+        if (TargetProfile.isChosen(parent.name) || TargetProfile.isChosen(child.name)) {
+            return true;
+        }
+        return profile.requiredChildren(parent.name).contains(child.name)
+               || profile.requiredChoices(parent.name).stream().anyMatch(choice -> choice.contains(child.name));
+    }
+
+    /// The XPath test that any value below a node is written.
+    private static String anyOf(final Node node, final Map<String, String> slots) {
+        final List<String> tests = new ArrayList<>();
+        collect(node, slots, tests);
+        return String.join(" or ", tests);
+    }
+
+    private static void collect(final Node node, final Map<String, String> slots, final List<String> tests) {
+        if (node.path != null) {
+            tests.add("$" + slots.get(node.path) + " != ''");
+        }
+        node.attributes.values().forEach(path -> tests.add("$" + slots.get(path) + " != ''"));
+        node.children.values().forEach(child -> collect(child, slots, tests));
+    }
+
     private static void write(final Node node,
                               final Map<String, String> slots,
+                              final TargetProfile profile,
                               final String in,
                               final StringBuilder out) {
         final boolean chosen = TargetProfile.isChosen(node.name);
@@ -280,8 +300,16 @@ public final class MappingCompiler {
                             .append("\"/></").append(child.name).append('>');
                 }
                 out.append("</xsl:if>\n");
+            } else if (required(node, child, profile)) {
+                // Required where it is, so written even when everything below it is empty: an empty element
+                // whose children are all optional is valid, and leaving it out is not
+                write(child, slots, profile, in + INDENT, out);
             } else {
-                write(child, slots, in + INDENT, out);
+                // An optional parent is written only where something below it is, so that an event whose
+                // values for it are all empty does not carry an empty element
+                out.append(in).append(INDENT).append("<xsl:if test=\"").append(anyOf(child, slots)).append("\">\n");
+                write(child, slots, profile, in + INDENT + INDENT, out);
+                out.append(in).append(INDENT).append("</xsl:if>\n");
             }
         }
         if (node.path != null) {
@@ -294,7 +322,7 @@ public final class MappingCompiler {
     }
 
     /// Builds the event's elements from the mapping's paths, each element's children in schema order.
-    private static Node tree(final Map<String, Slot> slots, final TargetProfile profile) {
+    private static Node tree(final Map<String, Slot> slots, final TargetProfile profile, final Mapping mapping) {
         final Node event = new Node(profile.record(), null);
         for (final String path : slots.keySet()) {
             Node node = event;
@@ -312,21 +340,41 @@ public final class MappingCompiler {
                 }
             }
         }
-        order(event, profile);
+        order(event, profile, mapping);
         return event;
     }
 
-    /// Puts each element's children in the order its schema requires; an element chosen by a table, whose
-    /// name is not known until it runs, keeps the place it was written in after the others.
-    private static void order(final Node node, final TargetProfile profile) {
-        if (!TargetProfile.isChosen(node.name)) {
-            final List<String> order = profile.childOrder(node.name);
-            final List<Map.Entry<String, Node>> children = new ArrayList<>(node.children.entrySet());
-            children.sort((a, b) -> Integer.compare(position(order, a.getKey()), position(order, b.getKey())));
-            node.children.clear();
-            children.forEach(child -> node.children.put(child.getKey(), child.getValue()));
+    /// Puts each element's children in the order its schema requires. An element chosen by a table, whose
+    /// name is not known until it runs, takes the place of the earliest element its table can give, and its
+    /// own children are put in the order of the first of those.
+    private static void order(final Node node, final TargetProfile profile, final Mapping mapping) {
+        final List<String> order = profile.childOrder(TargetProfile.isChosen(node.name)
+                ? choices(node.name, mapping).stream().findFirst().orElse(node.name)
+                : node.name);
+        final List<Map.Entry<String, Node>> children = new ArrayList<>(node.children.entrySet());
+        children.sort((a, b) -> Integer.compare(position(order, a.getKey(), mapping),
+                position(order, b.getKey(), mapping)));
+        node.children.clear();
+        children.forEach(child -> node.children.put(child.getKey(), child.getValue()));
+        node.children.values().forEach(child -> order(child, profile, mapping));
+    }
+
+    /// The elements a chosen step's table can give, e.g. Deny and Permit for `{$verdict}`.
+    private static List<String> choices(final String step, final Mapping mapping) {
+        final Table table = mapping.tables().get(step.substring(2, step.length() - 1));
+        return table == null
+                ? List.of()
+                : List.copyOf(new LinkedHashSet<>(table.rows().values()));
+    }
+
+    private static int position(final List<String> order, final String name, final Mapping mapping) {
+        if (TargetProfile.isChosen(name)) {
+            return choices(name, mapping).stream()
+                    .mapToInt(choice -> position(order, choice))
+                    .min()
+                    .orElse(Integer.MAX_VALUE);
         }
-        node.children.values().forEach(child -> order(child, profile));
+        return position(order, name);
     }
 
     private static int position(final List<String> order, final String name) {
@@ -365,7 +413,10 @@ public final class MappingCompiler {
         for (final Map.Entry<String, String> row : table.rows().entrySet()) {
             final String test = switch (table.match()) {
                 case EQUALS -> from + " = " + literal(row.getKey());
-                case CONTAINS -> "contains(" + from + ", " + literal(row.getKey()) + ")";
+                // An empty code matches an empty value only: contains() with it would match every value
+                case CONTAINS -> row.getKey().isEmpty()
+                        ? from + " = ''"
+                        : "contains(" + from + ", " + literal(row.getKey()) + ")";
             };
             chain.append("if (").append(test).append(") then ").append(literal(row.getValue())).append(" else ");
         }
@@ -378,6 +429,10 @@ public final class MappingCompiler {
         final Set<String> named = new LinkedHashSet<>();
         final List<String> expressions = new ArrayList<>(mapping.values().values());
         mapping.tables().values().forEach(table -> expressions.add(table.from()));
+        // The time is written in TimeCreated, so its field is not one of those remaining
+        if (mapping.time() != null) {
+            expressions.add(mapping.time().from());
+        }
         final List<Slot> slots = new ArrayList<>(mapping.event().values());
         mapping.kinds().forEach(kind -> {
             slots.addAll(kind.event().values());

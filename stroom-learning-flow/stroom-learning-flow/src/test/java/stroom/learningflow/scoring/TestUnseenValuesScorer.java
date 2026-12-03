@@ -153,6 +153,19 @@ class TestUnseenValuesScorer {
     }
 
     @Test
+    void aContainsTableWithARowTheMarkerHoldsIsLeftUnjudgedRatherThanFailed() {
+        // "EN" is in the marker, so the marker would be taken for that row; the table cannot be tested this way
+        final String json = MAPPING.replace("\"from\": \"$result\",", "\"from\": \"$result\", \"match\": \"contains\",")
+                .replace("\"DENIED\": \"false\"", "\"EN\": \"false\"");
+        assertThat(json).contains("\"match\": \"contains\"").contains("\"EN\": \"false\"");
+
+        final Score score = score(compiled(json)).orElseThrow();
+
+        assertThat(score.diagnostics()).isEmpty();
+        assertThat(score.value()).isEqualTo(1.0);
+    }
+
+    @Test
     void aStylesheetEditedByHandSinceItWasCompiledFails() {
         // Edited to give an unseen action a meaning, where its mapping relearns
         final String edited = compiled(MAPPING).replace(" else ()\"/>", " else 'Logon'\"/>");

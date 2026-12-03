@@ -139,6 +139,17 @@ class TestMappingCompiler {
     }
 
     @Test
+    void aZoneNamedTimeIsReadAsItsFixedOffsetWhenServed() {
+        final List<String> sample = List.of(
+                fixedWidth("2024-07-04 10:00:00 EST", "ALICE", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"),
+                fixedWidth("2024-07-04 10:05:00 pdt", "BOB", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));
+        final String stylesheet = compile(FIXED_WIDTH, sample);
+
+        assertThat(run(stylesheet, sample.get(0))).contains("<TimeCreated>2024-07-04T15:00:00.000Z</TimeCreated>");
+        assertThat(run(stylesheet, sample.get(1))).contains("<TimeCreated>2024-07-04T17:05:00.000Z</TimeCreated>");
+    }
+
+    @Test
     void aTimeWithNoOffsetIsReadInTheStreamsResolvedTimeZone() {
         final StreamFacts london = new StreamFacts(1L, "FEED", "Raw Events", FACTS.receivedMs(),
                 Map.of("System", "Mainframe", "ResolvedTimeZone", "Europe/London"));
@@ -251,6 +262,106 @@ class TestMappingCompiler {
         assertThat(run(stylesheet, netfilter("FW-IN-DROP:"))).contains("<Deny>").contains("<IPAddress>198.51.100.23<");
         assertThat(run(stylesheet, netfilter("IN-ECHO:"))).contains("<Permit>");
         assertThat(run(stylesheet, netfilter("FW-OUT-REJECT:"))).contains("Unexpected").doesNotContain("<Permit>");
+    }
+
+    @Test
+    void anEmptyContainsRowMatchesAnEmptyValueOnlyNotEveryValue() {
+        final String mapping = """
+                {
+                  "input": "records:2",
+                  "record": "record",
+                  "values": { "rule": "data[@name='rule']/@value", "src": "data[@name='SRC']/@value" },
+                  "tables": {
+                    "verdict": { "from": "$rule", "match": "contains",
+                                 "rows": { "DROP": "Deny", "": "Permit" } }
+                  },
+                  "time": { "from": "data[@name='time']/@value" },
+                  "event": {
+                    "EventSource/System/Name": "'netfilter'",
+                    "EventSource/System/Environment": "'Production'",
+                    "EventSource/Generator": "'netfilter'",
+                    "EventSource/Device/HostName": "'fw01'",
+                    "EventDetail/TypeId": "$rule",
+                    "EventDetail/Network/{$verdict}/Source/Device/IPAddress": "$src"
+                  }
+                }
+                """;
+        final String stylesheet = compile(mapping, List.of(netfilter("FW-IN-DROP:"), netfilter("")));
+
+        assertThat(run(stylesheet, netfilter(""))).contains("<Permit>");
+        assertThat(run(stylesheet, netfilter("FW-OUT-REJECT:"))).contains("Unexpected").doesNotContain("<Permit>");
+        assertThat(Mapping.containsCode("FW-OUT-REJECT:", "")).isFalse();
+        assertThat(Mapping.containsCode("", "")).isTrue();
+    }
+
+    @Test
+    void remainingFieldsLeaveOutTheTimeAndFieldsNamedWithEq() {
+        final String mapping = """
+                {
+                  "input": "records:2",
+                  "record": "record",
+                  "values": { "src": "data[@name eq 'SRC']/@value" },
+                  "time": { "from": "data[@name='time']/@value" },
+                  "event": {
+                    "EventSource/System/Name": "'netfilter'",
+                    "EventSource/System/Environment": "'Production'",
+                    "EventSource/Generator": "'netfilter'",
+                    "EventSource/Device/HostName": "'fw01'",
+                    "EventDetail/TypeId": "'packet'",
+                    "EventDetail/Description": { "remaining": "data" },
+                    "EventDetail/Network/Deny/Source/Device/IPAddress": "$src"
+                  }
+                }
+                """;
+        final String output = run(compile(mapping, List.of(netfilter("FW-IN-DROP:"))), netfilter("FW-IN-DROP:"));
+
+        assertThat(output).contains("<Description>rule=FW-IN-DROP:</Description>");
+    }
+
+    @Test
+    void aParentWhoseValuesAreAllEmptyIsNotWritten() {
+        final String json = FIXED_WIDTH.replace("\"EventSource/User/Id\": \"$user\"",
+                "\"EventSource/User/Id\": \"$user\",\n    \"EventSource/Client/HostName\": \"$reason\"");
+        assertThat(json).contains("EventSource/Client/HostName");
+        final String stylesheet = compile(json);
+
+        assertThat(run(stylesheet, RECORDS.getFirst())).contains("<Client>");
+        assertThat(run(stylesheet, fixedWidth("20260921091500", "ALICE", "TSO01", "LOGON", "GRANTED", "")))
+                .doesNotContain("<Client").contains("<User>");
+    }
+
+    @Test
+    void aParentTheSchemaRequiresIsWrittenEvenWhenItsValuesAreEmpty() {
+        // EventSource must hold Device or Door, and every child of Device is optional, so an empty Device is
+        // valid where leaving it out is not
+        final String output = run(compile(), fixedWidth("20260921091500", "ALICE", "", "LOGON", "GRANTED",
+                "PASSWORD OK"));
+
+        assertThat(output).containsPattern("<Device\\s*/>|<Device>\\s*</Device>");
+    }
+
+    @Test
+    void anElementChosenByATableTakesItsPlaceInSchemaOrder() {
+        // Device comes before User in EventSource; chosen by a table, it used to be written after it
+        final String json = FIXED_WIDTH
+                .replace("\"tables\": {", "\"tables\": {\n    \"where\": { \"from\": \"$result\", "
+                                          + "\"rows\": { \"GRANTED\": \"Device\", \"DENIED\": \"Device\" } },")
+                .replace("\"EventSource/Device/HostName\"", "\"EventSource/{$where}/HostName\"");
+        assertThat(json).contains("{$where}");
+
+        final String output = run(compile(json), RECORDS.getFirst());
+
+        assertThat(output.indexOf("<Device>")).isPositive().isLessThan(output.indexOf("<User>"));
+    }
+
+    @Test
+    void aNameInsideAQuotedStringIsNotAUseOfTheTable() {
+        assertThat(Mapping.refersTo(Map.of("EventDetail/Description", Mapping.Slot.of("concat('$granted', ' ok')")),
+                "granted")).isFalse();
+        assertThat(Mapping.refersTo(Map.of("EventDetail/Description", Mapping.Slot.of("concat($granted, ' ok')")),
+                "granted")).isTrue();
+        assertThat(Mapping.refersTo(Map.of("EventDetail/Network/{$granted}/Port", Mapping.Slot.of("'1'")),
+                "granted")).isTrue();
     }
 
     @Test

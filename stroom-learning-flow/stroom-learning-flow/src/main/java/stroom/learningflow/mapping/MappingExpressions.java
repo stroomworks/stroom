@@ -254,8 +254,7 @@ public final class MappingExpressions {
                 // A predicate on nodes says which node to read. A predicate on a literal or a sequence of
                 // literals, as in ('Logon'[$event = 'CONNECT'], 'Logoff')[1], chooses a value instead, which is
                 // a decision
-                visit(filter.getFilter(), within || !(filter.getBase() instanceof Literal
-                                                       || filter.getBase() instanceof Block));
+                visit(filter.getFilter(), within || !choosesALiteral(filter.getBase()));
                 return;
             }
             for (final Operand operand : expression.operands()) {
@@ -322,6 +321,25 @@ public final class MappingExpressions {
         }
 
         // Whether an operand is a string literal, or a sequence holding one, such as ('CONNECT', 'X')
+        // Whether a predicate on this base would choose a literal rather than say which node to read: a
+        // literal, or a sequence holding one, such as ('Logon'[…], 'Logoff'). A sequence of paths, such as
+        // (data[@name='a'], data[@name='b'])[@value != ''], chooses among nodes, which is reading
+        private static boolean choosesALiteral(final Expression base) {
+            if (base instanceof Literal) {
+                return true;
+            }
+            if (base instanceof final Block block) {
+                for (final Operand child : block.operands()) {
+                    final Expression expression = child.getChildExpression();
+                    if (holdsString(expression) || expression instanceof Literal
+                        || (expression instanceof final FilterExpression filter && choosesALiteral(filter.getBase()))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private static boolean holdsString(final Expression operand) {
             if (operand instanceof StringLiteral) {
                 return true;

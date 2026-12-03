@@ -132,6 +132,10 @@ public final class Records {
         private final List<String> unexpected = new ArrayList<>();
         private int depth;
         private int records;
+        /// Whether the element at depth 2 being read was counted as a record, rather than being a marker.
+        private boolean inRecord;
+        /// Whether the record being counted holds an unexpected marker inside it.
+        private boolean nestedUnexpected;
         private int skips;
 
         @Override
@@ -141,6 +145,7 @@ public final class Records {
                                  final Attributes attributes) {
             depth++;
             if (depth == 2) {
+                inRecord = false;
                 // A declared skip stands in place of an event but is not one. It is counted separately, so
                 // that the completeness check can add the two together and a reviewer can see both.
                 if (DeclaredSkips.isMarker(uri, localName)) {
@@ -156,7 +161,17 @@ public final class Records {
                             : reason);
                 } else {
                     records++;
+                    inRecord = true;
+                    nestedUnexpected = false;
                 }
+            } else if (depth > 2 && inRecord && !nestedUnexpected && DeclaredSkips.isUnexpected(uri, localName)) {
+                // A marker inside an event makes the whole record unexpected, as the record gate treats it
+                nestedUnexpected = true;
+                records--;
+                final String reason = DeclaredSkips.reason(attributes);
+                unexpected.add(reason == null
+                        ? "no reason given"
+                        : reason);
             }
         }
 

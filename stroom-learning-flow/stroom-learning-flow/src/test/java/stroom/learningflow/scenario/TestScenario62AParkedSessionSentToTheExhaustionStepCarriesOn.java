@@ -134,6 +134,10 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
                 .describedAs(String.valueOf(finished.decision())).isEqualTo(AttemptStatus.PROMOTED);
         assertThat(finished.exhaustNext()).describedAs("taken, and the row closed").isFalse();
         assertThat(finished.turns()).extracting(Turn::kind).contains(QuestionKind.ADMIT);
+        assertThat(finished.turns().getFirst().question())
+                .describedAs("a replayed turn keeps what it was first recorded as asking, so a later resume still "
+                             + "reads the session as a first learning")
+                .doesNotContain("shortfall(s)");
         assertThat(finished.turns()).filteredOn(turn -> turn.kind() == QuestionKind.CONFIGURE
                                                         && turn.question().contains("XSLTFilter"))
                 .describedAs("the transform was asked once, in round one").hasSize(1);
@@ -229,6 +233,10 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
                                                         && turn.question().contains("XSLTFilter"))
                 .describedAs("the second candidate was never asked for").hasSize(1);
         assertThat(finished.turns()).extracting(Turn::kind).contains(QuestionKind.ADMIT);
+        assertThat(finished.turns().getFirst().question())
+                .describedAs("a replayed turn keeps what it was first recorded as asking, so a later resume still "
+                             + "reads the session as a first learning")
+                .doesNotContain("shortfall(s)");
     }
 
     /// Builds the demo document with a flow using the given transform step, and a sample holding the header

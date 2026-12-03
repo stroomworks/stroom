@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /// A learned mapping: what a model writes in place of a stylesheet, and what [MappingCompiler] turns into
 /// one.
@@ -78,6 +79,8 @@ public record Mapping(Input input,
 
     /// The path in the event that [#time] fills.
     public static final String TIME_PATH = "EventTime/TimeCreated";
+    /// A string literal in an expression, in either kind of quotes.
+    private static final Pattern QUOTED = Pattern.compile("'[^']*'|\"[^\"]*\"");
 
     /// @param time The time, with how it is written settled.
     /// @return This mapping with that time.
@@ -150,6 +153,38 @@ public record Mapping(Input input,
     }
 
 
+    /// Whether an event uses a table or value, as `$name` in an expression or `{$name}` in a path. A `$name`
+    /// inside a quoted string is text, not a use.
+    ///
+    /// @param event An event's paths and what each holds.
+    /// @param name  The table's or value's name.
+    /// @return True if any path or expression refers to it.
+    public static boolean refersTo(final Map<String, Slot> event, final String name) {
+        final Pattern reference = Pattern.compile("\\$" + Pattern.quote(name) + "(?![\\w.-])");
+        for (final Map.Entry<String, Slot> slot : event.entrySet()) {
+            if (reference.matcher(slot.getKey()).find()
+                || (!slot.getValue().isRemaining()
+                    && reference.matcher(QUOTED.matcher(slot.getValue().expression()).replaceAll("''")).find())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether a value matches a `contains` row's code. An empty code matches an empty value only, since
+    /// every value contains the empty string, and a row meant for records whose field is empty would
+    /// otherwise give every value, seen or not, that row's meaning.
+    ///
+    /// @param value The value the table reads.
+    /// @param code  The row's code.
+    /// @return True if the row matches.
+    public static boolean containsCode(final String value, final String code) {
+        return code.isEmpty()
+                ? value.isEmpty()
+                : value.contains(code);
+    }
+
+
     // --------------------------------------------------------------------------------
 
 
@@ -157,7 +192,7 @@ public record Mapping(Input input,
     public enum Match {
         /// The value equals the row's code.
         EQUALS,
-        /// The value contains the row's code.
+        /// The value contains the row's code; an empty code matches an empty value only.
         CONTAINS
     }
 

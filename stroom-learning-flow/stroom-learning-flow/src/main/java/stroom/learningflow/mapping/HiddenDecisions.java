@@ -46,8 +46,8 @@ final class HiddenDecisions {
 
     /// The most records changed, so that the check costs a bounded number of evaluations.
     private static final int MOST_DOCUMENTS = 30;
-    /// The most times one field is changed, across the documents and the records of each.
-    private static final int MOST_TRIES = 10;
+    /// The most times one field is changed for each value it holds, across the documents and their records.
+    private static final int MOST_TRIES = 3;
     private static final Pattern NUMBERED = Pattern.compile("\\[\\d+]");
     /// A code: a word that starts with a letter, and may hold digits, spaces, `_` and `-`.
     private static final Pattern CODE = Pattern.compile("\\p{L}[\\p{L}\\p{N} _-]{0,31}");
@@ -60,9 +60,10 @@ final class HiddenDecisions {
     /// Finds the values that decide on a code without a table.
     ///
     /// @param mapping A mapping that has passed every other check against the sample.
+    /// @param profile The target schema's profile, to know which elements hold a yes or no.
     /// @param sample  The sample's documents.
     /// @return One problem per slot found.
-    static List<MappingProblem> find(final Mapping mapping, final List<String> sample) {
+    static List<MappingProblem> find(final Mapping mapping, final TargetProfile profile, final List<String> sample) {
         final MappingProbe probe = new MappingProbe(mapping);
         final List<String> documents = sample.subList(0, Math.min(MOST_DOCUMENTS, sample.size()));
         final Map<String, List<String>> values = UndecidedOutcomes.values(documents);
@@ -71,16 +72,20 @@ final class HiddenDecisions {
         for (final String document : documents) {
             final List<XdmNode> records = probe.records(document);
             final List<MappingProbe.Read> before = records.stream().map(probe::read).toList();
-            for (final String path : Leaves.fields(document).keySet()) {
+            final Map<String, String> fields = Leaves.fields(document);
+            for (final Map.Entry<String, String> leaf : fields.entrySet()) {
+                final String path = leaf.getKey();
+                final String original = leaf.getValue().strip();
                 final String field = NUMBERED.matcher(path).replaceAll("");
                 if (!codes(values.getOrDefault(field, List.of()))) {
                     continue;
                 }
-                // A field's experiment is repeated over a few records only, not every record of a document
-                // given whole, or the cost would grow with the square of the document's records. A decision
-                // shows on any record whose event reads the field, so a record left out can only hide one
-                // that shows on no other, never report one that is not there
-                if (tried.merge(field, 1, Integer::sum) > MOST_TRIES) {
+                // A field's experiment is repeated over a few records for each value it holds, not every
+                // record of a document given whole, or the cost would grow with the square of the document's
+                // records. Trying each value matters: a decision such as not(…[@value = 'FAILURE']) shows only
+                // when the value it tests is the one changed
+                final String tryKey = field + "=" + original.toLowerCase(Locale.ROOT);
+                if (tried.merge(tryKey, 1, Integer::sum) > MOST_TRIES) {
                     continue;
                 }
                 final Optional<String> changed = Leaves.withField(document, path, MarkerScorer.MARKER);
@@ -98,7 +103,7 @@ final class HiddenDecisions {
                         // A kind decides on the field, which is what kinds are for
                         continue;
                     }
-                    decided(mapping, probe, was, now)
+                    decided(mapping, profile, probe, was, now, original)
                             .forEach(slot -> found.putIfAbsent(slot, UndecidedOutcomes.name(field)));
                 }
             }
@@ -117,9 +122,11 @@ final class HiddenDecisions {
 
     /// The pointers of the slots, reading no table, whose value the change altered but did not copy.
     private static List<String> decided(final Mapping mapping,
+                                        final TargetProfile profile,
                                         final MappingProbe probe,
                                         final MappingProbe.Read was,
-                                        final MappingProbe.Read now) {
+                                        final MappingProbe.Read now,
+                                        final String original) {
         final List<String> decided = new ArrayList<>();
         final Map<String, Slot> event = probe.eventOf(now.kind());
         final int kind = now.kind();
@@ -133,7 +140,9 @@ final class HiddenDecisions {
             final String after = probe.evaluate(slot.expression(), now.record(), now.bound())
                     .map(MappingProbe::string)
                     .orElse(null);
-            if (before != null && after != null && !before.equals(after) && !copied(after)) {
+            final boolean yesOrNo = profile.isBoolean(path.substring(path.lastIndexOf('/') + 1));
+            if (before != null && after != null && !before.equals(after)
+                && !copied(before, after, original, yesOrNo)) {
                 decided.add(pointer(mapping, kind, path));
             }
         });
@@ -151,20 +160,30 @@ final class HiddenDecisions {
         return distinct <= MOST_CODES && distinct < values.size();
     }
 
-    /// Whether a value changed by the marker came from it: it holds the marker, or its characters all appear,
-    /// in order, in the marker, as a shortened or filtered copy does (`substring`, digits taken out). What a
-    /// decision writes, such as `true`, `false` or a word, shares no such run with the marker.
-    private static boolean copied(final String value) {
-        if (UndecidedOutcomes.marked(value)) {
+    /// Whether a value the marker changed came from the field: it holds the marker, or it is part of the
+    /// field's text both before and after (`substring`, `substring-after`, digits taken out), its characters
+    /// all in order in the field's value before and in the marker after. What a decision writes, such as
+    /// `true`, `false` or a word, is not part of the field's text. An empty result is a copy of nothing only
+    /// where the element does not hold a yes or no: an empty yes-or-no is read as yes.
+    private static boolean copied(final String before,
+                                  final String after,
+                                  final String original,
+                                  final boolean yesOrNo) {
+        if (UndecidedOutcomes.marked(after)) {
             return true;
         }
-        final String upper = value.strip().toUpperCase(Locale.ROOT);
-        if (upper.isEmpty()) {
-            return false;
-        }
+        final boolean derived = within(after, MarkerScorer.MARKER) && within(before, original);
+        return after.isBlank()
+                ? derived && !yesOrNo
+                : derived;
+    }
+
+    /// Whether each character of a value appears, in order, in another, ignoring case.
+    private static boolean within(final String value, final String in) {
+        final String upper = in.toUpperCase(Locale.ROOT);
         int at = 0;
-        for (final char c : upper.toCharArray()) {
-            at = MarkerScorer.MARKER.indexOf(c, at);
+        for (final char c : value.strip().toUpperCase(Locale.ROOT).toCharArray()) {
+            at = upper.indexOf(c, at);
             if (at < 0) {
                 return false;
             }

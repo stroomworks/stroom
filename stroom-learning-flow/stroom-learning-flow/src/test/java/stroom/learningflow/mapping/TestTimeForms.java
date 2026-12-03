@@ -72,11 +72,17 @@ class TestTimeForms {
     }
 
     @Test
-    void aZoneNameThatMeansOneZoneIsRead() {
-        assertThat(resolve("2024-03-04 10:00:00 EST").form().name()).isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS] z");
-        assertThat(read("yyyy-MM-dd HH:mm:ss[.SSS] z", "2024-03-04 10:00:00 EST")).isEqualTo("2024-03-04T15:00:00Z");
-        assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS] z", "2024-03-04T10:00:00 UTC")).isEqualTo("2024-03-04T10:00:00Z");
+    void aZoneNameThatMeansOneOffsetIsReadAsThatOffsetAllYear() {
+        final String zoned = "yyyy-MM-dd HH:mm:ss[.SSS] XX";
+        assertThat(resolve("2024-03-04 10:00:00 EST").form().name()).isEqualTo(zoned);
+        assertThat(read(zoned, "2024-03-04 10:00:00 EST")).isEqualTo("2024-03-04T15:00:00Z");
+        assertThat(read(zoned, "2024-07-04 10:00:00 EST")).describedAs("EST is UTC-5 in summer too")
+                .isEqualTo("2024-07-04T15:00:00Z");
+        assertThat(read(zoned, "2024-07-04 10:00:00 MST")).isEqualTo("2024-07-04T17:00:00Z");
+        assertThat(read(zoned, "2024-03-04 10:00:00 utc")).isEqualTo("2024-03-04T10:00:00Z");
+        assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS] XX", "2024-03-04T10:00:00 PDT")).isEqualTo("2024-03-04T17:00:00Z");
         assertThat(resolve("2024-07-04 10:00:00 BST").form()).describedAs("BST names more than one zone").isNull();
+        assertThat(resolve("2024-07-04 10:00:00 CST").form()).describedAs("so does CST").isNull();
     }
 
     @Test
@@ -114,20 +120,34 @@ class TestTimeForms {
     }
 
     @Test
+    void aSampleWhoseEveryDayIsItsMonthTakesTheModelsChoiceWhereItGaveOne() {
+        assertThat(TimeForms.resolve(List.of("03/03/2026 10:00:00"), RECEIVED_MS, "M/d/yyyy H:mm:ss").form()
+                .name()).isEqualTo("M/d/yyyy H:mm:ss");
+    }
+
+    @Test
     void aDayOverTwelveSettlesTheOrderOfDayAndMonth() {
         assertThat(resolve("01/09/2026 10:00:00", "21/09/2026 10:00:00").form().name())
                 .isEqualTo("d/M/yyyy H:mm:ss");
     }
 
     @Test
-    void aSampleThatCannotSettleDayAndMonthIsPutToTheModelWithBothReadings() {
-        final Resolution resolution = resolve("01/09/2026 10:00:00", "02/09/2026 10:00:00");
+    void whereNoDayIsAbove12TheReadingNearerToWhenTheStreamWasReceivedWins() {
+        // Received 21 September 2026: 01/09 and 02/09 are early September day-first, January and February
+        // month-first; 09/01 and 09/02 are the other way round
+        assertThat(resolve("01/09/2026 10:00:00", "02/09/2026 10:00:00").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss");
+        assertThat(resolve("09/01/2026 10:00:00", "09/02/2026 10:00:00").form().name())
+                .isEqualTo("M/d/yyyy H:mm:ss");
+    }
 
-        assertThat(resolution.form()).isNull();
-        assertThat(resolution.problem())
-                .contains("\"d/M/yyyy H:mm:ss\" (reads \"01/09/2026 10:00:00\" as 2026-09-01T10:00:00Z)")
-                .contains("\"M/d/yyyy H:mm:ss\" (reads \"01/09/2026 10:00:00\" as 2026-01-09T10:00:00Z)")
-                .contains("adding \"pattern\"");
+    @Test
+    void withNoOtherEvidenceDayFirstIsAssumed() {
+        // Day and month alike, or nothing to say when the stream was received
+        assertThat(resolve("03/03/2026 10:00:00", "03/03/2026 11:00:00").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss");
+        assertThat(TimeForms.resolve(List.of("09/01/2026 10:00:00"), null, null).form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss");
     }
 
     @Test
@@ -154,8 +174,9 @@ class TestTimeForms {
         assertThat(resolve("1000000000").form().name()).isEqualTo(TimeForms.EPOCH_SECONDS);
         assertThat(resolve("2010-01-01 00:00:00", "2010-01-01 00:01:00").form().name())
                 .isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS]");
-        // Where several forms read it, nothing is plausible either way, so the model is asked
-        assertThat(resolve("01/02/2010 00:00:00").problem()).contains("can be read more than one way");
+        // Where day-first and month-first both read it, and neither is near when the stream was received,
+        // day-first is assumed
+        assertThat(resolve("01/02/2010 00:00:00").form().name()).isEqualTo("d/M/yyyy H:mm:ss");
     }
 
     @Test

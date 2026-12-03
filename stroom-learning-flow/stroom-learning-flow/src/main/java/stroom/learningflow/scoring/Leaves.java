@@ -119,7 +119,9 @@ public final class Leaves {
         for (Node child = document.get().getDocumentElement().getFirstChild();
                 child != null;
                 child = child.getNextSibling()) {
-            if (child instanceof final Element event && !SKIPS.equals(event.getNamespaceURI())) {
+            // An event holding an unexpected marker inside it is not an event either: the record is unexpected
+            if (child instanceof final Element event && !SKIPS.equals(event.getNamespaceURI())
+                && event.getElementsByTagNameNS(SKIPS, DeclaredSkips.UNEXPECTED).getLength() == 0) {
                 events++;
                 collect(event, "", values);
             }

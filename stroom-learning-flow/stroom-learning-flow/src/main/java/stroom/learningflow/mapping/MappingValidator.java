@@ -62,7 +62,10 @@ public final class MappingValidator {
             + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
             + "element of the event.";
     /// An offset or a zone a time form reads: `+05:00`, `-0130`, `+05`, `Z` or a zone name that means one zone.
-    private static final String OFFSET = "(?<offset>Z(?![\\p{L}\\d])|[+-]\\d{2}(?::?\\d{2})?(?![\\d:])|"
+    private static final String OFFSET = "(?<offset>Z(?![\\p{L}\\d])|[+-]\\d{2}:?\\d{2}(?![\\d:])"
+                                         // Hours alone only where nothing follows but punctuation: "-12 bytes"
+                                         // is a number in another field, not an offset
+                                         + "|[+-]\\d{2}(?=$|[^\\d:\\s\\p{L}])|"
                                          + TimeForms.NAMED_ZONE + "(?![\\p{L}\\d]))";
     /// An offset at the end of a time.
     private static final Pattern OFFSET_AT_END = Pattern.compile(OFFSET + "$");
@@ -109,6 +112,28 @@ public final class MappingValidator {
                                                 final AiXsltAllowList allowList,
                                                 final List<String> sample,
                                                 final Long receivedMs) {
+        return validate(mapping, profile, allowList, sample, receivedMs, Set.of());
+    }
+
+    /// Validates a mapping that replaces another, keeping the kinds the other learned.
+    ///
+    /// @param mapping    The mapping, as [MappingReader] read it.
+    /// @param profile    The target schema's profile.
+    /// @param allowList  The functions a learned translation may call.
+    /// @param sample     The sample's records, one XML document each, as the transform is given them; empty
+    ///                   to leave out the check against the sample.
+    /// @param receivedMs When the sample's stream was received, or null where that is not known.
+    /// @param carried    The tests of the kinds of the mapping this one replaces, as [#kindTests] gives them. A
+    ///                   kind with one of these tests was learned from records of an earlier stream, so it need
+    ///                   not have a record in this sample: a relearning must keep what already worked, and is
+    ///                   refused for a kind no longer seen no more than for a table row no longer seen.
+    /// @return Every problem found; empty where the mapping may be compiled.
+    public static List<MappingProblem> validate(final Mapping mapping,
+                                                final TargetProfile profile,
+                                                final AiXsltAllowList allowList,
+                                                final List<String> sample,
+                                                final Long receivedMs,
+                                                final Set<String> carried) {
         final List<MappingProblem> problems = new ArrayList<>();
         final String namespace = mapping.input().namespace();
         final Set<String> used = new LinkedHashSet<>();
@@ -187,9 +212,9 @@ public final class MappingValidator {
         }
         required(mapping, profile, problems);
         if (problems.isEmpty() && !sample.isEmpty()) {
-            problems.addAll(againstSample(mapping, sample, receivedMs));
+            problems.addAll(againstSample(mapping, sample, receivedMs, carried));
             if (problems.isEmpty()) {
-                problems.addAll(HiddenDecisions.find(mapping, sample));
+                problems.addAll(HiddenDecisions.find(mapping, profile, sample));
             }
             if (problems.isEmpty()) {
                 problems.addAll(UndecidedOutcomes.find(mapping, profile, sample));
@@ -496,7 +521,8 @@ public final class MappingValidator {
     /// relearning when it is served.
     private static List<MappingProblem> againstSample(final Mapping mapping,
                                                       final List<String> sample,
-                                                      final Long receivedMs) {
+                                                      final Long receivedMs,
+                                                      final Set<String> carried) {
         final List<MappingProblem> problems = new ArrayList<>();
         final MappingProbe probe = new MappingProbe(mapping);
         final List<XdmNode> records = new ArrayList<>();
@@ -526,6 +552,7 @@ public final class MappingValidator {
         }
         final Map<String, Boolean> found = new LinkedHashMap<>();
         final Map<String, Boolean> unreadable = new HashMap<>();
+        final Set<String> evaluated = new HashSet<>();
         final Map<String, Set<String>> uncovered = new LinkedHashMap<>();
         final Map<String, List<String>> reads = new LinkedHashMap<>();
         final List<String> times = new ArrayList<>();
@@ -534,8 +561,18 @@ public final class MappingValidator {
         String dropped = null;
         for (final XdmNode record : records) {
             final MappingProbe.Read read = probe.read(record);
-            read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable));
-            noteSlots(mapping.event(), probe, read, found, unreadable, "event");
+            read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable,
+                    evaluated));
+            noteSlots(mapping.event(), probe, read, found, unreadable, evaluated, "event");
+            // A table's value is read for every record; one that is never read is reported as a value is
+            mapping.tables().keySet().forEach(name -> {
+                final String key = key("tables", name, "from");
+                if (read.inputs().containsKey(name)) {
+                    evaluated.add(key);
+                } else {
+                    unreadable.put(key, true);
+                }
+            });
             if (!mapping.kinds().isEmpty()) {
                 for (int i = 0; i < mapping.kinds().size(); i++) {
                     found.putIfAbsent(key("kinds", String.valueOf(i), "when"), false);
@@ -545,11 +582,19 @@ public final class MappingValidator {
                             key("kinds", String.valueOf(mapping.kinds().indexOf(kind)), "when"), true));
                 } else if (read.kind() == MappingProbe.Read.UNMATCHED) {
                     unmatched++;
+                    // Every kind's test was evaluated, and none held
+                    for (int i = 0; i < mapping.kinds().size(); i++) {
+                        evaluated.add(key("kinds", String.valueOf(i), "when"));
+                    }
                 } else {
                     final String index = String.valueOf(read.kind());
+                    // The kinds are tried in order, so each test up to this one was evaluated
+                    for (int i = 0; i <= read.kind(); i++) {
+                        evaluated.add(key("kinds", String.valueOf(i), "when"));
+                    }
                     found.put(key("kinds", index, "when"), true);
-                    noteSlots(mapping.kinds().get(read.kind()).event(), probe, read, found, unreadable, "kinds",
-                            index, "event");
+                    noteSlots(mapping.kinds().get(read.kind()).event(), probe, read, found, unreadable, evaluated,
+                            "kinds", index, "event");
                 }
             }
             // The tables this record's event uses, each of which must have a row for the value it reads here
@@ -578,10 +623,15 @@ public final class MappingValidator {
                 }
             });
         }
+        problems.addAll(failing(mapping, probe, unreadable.keySet(), evaluated));
         found.forEach((key, any) -> {
             if (!any && !unreadable.getOrDefault(key, false)) {
                 final String[] parts = key.split(SEPARATOR);
                 final boolean test = parts[parts.length - 1].equals("when");
+                if (test && carried.contains(kindTest(mapping.kinds().get(Integer.parseInt(parts[1])).when()))) {
+                    // A kind kept from the mapping this replaces, learned from an earlier stream's records
+                    return;
+                }
                 problems.add(new MappingProblem(MappingProblem.pointer(parts), test
                         ? "No record of the sample is of this kind. Describe only the kinds of record the sample "
                           + "holds; Stroom relearns when a record no kind matches arrives."
@@ -695,7 +745,7 @@ public final class MappingValidator {
         for (final String code : table.rows().keySet()) {
             final boolean matches = switch (table.match()) {
                 case EQUALS -> value.equals(code);
-                case CONTAINS -> value.contains(code);
+                case CONTAINS -> Mapping.containsCode(value, code);
             };
             if (matches) {
                 return true;
@@ -716,15 +766,96 @@ public final class MappingValidator {
                                   final MappingProbe.Read read,
                                   final Map<String, Boolean> found,
                                   final Map<String, Boolean> unreadable,
+                                  final Set<String> evaluated,
                                   final String... where) {
         slots.forEach((path, slot) -> {
             if (!slot.isRemaining() && !slot.expression().startsWith("$")) {
                 final String[] parts = Arrays.copyOf(where, where.length + 1);
                 parts[where.length] = path;
                 note(key(parts), probe.evaluate(slot.expression(), read.record(), read.bound()), found,
-                        unreadable);
+                        unreadable, evaluated);
             }
         });
+    }
+
+    /// The expressions that could not be evaluated on any record of the sample, with why, where the fault is
+    /// the expression's own (a function that does not exist or is given the wrong number of arguments, a cast
+    /// that fails on every record). Served, such an expression fails the transform or writes nothing.
+    private static List<MappingProblem> failing(final Mapping mapping,
+                                                final MappingProbe probe,
+                                                final Set<String> unreadable,
+                                                final Set<String> evaluated) {
+        final List<MappingProblem> problems = new ArrayList<>();
+        final Set<String> standIns = standIns(mapping);
+        unreadable.forEach(key -> {
+            if (evaluated.contains(key)) {
+                return;
+            }
+            final String[] parts = key.split(SEPARATOR);
+            expressionAt(mapping, parts)
+                    .filter(expression -> standIns.stream().noneMatch(name -> Mapping.refersTo(
+                            Map.of(key, Slot.of(expression)), name)))
+                    .flatMap(probe::failure)
+                    .ifPresent(error -> problems.add(new MappingProblem(MappingProblem.pointer(parts),
+                            "This cannot be evaluated on any record of the sample: " + error)));
+        });
+        return problems;
+    }
+
+    /// The tests of a mapping's kinds, as [#validate] compares them with a replacing mapping's.
+    ///
+    /// @param mapping The mapping being replaced.
+    /// @return Each kind's test, its white space normalised.
+    public static Set<String> kindTests(final Mapping mapping) {
+        final Set<String> tests = new HashSet<>();
+        mapping.kinds().forEach(kind -> tests.add(kindTest(kind.when())));
+        return tests;
+    }
+
+    private static String kindTest(final String when) {
+        return when.strip().replaceAll("\\s+", " ");
+    }
+
+    /// The values that take what a `stroom:` function gives, directly or through another value. The stand-ins
+    /// here give a string where the function may give a number or a node, so an expression built on one may
+    /// fail here and not when served, and is not refused for it.
+    private static Set<String> standIns(final Mapping mapping) {
+        final Set<String> standIns = new HashSet<>();
+        // A value may use only the values written before it, so one pass in order finds them all
+        mapping.values().forEach((name, expression) -> {
+            if (expression.contains("stroom:") || standIns.stream().anyMatch(other -> Mapping.refersTo(
+                    Map.of(name, Slot.of(expression)), other))) {
+                standIns.add(name);
+            }
+        });
+        return standIns;
+    }
+
+    /// The expression a found-map key names: a value, a table's value, a slot of the event or of a kind, or a
+    /// kind's test.
+    private static Optional<String> expressionAt(final Mapping mapping, final String[] parts) {
+        if (parts.length == 2 && parts[0].equals("values")) {
+            return Optional.ofNullable(mapping.values().get(parts[1]));
+        }
+        if (parts.length == 3 && parts[0].equals("tables")) {
+            return Optional.ofNullable(mapping.tables().get(parts[1])).map(Table::from);
+        }
+        if (parts.length == 2 && parts[0].equals("event")) {
+            return slotExpression(mapping.event().get(parts[1]));
+        }
+        if (parts.length >= 3 && parts[0].equals("kinds")) {
+            final Kind kind = mapping.kinds().get(Integer.parseInt(parts[1]));
+            return parts[2].equals("when")
+                    ? Optional.of("boolean(" + kind.when() + ")")
+                    : slotExpression(kind.event().get(parts[3]));
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<String> slotExpression(final Slot slot) {
+        return slot == null || slot.isRemaining()
+                ? Optional.empty()
+                : Optional.of(slot.expression());
     }
 
     /// @return A key for the found map that keeps the parts of a JSON pointer apart.
@@ -735,12 +866,15 @@ public final class MappingValidator {
     private static void note(final String key,
                              final Optional<XdmValue> value,
                              final Map<String, Boolean> found,
-                             final Map<String, Boolean> unreadable) {
+                             final Map<String, Boolean> unreadable,
+                             final Set<String> evaluated) {
         if (value.isEmpty()) {
             unreadable.put(key, true);
             found.putIfAbsent(key, false);
             return;
         }
+        // Evaluated at least once, so it is not an expression that fails on every record
+        evaluated.add(key);
         final boolean any = !MappingProbe.string(value.get()).isBlank();
         found.merge(key, any, Boolean::logicalOr);
     }

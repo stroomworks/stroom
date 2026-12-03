@@ -5,7 +5,7 @@
     "user": "data[@name='User']/@value",
     "message": "data[@name='Message']/@value"
   },
-  "time": { "from": "(data[@name='Date']/@value, data[@name='Time']/@value)" },
+  "time": { "from": "(data[@name='Date']/@value, data[@name='Time']/@value)", "pattern": "d/M/yyyy H:mm:ss" },
   "event": {
     "EventSource/System/Name": "'Test'",
     "EventSource/System/Environment": "'Test'",

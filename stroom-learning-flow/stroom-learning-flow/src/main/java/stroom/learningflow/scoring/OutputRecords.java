@@ -116,8 +116,9 @@ public final class OutputRecords {
                     final String localName = child.getNodeName().getLocalName();
                     if (DeclaredSkips.isMarker(uri, localName)) {
                         skips.add(child);
-                    } else if (DeclaredSkips.isUnexpected(uri, localName)) {
-                        // A record the translation was not learned for is neither an event nor a skip
+                    } else if (DeclaredSkips.isUnexpected(uri, localName) || holdsUnexpected(child)) {
+                        // A record the translation was not learned for is neither an event nor a skip, whether
+                        // the marker stands in its place or inside it
                         continue;
                     } else {
                         records.add(child);
@@ -128,6 +129,18 @@ public final class OutputRecords {
         } catch (final SaxonApiException e) {
             return Optional.empty();
         }
+    }
+
+    // Whether an event holds an unexpected marker anywhere inside it
+    private static boolean holdsUnexpected(final XdmNode element) {
+        for (final XdmNode child : element.children()) {
+            if (child.getNodeKind() == XdmNodeKind.ELEMENT
+                && (DeclaredSkips.isUnexpected(child.getNodeName().getNamespaceURI(),
+                        child.getNodeName().getLocalName()) || holdsUnexpected(child))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<XdmNode> records() {
