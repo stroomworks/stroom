@@ -21,13 +21,15 @@ import stroom.event.logging.api.DocumentEventLog;
 import stroom.event.logging.rs.api.AutoLogged;
 import stroom.event.logging.rs.api.AutoLogged.OperationType;
 import stroom.pathways.shared.AddPathway;
+import stroom.pathways.shared.ChangeRowPage;
+import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.EditConstraint;
 import stroom.pathways.shared.FetchPathwayRequest;
+import stroom.pathways.shared.FindChangeRowsRequest;
+import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
-import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
@@ -116,8 +118,14 @@ class PathwaysResourceImpl implements PathwaysResource {
 
     @Override
     @AutoLogged(OperationType.UNLOGGED)
-    public PathwayMutationResultPage findMutations(final FindPathwayMutationCriteria criteria) {
-        return pathwaysServiceProvider.get().findMutations(criteria);
+    public ChangeSetPage findChangeSets(final FindChangeSetsRequest request) {
+        return pathwaysServiceProvider.get().findChangeSets(request);
+    }
+
+    @Override
+    @AutoLogged(OperationType.UNLOGGED)
+    public ChangeRowPage findChangeRows(final FindChangeRowsRequest request) {
+        return pathwaysServiceProvider.get().findChangeRows(request);
     }
 
     @AutoLogged(OperationType.UNLOGGED)

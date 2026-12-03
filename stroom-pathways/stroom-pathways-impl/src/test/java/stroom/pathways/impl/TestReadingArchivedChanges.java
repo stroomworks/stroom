@@ -18,9 +18,13 @@ package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
+import stroom.pathways.shared.ChangeRow;
+import stroom.pathways.shared.ChangeRowPage;
+import stroom.pathways.shared.ChangeSet;
+import stroom.pathways.shared.ChangeSetPage;
+import stroom.pathways.shared.FindChangeRowsRequest;
+import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.PathwayAsAt;
-import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoDuration;
 import stroom.pathways.shared.otel.trace.Span;
@@ -53,11 +57,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -245,16 +251,16 @@ class TestReadingArchivedChanges {
         apply(trace("a", 10));
         apply(trace("b", 20));
         apply(trace("c", 30));
-        final PathwayMutationResultPage before = changesListed();
-        assertThat(before.getValues()).isNotEmpty();
+        final ChangeRowPage before = changesListed();
+        assertThat(changes(before)).isNotEmpty();
 
         archiveChanges();
 
-        final PathwayMutationResultPage after = changesListed();
-        assertThat(after.getValues().stream().map(row -> ((PathwayMutation) row).getSequence()))
+        final ChangeRowPage after = changesListed();
+        assertThat(changes(after).stream().map(PathwayMutation::getSequence))
                 .as("every change is still listed once, from wherever it now lives")
-                .containsExactlyElementsOf(before.getValues().stream()
-                        .map(row -> ((PathwayMutation) row).getSequence())
+                .containsExactlyElementsOf(changes(before).stream()
+                        .map(PathwayMutation::getSequence)
                         .toList());
         assertThat(after.getPageResponse().getTotal())
                 .as("and the total counts the joined list, not the live shard")
@@ -322,9 +328,7 @@ class TestReadingArchivedChanges {
     }
 
     private List<PathwayMutation> listed(final MutationType type) {
-        return changesListed().getValues().stream()
-                .filter(PathwayMutation.class::isInstance)
-                .map(PathwayMutation.class::cast)
+        return changes(changesListed()).stream()
                 .filter(m -> type.equals(m.getType()))
                 .toList();
     }
@@ -395,6 +399,264 @@ class TestReadingArchivedChanges {
                 .contains(List.of(OPERATION));
     }
 
+    @Test
+    void changeSetsAreTheStoredSetsNewestFirst() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+        apply(trace("c", 30));
+        final Map<Long, List<Long>> stored = storedSets();
+        assertThat(stored).hasSize(3);
+
+        final ChangeSetPage page = sets(null, null, false, List.of());
+
+        assertThat(page.getValues()).extracting(ChangeSet::getFirstSequence)
+                .containsExactlyElementsOf(stored.keySet());
+        for (final ChangeSet set : page.getValues()) {
+            final List<Long> sequences = stored.get(set.getFirstSequence());
+            assertThat(set.getKind()).isEqualTo(ChangeSet.Kind.CHANGES);
+            assertThat(set.getLastSequence()).isEqualTo(sequences.get(sequences.size() - 1));
+            assertThat(set.getCount()).isEqualTo(sequences.size());
+        }
+        assertThat(page.getValues()).extracting(ChangeSet::getRow).containsExactly(0L, 1L, 2L);
+        assertThat(page.getTotalRows()).isEqualTo(3L);
+        assertThat(page.getPageResponse().getTotal()).isEqualTo(3L);
+        assertThat(page.getPageResponse().getOffset()).isEqualTo(0L);
+        assertThat(page.getBars()).isNotEmpty();
+    }
+
+    @Test
+    void anOpenSetPushesTheRowsBelowItDown() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+        apply(trace("c", 30));
+        final List<ChangeSet> closed = sets(null, null, false, List.of()).getValues();
+        final ChangeSet middle = closed.get(1);
+
+        final ChangeSetPage page = sets(null, null, false, List.of(middle.getFirstSequence()));
+
+        assertThat(page.getValues()).extracting(ChangeSet::getRow)
+                .containsExactly(0L, 1L, 2L + middle.getCount());
+        assertThat(page.getTotalRows()).isEqualTo(3L + middle.getCount());
+    }
+
+    @Test
+    void openAllLeavesTheNamedSetsShut() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+        apply(trace("c", 30));
+        final List<ChangeSet> closed = sets(null, null, false, List.of()).getValues();
+        final ChangeSet newest = closed.get(0);
+        final ChangeSet middle = closed.get(1);
+        final ChangeSet oldest = closed.get(2);
+
+        final ChangeSetPage page = sets(null, null, true, List.of(middle.getFirstSequence()));
+
+        assertThat(page.getValues()).extracting(ChangeSet::getRow)
+                .containsExactly(0L, 1L + newest.getCount(), 2L + newest.getCount());
+        assertThat(page.getTotalRows()).isEqualTo(3L + newest.getCount() + oldest.getCount());
+    }
+
+    @Test
+    void aNodeFilterKeepsOnlyTheSetsAndChangesTouchingIt() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+        apply(withChildren("c", 30, 6, 12));
+        final String commit = childOf(asAt(null), "Commit").getUuid();
+        final Map<Long, Long> touching = new LinkedHashMap<>();
+        storedSetChanges().forEach(change -> {
+            if (commit.equals(change.change().getNodeUuid())) {
+                touching.merge(change.set(), 1L, Long::sum);
+            }
+        });
+
+        final List<ChangeSet> sets = sets(commit, null, true, List.of()).getValues();
+
+        assertThat(sets).extracting(ChangeSet::getFirstSequence)
+                .containsExactlyInAnyOrderElementsOf(touching.keySet());
+        sets.forEach(set -> assertThat((long) set.getCount()).isEqualTo(touching.get(set.getFirstSequence())));
+        final ChangeRowPage rows = rows(commit, true, List.of(), 0, 1000);
+        assertThat(rows.getValues())
+                .filteredOn(row -> row.getChange() != null)
+                .allSatisfy(row -> assertThat(row.getChange().getNodeUuid()).isEqualTo(commit));
+    }
+
+    @Test
+    void changesPastUpToAreLeftOut() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+        final long highest = sets(null, null, false, List.of()).getUpTo();
+        apply(trace("c", 30));
+
+        final ChangeSetPage pinned = sets(null, highest, false, List.of());
+
+        assertThat(pinned.getValues()).hasSize(2);
+        assertThat(pinned.getValues())
+                .allSatisfy(set -> assertThat(set.getLastSequence()).isLessThanOrEqualTo(highest));
+        assertThat(pinned.getUpTo()).isEqualTo(highest);
+        assertThat(sets(null, null, false, List.of()).getUpTo()).isGreaterThan(highest);
+    }
+
+    @Test
+    void theUpToAskedForIsTheOneReportedBack() throws IOException {
+        apply(trace("a", 10));
+        final long beyond = sets(null, null, false, List.of()).getUpTo() + 50;
+
+        assertThat(sets(null, beyond, false, List.of()).getUpTo())
+                .as("sent back as it came, so a later change within it is not hidden by asking again")
+                .isEqualTo(beyond);
+        assertThat(rows(null, true, List.of(), 0, 10, beyond).getUpTo()).isEqualTo(beyond);
+    }
+
+    @Test
+    void aWindowReachingPastTheEndStopsAtTheEnd() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+
+        final ChangeSetPage page = around(null, null, Integer.MAX_VALUE, Integer.MAX_VALUE);
+
+        assertThat(page.getValues()).hasSize(2);
+        assertThat(around(null, null, -5, -5).getValues()).hasSize(1);
+    }
+
+    @Test
+    void aPageOfRowsCanStartPartWayThroughASet() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+        final List<ChangeRow> all = rows(null, true, List.of(), 0, 1000).getValues();
+        final ChangeSet newest = all.get(0).getSet();
+        assertThat(newest.getCount()).as("the fixture needs a set with more than one change").isGreaterThan(1);
+
+        final ChangeRowPage page = rows(null, true, List.of(), 2, 3);
+
+        assertThat(page.getValues()).hasSize(3);
+        assertThat(page.getPageResponse().getOffset()).isEqualTo(2L);
+        assertThat(page.getPageResponse().getTotal()).isEqualTo((long) all.size());
+        assertThat(page.getValues().get(0).getSet().getFirstSequence()).isEqualTo(newest.getFirstSequence());
+        assertThat(page.getValues().get(0).getChange()).isNotNull();
+        for (int i = 0; i < 3; i++) {
+            assertThat(page.getValues().get(i).getSet().getFirstSequence())
+                    .isEqualTo(all.get(2 + i).getSet().getFirstSequence());
+            assertThat(page.getValues().get(i).getChange()).isEqualTo(all.get(2 + i).getChange());
+        }
+        final List<Long> underNewest = all.stream()
+                .filter(row -> row.getChange() != null
+                               && newest.getFirstSequence().equals(row.getSet().getFirstSequence()))
+                .map(row -> ((PathwayMutation) row.getChange()).getSequence())
+                .toList();
+        assertThat(underNewest).as("a set's changes are listed newest first")
+                .isSortedAccordingTo(Comparator.reverseOrder());
+    }
+
+    @Test
+    void theWindowIsCentredOnTheSetOrTimeAskedFor() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+        apply(trace("c", 30));
+        apply(trace("d", 40));
+        final List<ChangeSet> all = sets(null, null, false, List.of()).getValues();
+
+        final ChangeSetPage aroundSet = around(all.get(2).getFirstSequence(), null, 1, 1);
+        assertThat(aroundSet.getValues()).extracting(ChangeSet::getFirstSequence)
+                .containsExactly(all.get(1).getFirstSequence(), all.get(2).getFirstSequence(),
+                        all.get(3).getFirstSequence());
+        assertThat(aroundSet.getPageResponse().getOffset()).isEqualTo(1L);
+        assertThat(aroundSet.getPageResponse().getTotal()).isEqualTo(4L);
+
+        assertThat(around(-1L, null, 0, 1).getValues()).extracting(ChangeSet::getFirstSequence)
+                .as("a set not in the list centres on the newest")
+                .containsExactly(all.get(0).getFirstSequence(), all.get(1).getFirstSequence());
+
+        final long earliest = all.stream().mapToLong(set -> set.getTime().toEpochMillis()).min().orElseThrow();
+        final ChangeSet centre = around(null, 0L, 0, 0).getValues().get(0);
+        assertThat(centre.getTime().toEpochMillis()).as("the set nearest the time asked for").isEqualTo(earliest);
+    }
+
+    @Test
+    void onlyTheFirstSetIsCreating() throws IOException {
+        apply(trace("a", 10));
+        apply(trace("b", 20));
+
+        assertThat(sets(null, null, false, List.of()).getValues())
+                .extracting(ChangeSet::isCreating)
+                .containsExactly(false, true);
+    }
+
+    @Test
+    void aChangePickedNamesWhatItsSetChanged() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+        final List<ChangeSet> sets = sets(null, null, false, List.of()).getValues();
+        final ChangeSet second = sets.get(0);
+        final ChangeSet creating = sets.get(1);
+
+        final PathwayAsAt picked = reader.fetchPathwayAsAt(doc, OPERATION, null,
+                second.getFirstSequence()).orElseThrow();
+
+        assertThat(picked.getSetChanges())
+                .as("b ran longer at the root and in Fetch, and shorter in Commit, than a did")
+                .extracting(node -> node.getNodePath() + " " + node.getConstraints())
+                .containsExactly(
+                        "[" + OPERATION + "] [duration]",
+                        "[" + OPERATION + ", Commit] [duration]",
+                        "[" + OPERATION + ", Fetch] [duration]");
+        assertThat(reader.fetchPathwayAsAt(doc, OPERATION, null, creating.getLastSequence())
+                .orElseThrow().getSetChanges())
+                .as("nothing for the set that created the pathway")
+                .isEmpty();
+        assertThat(asAt(null).getSetChanges()).as("nothing where no change was picked").isEmpty();
+    }
+
+    private ChangeSetPage sets(final String node,
+                               final Long upTo,
+                               final boolean openAll,
+                               final List<Long> openSets) {
+        return reader.findChangeSets(doc, new FindChangeSetsRequest(null, OPERATION, null, node, upTo,
+                openAll, openSets, List.of(), null, null, 0, 1000));
+    }
+
+    private ChangeSetPage around(final Long aroundSet, final Long aroundTime, final int before, final int after) {
+        return reader.findChangeSets(doc, new FindChangeSetsRequest(null, OPERATION, null, null, null,
+                false, List.of(), List.of(), aroundSet, aroundTime, before, after));
+    }
+
+    private ChangeRowPage rows(final String node,
+                               final boolean openAll,
+                               final List<Long> openSets,
+                               final int offset,
+                               final int length) {
+        return rows(node, openAll, openSets, offset, length, null);
+    }
+
+    private ChangeRowPage rows(final String node,
+                               final boolean openAll,
+                               final List<Long> openSets,
+                               final int offset,
+                               final int length,
+                               final Long upTo) {
+        return reader.findChangeRows(doc, new FindChangeRowsRequest(null, OPERATION, null, node, upTo,
+                openAll, openSets, List.of(), new PageRequest(offset, length)));
+    }
+
+    private Map<Long, List<Long>> storedSets() {
+        final Map<Long, List<Long>> bySet = new TreeMap<>(Comparator.reverseOrder());
+        storedSetChanges().forEach(change ->
+                bySet.computeIfAbsent(change.set(), set -> new ArrayList<>()).add(change.sequence()));
+        return bySet;
+    }
+
+    private List<MutationLog.SetChange> storedSetChanges() {
+        final List<MutationLog.SetChange> found = new ArrayList<>();
+        try {
+            shardStore.readShard(doc, shard(), db -> {
+                found.addAll(mutationLog.readSets(db.getMutations(), keyBytes()));
+                return null;
+            });
+        } catch (final IOException e) {
+            throw new RuntimeException(e);
+        }
+        return found;
+    }
+
     // -----------------------------------------------------------------------
     // Fixture
     // -----------------------------------------------------------------------
@@ -410,9 +672,16 @@ class TestReadingArchivedChanges {
     }
 
 
-    private PathwayMutationResultPage changesListed() {
-        return reader.findMutations(doc, new FindPathwayMutationCriteria(
-                new PageRequest(0, 1000), List.of(), null, OPERATION));
+    private ChangeRowPage changesListed() {
+        return rows(null, true, List.of(), 0, 1000);
+    }
+
+    private static List<PathwayMutation> changes(final ChangeRowPage page) {
+        return page.getValues().stream()
+                .map(ChangeRow::getChange)
+                .filter(PathwayMutation.class::isInstance)
+                .map(PathwayMutation.class::cast)
+                .toList();
     }
 
     // The storing half of the narrowing without the dropping half.

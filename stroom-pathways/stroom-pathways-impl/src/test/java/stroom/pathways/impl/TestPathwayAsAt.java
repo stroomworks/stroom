@@ -57,7 +57,7 @@ class TestPathwayAsAt {
         final Pathway pathway = pathway(5);
 
         final PathwayAsAt asAt =
-                ShardedPathwayReader.asAt(pathway, changes(), List.of(), null, null, ANSWERED);
+                ShardedPathwayReader.asAt(pathway, changes(), List.of(), null, null, null, ANSWERED);
 
         assertThat(asAt.getAsAt())
                 .as("every reply says which instant it describes, so the browser never has to "
@@ -81,7 +81,7 @@ class TestPathwayAsAt {
         final Pathway pathway = pathway(5);
 
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(
-                pathway, changes(), List.of(), NOON + 1_500, null, ANSWERED);
+                pathway, changes(), List.of(), NOON + 1_500, null, null, ANSWERED);
 
         assertThat(asAt.getLayout())
                 .as("sent because the model answered with has had nodes taken off it")
@@ -97,7 +97,7 @@ class TestPathwayAsAt {
         changes.add(added(5L, "ping-uuid", "Ping"));
 
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes, List.of(), NOON + 2_500, null,
-                ANSWERED);
+                null, ANSWERED);
 
         assertThat(asAt.getPathway().getRoot().getChildren())
                 .as("winding back past the deletion puts the node back")
@@ -119,7 +119,7 @@ class TestPathwayAsAt {
         changes.add(added(5L, "newer-uuid", "Commit"));
 
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes, List.of(), NOON + 2_500, null,
-                ANSWERED);
+                null, ANSWERED);
 
         assertThat(asAt.getPathway().getRoot().getChildren())
                 .extracting(PathNode::getUuid)
@@ -158,7 +158,8 @@ class TestPathwayAsAt {
     void aMomentTakesOffEveryChangeLearntAfterIt() {
         final Pathway pathway = pathway(5);
 
-        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes(), List.of(), NOON + 1_500, null, ANSWERED);
+        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes(), List.of(), NOON + 1_500, null,
+                null, ANSWERED);
 
         assertThat(asAt.getPathway().getRoot().getConstraints().get("size").getValue())
                 .as("the change taken in at two seconds past is undone, the one at one second stands")
@@ -171,7 +172,8 @@ class TestPathwayAsAt {
         // a reader today's model under an old date's heading.
         //
         // The moment asked for is still what the answer describes, not the clock it was read at.
-        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(), NOON - 1, null, ANSWERED);
+        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(), NOON - 1, null,
+                null, ANSWERED);
 
         assertThat(asAt.getPathway().getRoot())
                 .as("there is nothing to wind back through, so there is nothing to draw")
@@ -187,7 +189,7 @@ class TestPathwayAsAt {
         // much it had changed and how long ago, so it is drawn aged rather than grey.
         final Pathway pathway = changedAt(pathway(5), NOON + 2_000);
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, List.of(), List.of(),
-                NOON + 60_000, null, ANSWERED);
+                NOON + 60_000, null, null, ANSWERED);
 
         assertThat(asAt.getPathway().getRoot()).isNotNull();
         assertThat(asAt.getPathway().getRoot().getConstraints().get("size").getValue())
@@ -209,7 +211,7 @@ class TestPathwayAsAt {
         // about how it stood then.
         final Pathway pathway = changedAt(pathway(5), NOON + 2_000);
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes(), List.of(),
-                NOON + 1_500, null, ANSWERED);
+                NOON + 1_500, null, null, ANSWERED);
 
         assertThat(asAt.getChanges().get("root-uuid").getLastUpdated())
                 .isEqualTo(NanoTime.ofMillis(NOON + 1_000));
@@ -222,7 +224,7 @@ class TestPathwayAsAt {
         // and quiet this week would be drawn as if it had hardly changed.
         final Pathway pathway = changedAt(pathway(5), NOON + 2_000);
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway, changes(), List.of(),
-                null, null, ANSWERED);
+                null, null, null, ANSWERED);
 
         assertThat(asAt.getChanges().get("root-uuid").getCount()).isEqualTo(7L);
     }
@@ -231,7 +233,7 @@ class TestPathwayAsAt {
     void aModelWhoseEarlierChangesHaveLeftTheShardHasEveryLaterOneTakenOff() {
         // The model was there by the moment asked for, and every change in hand came after it.
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(),
-                NOON + 500, null, ANSWERED);
+                NOON + 500, null, null, ANSWERED);
 
         assertThat(asAt.getPathway().getRoot())
                 .as("the model existed by then, so there is a model to show")
@@ -250,9 +252,9 @@ class TestPathwayAsAt {
         final Pathway pathway = pathway(5);
 
         final PathwayAsAt wound = ShardedPathwayReader.asAt(
-                pathway, changes(), List.of(), NOON + 1_500, null, ANSWERED);
+                pathway, changes(), List.of(), NOON + 1_500, null, null, ANSWERED);
         final PathwayAsAt now = ShardedPathwayReader.asAt(
-                pathway, changes(), List.of(), null, null, ANSWERED);
+                pathway, changes(), List.of(), null, null, null, ANSWERED);
 
         assertThat(wound.getChangeCeiling()).isEqualTo(now.getChangeCeiling());
         assertThat(wound.getChangeCeiling())
@@ -267,7 +269,7 @@ class TestPathwayAsAt {
         //
         // Which figures a node gets is settled by the moment asked for, never by the clock.
         final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(),
-                NOON + 1_500, null, ANSWERED);
+                NOON + 1_500, null, null, ANSWERED);
 
         assertThat(asAt.getChanges())
                 .containsKey(asAt.getPathway().getRoot().getUuid());
@@ -285,9 +287,9 @@ class TestPathwayAsAt {
         // Not the same moment, though: "All time" names no instant, so the answer says when it was
         // read, while "Today" says where the range ended.
         final PathwayAsAt allTime = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(),
-                null, null, ANSWERED);
+                null, null, null, ANSWERED);
         final PathwayAsAt today = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(),
-                NOON + 60_000, null, ANSWERED);
+                NOON + 60_000, null, null, ANSWERED);
 
         assertThat(today.getUsage())
                 .as("nothing was wound back, so each node's own tally is what the drawing reads")
@@ -319,7 +321,8 @@ class TestPathwayAsAt {
         // timestamp, so a time could not tell two of them apart.
         //
         // The one answer that names a moment of its own rather than the one it was asked for.
-        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(), null, 1L, ANSWERED);
+        final PathwayAsAt asAt = ShardedPathwayReader.asAt(pathway(5), changes(), List.of(), null, 1L, null,
+                ANSWERED);
 
         assertThat(asAt.getPathway().getRoot().getConstraints().get("size").getValue())
                 .isEqualTo(new IntegerValue(3));

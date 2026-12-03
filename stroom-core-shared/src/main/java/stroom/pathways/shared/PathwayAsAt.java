@@ -17,6 +17,7 @@
 package stroom.pathways.shared;
 
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.ChangedNode;
 import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
@@ -28,6 +29,7 @@ import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -83,6 +85,13 @@ public class PathwayAsAt {
     @JsonProperty
     private final PathNode layout;
 
+    /**
+     * The nodes, and their constraints, that the change set holding the change asked for changed.
+     * Empty where no change was asked for and where that set brought the pathway into being.
+     */
+    @JsonProperty
+    private final List<ChangedNode> setChanges;
+
     @JsonCreator
     public PathwayAsAt(@JsonProperty("pathway") final Pathway pathway,
                        @JsonProperty("changes") final Map<String, NodeChange> changes,
@@ -91,9 +100,13 @@ public class PathwayAsAt {
                        @JsonProperty("changeCeiling") final Long changeCeiling,
                        @JsonProperty("usageCeiling") final Long usageCeiling,
                        @JsonProperty("folded") final Boolean folded,
-                       @JsonProperty("layout") final PathNode layout) {
+                       @JsonProperty("layout") final PathNode layout,
+                       @JsonProperty("setChanges") final List<ChangedNode> setChanges) {
         this.folded = Objects.requireNonNullElse(folded, false);
         this.layout = layout;
+        this.setChanges = setChanges == null
+                ? Collections.emptyList()
+                : setChanges;
         this.pathway = pathway;
         this.changes = changes == null
                 ? Collections.emptyMap()
@@ -149,5 +162,9 @@ public class PathwayAsAt {
 
     public long getUsageCeiling() {
         return usageCeiling;
+    }
+
+    public List<ChangedNode> getSetChanges() {
+        return setChanges;
     }
 }

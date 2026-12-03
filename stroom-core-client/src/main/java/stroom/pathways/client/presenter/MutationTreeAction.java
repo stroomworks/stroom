@@ -16,54 +16,87 @@
 
 package stroom.pathways.client.presenter;
 
+import stroom.pathways.shared.ChangeSet;
 import stroom.util.shared.TreeAction;
 
-import java.util.Collection;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
- * Which traces are open in the mutation list.
+ * Which sets are open in the Changes list: every set or none, and the sets that differ from that.
  *
- * <p>Held by trace id rather than by row, because the rows are rebuilt every time the list is drawn
- * and a trace has to stay open across that.
+ * <p>Held as a rule and its exceptions rather than as the open sets, because opening everything has
+ * to open sets that have not been fetched yet. Change sets are held by id and days by day, which is
+ * what the server is sent to lay the list out.
  */
 class MutationTreeAction implements TreeAction<MutationRow> {
 
-    private final Set<String> expanded = new HashSet<>();
+    private boolean openAll;
+    private final Set<Long> sets = new HashSet<>();
+    private final Set<Integer> days = new HashSet<>();
 
-    boolean isExpanded(final String group) {
-        return expanded.contains(group);
+    boolean isOpenAll() {
+        return openAll;
     }
 
-    void setExpanded(final String group, final boolean isExpanded) {
-        if (isExpanded) {
-            expanded.add(group);
+    boolean hasExceptions() {
+        return !sets.isEmpty() || !days.isEmpty();
+    }
+
+    List<Long> getOpenSets() {
+        return new ArrayList<>(sets);
+    }
+
+    List<Integer> getOpenDays() {
+        return new ArrayList<>(days);
+    }
+
+    boolean isOpen(final ChangeSet set) {
+        return openAll ^ (set.getKind() == ChangeSet.Kind.DAY
+                ? days.contains(set.getDay())
+                : sets.contains(set.getFirstSequence()));
+    }
+
+    void setOpen(final ChangeSet set, final boolean open) {
+        final boolean exception = open != openAll;
+        if (set.getKind() == ChangeSet.Kind.DAY) {
+            toggle(days, set.getDay(), exception);
         } else {
-            expanded.remove(group);
+            toggle(sets, set.getFirstSequence(), exception);
         }
     }
 
-    void expandAll(final Collection<String> groups) {
-        expanded.addAll(groups);
+    /** Opens or closes every set, forgetting any opened or closed one at a time. */
+    void setAll(final boolean open) {
+        openAll = open;
+        sets.clear();
+        days.clear();
     }
 
-    void collapseAll() {
-        expanded.clear();
+    private static <T> void toggle(final Set<T> exceptions, final T key, final boolean exception) {
+        if (exception) {
+            exceptions.add(key);
+        } else {
+            exceptions.remove(key);
+        }
     }
 
     @Override
     public void setRowExpanded(final MutationRow row, final boolean isExpanded) {
-        setExpanded(row.getGroup(), isExpanded);
+        if (row.isParent()) {
+            setOpen(row.getSet(), isExpanded);
+        }
     }
 
     @Override
     public boolean isRowExpanded(final MutationRow row) {
-        return isExpanded(row.getGroup());
+        return row.isParent() && isOpen(row.getSet());
     }
 
     /**
-     * Unused: what is open is tracked by trace id, and nothing asks for the rows themselves.
+     * Unused: what is open is tracked by set, and nothing asks for the rows themselves.
      */
     @Override
     public Set<MutationRow> getExpandedRows() {

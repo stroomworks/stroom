@@ -24,9 +24,9 @@ import stroom.dispatch.client.DefaultErrorHandler;
 import stroom.dispatch.client.RestFactory;
 import stroom.docref.DocRef;
 import stroom.pathways.client.presenter.PathwayEditPresenter.PathwayEditView;
+import stroom.pathways.shared.ChangeSet;
 import stroom.pathways.shared.EditConstraint;
 import stroom.pathways.shared.FetchPathwayRequest;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
@@ -34,8 +34,8 @@ import stroom.pathways.shared.RemoveConstraints;
 import stroom.pathways.shared.RemoveNode;
 import stroom.pathways.shared.RollbackNode;
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.ChangedNode;
 import stroom.pathways.shared.pathway.Constraint;
-import stroom.pathways.shared.pathway.HistoryRow;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
@@ -46,9 +46,7 @@ import stroom.query.api.TimeRanges;
 import stroom.query.client.view.TimeRangeSelector;
 import stroom.svg.client.SvgPresets;
 import stroom.svg.shared.SvgImage;
-import stroom.util.shared.CriteriaFieldSort;
 import stroom.util.shared.NullSafe;
-import stroom.util.shared.PageRequest;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.customdatebox.client.ClientDateUtil;
 import stroom.widget.menu.client.presenter.IconMenuItem;
@@ -71,9 +69,11 @@ import com.gwtplatform.mvp.client.View;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -89,14 +89,6 @@ public class PathwayEditPresenter
 
     private static final PathwaysResource PATHWAYS_RESOURCE = GWT.create(PathwaysResource.class);
 
-    /**
-     * How much of a pathway's history is listed in the Changes table. A pathway's history is bounded
-     * by what is novel rather than by traffic, so this is not expected to be reached.
-     *
-     * <p>It no longer bounds what can be drawn: the model for a moment is wound back by the server,
-     * which reads the changes it needs there rather than being handed them.
-     */
-    private static final int MAX_HISTORY = 20000;
     private static final int STEP_MILLIS = 1500;
     /**
      * What the tab is called in the list of open tabs, and the type its synthetic doc ref carries.
@@ -126,7 +118,6 @@ public class PathwayEditPresenter
     // Whether the split between the drawing and the constraints has been set. Once only, so that
     // reading something else and coming back does not undo wherever the reader dragged it to.
     private boolean split;
-    private List<HistoryRow> history = Collections.emptyList();
     // The span the tab is showing, and what the server sent back for it. One field rather than one
     // per reader, so the toolbar, the tables and the drawing cannot disagree about what is on screen.
     // Held as it was picked: a range is written as expressions, and resolving them happens where the
@@ -136,20 +127,9 @@ public class PathwayEditPresenter
     // What came back for the range with no change picked out. Kept so that letting go of a row does
     // not ask the server for something already in hand.
     private PathwayAsAt rangeAsAt;
-    // What the reader had set up when the rows were last asked for again, to be put back once the
-    // new ones are in: the row being looked at, the narrowing, and the node it is aimed at. All
-    // nothing at every other time, so that opening a pathway starts clean however the last one was
-    // left - which is also what a change of range wants, since it drops the narrowing by design.
-    private MutationRow keptRow;
-    private PathwayMutationListPresenter.Filter keptFilter;
-    private PathNode keptNode;
-    // True while rows are being handed over and whatever the reader was on is picked again, so that
-    // the picking is not taken for the reader picking something.
-    private boolean restoring;
+    private int positionsAsked;
+    private int rangesAsked;
     private final TimeRangeSelector timeRangeSelector = new TimeRangeSelector();
-    // Whether each of the two things the drawing is made from has arrived. Both are asked for at once
-    // and neither waits on the other, so which lands first is not known.
-    private boolean historyArrived;
     private final PathwayTreePresenter pathwayTreePresenter;
     private final ConstraintListPresenter constraintListPresenter;
     private final NodeInfoPresenter nodeInfoPresenter;
@@ -221,28 +201,11 @@ public class PathwayEditPresenter
         // The end of the range picked is the moment the tab answers for. Asked of the server rather
         // than worked out here: the changes it is counted from are filed by the day their work ran,
         // so a date never promises an unbroken run of them.
-        registerHandler(timeRangeSelector.addValueChangeHandler(e -> {
-            // The row being looked at, to be put back once the new rows are in. Taken here rather
-            // than in showOver, because opening a pathway goes through that too and must not carry
-            // the row from whichever pathway was open before.
-            //
-            // The row, and the node picked out on the drawing. A different range is a different set
-            // of changes, so the narrowing is let go rather than aimed at rows that were not asked
-            // for. The node is kept because the drawing keeps it picked out without saying so again,
-            // and a table that forgot it would have nothing to narrow to when asked.
-            keptRow = mutationListPresenter.getSelectionModel().getSelected();
-            keptFilter = null;
-            keptNode = pathwayTreePresenter.getSelectionModel().getSelectedObject();
-            showOver(e.getValue());
-        }));
+        registerHandler(timeRangeSelector.addValueChangeHandler(e -> showOver(e.getValue())));
 
         // The whole tab asked for again over the range it is already showing - the model as well as
         // the rows, because the two are of one moment and refreshing one of them would leave a
         // drawing made from changes the table no longer lists.
-        //
-        // What the reader set up on the changes is kept: the narrowing, the node it is aimed at and
-        // the row being looked at. A button that fetches the rows again must not also undo what they
-        // had done to them.
         //
         // The paths come with the model, so the paths table's button asks for the same thing. That
         // table keeps its own narrowing when given the same pathway again, but not the path being
@@ -260,10 +223,6 @@ public class PathwayEditPresenter
         // model, and the drawing knows nothing of either.
         pathwayTreePresenter.setNodeMenuHandler(this::showNodeMenu);
 
-        // Narrowing the table to one node narrows the plot over it too. Asked for rather than
-        // counted here: the plot covers every row the range holds, and those are capped, so one
-        // counted from the rows in hand would understate a pathway with a long history.
-        mutationListPresenter.setPlotChangeHandler(this::fetchPlot);
         mutationListPresenter.setNodeMenu(this::changeNodeItems);
         mutationListPresenter.setConstraintMenu(this::changeConstraintItems);
 
@@ -282,11 +241,6 @@ public class PathwayEditPresenter
         // same model back against a later clock, and a node is coloured by how long since it last
         // changed — so the whole drawing would come back older without anything having been learnt.
         registerHandler(mutationListPresenter.getSelectionModel().addSelectionHandler(e -> {
-            if (restoring) {
-                // Rows being handed over, which picks whatever the reader was on. The drawing is
-                // decided once those have landed, so this would be a second answer to one event.
-                return;
-            }
             if (!Objects.equals(drawnChange, mutationListPresenter.getSelectedSequence())
                 || !Objects.equals(drawnAt, mutationListPresenter.getSelectedTime())) {
                 showAtPosition(mutationListPresenter.getSelectedTime(),
@@ -495,134 +449,6 @@ public class PathwayEditPresenter
 //        return hb.toSafeHtml();
 //    }
 
-    // The whole history at once, so winding the model back is done here rather than asked for a step
-    // at a time. It is bounded by what the model has learnt, not by how many traces went through it.
-    private void fetchHistory(final DocRef docRef, final String name) {
-        // The node the table will be narrowed to once the rows are in, so the plot arrives counted
-        // for it. Taken from what is being kept rather than from what is on screen: the rows are
-        // about to be replaced, and the plot has to answer for the table that follows them.
-        final String plot = keptFilter == PathwayMutationListPresenter.Filter.SELECTED_NODE
-                ? NullSafe.get(keptNode, PathNode::getUuid)
-                : null;
-        // The same range the drawing answers for, so the table beside it lists the changes it was
-        // made from rather than every change there has ever been.
-        final FindPathwayMutationCriteria criteria = new FindPathwayMutationCriteria(
-                new PageRequest(0, MAX_HISTORY),
-                List.of(new CriteriaFieldSort(PathwayMutation.FIELD_TIME, false, false)),
-                docRef,
-                name,
-                timeRange,
-                plot);
-
-        restFactory
-                .create(PATHWAYS_RESOURCE)
-                .method(res -> res.findMutations(criteria))
-                .onSuccess(result -> {
-                    // This is opened again for other pathways, so a history arriving late must not be
-                    // used to wind back a model it does not belong to.
-                    if (pathway == null || !name.equals(pathway.getName())) {
-                        return;
-                    }
-                    history = result.getValues();
-                    // Said before the rows are handed over, so the table is built once with the
-                    // narrowing and the open traces already on it rather than reset and put back.
-                    //
-                    // The picking that comes out of it is not listened to: the drawing is decided
-                    // once below, and answering the event as well would ask the server twice for
-                    // the same change.
-                    restoring = true;
-                    try {
-                        mutationListPresenter.keep(keptNode, keptFilter, keptRow);
-                        mutationListPresenter.setData(history,
-                                result.getWindowFrom(), result.getWindowTo(), result.getBars());
-                    } finally {
-                        restoring = false;
-                    }
-                    historyArrived = true;
-                    // Whatever came back picked: the model at that change, or the range's own where
-                    // no row did. Already in hand for the second, so it costs nothing to ask.
-                    showAtPosition(mutationListPresenter.getSelectedTime(),
-                            mutationListPresenter.getSelectedSequence());
-                    keepNothing();
-                })
-                .onFailure(new DefaultErrorHandler(this, () -> {
-                    // Asked and not answered. The drawing waits for these, so it has to be told that
-                    // none are coming or it waits for ever. There are no rows to put anything back
-                    // among, so whatever the reader had set up is let go.
-                    keepNothing();
-                    historyArrived = true;
-                    drawWhenReady();
-                }))
-                // The table's own view, so the refresh button beside it turns while its rows are
-                // being fetched rather than the tab reporting it somewhere else.
-                .taskMonitorFactory(mutationListPresenter.getView())
-                .exec();
-    }
-
-    // Nothing left to put back, which is where every fetch of the rows ends. Held only between
-    // asking for them and their arriving, so that a fetch nobody kept anything for starts clean.
-    private void keepNothing() {
-        keptRow = null;
-        keptFilter = null;
-        keptNode = null;
-    }
-
-    // The plot on its own, counted for whichever node the table has been narrowed to. No rows are
-    // asked for - the page is of no length - because the ones on screen have not changed and
-    // replacing them would shut every trace the reader had opened.
-    private void fetchPlot() {
-        if (docRef == null || pathway == null) {
-            return;
-        }
-        final String name = pathway.getName();
-        final FindPathwayMutationCriteria criteria = new FindPathwayMutationCriteria(
-                new PageRequest(0, 0),
-                List.of(new CriteriaFieldSort(PathwayMutation.FIELD_TIME, false, false)),
-                docRef,
-                name,
-                timeRange,
-                plotNode());
-
-        restFactory
-                .create(PATHWAYS_RESOURCE)
-                .method(res -> res.findMutations(criteria))
-                .onSuccess(result -> {
-                    // This is opened again for other pathways, and the filter can be turned off
-                    // again while this is on its way, so a plot that no longer answers for what is
-                    // on screen is dropped rather than drawn.
-                    if (pathway != null && name.equals(pathway.getName())
-                        && Objects.equals(criteria.getPlotNode(), plotNode())) {
-                        mutationListPresenter.setBars(result.getBars());
-                    }
-                })
-                .onFailure(new DefaultErrorHandler(this, null))
-                .taskMonitorFactory(this)
-                .exec();
-    }
-
-    // Which node the plot is counted over, or null for all of them. The same two things the table
-    // asks of itself: a filter is only narrowing anything while a node is picked out.
-    private String plotNode() {
-        return mutationListPresenter.getFilter() == PathwayMutationListPresenter.Filter.SELECTED_NODE
-                ? NullSafe.get(pathwayTreePresenter.getSelectionModel().getSelectedObject(),
-                        PathNode::getUuid)
-                : null;
-    }
-
-    // How much each node had been used at each point the model can be wound back to. Fetched apart
-    // from the changes because there is one reading per trace that changed the model rather than one
-    // per change, and the drawing needs all of them rather than a page.
-
-    // Once, when everything the drawing is made from is in. The changes say how much each node has
-    // moved and the readings say how much has gone through it, and a drawing made with one but not
-    // the other is drawn at the wrong sizes and then drawn again — on a large model that is two slow
-    // redraws and a jump, for a picture that was never right the first time.
-    private void drawWhenReady() {
-        if (historyArrived) {
-            showModel();
-        }
-    }
-
     // Steps on every second and a half, so the model can be watched changing rather than having to
     // be clicked through — long enough to take in what moved between one stop and the next, which is
     // the point of watching it. A trace where the change history reaches, a whole day where it does
@@ -746,9 +572,10 @@ public class PathwayEditPresenter
     // back to how it stood at the end of the trace or user action the change belongs to, as the model
     // wound back to there says: the deleted nodes above it come back with it, and a newer node of the
     // same name standing where the first of them goes is replaced.
-    private void confirmNodeRollback(final PathwayMutation mutation,
+    private void confirmNodeRollback(final MutationRow row,
                                      final PathwayAsAt current,
                                      final PathwayAsAt then) {
+        final PathwayMutation mutation = row.getMutation();
         final String nodeName = NullSafe.last(mutation.getNodePath());
         final List<PathNode> chain = new ArrayList<>();
         if (!chain(NullSafe.get(then, PathwayAsAt::getPathway, Pathway::getRoot), mutation.getNodeUuid(), chain)) {
@@ -780,7 +607,7 @@ public class PathwayEditPresenter
         final PathNode inTheWay = path == null
                 ? null
                 : nodeIn(current, candidate -> path.equals(candidate.getNodePath()));
-        final long toSequence = endOf(mutation).getSequence();
+        final long toSequence = row.getSet().getLastSequence();
         ConfirmEvent.fire(this,
                 "Are you sure you want to rollback node '" + nodeName + "' to how it stood at this change?"
                 + (node == null
@@ -1019,7 +846,7 @@ public class PathwayEditPresenter
         // tab on show decides which selection picks them out, so a path left selected behind the
         // Changes tab does not keep marking the drawing while changes are being clicked through.
         if (changesTab.equals(selectedTab)) {
-            pathwayTreePresenter.setHighlighted(mutationListPresenter.getSelectedNodePaths());
+            pathwayTreePresenter.setHighlighted(selectedNodePaths());
         } else {
             pathwayTreePresenter.setHighlightedPath(pathListPresenter.getSelectedNodePaths(),
                     pathListPresenter.getSelectedRunStarts(),
@@ -1048,8 +875,42 @@ public class PathwayEditPresenter
         showConstraints();
     }
 
-    // Only the selected one is built into the strip, so the other stops drawing rather than being
-    // hidden behind it.
+    // Nothing for the creating set, whose nodes were learnt rather than changed.
+    private List<ChangedNode> selectedChanges() {
+        final MutationRow row = mutationListPresenter.getSelectionModel().getSelected();
+        if (row == null || row.getSet().isCreating()) {
+            return List.of();
+        }
+        if (row.isParent()) {
+            return NullSafe.list(NullSafe.get(asAt, PathwayAsAt::getSetChanges));
+        }
+        final PathwayMutation mutation = row.getMutation();
+        if (mutation == null) {
+            return List.of();
+        }
+        return List.of(new ChangedNode(mutation.getNodePath(), mutation.getConstraint() == null
+                ? List.of()
+                : List.of(mutation.getConstraint())));
+    }
+
+    private List<List<String>> selectedNodePaths() {
+        final List<List<String>> paths = new ArrayList<>();
+        for (final ChangedNode changed : selectedChanges()) {
+            paths.add(changed.getNodePath());
+        }
+        return paths;
+    }
+
+    private Set<String> selectedConstraints(final List<String> path) {
+        final Set<String> names = new HashSet<>();
+        for (final ChangedNode changed : selectedChanges()) {
+            if (path != null && path.equals(changed.getNodePath())) {
+                names.addAll(NullSafe.list(changed.getConstraints()));
+            }
+        }
+        return names;
+    }
+
     // A change is made to one node, so there is only the one thing to ask of it. There is no
     // counterpart to the paths menu's "avoiding", because the changes that were not made to a node are
     // not about that node at all.
@@ -1079,20 +940,21 @@ public class PathwayEditPresenter
     // On a change, and where the pathway can be edited, also setting the node back to how it stood at
     // the end of the trace or user action the change belongs to, whatever moment the drawing shows,
     // because the rollback is made to the model as it stands now.
-    private List<Item> changeNodeItems(final HistoryRow row) {
-        final PathNode node = pathwayTreePresenter.findNode(row.getNodePath());
+    private List<Item> changeNodeItems(final MutationRow row) {
+        final PathNode node = pathwayTreePresenter.findNode(row.getRow().getNodePath());
         final Item locate = new IconMenuItem.Builder()
                 .icon(SvgImage.LOCATE)
                 .text("Locate node")
                 .command(() -> pathwayTreePresenter.showNode(node))
                 .enabled(node != null)
                 .build();
-        if (!readOnly && row instanceof final PathwayMutation mutation && mutation.getNodeUuid() != null) {
+        final PathwayMutation mutation = row.getMutation();
+        if (!readOnly && mutation != null && mutation.getNodeUuid() != null) {
             return List.of(locate, new IconMenuItem.Builder()
                     .icon(SvgImage.UNDO)
                     .text("Rollback node")
-                    .command(() -> fetchRollback(mutation,
-                            (current, then) -> confirmNodeRollback(mutation, current, then)))
+                    .command(() -> fetchRollback(row,
+                            (current, then) -> confirmNodeRollback(row, current, then)))
                     .build());
         }
         return List.of(locate);
@@ -1101,46 +963,26 @@ public class PathwayEditPresenter
     // Offered on a change's constraint: set it back to the value and optional flag it had at the end of
     // the trace or user action the change belongs to. Offered whatever moment the drawing shows,
     // because the rollback is made to the model as it stands now.
-    private List<Item> changeConstraintItems(final PathwayMutation mutation) {
-        if (readOnly || mutation.getConstraint() == null || mutation.getNewValue() == null) {
+    private List<Item> changeConstraintItems(final MutationRow row) {
+        final PathwayMutation mutation = row.getMutation();
+        if (readOnly || mutation == null || mutation.getConstraint() == null || mutation.getNewValue() == null) {
             return List.of();
         }
         return List.of(new IconMenuItem.Builder()
                 .icon(SvgImage.UNDO)
                 .text("Rollback constraint")
-                .command(() -> fetchRollback(mutation,
+                .command(() -> fetchRollback(row,
                         (current, then) -> confirmRollback(mutation, current, then)))
                 .build());
     }
 
-    private void fetchRollback(final PathwayMutation mutation,
+    private void fetchRollback(final MutationRow row,
                                final BiConsumer<PathwayAsAt, PathwayAsAt> consumer) {
-        final PathwayMutation end = endOf(mutation);
+        final ChangeSet set = row.getSet();
         fetch(new FetchPathwayRequest(docRef, name),
-                current -> fetch(FetchPathwayRequest.atChange(docRef, name, upTo(end.getTime()),
-                                end.getSequence()),
+                current -> fetch(FetchPathwayRequest.atChange(docRef, name, upTo(set.getTime()),
+                                set.getLastSequence()),
                         then -> consumer.accept(current, then)));
-    }
-
-    private PathwayMutation endOf(final PathwayMutation mutation) {
-        final int at = history.indexOf(mutation);
-        if (at < 0) {
-            return mutation;
-        }
-        final String group = PathwayMutation.groupOf(mutation);
-        PathwayMutation end = mutation;
-        for (final int step : new int[]{-1, 1}) {
-            int i = at + step;
-            while (i >= 0 && i < history.size()
-                   && history.get(i) instanceof final PathwayMutation row
-                   && group.equals(PathwayMutation.groupOf(row))) {
-                if (row.getSequence() > end.getSequence()) {
-                    end = row;
-                }
-                i += step;
-            }
-        }
-        return end;
     }
 
     private List<Item> pathFilterItems() {
@@ -1230,7 +1072,7 @@ public class PathwayEditPresenter
         constraintListPresenter.setData(node,
                 readOnly,
                 !readOnly && latest(),
-                mutationListPresenter.getSelectedConstraints(NullSafe.get(node, PathNode::getNodePath)));
+                selectedConstraints(NullSafe.get(node, PathNode::getNodePath)));
         // Taken from the drawing's figures so the drawing and Node Info cannot disagree.
         nodeInfoPresenter.setData(node,
                 pathwayTreePresenter.getChange(node),
@@ -1267,13 +1109,19 @@ public class PathwayEditPresenter
     // with them. The drawing answers for the latest time in it, which the server works out.
     private void showOver(final TimeRange wanted) {
         timeRange = wanted;
-        fetch(FetchPathwayRequest.over(docRef, name, wanted), this::show);
+        final int asked = ++rangesAsked;
+        fetch(FetchPathwayRequest.over(docRef, name, wanted), reply -> {
+            if (asked == rangesAsked) {
+                show(reply);
+            }
+        });
     }
 
     // A row picked out of the table, or null to go back to the model as it stands. Only the drawing
     // moves: the row picked is still a row of the same table, so rebuilding it would take the
     // selection away and send the histogram back to where it started.
     private void showAtPosition(final NanoTime time, final Long sequence) {
+        final int asked = ++positionsAsked;
         if (time == null && sequence == null) {
             // Nothing picked out, which is the range's own model - already fetched and still here.
             showPosition(rangeAsAt);
@@ -1284,7 +1132,11 @@ public class PathwayEditPresenter
         // out of the shard. A day has only the moment, and is folded rather than wound back. A change
         // with no moment on it is still asked for by number, the way it was before either carried a
         // moment at all.
-        fetch(FetchPathwayRequest.atChange(docRef, name, upTo(time), sequence), this::showPosition);
+        fetch(FetchPathwayRequest.atChange(docRef, name, upTo(time), sequence), reply -> {
+            if (asked == positionsAsked) {
+                showPosition(reply);
+            }
+        });
     }
 
     // A range ending at the given moment, or null where there is no moment.
@@ -1311,9 +1163,6 @@ public class PathwayEditPresenter
         if (docRef == null || pathway == null) {
             return;
         }
-        keptRow = mutationListPresenter.getSelectionModel().getSelected();
-        keptFilter = mutationListPresenter.getFilter();
-        keptNode = pathwayTreePresenter.getSelectionModel().getSelectedObject();
         // Asks for the model and then, once it lands, the rows. One call rather than one apiece:
         // asking for the rows here as well would fetch them twice over.
         showOver(timeRange);
@@ -1335,10 +1184,6 @@ public class PathwayEditPresenter
         if (pathway == null) {
             return;
         }
-        // Whether what is on screen is this same pathway. If it is, it is still the right thing to
-        // be looking at until the new rows land, however the range moved.
-        final boolean sameOnScreen = this.pathway != null
-                                     && Objects.equals(this.pathway.getName(), pathway.getName());
         this.pathway = pathway;
 
         // Where the pathway has learnt from, which both tables name their rows' stores by position in.
@@ -1348,30 +1193,14 @@ public class PathwayEditPresenter
         pathListPresenter.setSources(sources);
         mutationListPresenter.setSources(sources);
 
-        // The paths arrive on the pathway itself, so they are on show as soon as it is opened rather
-        // than waiting on the history the way the changes do.
+        // The paths arrive on the pathway itself, so they are on show as soon as it is opened.
         pathListPresenter.setData(pathway);
 
         showConstraints();
         showPlayButtons();
-        // The drawing is coloured and sized from the changes behind the model, which are asked for
-        // at the end of this. Nothing is handed over until they arrive: an empty list would say
-        // this pathway's changes had arrived and were none, and the drawing would be made with
-        // every node at its smallest.
-        //
-        // Both are skipped for a pathway already on screen. What is up is still this pathway's,
-        // and emptying the table and the plot on the way to filling them again is a blink that
-        // answers nothing. Another pathway's rows under this one's name would be a lie, so those
-        // do go.
-        if (!sameOnScreen) {
-            pathwayTreePresenter.read(pathway);
-            mutationListPresenter.setData(Collections.emptyList());
-        }
 
-        // Only the changes. How busy each node was comes back with the model now, so the readings
-        // are no longer asked for separately.
-        historyArrived = false;
-        fetchHistory(docRef, pathway.getName());
+        mutationListPresenter.read(docRef, pathway.getName(), timeRange, () ->
+                showAtPosition(mutationListPresenter.getSelectedTime(), mutationListPresenter.getSelectedSequence()));
     }
 
     /**

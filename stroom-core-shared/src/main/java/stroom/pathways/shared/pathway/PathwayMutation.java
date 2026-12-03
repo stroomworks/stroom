@@ -24,10 +24,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.Function;
 
 /**
  * One change a trace made to a learnt model, kept so the model's growth can be replayed rather than
@@ -40,7 +38,6 @@ import java.util.function.Function;
 @JsonInclude(Include.NON_NULL)
 public class PathwayMutation implements HistoryRow {
 
-    // The names the grid sorts by, shared so the column clicked and the field ordered on cannot drift.
     public static final String FIELD_TIME = "Applied Time";
     public static final String FIELD_TRACE_TIME = "Trace Time";
     public static final String FIELD_TYPE = "Change";
@@ -144,10 +141,6 @@ public class PathwayMutation implements HistoryRow {
      * one name: opening one run would open them all, and picking one out would pick out the lot.
      * Every change a single run makes to a pathway is stamped with the same instant, so that names it
      * instead.
-     *
-     * <p>Here rather than beside either caller because the view groups its rows by this and the
-     * reader counts the plot's bars by it, and two rules would have the bars disagree with the rows
-     * they stand over.
      */
     public static String groupOf(final PathwayMutation mutation) {
         if (mutation.getTraceId() != null) {
@@ -157,47 +150,6 @@ public class PathwayMutation implements HistoryRow {
         return "narrowed:" + (time == null
                 ? null
                 : time.toEpochNanos());
-    }
-
-    /**
-     * Orders changes by one of the columns a grid offers, or by sequence where the name is not one of
-     * them. Here rather than beside either caller because both the reader and the view sort by the
-     * same names and must agree on what they mean.
-     */
-    public static Comparator<PathwayMutation> comparator(final String field, final boolean descending) {
-        final Comparator<PathwayMutation> comparator = switch (field == null
-                ? ""
-                : field) {
-            // Both order by the number rather than by the times themselves: every change one trace
-            // made shares a timestamp, so ordering on those alone would shuffle changes that happened
-            // in a definite order.
-            case FIELD_TIME, FIELD_TRACE_TIME -> Comparator.comparingLong(PathwayMutation::getSequence);
-            case FIELD_TYPE -> text(m -> m.getType() == null
-                    ? null
-                    : m.getType().getDisplayValue());
-            case FIELD_PATH -> text(m -> m.getNodePath() == null
-                    ? null
-                    : String.join(" / ", m.getNodePath()));
-            case FIELD_CONSTRAINT -> text(PathwayMutation::getConstraint);
-            case FIELD_OLD_VALUE -> text(m -> asText(m.getOldValue()));
-            case FIELD_NEW_VALUE -> text(m -> asText(m.getNewValue()));
-            case FIELD_TRACE_ID -> text(PathwayMutation::getTraceId);
-            case FIELD_SPAN_ID -> text(PathwayMutation::getSpanId);
-            default -> Comparator.comparingLong(PathwayMutation::getSequence);
-        };
-        return descending
-                ? comparator.reversed()
-                : comparator;
-    }
-
-    private static Comparator<PathwayMutation> text(final Function<PathwayMutation, String> value) {
-        return Comparator.comparing(value, Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER));
-    }
-
-    private static String asText(final ConstraintValue value) {
-        return value == null
-                ? null
-                : value.toString();
     }
 
     /**

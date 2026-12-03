@@ -263,11 +263,18 @@ public class MutationLog {
     }
 
     /**
-     * One pathway's changes, in the order they were made, with the nodes and traces they refer to by
-     * number put back. The numbering is read first so that a change can be handed back whole, which
-     * is what everything above here expects to be given.
+     * One pathway's changes, in the order they were made, each handed back whole.
      */
     List<PathwayMutation> read(final SimpleDb db, final byte[] pathwayKey) {
+        return SetChange.changesOf(readSets(db, pathwayKey));
+    }
+
+    /**
+     * One pathway's changes, in the order they were made, with the nodes and traces they refer to by
+     * number put back and the number of the change set each belongs to. The numbering is read first
+     * so that a change can be handed back whole.
+     */
+    List<SetChange> readSets(final SimpleDb db, final byte[] pathwayKey) {
         final Map<Long, StoredNode> nodes = new HashMap<>();
         db.iteratePrefix(prefixOf(pathwayKey, NODE_MARKER), (key, value) ->
                 nodes.put(idOfKey(key), pathwaySerde.readNode(value)));
@@ -276,10 +283,29 @@ public class MutationLog {
         db.iteratePrefix(prefixOf(pathwayKey, TRACE_MARKER), (key, value) ->
                 traces.put(idOfKey(key), pathwaySerde.readTrace(value)));
 
-        final List<PathwayMutation> mutations = new ArrayList<>();
-        db.iteratePrefix(prefixOf(pathwayKey, CHANGE_MARKER), (key, value) ->
-                mutations.add(resolve(pathwaySerde.readMutation(value), nodes, traces)));
-        return mutations;
+        final List<SetChange> changes = new ArrayList<>();
+        db.iteratePrefix(prefixOf(pathwayKey, CHANGE_MARKER), (key, value) -> {
+            final StoredChange change = pathwaySerde.readMutation(value);
+            changes.add(new SetChange(change.traceSequence(), resolve(change, nodes, traces)));
+        });
+        return changes;
+    }
+
+    /**
+     * One change and the change set it belongs to: the run of changes one {@link #append} wrote,
+     * numbered by the first of them.
+     */
+    record SetChange(long set, PathwayMutation change) {
+
+        long sequence() {
+            return change.getSequence();
+        }
+
+        static List<PathwayMutation> changesOf(final List<SetChange> changes) {
+            return changes.stream()
+                    .map(SetChange::change)
+                    .toList();
+        }
     }
 
     private static PathwayMutation resolve(final StoredChange change,

@@ -44,7 +44,8 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     String BASE_PATH = "/pathways" + ResourcePaths.V2;
     String FIND_PATHWAYS_SUB_PATH = "/findPathways";
     String FETCH_PATHWAY_SUB_PATH = "/fetchPathway";
-    String FIND_MUTATIONS_SUB_PATH = "/findMutations";
+    String FIND_CHANGE_SETS_SUB_PATH = "/findChangeSets";
+    String FIND_CHANGE_ROWS_SUB_PATH = "/findChangeRows";
 
     @GET
     @Path("/{uuid}")
@@ -78,12 +79,20 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             @Parameter(description = "request", required = true) FetchPathwayRequest request);
 
     @POST
-    @Path(FIND_MUTATIONS_SUB_PATH)
+    @Path(FIND_CHANGE_SETS_SUB_PATH)
     @Operation(
-            summary = "Find the changes made to one learnt pathway",
-            operationId = "findPathwayMutations")
-    PathwayMutationResultPage findMutations(
-            @Parameter(description = "criteria", required = true) FindPathwayMutationCriteria criteria);
+            summary = "Find the entries of one learnt pathway's Changes list around a centre entry",
+            operationId = "findPathwayChangeSets")
+    ChangeSetPage findChangeSets(
+            @Parameter(description = "request", required = true) FindChangeSetsRequest request);
+
+    @POST
+    @Path(FIND_CHANGE_ROWS_SUB_PATH)
+    @Operation(
+            summary = "Find one page of the rows of one learnt pathway's Changes list",
+            operationId = "findPathwayChangeRows")
+    ChangeRowPage findChangeRows(
+            @Parameter(description = "request", required = true) FindChangeRowsRequest request);
 
     @POST
     @Path("/addPathway")

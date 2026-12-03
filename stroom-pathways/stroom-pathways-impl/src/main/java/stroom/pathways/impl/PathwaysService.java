@@ -21,13 +21,15 @@ import stroom.cluster.lock.api.ClusterLockService;
 import stroom.docref.DocRef;
 import stroom.docstore.api.DocumentNotFoundException;
 import stroom.pathways.shared.AddPathway;
+import stroom.pathways.shared.ChangeRowPage;
+import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.EditConstraint;
 import stroom.pathways.shared.FetchPathwayRequest;
+import stroom.pathways.shared.FindChangeRowsRequest;
+import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
-import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.RemoveConstraints;
@@ -123,22 +125,25 @@ public class PathwaysService {
     }
 
     public PathwayResultPage findPathways(final FindPathwayCriteria criteria) {
-        final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(criteria.getDataSourceRef());
-        if (pathwaysDoc == null) {
-            throw new DocumentNotFoundException(criteria.getDataSourceRef());
-        }
-
         // The model lives on the shared file store, split by operation name, so any node can answer
         // from it. Nothing has to work out which node holds it, and nothing has to be asked.
-        return shardedPathwayReader.findPathways(pathwaysDoc, criteria);
+        return shardedPathwayReader.findPathways(doc(criteria.getDataSourceRef()), criteria);
     }
 
-    public PathwayMutationResultPage findMutations(final FindPathwayMutationCriteria criteria) {
-        final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(criteria.getPathwaysDocRef());
+    public ChangeSetPage findChangeSets(final FindChangeSetsRequest request) {
+        return shardedPathwayReader.findChangeSets(doc(request.getPathwaysDocRef()), request);
+    }
+
+    public ChangeRowPage findChangeRows(final FindChangeRowsRequest request) {
+        return shardedPathwayReader.findChangeRows(doc(request.getPathwaysDocRef()), request);
+    }
+
+    private PathwaysDoc doc(final DocRef docRef) {
+        final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(docRef);
         if (pathwaysDoc == null) {
-            throw new DocumentNotFoundException(criteria.getPathwaysDocRef());
+            throw new DocumentNotFoundException(docRef);
         }
-        return shardedPathwayReader.findMutations(pathwaysDoc, criteria);
+        return pathwaysDoc;
     }
 
     /**
@@ -146,12 +151,8 @@ public class PathwaysService {
      * pathway carries the whole model it has learnt and a page of them will not fit in memory.
      */
     public PathwayAsAt fetchPathway(final FetchPathwayRequest request) {
-        final PathwaysDoc pathwaysDoc = pathwaysStore.readDocument(request.getPathwaysDocRef());
-        if (pathwaysDoc == null) {
-            throw new DocumentNotFoundException(request.getPathwaysDocRef());
-        }
         return shardedPathwayReader
-                .fetchPathwayAsAt(pathwaysDoc, request.getName(), request.getTimeRange(),
+                .fetchPathwayAsAt(doc(request.getPathwaysDocRef()), request.getName(), request.getTimeRange(),
                         request.getToSequence())
                 .orElse(null);
     }
