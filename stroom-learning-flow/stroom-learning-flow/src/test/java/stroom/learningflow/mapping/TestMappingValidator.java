@@ -21,6 +21,7 @@ import stroom.learningflow.transformation.AiXsltAllowList;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -278,7 +279,160 @@ class TestMappingValidator {
             assertThat(problem.message()).startsWith("No record of the sample is of this kind");
         });
         assertThat(MappingValidator.validate(mapping, PROFILE, AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS,
-                null, MappingValidator.kindTests(mapping))).isEmpty();
+                null, mapping)).isEmpty();
+    }
+
+    @Test
+    void aKeptKindAndAValueOnlyItReadsNeedNoRecordButAChangedOneDoes() {
+        final String replaced = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHGPASS'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
+                + "\"EventDetail/Description\": \"$policy\"}}", "\"policy\": \"data[@name='policy']/@value\",");
+        final Mapping mapping = TestMappingCompiler.mapping(replaced);
+        final Mapping carried = mapping;
+
+        assertThat(MappingValidator.validate(mapping, PROFILE, AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS,
+                null, carried)).describedAs("kept, with the value only it reads").isEmpty();
+
+        final Mapping changed = TestMappingCompiler.mapping(replaced.replace("\"$policy\"", "\"$user\""));
+        assertThat(MappingValidator.validate(changed, PROFILE, AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS,
+                null, carried)).anySatisfy(problem -> {
+                    assertThat(problem.pointer()).isEqualTo("/kinds/1/when");
+                    assertThat(problem.message()).contains("A kind kept exactly as it was");
+                });
+    }
+
+    @Test
+    void aKindWhoseRecordsAnEarlierKindTakesIsReportedEvenWhenKept() {
+        final String replaced = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
+        final String broadFirst = kinds("{\"name\": \"anything\", \"when\": \"$action != ''\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
+
+        assertThat(MappingValidator.validate(TestMappingCompiler.mapping(broadFirst), PROFILE,
+                AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS, null,
+                TestMappingCompiler.mapping(replaced)))
+                .anySatisfy(problem -> {
+                    assertThat(problem.pointer()).isEqualTo("/kinds/1/when");
+                    assertThat(problem.message()).contains("kind \"anything\" comes before it and takes them");
+                });
+    }
+
+    @Test
+    void aSpecificKindBeforeAGeneralOneKeptInItsOrderIsNotTakenForShadowing() {
+        final String json = kinds("{\"name\": \"failed\", \"when\": \"$result = 'DENIED'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"logon\", \"when\": \"$action = 'LOGON'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
+        final List<String> denied = List.of(
+                TestMappingCompiler.fixedWidth("20260921091618", "CAROL", "CICS1", "LOGON", "DENIED", "BAD PASSWORD"),
+                TestMappingCompiler.fixedWidth("20260921091830", "FRANK", "BATCH1", "LOGON", "DENIED", "REVOKED"));
+        final Mapping mapping = TestMappingCompiler.mapping(json);
+
+        assertThat(MappingValidator.validate(mapping, PROFILE, AiXsltAllowList.hardCoded(), denied, null,
+                mapping)).isEmpty();
+    }
+
+    @Test
+    void aKeptKindMayReadItsOwnFieldInItsTestAndThroughATable() {
+        final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"process\", \"when\": \"$ptype != ''\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$procAction\"}}",
+                "\"ptype\": \"string(data[@name='ptype']/@value)\",")
+                .replace("\"tables\": {", "\"tables\": {\n    \"procAction\": { \"from\": \"$ptype\", "
+                                          + "\"rows\": { \"EXEC\": \"Logon\" } },");
+        assertThat(json).contains("procAction");
+        final Mapping mapping = TestMappingCompiler.mapping(json);
+
+        assertThat(MappingValidator.validate(mapping, PROFILE, AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS,
+                null, mapping)).isEmpty();
+    }
+
+    @Test
+    void aKindIsKeptOnlyWhereWhatItReadsIsUnchangedToo() {
+        final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHANGE  PASS'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
+                + "\"EventDetail/Description\": \"$policy\"}}", "\"policy\": \"data[@name='policy']/@value\",");
+        final Mapping carried = TestMappingCompiler.mapping(json);
+        final Mapping valueChanged = TestMappingCompiler.mapping(json.replace("data[@name='policy']",
+                "data[@name='nosuchfield']"));
+        final Mapping literalSpacing = TestMappingCompiler.mapping(json.replace("'CHANGE  PASS'", "'CHANGE PASS'"));
+        final Mapping layout = TestMappingCompiler.mapping(json.replace("$action = 'CHANGE  PASS'",
+                "$action   =  'CHANGE  PASS'"));
+
+        for (final Mapping changed : List.of(valueChanged, literalSpacing)) {
+            assertThat(MappingValidator.validate(changed, PROFILE, AiXsltAllowList.hardCoded(),
+                    TestMappingCompiler.RECORDS, null, carried))
+                    .anySatisfy(problem -> assertThat(problem.pointer()).isEqualTo("/kinds/1/when"));
+        }
+        assertThat(MappingValidator.validate(layout, PROFILE, AiXsltAllowList.hardCoded(),
+                TestMappingCompiler.RECORDS, null, carried)).describedAs("white space outside quotes").isEmpty();
+    }
+
+    @Test
+    void aKeptKindsTableMayGainRowsButNotLoseOrChangeThem() {
+        // The table is shared with the kinds the sample holds; the relearning adds the row its held record needs
+        final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHGPASS'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
+                + "\"EventDetail/Description\": \"$policy\", "
+                + "\"EventDetail/Authenticate/Outcome/Success\": \"$granted\"}}",
+                "\"policy\": \"data[@name='policy']/@value\",");
+        final Mapping replaced = TestMappingCompiler.mapping(json);
+        final Mapping added = TestMappingCompiler.mapping(json.replace("\"DENIED\": \"false\"",
+                "\"DENIED\": \"false\", \"LOCKED\": \"false\""));
+        final Mapping changed = TestMappingCompiler.mapping(json.replace("\"DENIED\": \"false\"",
+                "\"DENIED\": \"true\""));
+        assertThat(added.tables().get("granted").rows()).containsKey("LOCKED");
+
+        assertThat(MappingValidator.validate(added, PROFILE, AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS,
+                null, replaced)).isEmpty();
+        assertThat(MappingValidator.validate(changed, PROFILE, AiXsltAllowList.hardCoded(),
+                TestMappingCompiler.RECORDS, null, replaced)).anySatisfy(problem -> {
+                    assertThat(problem.pointer()).isEqualTo("/kinds/1/when");
+                    assertThat(problem.message())
+                            .contains("table granted (its rows may be added to, after those it had");
+                });
+    }
+
+    @Test
+    void aKeptKindsContainsTableMustKeepItsRowsFirstAndInOrder() {
+        final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "{\"name\": \"service\", \"when\": \"$svc != ''\", "
+                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$svcAction\"}}",
+                "\"svc\": \"string(data[@name='svc']/@value)\",")
+                .replace("\"tables\": {", "\"tables\": {\n    \"svcAction\": { \"from\": \"$svc\", "
+                                          + "\"match\": \"contains\", "
+                                          + "\"rows\": { \"START\": \"Logon\", \"STOP\": \"Logoff\" } },");
+        final Mapping replaced = TestMappingCompiler.mapping(json);
+        final Mapping appended = TestMappingCompiler.mapping(json.replace("\"STOP\": \"Logoff\" }",
+                "\"STOP\": \"Logoff\", \"S\": \"Logoff\" }"));
+        final Mapping before = TestMappingCompiler.mapping(json.replace("{ \"START\": \"Logon\"",
+                "{ \"S\": \"Logoff\", \"START\": \"Logon\""));
+        assertThat(before.tables().get("svcAction").rows().keySet()).first().isEqualTo("S");
+
+        assertThat(MappingValidator.validate(appended, PROFILE, AiXsltAllowList.hardCoded(),
+                TestMappingCompiler.RECORDS, null, replaced)).isEmpty();
+        assertThat(MappingValidator.validate(before, PROFILE, AiXsltAllowList.hardCoded(),
+                TestMappingCompiler.RECORDS, null, replaced)).anySatisfy(problem -> assertThat(problem.message())
+                .contains("table svcAction (its rows may be added to, after those it had"));
+    }
+
+    /// The fixed-width mapping with its action written by the kinds given, and the values given added.
+    private static String kinds(final String kinds, final String values) {
+        return FIXED_WIDTH
+                .replace("    \"EventDetail/Authenticate/Action\": \"$authAction\",\n", "")
+                .replace("\"values\": {", "\"values\": {" + values)
+                .replaceFirst("\n}\\s*$", java.util.regex.Matcher.quoteReplacement(",\n  \"kinds\": [" + kinds
+                                                                                + "]\n}\n"));
     }
 
     @Test

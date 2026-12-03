@@ -38,6 +38,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -66,7 +68,9 @@ public final class MappingValidator {
                                          // Hours alone only where nothing follows but punctuation: "-12 bytes"
                                          // is a number in another field, not an offset
                                          + "|[+-]\\d{2}(?=$|[^\\d:\\s\\p{L}])|"
-                                         + TimeForms.NAMED_ZONE + "(?![\\p{L}\\d]))";
+                                         // Upper case only: a zone name a record writes after its time is in
+                                         // capitals, where "est" or "pst" in another field's text is a word
+                                         + "(?:UTC|GMT|EST|EDT|MST|MDT|PST|PDT)(?![\\p{L}\\d]))";
     /// An offset at the end of a time.
     private static final Pattern OFFSET_AT_END = Pattern.compile(OFFSET + "$");
     /// One element name, as `remaining` takes.
@@ -112,7 +116,7 @@ public final class MappingValidator {
                                                 final AiXsltAllowList allowList,
                                                 final List<String> sample,
                                                 final Long receivedMs) {
-        return validate(mapping, profile, allowList, sample, receivedMs, Set.of());
+        return validate(mapping, profile, allowList, sample, receivedMs, null);
     }
 
     /// Validates a mapping that replaces another, keeping the kinds the other learned.
@@ -123,17 +127,20 @@ public final class MappingValidator {
     /// @param sample     The sample's records, one XML document each, as the transform is given them; empty
     ///                   to leave out the check against the sample.
     /// @param receivedMs When the sample's stream was received, or null where that is not known.
-    /// @param carried    The tests of the kinds of the mapping this one replaces, as [#kindTests] gives them. A
-    ///                   kind with one of these tests was learned from records of an earlier stream, so it need
-    ///                   not have a record in this sample: a relearning must keep what already worked, and is
-    ///                   refused for a kind no longer seen no more than for a table row no longer seen.
+    /// @param replaced   The mapping this one replaces, or null. A kind kept unchanged from it (its test, its
+    ///                   event, every value they read, and every table they read with each row it had still
+    ///                   there and meaning the same; rows may be added) was learned from records of an earlier
+    ///                   stream, so neither it nor what only it reads needs a record in this sample: a
+    ///                   relearning must keep what already worked, and is refused for a kind no longer seen no
+    ///                   more than for a table row no longer seen. A kind whose records an earlier kind takes
+    ///                   is reported, unless both are kept in the order they had.
     /// @return Every problem found; empty where the mapping may be compiled.
     public static List<MappingProblem> validate(final Mapping mapping,
                                                 final TargetProfile profile,
                                                 final AiXsltAllowList allowList,
                                                 final List<String> sample,
                                                 final Long receivedMs,
-                                                final Set<String> carried) {
+                                                final Mapping replaced) {
         final List<MappingProblem> problems = new ArrayList<>();
         final String namespace = mapping.input().namespace();
         final Set<String> used = new LinkedHashSet<>();
@@ -212,7 +219,7 @@ public final class MappingValidator {
         }
         required(mapping, profile, problems);
         if (problems.isEmpty() && !sample.isEmpty()) {
-            problems.addAll(againstSample(mapping, sample, receivedMs, carried));
+            problems.addAll(againstSample(mapping, sample, receivedMs, replaced));
             if (problems.isEmpty()) {
                 problems.addAll(HiddenDecisions.find(mapping, profile, sample));
             }
@@ -522,7 +529,7 @@ public final class MappingValidator {
     private static List<MappingProblem> againstSample(final Mapping mapping,
                                                       final List<String> sample,
                                                       final Long receivedMs,
-                                                      final Set<String> carried) {
+                                                      final Mapping replaced) {
         final List<MappingProblem> problems = new ArrayList<>();
         final MappingProbe probe = new MappingProbe(mapping);
         final List<XdmNode> records = new ArrayList<>();
@@ -624,17 +631,43 @@ public final class MappingValidator {
             });
         }
         problems.addAll(failing(mapping, probe, unreadable.keySet(), evaluated));
+        final List<String> carried = replaced == null
+                ? List.of()
+                : kindTests(replaced);
+        final Set<Integer> kept = keptKinds(mapping, replaced, carried);
+        final Set<String> keptValues = keptOnly(mapping, kept);
         found.forEach((key, any) -> {
             if (!any && !unreadable.getOrDefault(key, false)) {
                 final String[] parts = key.split(SEPARATOR);
                 final boolean test = parts[parts.length - 1].equals("when");
-                if (test && carried.contains(kindTest(mapping.kinds().get(Integer.parseInt(parts[1])).when()))) {
-                    // A kind kept from the mapping this replaces, learned from an earlier stream's records
+                if (test) {
+                    final int index = Integer.parseInt(parts[1]);
+                    final Optional<String> shadowed = shadowedBy(mapping, probe, records, index, carried, kept);
+                    if (shadowed.isPresent()) {
+                        // Its records are in the sample, but a kind before it takes them. Where it differs from a
+                        // kind of the replaced mapping, putting that back is the answer, not reordering
+                        final String differs = differences(mapping, replaced, index);
+                        problems.add(new MappingProblem(MappingProblem.pointer(parts), "Records of the sample "
+                                + "pass this test, but kind \"" + shadowed.get() + "\" comes before it and takes "
+                                + "them, so no record is ever of this kind." + (differs.isEmpty()
+                                ? " Narrow \"" + shadowed.get() + "\"'s test, or put this kind before it."
+                                : differs)));
+                        return;
+                    }
+                    if (kept.contains(index)) {
+                        // Kept unchanged from the mapping this replaces, learned from an earlier stream's records
+                        return;
+                    }
+                } else if (parts[0].equals("values") && keptValues.contains(parts[1])) {
+                    // Read only by kinds kept unchanged, whose records this sample does not hold
                     return;
                 }
                 problems.add(new MappingProblem(MappingProblem.pointer(parts), test
                         ? "No record of the sample is of this kind. Describe only the kinds of record the sample "
-                          + "holds; Stroom relearns when a record no kind matches arrives."
+                          + "holds; Stroom relearns when a record no kind matches arrives. A kind kept exactly "
+                          + "as it was in the translation this one replaces (the same test and event, and what "
+                          + "they read; a table may gain rows) needs no record here."
+                          + differences(mapping, replaced, Integer.parseInt(parts[1]))
                         : "This finds nothing in any record of the sample. Check the field's name against the "
                           + "sample, and read only fields the sample holds."));
             }
@@ -802,18 +835,246 @@ public final class MappingValidator {
         return problems;
     }
 
-    /// The tests of a mapping's kinds, as [#validate] compares them with a replacing mapping's.
+    /// The kinds of a mapping, in order, each as everything it means: its test, its event, and every value
+    /// and table they read, directly or through one another. [#validate] keeps a replacing mapping's kind only
+    /// where all of it is unchanged, so that a kind kept by name cannot have its meaning changed through what
+    /// it reads.
     ///
     /// @param mapping The mapping being replaced.
-    /// @return Each kind's test, its white space normalised.
-    public static Set<String> kindTests(final Mapping mapping) {
-        final Set<String> tests = new HashSet<>();
-        mapping.kinds().forEach(kind -> tests.add(kindTest(kind.when())));
-        return tests;
+    /// @return Each kind's definition, its white space outside quotes normalised, its tables' rows left out.
+    public static List<String> kindTests(final Mapping mapping) {
+        final List<String> kinds = new ArrayList<>();
+        mapping.kinds().forEach(kind -> kinds.add(definition(mapping, kind)));
+        return kinds;
     }
 
-    private static String kindTest(final String when) {
-        return when.strip().replaceAll("\\s+", " ");
+    // A kind and all it reads, in one string that two equal kinds share
+    private static String definition(final Mapping mapping, final Kind kind) {
+        final StringBuilder text = new StringBuilder(normalised(kind.when()));
+        new TreeMap<>(kind.event()).forEach((path, slot) -> text.append('\n').append(path).append('=')
+                .append(slot.isRemaining()
+                        ? "{remaining:" + slot.remaining() + "}"
+                        : normalised(slot.expression())));
+        if (kind.skips()) {
+            text.append("\nskip");
+        }
+        for (final String name : new TreeSet<>(reached(mapping, uses(kind)))) {
+            final String value = mapping.values().get(name);
+            final Table table = mapping.tables().get(name);
+            if (value != null) {
+                text.append("\nvalue ").append(name).append('=').append(normalised(value));
+            } else if (table != null) {
+                // A table's rows are compared apart, since a relearning may add rows ([#rowsKept])
+                text.append("\ntable ").append(name).append('=').append(normalised(table.from())).append(' ')
+                        .append(table.match());
+            }
+        }
+        return text.toString();
+    }
+
+    // What a kind's test and event read
+    private static Map<String, Slot> uses(final Kind kind) {
+        final Map<String, Slot> uses = new LinkedHashMap<>(kind.event());
+        uses.put("when", Slot.of(kind.when()));
+        return uses;
+    }
+
+    // The values and tables expressions refer to, and those they refer to in turn
+    private static Set<String> reached(final Mapping mapping, final Map<String, Slot> roots) {
+        final Set<String> reached = new LinkedHashSet<>();
+        final List<Map<String, Slot>> pending = new ArrayList<>(List.of(roots));
+        while (!pending.isEmpty()) {
+            final Map<String, Slot> next = pending.removeLast();
+            final List<String> names = new ArrayList<>(mapping.values().keySet());
+            names.addAll(mapping.tables().keySet());
+            for (final String name : names) {
+                if (!reached.contains(name) && Mapping.refersTo(next, name)) {
+                    reached.add(name);
+                    final String value = mapping.values().get(name);
+                    pending.add(Map.of(name, Slot.of(value != null
+                            ? value
+                            : mapping.tables().get(name).from())));
+                }
+            }
+        }
+        return reached;
+    }
+
+    // White space collapsed outside quoted text; inside quotes it is part of a value, and kept as it is
+    private static String normalised(final String expression) {
+        final StringBuilder out = new StringBuilder();
+        char quote = 0;
+        boolean space = false;
+        for (final char c : expression.strip().toCharArray()) {
+            if (quote == 0 && Character.isWhitespace(c)) {
+                space = true;
+                continue;
+            }
+            if (space) {
+                out.append(' ');
+                space = false;
+            }
+            if (quote == 0 && (c == '\'' || c == '"')) {
+                quote = c;
+            } else if (c == quote) {
+                quote = 0;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    // The indexes of the kinds kept unchanged from the mapping this replaces
+    private static Set<Integer> keptKinds(final Mapping mapping, final Mapping replaced, final List<String> carried) {
+        final Set<Integer> kept = new HashSet<>();
+        for (int i = 0; i < mapping.kinds().size(); i++) {
+            final Kind kind = mapping.kinds().get(i);
+            if (carried.contains(definition(mapping, kind)) && rowsKept(mapping, replaced, kind)) {
+                kept.add(i);
+            }
+        }
+        return kept;
+    }
+
+    // Whether every table a kind reads still has each row it had, meaning the same; rows may be added
+    private static boolean rowsKept(final Mapping mapping, final Mapping replaced, final Kind kind) {
+        for (final String name : reached(mapping, uses(kind))) {
+            final Table table = mapping.tables().get(name);
+            if (table == null) {
+                continue;
+            }
+            final Table before = replaced.tables().get(name);
+            if (before == null || !rowsKept(before, table)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Whether a table keeps each row it had, meaning the same. A "contains" table tries its rows in order, so
+    // there its old rows must also come first and in their order: a row added before them, or a reordering,
+    // could give an old value another row's meaning
+    private static boolean rowsKept(final Table before, final Table after) {
+        if (!before.rows().entrySet().stream()
+                .allMatch(row -> row.getValue().equals(after.rows().get(row.getKey())))) {
+            return false;
+        }
+        if (after.match() != Mapping.Match.CONTAINS) {
+            return true;
+        }
+        final List<String> was = List.copyOf(before.rows().keySet());
+        final List<String> now = List.copyOf(after.rows().keySet());
+        return now.size() >= was.size() && now.subList(0, was.size()).equals(was);
+    }
+
+    // Where a kind has the test of one in the replaced mapping but is not kept, what about it differs, so that
+    // the model is told what to put back rather than to drop the kind
+    private static String differences(final Mapping mapping, final Mapping replaced, final int index) {
+        if (replaced == null) {
+            return "";
+        }
+        final Kind kind = mapping.kinds().get(index);
+        final Optional<Kind> before = replaced.kinds().stream()
+                .filter(other -> normalised(other.when()).equals(normalised(kind.when())))
+                .findFirst();
+        if (before.isEmpty()) {
+            return "";
+        }
+        final List<String> changed = new ArrayList<>();
+        if (!definitionOf(kind).equals(definitionOf(before.get()))) {
+            changed.add("its event");
+        }
+        for (final String name : new TreeSet<>(reached(mapping, uses(kind)))) {
+            final String value = mapping.values().get(name);
+            if (value != null && !normalised(value).equals(normalised(
+                    replaced.values().getOrDefault(name, "")))) {
+                changed.add("value " + name);
+            }
+            final Table table = mapping.tables().get(name);
+            final Table was = replaced.tables().get(name);
+            if (table != null && (was == null || !normalised(table.from()).equals(normalised(was.from()))
+                                  || table.match() != was.match()
+                                  || !rowsKept(was, table))) {
+                changed.add("table " + name + (was == null
+                        ? ""
+                        : " (its rows may be added to, after those it had, but not taken away, changed or "
+                          + "reordered)"));
+            }
+        }
+        return changed.isEmpty()
+                ? ""
+                : " This kind has the test of one in the translation being replaced, but " + String.join(", ",
+                        changed) + " differ" + (changed.size() == 1
+                        ? "s"
+                        : "") + ": put back what it was to keep it.";
+    }
+
+    // A kind's test and event alone
+    private static String definitionOf(final Kind kind) {
+        final StringBuilder text = new StringBuilder();
+        new TreeMap<>(kind.event()).forEach((path, slot) -> text.append(path).append('=')
+                .append(slot.isRemaining()
+                        ? "{remaining:" + slot.remaining() + "}"
+                        : normalised(slot.expression())).append('\n'));
+        return text.append(kind.skips()).toString();
+    }
+
+    // The values only kept kinds read, in their tests, events or the tables they use, directly or through
+    // other values: nothing else in the mapping reads them, so a sample without those kinds' records finding
+    // nothing in them is expected
+    private static Set<String> keptOnly(final Mapping mapping, final Set<Integer> kept) {
+        if (kept.isEmpty()) {
+            return Set.of();
+        }
+        final Map<String, Slot> keptUses = new LinkedHashMap<>();
+        final Map<String, Slot> otherUses = new LinkedHashMap<>(mapping.event());
+        if (mapping.time() != null) {
+            otherUses.put("time", Slot.of(mapping.time().from()));
+        }
+        for (int i = 0; i < mapping.kinds().size(); i++) {
+            final Map<String, Slot> uses = uses(mapping.kinds().get(i));
+            final int index = i;
+            uses.forEach((path, slot) -> (kept.contains(index) ? keptUses : otherUses)
+                    .put("kinds/" + index + "/" + path, slot));
+        }
+        final Set<String> only = new LinkedHashSet<>(reached(mapping, keptUses));
+        only.removeAll(reached(mapping, otherUses));
+        only.retainAll(mapping.values().keySet());
+        return only;
+    }
+
+    // The name of the kind before this one that takes records whose own test this kind passes, if any. Two
+    // kinds kept from the replaced mapping in the order they had are left alone: a specific kind before a
+    // general one is meant to take the records both match.
+    private static Optional<String> shadowedBy(final Mapping mapping,
+                                               final MappingProbe probe,
+                                               final List<XdmNode> records,
+                                               final int index,
+                                               final List<String> carried,
+                                               final Set<Integer> kept) {
+        final String test = "boolean(" + mapping.kinds().get(index).when() + ")";
+        final int was = kept.contains(index)
+                ? carried.indexOf(definition(mapping, mapping.kinds().get(index)))
+                : -1;
+        for (final XdmNode record : records) {
+            final MappingProbe.Read read = probe.read(record);
+            if (read.kind() < 0 || read.kind() >= index) {
+                continue;
+            }
+            final int takerWas = kept.contains(read.kind())
+                    ? carried.indexOf(definition(mapping, mapping.kinds().get(read.kind())))
+                    : -1;
+            if (was >= 0 && takerWas >= 0 && takerWas < was) {
+                continue;
+            }
+            if (probe.evaluate(test, record, read.bound())
+                    .map(MappingProbe::string)
+                    .filter("true"::equals)
+                    .isPresent()) {
+                return Optional.of(mapping.kinds().get(read.kind()).name());
+            }
+        }
+        return Optional.empty();
     }
 
     /// The values that take what a `stroom:` function gives, directly or through another value. The stand-ins

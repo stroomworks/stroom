@@ -22,7 +22,6 @@ import stroom.learningflow.transformation.AiXsltAllowList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -127,10 +126,10 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
             final MappingReader.Read replaced = replacing == null
                     ? null
                     : MappingReader.read(replacing);
-            final Set<String> carried = replaced != null && replaced.isMapping()
-                    ? MappingValidator.kindTests(replaced.mapping())
-                    : Set.of();
-            MappingValidator.validate(read.mapping(), profile.get(), allowList, records, receivedMs, carried)
+            final Mapping before = replaced != null && replaced.isMapping()
+                    ? replaced.mapping()
+                    : null;
+            MappingValidator.validate(read.mapping(), profile.get(), allowList, records, receivedMs, before)
                     .forEach(problem -> problems.add(problem.toString()));
         }
         if (!problems.isEmpty()) {
