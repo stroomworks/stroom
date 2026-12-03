@@ -122,7 +122,7 @@ final class UndecidedOutcomes {
     }
 
     /// Whether a changed field decides something: the record's kind, or a table its event uses.
-    private static boolean reaches(final MappingProbe probe,
+    static boolean reaches(final MappingProbe probe,
                                    final MappingProbe.Read was,
                                    final MappingProbe.Read now) {
         if (was.kind() != now.kind()) {
@@ -209,7 +209,7 @@ final class UndecidedOutcomes {
     }
 
     /// Each field's values across the sample, keyed by its path with the record numbers taken out.
-    private static Map<String, List<String>> values(final List<String> documents) {
+    static Map<String, List<String>> values(final List<String> documents) {
         final Map<String, List<String>> values = new LinkedHashMap<>();
         for (final String document : documents) {
             Leaves.fields(document).forEach((path, value) -> values
@@ -220,7 +220,7 @@ final class UndecidedOutcomes {
     }
 
     /// Whether a field's values look like codes: short words, a few of them, at least one repeated.
-    private static boolean codes(final List<String> values) {
+    static boolean codes(final List<String> values) {
         if (values.size() < 2 || !values.stream().allMatch(value -> CODE.matcher(value).matches())) {
             return false;
         }
@@ -238,7 +238,7 @@ final class UndecidedOutcomes {
     }
 
     /// The field's own name: the `name` or `key` that names it, or its last element.
-    private static String name(final String field) {
+    static String name(final String field) {
         final Matcher matcher = NAMED.matcher(field);
         String name = null;
         while (matcher.find()) {
@@ -256,7 +256,7 @@ final class UndecidedOutcomes {
         return field;
     }
 
-    private static boolean marked(final String value) {
+    static boolean marked(final String value) {
         return value != null && value.toUpperCase(Locale.ROOT).contains(MarkerScorer.MARKER);
     }
 

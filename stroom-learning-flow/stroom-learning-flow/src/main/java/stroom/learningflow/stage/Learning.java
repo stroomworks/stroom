@@ -283,8 +283,17 @@ public final class Learning {
         // first.
         if (matched.isPresent()) {
             final Binding binding = matched.get();
-            final Judged served = judging.judge(scorecard, binding.getPipeline(), input.data(),
-                    binding.getRecordBoundary());
+            // A relearning that has had nothing answered yet runs the whole stream, as a later round does, so that
+            // its first round is held to the records that fell short even where they lie beyond the sample: a
+            // mapping's kind or time form for such a record is validated over them, and without them could not
+            // be written at all. A session with turns recorded is judged as before, so that replaying them
+            // judges each candidate as it was judged when it was asked.
+            final HeldPass pass = recorded.turns().stream().allMatch(turn -> turn.answer() == null)
+                    ? fullPass(doc, binding, input)
+                    : null;
+            final Judged served = pass == null || pass.clear()
+                    ? judging.judge(scorecard, binding.getPipeline(), input.data(), binding.getRecordBoundary())
+                    : pass.judged();
             final String marked = states.relearnReason(learner)
                     .orElse("the learner was marked to learn again");
             return sessions.carrying(doc, learner, input, attemptId, recorded.tokensSpent(), recorded.grant(),

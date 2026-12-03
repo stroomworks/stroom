@@ -69,13 +69,24 @@ public final class TimeForms {
     /// How long after the stream was received a time may lie, for clocks that are a little ahead.
     static final Duration NEWEST = Duration.ofDays(1);
 
+    private static final String DATE = "\\d{4}-\\d{2}-\\d{2}";
+    private static final String CLOCK = "\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?";
+    /// An offset with a colon, as `XXX` reads it, or `Z`.
+    private static final String COLON_OFFSET = "(Z|[+-]\\d{2}:\\d{2})";
+    /// An offset without a colon, as `XX` reads it, or `Z`.
+    private static final String PLAIN_OFFSET = "(Z|[+-]\\d{4})";
+
     /// The forms, in the order they are preferred where several agree.
     static final List<Form> FORMS = List.of(
-            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX",
-                    "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:?\\d{2})"),
-            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]", "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
-            pattern("yyyy-MM-dd HH:mm:ss[.SSS]XXX",
-                    "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})? ?(Z|[+-]\\d{2}:?\\d{2})"),
+            // Each offset form's guard matches only what its pattern reads: XXX reads +05:00, XX reads +0500,
+            // and a space before the offset must be in the pattern too
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX", DATE + "T" + CLOCK + COLON_OFFSET),
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", DATE + "T" + CLOCK + PLAIN_OFFSET),
+            pattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]", DATE + "T" + CLOCK),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS]XXX", DATE + " " + CLOCK + COLON_OFFSET),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS]XX", DATE + " " + CLOCK + PLAIN_OFFSET),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS] XXX", DATE + " " + CLOCK + " " + COLON_OFFSET),
+            pattern("yyyy-MM-dd HH:mm:ss[.SSS] XX", DATE + " " + CLOCK + " " + PLAIN_OFFSET),
             pattern("yyyy-MM-dd HH:mm:ss[.SSS]", "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
             pattern("yyyy/MM/dd HH:mm:ss", "\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}"),
             pattern("yyyyMMddHHmmss", "\\d{14}"),

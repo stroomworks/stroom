@@ -55,6 +55,27 @@ class TestTimeForms {
     }
 
     @Test
+    void anOffsetWithoutAColonOrAfterASpaceIsReadAndKept() {
+        // Each is read by a form whose guard matches what its pattern reads, so none is refused and none can
+        // be served to format-date as text its pattern cannot read
+        assertThat(resolve("2024-03-04T10:00:00+0500").form().name()).isEqualTo("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX");
+        assertThat(resolve("2024-03-04 10:00:00+0500").form().name()).isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS]XX");
+        assertThat(resolve("2024-03-04 10:00:00 +05:00").form().name())
+                .isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS] XXX");
+        assertThat(resolve("2024-03-04 10:00:00 Z").form().name()).isEqualTo("yyyy-MM-dd HH:mm:ss[.SSS] XXX");
+        assertThat(read("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX", "2024-03-04T10:00:00+0500")).isEqualTo("2024-03-04T05:00:00Z");
+        assertThat(read("yyyy-MM-dd HH:mm:ss[.SSS] XX", "2024-03-04 10:00:00 -0130"))
+                .isEqualTo("2024-03-04T11:30:00Z");
+    }
+
+    @Test
+    void aFormsGuardMatchesOnlyWhatItsPatternReads() {
+        final TimeForms.Form colon = TimeForms.named("yyyy-MM-dd'T'HH:mm:ss[.SSS]XXX").orElseThrow();
+        assertThat(colon.guard().matcher("2024-03-04T10:00:00+05:00").matches()).isTrue();
+        assertThat(colon.guard().matcher("2024-03-04T10:00:00+0500").matches()).isFalse();
+    }
+
+    @Test
     void theOneFormThatReadsEveryTimeIsChosen() {
         assertThat(resolve("20260921091500", "20260921091618").form().name()).isEqualTo("yyyyMMddHHmmss");
         assertThat(resolve("2026-09-21T09:16:37.000Z").form().name())

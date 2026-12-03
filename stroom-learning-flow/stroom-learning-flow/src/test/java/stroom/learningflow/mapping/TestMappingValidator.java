@@ -150,6 +150,29 @@ class TestMappingValidator {
     }
 
     @Test
+    void aTimeThatLeavesOutTheOffsetTheRecordWritesIsRefused() {
+        final List<String> sample = List.of(
+                TestMappingCompiler.fixedWidth("2024-03-04 10:00:00 +05:00", "ALICE", "TSO01", "LOGON", "GRANTED",
+                        "PASSWORD OK"),
+                TestMappingCompiler.fixedWidth("2024-03-04 10:05:00 +05:00", "BOB", "TSO01", "LOGOFF", "GRANTED",
+                        "NORMAL END"));
+        final String stripped = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"substring-before($time, ' +')\" }");
+        final String split = FIXED_WIDTH.replace("\"time\": { \"from\": \"$time\" }",
+                "\"time\": { \"from\": \"string-join(tokenize($time, ' ')[position() lt 3], ' ')\" }");
+        assertThat(stripped).contains("substring-before");
+        assertThat(split).contains("tokenize");
+
+        for (final String json : List.of(stripped, split)) {
+            assertThat(validate(json, sample)).singleElement().satisfies(problem -> {
+                assertThat(problem.pointer()).isEqualTo("/time/from");
+                assertThat(problem.message()).contains("leaving out the offset +05:00");
+            });
+        }
+        assertThat(validate(FIXED_WIDTH, sample)).isEmpty();
+    }
+
+    @Test
     void sampleRecordsWithNoTimeAreReported() {
         final List<String> sample = List.of(TestMappingCompiler.RECORDS.getFirst(),
                 TestMappingCompiler.fixedWidth("", "BOB", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));

@@ -893,9 +893,9 @@ public final class Conversation {
                     final Optional<String> configuration;
                     if (mapped) {
                         final MappingCandidate mapping = MappingCandidate.of(reply, scorecard.target(),
-                                AiXsltAllowList.hardCoded(), oneAtATime
+                                AiXsltAllowList.hardCoded(), validatedOver(oneAtATime
                                         ? perRecord
-                                        : List.of(input), walk.sample.facts().receivedMs());
+                                        : List.of(input)), walk.sample.facts().receivedMs());
                         // The next question shows the model the mapping it wrote, not what it compiled to
                         walk.previous[index] = mapping.json();
                         if (!mapping.compiled()) {
@@ -938,6 +938,19 @@ public final class Conversation {
         return passed(step, Visit.next()).withDefaultExit(step.getRole() == ConfigureRole.PARSER
                 ? FlowExit.GIVE_UP
                 : FlowExit.PARK);
+    }
+
+    // The records a mapping is validated over and its time settled from: the sample's, and the held stream's
+    // that fell short. A relearning session is about the held records, which may lie beyond the sample, so a
+    // kind or a time form written for them must count as seen, or the validator would refuse the very
+    // mapping the held records need.
+    private List<String> validatedOver(final List<String> sample) {
+        if (held.isEmpty()) {
+            return sample;
+        }
+        final List<String> records = new ArrayList<>(sample);
+        records.addAll(held);
+        return records;
     }
 
     // Runs a candidate over each record the held stream fell short on, judging each one alone. Returns the

@@ -40,6 +40,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -64,6 +65,19 @@ class TestScenario67AnUnseenCodeIsRelearned {
             "\"LOGOFF\": \"Logoff\", \"CHGPASS\": \"ChangePassword\"");
     /// The log with its first record's action one the sample did not hold.
     private static final String NEW_ACTION = LOG.replaceFirst("LOGON   ", "CHGPASS ");
+    /// The mapping with a kind for sign-ons and sign-offs, so that another action matches no kind.
+    private static final String KINDS = MAPPING
+            .replace("    \"EventDetail/Authenticate/Action\": \"$authAction\",\n", "")
+            .replaceFirst("\n}\\s*$", Matcher.quoteReplacement(",\n  \"kinds\": [" + kind("signOn",
+                    "$action = 'LOGON' or $action = 'LOGOFF'", "$authAction") + "]\n}\n"));
+    /// The mapping with a kind for the new action as well.
+    private static final String WITH_KIND = KINDS.replace("]\n}\n", ", " + kind("passwordChange",
+            "$action = 'CHGPASS'", "'ChangePassword'") + "]\n}\n");
+    /// The log with its last record's action one the sample did not hold, beyond the learning prefix.
+    private static final String LAST_NEW_ACTION = LOG.replaceFirst("LOGON   (DENIED  REVOKED\\s*)$",
+            "CHGPASS $1");
+    /// A sample size that holds the first ten records, all sign-ons and sign-offs.
+    private static final int TEN_RECORDS = 600;
 
     @Test
     void aStreamHoldingACodeTheMappingWasNotShownIsHeldRelearnedAndThenServed() {
@@ -111,6 +125,46 @@ class TestScenario67AnUnseenCodeIsRelearned {
         assertThat(served.clear()).isTrue();
         assertThat(served.records()).isEqualTo(30);
         assertThat(sink.text()).contains("<Action>ChangePassword</Action>").doesNotContain("Unexpected");
+    }
+
+    @Test
+    void aRecordBeyondTheSampleThatNeedsANewKindIsRelearnedWithThatKind() {
+        // The held record lies beyond the learning prefix, so the sample the relearning session validates
+        // against does not hold it; the kind written for it must still count as seen
+        assertThat(KINDS).contains("\"signOn\"")
+                .doesNotContain("\"EventDetail/Authenticate/Action\": \"$authAction\",");
+        assertThat(WITH_KIND).contains("\"passwordChange\"");
+        assertThat(LAST_NEW_ACTION).endsWith("CHGPASS DENIED  REVOKED\n");
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc().copy().sampleSizeLimit(TEN_RECORDS).build();
+        scenarios.documents.put(doc);
+        final Binding learned = learn(scenarios, doc, KINDS);
+        final Script silent = Script.of();
+        final Input stream = new Input(2L, FEED, "Raw Events", Map.of(), LAST_NEW_ACTION, "pipeline-1");
+        scenarios.inputs.put(stream);
+
+        assertThatThrownBy(() -> task(scenarios, silent).stream(doc, Scenarios.LEARNER, learned, stream,
+                new TextSink()))
+                .isInstanceOf(DeferTaskException.class)
+                .hasMessageContaining("Record 30 fell short of the bar");
+
+        final Script relearn = script(scenarios, WITH_KIND, null, KINDS);
+        assertThat(scenarios.worker(relearn).advance(10)).isEqualTo(1);
+        relearn.verifyExhausted();
+
+        final StageRun again = task(scenarios, silent).decide(doc, Scenarios.LEARNER, stream);
+        assertThat(again.decision()).describedAs(again.decision().toString()).isInstanceOf(Bound.class);
+        final TextSink sink = new TextSink();
+        final ServedStream served = task(scenarios, silent).stream(doc, Scenarios.LEARNER,
+                ((Bound) again.decision()).binding(), stream, sink);
+        assertThat(served.clear()).isTrue();
+        assertThat(served.records()).isEqualTo(30);
+        assertThat(sink.text()).contains("<Action>ChangePassword</Action>").doesNotContain("Unexpected");
+    }
+
+    private static String kind(final String name, final String when, final String action) {
+        return "{\"name\": \"" + name + "\", \"when\": \"" + when + "\", \"event\": "
+               + "{\"EventDetail/Authenticate/Action\": \"" + action + "\"}}";
     }
 
     private static Binding learn(final Scenarios scenarios, final LearningFlowDoc doc, final String mapping) {

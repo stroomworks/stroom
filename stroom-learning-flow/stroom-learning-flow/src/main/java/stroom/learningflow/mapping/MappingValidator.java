@@ -23,7 +23,9 @@ import stroom.learningflow.mapping.MappingExpressions.Reading;
 import stroom.learningflow.mapping.MappingExpressions.Use;
 import stroom.learningflow.transformation.AiXsltAllowList;
 
+import net.sf.saxon.s9api.Axis;
 import net.sf.saxon.s9api.XdmNode;
+import net.sf.saxon.s9api.XdmNodeKind;
 import net.sf.saxon.s9api.XdmValue;
 
 import java.util.ArrayList;
@@ -37,6 +39,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /// Checks that a mapping read without problems can be compiled and means something: its XPath keeps to the
@@ -58,6 +61,8 @@ public final class MappingValidator {
             + "text, as name=value pairs; write it into an element that holds text, e.g. "
             + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
             + "element of the event.";
+    /// An offset at the end of a time, e.g. `+05:00`, `-0130` or `Z`.
+    private static final Pattern OFFSET_AT_END = Pattern.compile("(Z|[+-]\\d{2}:?\\d{2})$");
     /// One element name, as `remaining` takes.
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][\\w.-]*");
     /// The most concrete paths one path with chosen steps is checked as.
@@ -180,6 +185,9 @@ public final class MappingValidator {
         required(mapping, profile, problems);
         if (problems.isEmpty() && !sample.isEmpty()) {
             problems.addAll(againstSample(mapping, sample, receivedMs));
+            if (problems.isEmpty()) {
+                problems.addAll(HiddenDecisions.find(mapping, sample));
+            }
             if (problems.isEmpty()) {
                 problems.addAll(UndecidedOutcomes.find(mapping, profile, sample));
             }
@@ -520,6 +528,7 @@ public final class MappingValidator {
         final List<String> times = new ArrayList<>();
         int timeless = 0;
         int unmatched = 0;
+        String dropped = null;
         for (final XdmNode record : records) {
             final MappingProbe.Read read = probe.read(record);
             read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable));
@@ -551,6 +560,9 @@ public final class MappingValidator {
                     timeless++;
                 } else {
                     times.add(time);
+                    if (dropped == null) {
+                        dropped = offsetLeftOut(time, record).orElse(null);
+                    }
                 }
             }
             final Set<String> used = probe.tablesUsedBy(writes);
@@ -598,6 +610,8 @@ public final class MappingValidator {
             problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), "No record of the sample "
                     + "becomes an event, so the time's form cannot be worked out. Describe the records the sample "
                     + "holds as events; skip only records that are deliberately not events."));
+        } else if (dropped != null) {
+            problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), dropped));
         } else if (mapping.time() != null) {
             final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, mapping.time().pattern());
             if (resolution.problem() != null) {
@@ -610,6 +624,41 @@ public final class MappingValidator {
                     + "record the sample holds; a kind may skip records that are deliberately not events."));
         }
         return problems;
+    }
+
+    /// Where the record writes an offset straight after the time "from" selects, and the time leaves it out,
+    /// says so: the time would then be read in the stream's zone, and every event would be out by the
+    /// offset with nothing to show it.
+    private static Optional<String> offsetLeftOut(final String time, final XdmNode record) {
+        if (!time.contains(":") || OFFSET_AT_END.matcher(time).find()) {
+            return Optional.empty();
+        }
+        final Pattern followed = Pattern.compile(Pattern.quote(time.replaceAll("\\s+", " "))
+                                                 + "\\s*(Z|[+-]\\d{2}:?\\d{2})(?![\\d:])");
+        for (final String text : texts(record)) {
+            final Matcher matcher = followed.matcher(text.replaceAll("\\s+", " "));
+            if (matcher.find()) {
+                return Optional.of("The record writes \"" + matcher.group().strip() + "\", but \"from\" gives "
+                        + "only \"" + time + "\", leaving out the offset " + matcher.group(1) + ", so every "
+                        + "time would be read in the stream's time zone instead. Select the time with its offset, "
+                        + "exactly as the record writes it.");
+            }
+        }
+        return Optional.empty();
+    }
+
+    /// The text a record holds: each attribute's value and each text node, below it and on it.
+    private static List<String> texts(final XdmNode record) {
+        final List<String> texts = new ArrayList<>();
+        record.axisIterator(Axis.DESCENDANT_OR_SELF).forEachRemaining(node -> {
+            if (node.getNodeKind() == XdmNodeKind.TEXT) {
+                texts.add(node.getStringValue());
+            } else if (node.getNodeKind() == XdmNodeKind.ELEMENT) {
+                node.axisIterator(Axis.ATTRIBUTE).forEachRemaining(attribute ->
+                        texts.add(attribute.getStringValue()));
+            }
+        });
+        return texts;
     }
 
     /// The records that lie inside another record of the same document, as `map` matches a JSON record's
