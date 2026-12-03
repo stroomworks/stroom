@@ -636,6 +636,9 @@ subprojects {
     // These work in tandem with the suppression.xml
     tasks.withType(Checkstyle).tap {
         configureEach {
+            // Checkstyle runs in a worker process, not the daemon, so org.gradle.jvmargs does not reach it,
+            // and the worker's default heap is too small for stroom-planb-impl
+            maxHeapSize = "2g"
             include("**/stroom/**/*.java")
             exclude("**/db/jooq/**/*.java")
         }
