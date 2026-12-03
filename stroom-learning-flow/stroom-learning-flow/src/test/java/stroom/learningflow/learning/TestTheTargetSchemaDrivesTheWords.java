@@ -57,9 +57,12 @@ class TestTheTargetSchemaDrivesTheWords {
             events: <${targetRoot} xmlns="${targetNamespace}" xsi:schemaLocation="${targetSchemaLocation}" \
             Version="${targetVersion}"> holding one <Event> per record. Every Event needs EventTime/TimeCreated, \
             EventSource and EventDetail, in that order. EventSource needs System (Name, Environment), Generator and \
-            Device: the device the event's generator runs on, the host that wrote the record. The device a user or \
-            program connected from is Client, never Device: its host name, IP address and port go there. \
-            EventSource should name the User where the input has one. EventDetail \
+            Device: the device the event's generator runs on, the host that wrote the record, or where the record \
+            names no such host, the terminal or workstation it was recorded at. The device a user or program \
+            connected from is Client, never Device: its host name, IP address and port go there. Write no \
+            placeholder such as Unknown for a value the record does not hold, and put a place (a site, a \
+            building, a room) in Device/Location, not in a host name. EventSource should name the User where the \
+            input has one. EventDetail \
             needs TypeId and then exactly one branch describing what happened, from this list and no other: \
             Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, \
             Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. Authenticate holds Action first \

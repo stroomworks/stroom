@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 18;
+    public static final int VERSION = 19;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -284,8 +284,11 @@ public final class Templates {
             holding one <Event> per record. Every Event needs \
             EventTime/TimeCreated, EventSource and EventDetail, in that order. EventSource needs System (Name, \
             Environment), Generator and Device: the device the event's generator runs on, the host that wrote \
-            the record. The device a user or program connected from is Client, never Device: its host name, \
-            IP address and port go there. EventSource should name the User where the input has one. \
+            the record, or where the record names no such host, the terminal or workstation it was recorded at. \
+            The device a user or program connected from is Client, never Device: its host name, IP address and \
+            port go there. Write no placeholder such as Unknown for a value the record does not hold, and put a \
+            place (a site, a building, a room) in Device/Location, not in a host name. EventSource should name \
+            the User where the input has one. \
             EventDetail needs TypeId and then exactly one branch describing what happened, from \
             this list and no other: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, \
             Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. \
@@ -308,7 +311,9 @@ public final class Templates {
                 records' own namespace (just "xml" for none).
                 - "record": the element that is one record, e.g. "record".
                 - "values": named XPath expressions over one record. A value called x is used elsewhere as $x, \
-                and may use only the values written before it.
+                and may use only the values written before it. Copy free text (a note, a message, a command \
+                line) as the record writes it, with string(...): normalize-space() turns its line breaks into \
+                spaces.
                 - "tables": named tables. Each has "from" (the value it reads, e.g. "$action"), optionally \
                 "match": "contains" (the default is equals), "rows" (each code the records hold and what it \
                 means). A table called t is used as $t. Give every code these records hold a row. A value no \

@@ -182,6 +182,8 @@ class TestQuestionText {
                 .contains("EventTime/TimeCreated, EventSource and EventDetail, in that order")
                 .contains("Generator and Device: the device the event's generator runs on")
                 .contains("The device a user or program connected from is Client, never Device")
+                .contains("the terminal or workstation it was recorded at")
+                .contains("Write no placeholder such as Unknown")
                 .contains("Do not put fields into Data elements or use the Unknown branch")
                 .contains("<records xmlns=\"records:2\"/>")
                 .doesNotContain("previous configuration");
@@ -207,6 +209,9 @@ class TestQuestionText {
                 .contains("The translation writes event-logging:3 events")
                 .contains("give it a kind that skips it")
                 .contains("Never give a value you have not seen the meaning of one you have")
+                // LF18E: normalize-space() on a multi-line note turned its line breaks into spaces
+                .contains("Copy free text (a note, a message, a command line) as the record writes it, with "
+                          + "string(...)")
                 .doesNotContain("xpath-default-namespace")
                 .doesNotContain("stroom:format-date")
                 .doesNotContain("xsl:variable")
