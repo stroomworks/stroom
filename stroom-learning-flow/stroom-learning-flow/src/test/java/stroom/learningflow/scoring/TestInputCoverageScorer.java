@@ -69,6 +69,31 @@ class TestInputCoverageScorer {
             </dataSplitter>
             """;
 
+    /// The splitter both LF18G sessions wrote for `apache-access.log`: one record per line, every field
+    /// written, the quotes and brackets around the fields left out.
+    private static final String APACHE = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <dataSplitter xmlns="data-splitter:3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                          xsi:schemaLocation="data-splitter:3 file://data-splitter-v3.0.xsd" version="3.0">
+              <split delimiter="\\n">
+                <group value="$1">
+                  <regex pattern="^(\\S+) (\\S+) (\\S+) \\[([^\\]]+)\\] &quot;((?:[^&quot;\\\\]|\\\\.)*)&quot; \
+            (\\d+|-) (\\d+|-) &quot;((?:[^&quot;\\\\]|\\\\.)*)&quot; &quot;((?:[^&quot;\\\\]|\\\\.)*)&quot;$">
+                    <data name="host" value="$1"/>
+                    <data name="ident" value="$2"/>
+                    <data name="user" value="$3"/>
+                    <data name="time" value="$4"/>
+                    <data name="request" value="$5"/>
+                    <data name="status" value="$6"/>
+                    <data name="bytes" value="$7"/>
+                    <data name="referer" value="$8"/>
+                    <data name="useragent" value="$9"/>
+                  </regex>
+                </group>
+              </split>
+            </dataSplitter>
+            """;
+
     @Test
     void aSplitterThatMergesLinesAndSkipsOneFallsBelowTheGate() {
         // LF18D-F: both drafts scored 0.984, coverage 0.936, though one record held every data line and jim's
@@ -110,6 +135,16 @@ class TestInputCoverageScorer {
         final Score score = score(Scenarios.resource("auditd.ds3.xml"), Scenarios.resource("auditd.log"));
 
         assertThat(messages(score)).noneSatisfy(message -> assertThat(message).contains("as one"));
+    }
+
+    @Test
+    void aLineIsWrittenThoughItsFieldsAreQuotedOrBracketed() {
+        // LF18G: both sessions' splitters scored 0.787 on every answer, short lines' `"GET`, `HTTP/2.0"` and
+        // `[21/Sep/2025:23:58:01` matching no value, and were abandoned
+        final Score score = score(APACHE, Scenarios.resource("apache-access.log"));
+
+        assertThat(score.value()).isEqualTo(1.0);
+        assertThat(score.diagnostics()).isEmpty();
     }
 
     @Test

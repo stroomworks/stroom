@@ -59,6 +59,8 @@ public record InputCoverage(int charsCovered,
     private static final double WRITTEN = 0.5;
     /// What a line is cut into to compare it with what its record wrote.
     private static final Pattern FIELD_SEPARATORS = Pattern.compile("[,;|\\t ]+");
+    // The quotes, brackets and other marks around a field, as in `"GET` or `[21/Sep/2025:23:58:01`
+    private static final Pattern ENCLOSING_MARKS = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
 
     public InputCoverage {
         linesUncovered = List.copyOf(linesUncovered);
@@ -263,9 +265,11 @@ public record InputCoverage(int charsCovered,
         }
 
         /// Whether the record wrote at least a share of a line's fields. A field counts where a value holds
-        /// it or it holds a value, so that a fixed-width line's `20260921091500ALICE` counts for `ALICE`.
+        /// it or it holds a value, so that a fixed-width line's `20260921091500ALICE` counts for `ALICE`, and
+        /// is matched without the quotes and brackets around it, which a parser does not write.
         boolean wrote(final String line, final double share) {
             final List<String> parts = FIELD_SEPARATORS.splitAsStream(line.strip())
+                    .map(part -> ENCLOSING_MARKS.matcher(part).replaceAll(""))
                     .filter(part -> part.length() > 1)
                     .toList();
             if (parts.isEmpty()) {
