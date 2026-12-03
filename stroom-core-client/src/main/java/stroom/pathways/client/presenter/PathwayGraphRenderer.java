@@ -777,7 +777,9 @@ class PathwayGraphRenderer {
         final Map<String, NodeUsage> usage = request.getUsage();
         leftOfCentre.clear();
         final Map<String, Point> places = new HashMap<>();
-        place(root, 0, 0, 2 * Math.PI, places, 0, shownNodes);
+        final Map<String, Integer> leaves = new HashMap<>();
+        leaves(root, shownNodes, leaves);
+        place(root, 0, 0, 2 * Math.PI, places, 0, leaves);
 
         // Only part of the outermost ring is ever occupied — a branch that goes deep reaches it, the
         // rest stop short — so a canvas sized to the ring is mostly empty. Measured to what was
@@ -896,7 +898,7 @@ class PathwayGraphRenderer {
                        final double to,
                        final Map<String, Point> places,
                        final int centre,
-                       final Map<List<String>, PathNode> shownNodes) {
+                       final Map<String, Integer> leaves) {
         final double angle = (from + to) / 2;
         final int radius = depth * RING;
         final Point at = new Point(
@@ -913,15 +915,16 @@ class PathwayGraphRenderer {
             return;
         }
 
-        final int total = leaves(node, shownNodes);
+        final int total = leaves.get(node.getUuid());
         double start = from;
         for (final PathNode child : children) {
-            // A node the model does not do at this moment takes no share of its parent's arc. Given
-            // one it would hold a wedge of the drawing that it is not drawn in, so a model with much
-            // churn is drawn around holes nothing can ever fill.
-            if (onDrawing(child, shownNodes)) {
-                final double share = (to - from) * ((double) leaves(child, shownNodes) / total);
-                place(child, depth + 1, start, start + share, places, centre, shownNodes);
+            // A node the model does not do at this moment has no count, and takes no share of its
+            // parent's arc. Given one it would hold a wedge of the drawing that it is not drawn in, so
+            // a model with much churn is drawn around holes nothing can ever fill.
+            final Integer count = leaves.get(child.getUuid());
+            if (count != null) {
+                final double share = (to - from) * ((double) count / total);
+                place(child, depth + 1, start, start + share, places, centre, leaves);
                 start += share;
             } else {
                 gather(child, places, at, left);
@@ -1275,16 +1278,20 @@ class PathwayGraphRenderer {
     // How many of the nodes beneath this one are on the drawing, which is what its share of its
     // parent's arc is worked out from. One where none of them is, because the node itself still needs
     // room whether or not anything hangs off it.
-    private static int leaves(final PathNode node, final Map<List<String>, PathNode> shownNodes) {
+    private static int leaves(final PathNode node,
+                              final Map<List<String>, PathNode> shownNodes,
+                              final Map<String, Integer> leaves) {
         int count = 0;
         for (final PathNode child : NullSafe.list(node.getChildren())) {
             if (onDrawing(child, shownNodes)) {
-                count += leaves(child, shownNodes);
+                count += leaves(child, shownNodes, leaves);
             }
         }
-        return count == 0
+        final int total = count == 0
                 ? 1
                 : count;
+        leaves.put(node.getUuid(), total);
+        return total;
     }
 
 

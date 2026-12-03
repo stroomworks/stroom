@@ -81,6 +81,8 @@ public class PathwayAsAt {
      * a different tree and the drawing would be built afresh at every step rather than moved. This
      * covers every node any described day has, so each of them draws the same set and a step is a
      * change of appearance rather than a new picture.
+     *
+     * <p>Its nodes carry only their uuid, name, path, children and use; no constraints and no change figures.
      */
     @JsonProperty
     private final PathNode layout;

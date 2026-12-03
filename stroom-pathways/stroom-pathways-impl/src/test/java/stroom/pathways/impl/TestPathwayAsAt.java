@@ -87,6 +87,12 @@ class TestPathwayAsAt {
                 .as("sent because the model answered with has had nodes taken off it")
                 .isEqualTo(pathway.getRoot());
         assertThat(asAt.getLayout().getChildren()).isEqualTo(pathway.getRoot().getChildren());
+        assertThat(asAt.getLayout().getConstraints())
+                .as("the drawing never reads a layout node's constraints, so none are sent")
+                .isNull();
+        assertThat(asAt.getPathway().getRoot().getConstraints())
+                .as("the model on show keeps its own")
+                .containsKey("size");
     }
 
     @Test

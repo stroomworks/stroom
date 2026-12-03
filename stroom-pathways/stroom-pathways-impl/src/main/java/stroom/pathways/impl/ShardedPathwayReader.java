@@ -1024,7 +1024,7 @@ public class ShardedPathwayReader {
                 mostUsed(model.getRoot()),
                 true,
                 described
-                        ? union(byDay, firstDescribed, lastDescribed, pathway)
+                        ? outline(union(byDay, firstDescribed, lastDescribed, pathway))
                         : null,
                 null);
     }
@@ -1387,7 +1387,7 @@ public class ShardedPathwayReader {
                     false,
                     // Every node has come off, so the pathway's own tree is what says where they
                     // all used to sit. Sent for the same reason a wound-back model sends one.
-                    pathway.getRoot(),
+                    outline(pathway.getRoot()),
                     null);
         }
 
@@ -1430,7 +1430,8 @@ public class ShardedPathwayReader {
         }
         final Pathway shown = wound(pathway, mutations);
         return new PathwayAsAt(shown, changesByUuid(shown, noneCounted, moment), Map.of(),
-                moment, changeCeiling, usageCeiling, false, layout(pathway.getRoot(), shown.getRoot()), null);
+                moment, changeCeiling, usageCeiling, false, outline(layout(pathway.getRoot(), shown.getRoot())),
+                null);
     }
 
     // The model as it stood just after one change, with the figures a drawing of it needs. Both ways
@@ -1455,7 +1456,7 @@ public class ShardedPathwayReader {
                 changeCeiling,
                 usageCeiling,
                 false,
-                layout(pathway.getRoot(), shown.getRoot()),
+                outline(layout(pathway.getRoot(), shown.getRoot())),
                 setChanges);
     }
 
@@ -1484,6 +1485,22 @@ public class ShardedPathwayReader {
             }
         }
         return -1;
+    }
+
+    private static PathNode outline(final PathNode node) {
+        if (node == null) {
+            return null;
+        }
+        return PathNode.builder()
+                .uuid(node.getUuid())
+                .name(node.getName())
+                .nodePath(node.getNodePath())
+                .children(NullSafe.list(node.getChildren()).stream()
+                        .map(ShardedPathwayReader::outline)
+                        .toList())
+                .timesUsed(node.getTimesUsed())
+                .lastUsedTime(node.getLastUsedTime())
+                .build();
     }
 
     // Whether a change is to the node filtered on, which decides both what the plot counts and what a
