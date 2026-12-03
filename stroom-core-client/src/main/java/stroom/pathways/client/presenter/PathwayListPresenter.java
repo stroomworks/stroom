@@ -345,7 +345,7 @@ public class PathwayListPresenter
      *
      * <p>What is held is only a fetch already on its way. The row carries nothing but its size — see
      * {@link PathwaySummary} — so everything around it wants the model, and they share one request
-     * rather than making one each.
+     * rather than making one each. A consumer already waiting on that request is told once.
      */
     public void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
         final String name = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
@@ -358,8 +358,10 @@ public class PathwayListPresenter
 
         if (name.equals(selectedName) && fetching) {
             // One is already on its way for this row. Everyone asking is told when it lands, so a row
-            // is fetched once however many parts of the view want it.
-            waiting.add(consumer);
+            // is fetched once however many parts of the view want it, and each told once.
+            if (!waiting.contains(consumer)) {
+                waiting.add(consumer);
+            }
             return;
         }
 
