@@ -51,7 +51,7 @@ import javax.xml.transform.stream.StreamResult;
 ///   such as `EventDetail/Authenticate/Action`. Every element is a leaf, holding its own text or nothing,
 ///   so that which element was written (`Network/Deny` or `Network/Permit`) is a difference too. Where a
 ///   record became several events, each path holds all its values.
-final class Leaves {
+public final class Leaves {
 
     /// The value a path has in an event that does not write it.
     static final String ABSENT = "∅";
@@ -67,7 +67,7 @@ final class Leaves {
     ///
     /// @param record One record, as an XML document.
     /// @return Each field's path and value, in document order; empty where the record does not parse.
-    static Map<String, String> fields(final String record) {
+    public static Map<String, String> fields(final String record) {
         final Map<String, String> fields = new LinkedHashMap<>();
         final Optional<Document> document = parse(record);
         if (document.isPresent()) {
@@ -85,7 +85,7 @@ final class Leaves {
     /// @param path   The field's path, as [#fields] gives it.
     /// @param value  Its new value.
     /// @return The changed record, or empty where it does not parse or has no such field.
-    static Optional<String> withField(final String record, final String path, final String value) {
+    public static Optional<String> withField(final String record, final String path, final String value) {
         final Optional<Document> document = parse(record);
         if (document.isEmpty()) {
             return Optional.empty();

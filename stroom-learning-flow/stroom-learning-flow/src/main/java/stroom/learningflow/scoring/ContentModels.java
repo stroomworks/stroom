@@ -127,6 +127,18 @@ public final class ContentModels {
         return names;
     }
 
+    /// Says whether an element holds a yes or no: every declaration of the name gives it the type
+    /// `xs:boolean`. In event-logging, `Success` and `Permitted` are, and the schema says that leaving one
+    /// out means true.
+    ///
+    /// @param elementName The element's local name.
+    /// @return Whether it is declared, and declared only as a boolean.
+    public boolean isBoolean(final String elementName) {
+        final List<Element> declarations = elements.getOrDefault(elementName, List.of());
+        return !declarations.isEmpty() && declarations.stream()
+                .allMatch(declaration -> "boolean".equals(local(declaration.getAttribute("type"))));
+    }
+
     /// Lists the children a named element must contain: those its schema declares with a minimum of one,
     /// outside any choice. A child required by only some of an element's declarations is not listed, so
     /// that a name declared in several places is held only to what every declaration asks for.

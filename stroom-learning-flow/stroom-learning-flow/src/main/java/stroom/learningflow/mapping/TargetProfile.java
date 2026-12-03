@@ -85,6 +85,20 @@ public final class TargetProfile {
     /// @param path A path below the record element, e.g. `EventDetail/Authenticate/Action`.
     /// @return What is wrong with it, or empty where it exists.
     public Optional<String> problem(final String path) {
+        return walk(path, true);
+    }
+
+    /// Checks that a path exists in the schema, wherever it ends. A slot that passes on a record's
+    /// remaining fields names the element each field is written as, e.g. `EventDetail/Authenticate/Data`,
+    /// which holds elements of its own.
+    ///
+    /// @param path A path below the record element.
+    /// @return What is wrong with it, or empty where it exists.
+    public Optional<String> elementProblem(final String path) {
+        return walk(path, false);
+    }
+
+    private Optional<String> walk(final String path, final boolean text) {
         final String[] steps = path.split("/", -1);
         String parent = record;
         for (int i = 0; i < steps.length; i++) {
@@ -110,7 +124,7 @@ public final class TargetProfile {
         }
         // A slot holds text, so its element must be one that holds text, not one that holds elements
         final List<String> children = models.childrenOf(parent);
-        if (!children.isEmpty()) {
+        if (text && !children.isEmpty()) {
             return Optional.of("\"" + path + "\" ends at " + parent + ", which holds elements, not text. Write "
                                + "a path to the child that holds the value: " + parent + " may hold "
                                + String.join(", ", children.subList(0, Math.min(8, children.size()))) + ".");
@@ -134,6 +148,12 @@ public final class TargetProfile {
     /// @return The options of each choice it must make, e.g. `[Device, Door]` for `EventSource`.
     public List<List<String>> requiredChoices(final String element) {
         return models.requiredChoicesOf(element);
+    }
+
+    /// @param element An element's local name.
+    /// @return Whether it holds a yes or no (`xs:boolean`), e.g. `Success`.
+    public boolean isBoolean(final String element) {
+        return models.isBoolean(element);
     }
 
     /// @param step A path step.

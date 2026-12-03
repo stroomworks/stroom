@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /// Checks that a mapping read without problems can be compiled and means something: its XPath keeps to the
@@ -174,6 +175,9 @@ public final class MappingValidator {
         required(mapping, profile, problems);
         if (problems.isEmpty() && !sample.isEmpty()) {
             problems.addAll(againstSample(mapping, sample, receivedMs));
+            if (problems.isEmpty()) {
+                problems.addAll(UndecidedOutcomes.find(mapping, profile, sample));
+            }
         }
         return problems;
     }
@@ -224,7 +228,11 @@ public final class MappingValidator {
             final String[] parts = Arrays.copyOf(where, where.length + 1);
             parts[where.length] = path;
             final String at = MappingProblem.pointer(parts);
-            profile.problem(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
+            // A slot of remaining fields names the element each is written as, which holds elements
+            final Function<String, Optional<String>> check = slot.isRemaining()
+                    ? profile::elementProblem
+                    : profile::problem;
+            check.apply(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
             if (path.equals(Mapping.TIME_PATH)) {
                 problems.add(new MappingProblem(at, mapping.time() == null
                         ? "Do not write the time here. Say which field holds it, exactly as written, in "
@@ -241,7 +249,7 @@ public final class MappingValidator {
             // The steps below an element a table chooses are checked once for each element it can give
             for (final String expanded : expanded(path, mapping)) {
                 if (!expanded.equals(path)) {
-                    profile.problem(expanded).ifPresent(problem -> problems.add(new MappingProblem(at,
+                    check.apply(expanded).ifPresent(problem -> problems.add(new MappingProblem(at,
                             "Where the table gives " + expanded + ": " + problem)));
                 }
             }

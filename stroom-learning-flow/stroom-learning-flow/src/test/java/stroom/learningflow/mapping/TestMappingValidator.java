@@ -372,6 +372,17 @@ class TestMappingValidator {
             """;
 
     /// The fixed-width mapping with a table on the user, with a row for each of the first `count` users.
+    @Test
+    void remainingFieldsMayBeWrittenAsDataElements() {
+        // Data holds Data of its own, but a slot of remaining fields names the element each field becomes
+        final String json = FIXED_WIDTH.replace("\"EventDetail/Authenticate/Action\": \"$authAction\",",
+                "\"EventDetail/Authenticate/Action\": \"$authAction\",\n"
+                + "    \"EventDetail/Authenticate/Data\": { \"remaining\": \"data\" },");
+        assertThat(json).contains("\"remaining\"");
+
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).isEmpty();
+    }
+
     private static String freeTextTable(final int count) {
         final StringBuilder rows = new StringBuilder();
         for (int i = 0; i < count; i++) {
