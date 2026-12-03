@@ -43,6 +43,8 @@ import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.learning.TargetSchemas;
 import stroom.learningflow.mapping.EmbeddedMapping;
 import stroom.learningflow.scoring.Attempted;
+import stroom.learningflow.scoring.ConfinedXml;
+import stroom.learningflow.scoring.DeclaredSkips;
 import stroom.learningflow.scoring.Scorecard;
 import stroom.learningflow.scoring.Scorer;
 import stroom.learningflow.scoring.Verdict;
@@ -74,6 +76,11 @@ import stroom.util.shared.NullSafe;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
 
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.SAXException;
+
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -82,6 +89,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import javax.xml.parsers.ParserConfigurationException;
 
 /// Runs the learning in a session: a first learning, a relearning or an improvement, through to a binding.
 /// It holds the conversation with the model over the sample, runs the held stream in full and settles it
@@ -556,31 +564,149 @@ public final class Learning {
         // Learn on a prefix, judge on the whole stream.
         final Outcome outcome = learn(doc, learner, input, scorecard, List.of(), List.of(), null, recorder);
         if (outcome instanceof final Abandoned abandoned) {
-            if (abandoned.givesUp()) {
-                // The flow exited with give-up. This is the default for a parser step, because a stream that
-                // cannot be split into records that meet the gates is the one failure nothing can serve,
-                // and any step can exit this way if the flow says so. The learner gives up, and the streams
-                // waiting on it are woken so that they error with the reason.
-                final StageRun givenUp = givenUp(doc, learner, abandoned.reason(),
-                        abandoned.reason(), abandoned.diagnostics(), List.of(), outcome.transcript(),
-                        abandoned.report());
-                wake(learner);
-                return givenUp;
-            }
-            if (recorder.worker()) {
-                // In the worker, a session that cannot finish parks for a person rather than giving up. Its
-                // streams go on waiting, and nothing is made permanent just because the budget or the
-                // candidates ran out.
-                return parked(doc, learner, abandoned.reason(), abandoned.report(), outcome.transcript());
-            }
-            return givenUp(doc, learner, abandoned.reason(), abandoned.reason(),
-                    abandoned.diagnostics(), List.of(), outcome.transcript(), abandoned.report());
+            return stoppedLearning(doc, learner, abandoned, recorder);
         }
-        final Learned learned = (Learned) outcome;
+        Learned learned = (Learned) outcome;
 
         // Judge the candidate over the whole stream, including the records held out from the model.
-        final Judged judged = Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)),
-                scorecard);
+        Judged judged = overStream(learned, input, scorecard);
+        // A candidate that passed on the sample can still fall short on records the sample did not hold: a
+        // kind of record, or a code, that is rare in the stream. It is shown them and asked again, as a
+        // relearning is shown the records a held stream fell short on, rather than the session parking for
+        // a person to raise the sample size. A mapping is carried into the next round, so that what it
+        // learned is kept and added to. A candidate that falls short only of measures of the whole stream
+        // (yield, coverage), with no record of its own to show, parks as before.
+        final List<String> heldInAll = new ArrayList<>();
+        for (int round = 2; !judged.clearsGates() && round <= MOST_ROUNDS; round++) {
+            final Unseen unseen = unseen(doc, learned, input);
+            if (unseen.held().isEmpty()) {
+                break;
+            }
+            heldInAll.addAll(unseen.held());
+            final List<StoredError> opening = new ArrayList<>();
+            opening.add(new StoredError(Severity.ERROR, null, STAGE, "Learning, round " + round + ": the "
+                    + "candidate passed on the sample but failed " + judged.failedGates() + " over the whole "
+                    + "stream, on records the sample did not hold. They follow; learn for them as well as for "
+                    + "the sample"));
+            opening.addAll(unseen.evidence());
+            final Outcome next = learn(doc, learner, input, scorecard, opening, unseen.held(), mappingOf(learned),
+                    recorder);
+            if (next instanceof final Abandoned abandoned) {
+                return stoppedLearning(doc, learner, abandoned, recorder);
+            }
+            learned = (Learned) next;
+            judged = overStream(learned, input, scorecard);
+        }
+        return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll);
+    }
+
+    /// Ends a first learning whose walk stopped without a candidate.
+    private StageRun stoppedLearning(final LearningFlowDoc doc,
+                                     final Learner learner,
+                                     final Abandoned abandoned,
+                                     final Recorder recorder) {
+        if (abandoned.givesUp()) {
+            // The flow exited with give-up. This is the default for a parser step, because a stream that
+            // cannot be split into records that meet the gates is the one failure nothing can serve,
+            // and any step can exit this way if the flow says so. The learner gives up, and the streams
+            // waiting on it are woken so that they error with the reason.
+            final StageRun givenUp = givenUp(doc, learner, abandoned.reason(),
+                    abandoned.reason(), abandoned.diagnostics(), List.of(), abandoned.transcript(),
+                    abandoned.report());
+            wake(learner);
+            return givenUp;
+        }
+        if (recorder.worker()) {
+            // In the worker, a session that cannot finish parks for a person rather than giving up. Its
+            // streams go on waiting, and nothing is made permanent just because the budget or the
+            // candidates ran out.
+            return parked(doc, learner, abandoned.reason(), abandoned.report(), abandoned.transcript());
+        }
+        return givenUp(doc, learner, abandoned.reason(), abandoned.reason(),
+                abandoned.diagnostics(), List.of(), abandoned.transcript(), abandoned.report());
+    }
+
+    /// Judges a learned chain over the whole stream, including the records held out from the model.
+    private static Judged overStream(final Learned learned, final Input input, final Scorecard scorecard) {
+        return Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)), scorecard);
+    }
+
+    /// Finds the records of the stream a learned chain falls short on, each judged on its own against the bar
+    /// a served record is held to, keeping as many as a full pass keeps, with what the parser cut and what the
+    /// transform made of each, for the next round's question.
+    private Unseen unseen(final LearningFlowDoc doc, final Learned learned, final Input input) {
+        final RecordBoundary boundary = boundary(learned);
+        final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
+        final Scorecard bar = judging.recordBar(doc);
+        final List<String> cut = Corpus.records(learned.chain(), boundary, input.data());
+        // Where only the stream's first bytes are in memory, its last record may be cut short there, and
+        // falls short for that alone; a round learned for it would learn for a record the stream does not hold
+        final List<String> records = input.complete() || cut.isEmpty()
+                ? cut
+                : cut.subList(0, cut.size() - 1);
+        final List<String> held = new ArrayList<>();
+        final List<StoredError> evidence = new ArrayList<>();
+        for (int index = 0; index < records.size() && held.size() < EVIDENCE; index++) {
+            final String record = records.get(index);
+            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, record, boundary), bar);
+            final String output = Corpus.outputFor(transforms, record, boundary);
+            // A record the translation marked unexpected is held when served (by the record gate, not the
+            // bar), so it falls short here too: it is what a mapping's unseen code or kind comes to
+            final Optional<String> unexpected = markedUnexpected(output);
+            if (!onRecord.clearsGates() || unexpected.isPresent()) {
+                held.add(record);
+                evidence.add(new StoredError(Severity.ERROR, null, STAGE, "Record " + (index + 1) + " of the "
+                        + "stream fell short of the bar" + unexpected.map(reason -> ": the translation marked it "
+                        + "unexpected (" + reason + ")").orElse("") + ". The record as the parser cut it:\n"
+                        + record + "\nWhat the transform made of it:\n" + output));
+                onRecord.verdicts().forEach(verdict -> evidence.addAll(verdict.feedback()));
+            }
+        }
+        return new Unseen(held, evidence);
+    }
+
+    /// Finds an `Unexpected` marker in what a translation made of one record.
+    ///
+    /// @param output The translation's output for the record.
+    /// @return The marker's reason, or empty where the record was not marked unexpected.
+    static Optional<String> markedUnexpected(final String output) {
+        if (output == null || !output.contains(DeclaredSkips.UNEXPECTED)) {
+            return Optional.empty();
+        }
+        try {
+            final NodeList marks = ConfinedXml.document(output.strip())
+                    .getElementsByTagNameNS(DeclaredSkips.NAMESPACE, DeclaredSkips.UNEXPECTED);
+            return marks.getLength() == 0
+                    ? Optional.empty()
+                    : Optional.of(((Element) marks.item(0)).getAttribute(DeclaredSkips.REASON));
+        } catch (final ParserConfigurationException | SAXException | IOException e) {
+            // Output that does not parse is not a marker; the bar judges it
+            return Optional.empty();
+        }
+    }
+
+    /// Gets the mapping a learned chain's translation was compiled from, so that a later round adds to it.
+    ///
+    /// @param learned The learned chain.
+    /// @return The mapping's JSON, or null where the translation is a stylesheet.
+    private static String mappingOf(final Learned learned) {
+        String found = null;
+        for (final LearnedStep step : Corpus.transforms(learned.chain())) {
+            if (step.configuration() != null && !EmbeddedMapping.editedByHand(step.configuration())) {
+                found = EmbeddedMapping.json(step.configuration()).orElse(found);
+            }
+        }
+        return found;
+    }
+
+    /// Binds a first learning's candidate, or parks or gives up where it still falls short over the stream.
+    private StageRun bindLearned(final LearningFlowDoc doc,
+                                 final Learner learner,
+                                 final Input input,
+                                 final Recorder recorder,
+                                 final Learned learned,
+                                 final Judged judged,
+                                 final List<String> held) {
         if (!judged.clearsGates()) {
             if (recorder.worker()) {
                 // The candidate passed on the sample, so it fell short on records of the stream the model was
@@ -600,10 +726,13 @@ public final class Learning {
         }
         final DocRef fragment = write(learner, learned);
         // The corpus gets every record of the sample the model was shown, since a first learning learned
-        // for all of them.
-        final List<Accepted> entries = Corpus.entries(learned.chain(), boundary(learned),
+        // for all of them, and the records a later round was shown, so that a relearning keeps them right.
+        final List<Accepted> entries = new ArrayList<>(Corpus.entries(learned.chain(), boundary(learned),
                 LearningPrefix.learningPrefix(input.data(), doc), null, learned.targets(), judged.score(),
-                recorder.attemptId(), clock.millis(), doc.getRegressionCap());
+                recorder.attemptId(), clock.millis(), doc.getRegressionCap()));
+        entries.addAll(Corpus.heldEntries(learned.chain(), boundary(learned), held, learned.targets(),
+                judged.score(), recorder.attemptId(), clock.millis(),
+                Math.max(0, doc.getRegressionCap() - entries.size())));
         return bind(doc, learner, input, fragment, judged, entries, learned.transcript(),
                 boundary(learned));
     }
@@ -1085,5 +1214,17 @@ public final class Learning {
 
     private void wake(final Learner learner) {
         wake.wake(learner.pipelineUuid());
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// The records of a stream a learned chain falls short on, and the evidence the next round opens with.
+    ///
+    /// @param held     The records, each as a single-record document.
+    /// @param evidence What each record was and what it became, with the verdicts on it.
+    private record Unseen(List<String> held, List<StoredError> evidence) {
+
     }
 }

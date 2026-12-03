@@ -172,6 +172,29 @@ final class Corpus {
         return entries;
     }
 
+    /// Cuts a stream into its records as the chain's parser cuts them, each a single-record document, as a
+    /// fragment's `SplitFilter` gives them to the transform.
+    ///
+    /// @param chain    The learned chain.
+    /// @param boundary The record boundary, or null for one record per `record` element.
+    /// @param text     The stream's text.
+    /// @return The records, or none where the parser made nothing of the text.
+    static List<String> records(final List<LearnedStep> chain, final RecordBoundary boundary, final String text) {
+        if (chain.isEmpty() || text == null) {
+            return List.of();
+        }
+        final LearnedStep first = chain.get(0);
+        final String parsed = first.runner().parser()
+                ? first.runner().run(first.configuration(), text).output()
+                : text;
+        if (parsed == null) {
+            return List.of();
+        }
+        return RecordSplit.split(parsed, boundary == null
+                ? 1
+                : boundary.splitDepth().orElse(1));
+    }
+
     /// Gets what a chain makes of one entry's record: the output of its transform steps. For a chain that
     /// is only a parser, whose output is its records, it is the record itself, so that a parser-only binding
     /// is held to what it emits rather than to nothing.

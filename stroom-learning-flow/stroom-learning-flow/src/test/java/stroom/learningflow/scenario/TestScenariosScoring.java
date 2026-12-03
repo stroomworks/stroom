@@ -41,6 +41,7 @@ import stroom.util.shared.StoredError;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -357,6 +358,42 @@ class TestScenariosScoring {
         script.verifyExhausted();
         assertThat(run.decision()).isInstanceOf(Promoted.class);
         assertThat(((Promoted) run.decision()).score()).isLessThan(1.0);
+    }
+
+    @Test
+    void aRecordTheSampleDidNotHoldIsShownToTheModelInAnotherRoundRatherThanParking() {
+        // LF18F: three sessions parked because a record type or code that occurs once in the stream lay beyond
+        // the sample. The first five records are logons; the sixth, held out, is a logoff, which the first
+        // candidate marks unexpected. The session should show it to the model and ask again, not park.
+        final Scenarios scenarios = new Scenarios();
+        final String marksOthersUnexpected = CsvLines.replacing(XSLT, "  <xsl:template match=\"record\">",
+                "  <xsl:template match=\"record[not(data[@name='what']/@value = 'logon')]\">\n"
+                + "    <Unexpected xmlns=\"learningflow:skips\" reason=\"not a logon\"/>\n"
+                + "  </xsl:template>\n\n  <xsl:template match=\"record\">");
+        final Script script = scenarios.script(FOUR_FIELDS, XSLT)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(FOUR_FIELDS))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(marksOthersUnexpected))
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(FOUR_FIELDS))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(XSLT));
+        // Completeness is a gate, as on the development instance, so a record marked unexpected fails it
+        final List<CheckSetting> checks = new ArrayList<>(doc().getChecks());
+        checks.add(new CheckSetting(Check.COMPLETENESS, CheckState.GATE, 1.0, null));
+        final LearningFlowDoc doc = doc().copy().checks(checks).build();
+        final String data = CsvLines.lines(5) + "2020-06-17T08:05:00.000Z,user5,office,logoff\n";
+
+        final StageRun run = scenarios.process(script, doc, stream(1, data)).learned();
+
+        script.verifyExhausted();
+        // The second round opens with the record the first candidate fell short on
+        final Question second = script.asked().stream()
+                .filter(question -> question.summary().startsWith("Chain"))
+                .skip(1)
+                .findFirst()
+                .orElseThrow();
+        assertThat(String.join("\n", feedback(second))).contains("Learning, round 2").contains("user5");
+        assertThat(run.decision()).isInstanceOf(Promoted.class);
     }
 
     @Test

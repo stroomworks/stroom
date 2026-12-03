@@ -1,7 +1,19 @@
 # Learning Flow: a learned parser can merge lines into one record and drop a line, and nothing notices
 
 *Found 3 December 2026 during the mapping language's 1.8 measurement (run `LF18D`), branch
-`ai_translations_server_mapping_language`. Status: **to do**.*
+`ai_translations_server_mapping_language`. Status: **fixes 1 and 2 built, 3 December 2026** (uncommitted when
+written); fix 3 not started.*
+
+**As built.** `InputCoverage.measure` now takes what each record wrote (`InputCoverageScorer.fieldsOf` reads it
+from the parser's output). A line inside a record's span counts as consumed only where at least half its fields
+(cut at commas, semicolons, bars, tabs and spaces) appear in the record's values or names, either way round, so
+that fixed-width's `20260921091500ALICE` counts for `ALICE`. A record spanning several lines whose field names
+are one sequence written again (`dt, who, where, what` four times) is reported ("took lines 2 to 7 as one ...
+Cut one record per line"), and the lines it took after its first count against the score. Records of several
+lines of *different* forms (an auditd event) are not, since their names are not one sequence repeated. On
+`csv-mixed.csv` the merging splitter now scores about 0.22 (206 of 267 characters, times 2 lines in 7 not merged) against the gate's 0.9, where it scored 0.936; the
+header-and-one-record-per-line splitter still scores 0.936 (its header is read into a variable, as before).
+Tests: `TestInputCoverageScorer`.
 
 ## Summary
 
