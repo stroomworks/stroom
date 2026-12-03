@@ -30,9 +30,7 @@ class TestTargetProfile {
     void aPathMustEndWhereTextMayBeWritten() {
         assertThat(PROFILE.problem("EventDetail/Process")).get().asString()
                 .contains("ends at Process, which holds elements, not text");
-        assertThat(PROFILE.elementProblem("EventDetail/Authenticate/Data")).isEmpty();
         assertThat(PROFILE.problem("EventDetail/Authenticate/Data")).isPresent();
-        assertThat(PROFILE.elementProblem("EventDetail/Authenticate/Nothing")).isPresent();
         assertThat(PROFILE.problem("EventDetail/Process/Command")).isEmpty();
     }
 

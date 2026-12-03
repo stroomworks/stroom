@@ -137,6 +137,19 @@ class TestMappingValidator {
     }
 
     @Test
+    void aTimedMappingUnderWhichNoSampleRecordBecomesAnEventIsRefusedRatherThanThrowing() {
+        final String json = FIXED_WIDTH.replace("\"record\": \"record\",",
+                "\"record\": \"record\",\n  \"kinds\": [{\"name\": \"all\", \"when\": \"true()\", "
+                + "\"skip\": \"heartbeats\"}],");
+        assertThat(json).contains("heartbeats");
+
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).anySatisfy(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/time/from");
+            assertThat(problem.message()).startsWith("No record of the sample becomes an event");
+        });
+    }
+
+    @Test
     void sampleRecordsWithNoTimeAreReported() {
         final List<String> sample = List.of(TestMappingCompiler.RECORDS.getFirst(),
                 TestMappingCompiler.fixedWidth("", "BOB", "TSO01", "LOGON", "GRANTED", "PASSWORD OK"));
@@ -373,12 +386,48 @@ class TestMappingValidator {
 
     /// The fixed-width mapping with a table on the user, with a row for each of the first `count` users.
     @Test
-    void remainingFieldsMayBeWrittenAsDataElements() {
-        // Data holds Data of its own, but a slot of remaining fields names the element each field becomes
+    void remainingFieldsAreWrittenAsTextNotIntoAnElementThatHoldsElements() {
+        // The compiler joins the fields into one text, so Data (which holds Data and a Name) would be invalid;
+        // "data" names the record's elements, not the event's
         final String json = FIXED_WIDTH.replace("\"EventDetail/Authenticate/Action\": \"$authAction\",",
                 "\"EventDetail/Authenticate/Action\": \"$authAction\",\n"
                 + "    \"EventDetail/Authenticate/Data\": { \"remaining\": \"data\" },");
         assertThat(json).contains("\"remaining\"");
+
+        final List<MappingProblem> problems = validate(json, TestMappingCompiler.RECORDS);
+
+        assertThat(problems).singleElement().satisfies(problem -> assertThat(problem.message())
+                .contains("which holds elements, not text").contains("\"EventDetail/Description\""));
+    }
+
+    @Test
+    void remainingFieldsMayBeWrittenIntoATextElement() {
+        final String json = FIXED_WIDTH.replace("\"EventDetail/Authenticate/Action\": \"$authAction\",",
+                "\"EventDetail/Authenticate/Action\": \"$authAction\",\n"
+                + "    \"EventDetail/Description\": { \"remaining\": \"data\" },");
+        assertThat(json).contains("\"remaining\"");
+
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).isEmpty();
+    }
+
+    @Test
+    void aRecordPathThatAlsoMatchesElementsInsideARecordIsRefusedAlone() {
+        // As "map" does in JSON, where each record's nested objects are maps too
+        final String json = FIXED_WIDTH.replace("\"record\": \"record\"", "\"record\": \"*\"");
+        assertThat(json).contains("\"record\": \"*\"");
+
+        final List<MappingProblem> problems = validate(json, TestMappingCompiler.RECORDS);
+
+        assertThat(problems).hasSize(1);
+        assertThat(problems.getFirst().pointer()).isEqualTo("/record");
+        assertThat(problems.getFirst().message()).contains("inside a record")
+                .contains("the first record here is at \"/records\"");
+    }
+
+    @Test
+    void aRecordPathAnchoredAtTheTopOfTheDocumentIsAccepted() {
+        final String json = FIXED_WIDTH.replace("\"record\": \"record\"", "\"record\": \"/records/record\"");
+        assertThat(json).contains("/records/record");
 
         assertThat(validate(json, TestMappingCompiler.RECORDS)).isEmpty();
     }

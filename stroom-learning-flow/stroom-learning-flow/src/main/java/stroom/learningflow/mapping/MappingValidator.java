@@ -53,6 +53,11 @@ public final class MappingValidator {
     /// The record pattern: a plain path of element names, or `*`, with no predicate or function.
     private static final Pattern RECORD = Pattern.compile(
             "/?(\\*|[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?)(/(\\*|[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?))*");
+    /// Added where a slot of remaining fields is written where text may not be.
+    private static final String REMAINING_HINT = " {\"remaining\": …} joins the fields no value reads into one "
+            + "text, as name=value pairs; write it into an element that holds text, e.g. "
+            + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
+            + "element of the event.";
     /// One element name, as `remaining` takes.
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][\\w.-]*");
     /// The most concrete paths one path with chosen steps is checked as.
@@ -228,9 +233,9 @@ public final class MappingValidator {
             final String[] parts = Arrays.copyOf(where, where.length + 1);
             parts[where.length] = path;
             final String at = MappingProblem.pointer(parts);
-            // A slot of remaining fields names the element each is written as, which holds elements
+            // A slot of remaining fields is text too: "data" names the record's fields, not the element written
             final Function<String, Optional<String>> check = slot.isRemaining()
-                    ? profile::elementProblem
+                    ? expanded -> profile.problem(expanded).map(problem -> problem + REMAINING_HINT)
                     : profile::problem;
             check.apply(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
             if (path.equals(Mapping.TIME_PATH)) {
@@ -484,10 +489,28 @@ public final class MappingValidator {
         final List<MappingProblem> problems = new ArrayList<>();
         final MappingProbe probe = new MappingProbe(mapping);
         final List<XdmNode> records = new ArrayList<>();
-        sample.forEach(document -> records.addAll(probe.records(document)));
+        int nested = 0;
+        String outermost = null;
+        for (final String document : sample) {
+            final List<XdmNode> found = probe.records(document);
+            final int inside = nested(found);
+            if (inside > 0 && outermost == null) {
+                outermost = path(found.getFirst());
+            }
+            nested += inside;
+            records.addAll(found);
+        }
         if (records.isEmpty()) {
             problems.add(new MappingProblem(MappingProblem.pointer("record"), "No element in the sample matches "
                     + "\"" + mapping.record() + "\". Name the element that is one record."));
+            return problems;
+        }
+        if (nested > 0) {
+            // Said alone: every other finding would be about the inner elements taken for records
+            problems.add(new MappingProblem(MappingProblem.pointer("record"), "\"" + mapping.record() + "\" "
+                    + "also matches " + nested + " element(s) inside a record, which would each be taken for a "
+                    + "record of their own. Name the path from the top of the document down to the record, "
+                    + "starting with /: the first record here is at \"" + outermost + "\"."));
             return problems;
         }
         final Map<String, Boolean> found = new LinkedHashMap<>();
@@ -570,7 +593,12 @@ public final class MappingValidator {
                     + "the sample that become events have no time here. Point \"from\" at a field every one of "
                     + "them holds, e.g. (data[@name='a']/@value, data[@name='b']/@value)[normalize-space()][1], "
                     + "or give records that are deliberately not events a kind that skips them."));
-        } else if (mapping.time() != null && !times.isEmpty()) {
+        } else if (mapping.time() != null && times.isEmpty()) {
+            // Nothing to settle the time's form from, so nothing could be compiled
+            problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), "No record of the sample "
+                    + "becomes an event, so the time's form cannot be worked out. Describe the records the sample "
+                    + "holds as events; skip only records that are deliberately not events."));
+        } else if (mapping.time() != null) {
             final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, mapping.time().pattern());
             if (resolution.problem() != null) {
                 problems.add(new MappingProblem(MappingProblem.pointer("time"), resolution.problem()));
@@ -582,6 +610,31 @@ public final class MappingValidator {
                     + "record the sample holds; a kind may skip records that are deliberately not events."));
         }
         return problems;
+    }
+
+    /// The records that lie inside another record of the same document, as `map` matches a JSON record's
+    /// nested objects as well as the record itself.
+    private static int nested(final List<XdmNode> records) {
+        final Set<XdmNode> all = new HashSet<>(records);
+        int nested = 0;
+        for (final XdmNode record : records) {
+            for (XdmNode parent = record.getParent(); parent != null; parent = parent.getParent()) {
+                if (all.contains(parent)) {
+                    nested++;
+                    break;
+                }
+            }
+        }
+        return nested;
+    }
+
+    /// The path of element names from the top of the document down to an element, e.g. `/map/map`.
+    private static String path(final XdmNode element) {
+        final List<String> names = new ArrayList<>();
+        for (XdmNode node = element; node != null && node.getNodeName() != null; node = node.getParent()) {
+            names.addFirst(node.getNodeName().getLocalName());
+        }
+        return "/" + String.join("/", names);
     }
 
     /// @return Whether a table has a row for a value.

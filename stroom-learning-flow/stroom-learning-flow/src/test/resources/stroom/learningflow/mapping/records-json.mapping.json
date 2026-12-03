@@ -1,0 +1,43 @@
+{
+  "input": "json",
+  "record": "/map/map/array/map",
+  "values": {
+    "user": "string[@key='user']",
+    "kind": "string[@key='kind']"
+  },
+  "tables": {
+    "success": {
+      "from": "string[@key='outcome']",
+      "rows": { "success": "true", "failure": "false" }
+    }
+  },
+  "time": { "from": "string[@key='time']" },
+  "event": {
+    "EventSource/System/Name": "'API Gateway'",
+    "EventSource/System/Environment": "'Test'",
+    "EventSource/Generator": "'JSON'",
+    "EventSource/Device/Name": "string[@key='host']",
+    "EventSource/Client/IPAddress": "map[@key='client']/string[@key='ip']",
+    "EventSource/Client/Port": "map[@key='client']/number[@key='port']",
+    "EventSource/User/Id": "$user",
+    "EventDetail/TypeId": "$kind",
+    "EventDetail/Authenticate/User/Id": "$user"
+  },
+  "kinds": [
+    {
+      "name": "login",
+      "when": "$kind = 'login'",
+      "event": {
+        "EventDetail/Authenticate/Action": "'Logon'",
+        "EventDetail/Authenticate/Outcome/Success": "$success"
+      }
+    },
+    {
+      "name": "logout",
+      "when": "$kind = 'logout'",
+      "event": {
+        "EventDetail/Authenticate/Action": "'Logoff'"
+      }
+    }
+  ]
+}

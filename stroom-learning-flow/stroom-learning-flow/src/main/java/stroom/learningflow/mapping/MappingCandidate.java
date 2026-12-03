@@ -110,7 +110,13 @@ public record MappingCandidate(String json, String stylesheet, List<String> prob
         if (!problems.isEmpty()) {
             return new MappingCandidate(json.get(), null, problems);
         }
-        final Mapping settled = MappingValidator.settled(read.mapping(), records, receivedMs);
+        final Mapping settled;
+        try {
+            settled = MappingValidator.settled(read.mapping(), records, receivedMs);
+        } catch (final IllegalStateException e) {
+            // The validator refuses whatever cannot be settled; this keeps a gap there from ending the session
+            return new MappingCandidate(json.get(), null, List.of(e.getMessage()));
+        }
         final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(settled, profile.get()),
                 json.get());
         return new MappingCandidate(json.get(), stylesheet, List.of());

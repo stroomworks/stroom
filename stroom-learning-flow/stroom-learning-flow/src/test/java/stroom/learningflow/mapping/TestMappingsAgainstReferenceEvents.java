@@ -17,6 +17,7 @@
 package stroom.learningflow.mapping;
 
 import stroom.learningflow.extraction.DataSplitterStep;
+import stroom.learningflow.extraction.JsonStep;
 import stroom.learningflow.extraction.NodeFixture;
 import stroom.learningflow.extraction.RecordSplit;
 import stroom.learningflow.learning.StepResult;
@@ -101,10 +102,42 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
-    void bothCompiledMappingsPassTheMarkerCheck() {
+    void recordsJsonMakesTheReferenceEventsWithAKindForEachRecordKind() {
+        final Compiled compiled = compiledJson("records-json.mapping.json", "records.json", 3);
+
+        assertThat(events(compiled.output())).isEqualTo(events(Scenarios.resource("records.events.xml")));
+    }
+
+    @Test
+    void recordsJsonLinesMakesTheReferenceEvents() {
+        final Compiled compiled = compiledJson("records-jsonl.mapping.json", "records.jsonl", 1);
+
+        assertThat(events(compiled.output())).isEqualTo(events(Scenarios.resource("records.events.xml")));
+    }
+
+    @Test
+    void recordsJsonLinesMarksAnUnseenOutcomeAndAnUnseenKindUnexpected() {
+        final Compiled compiled = compiledJson("records-jsonl.mapping.json", "records.jsonl", 1);
+        final StandInXsltStep step = new StandInXsltStep(FACTS);
+        final String login = compiled.records().getFirst();
+        final String locked = login.replaceFirst(">success<", ">locked<");
+        final String refresh = login.replaceFirst(">login<", ">refresh<");
+        assertThat(locked).contains(">locked<");
+        assertThat(refresh).contains(">refresh<");
+
+        assertThat(step.run(compiled.stylesheet(), locked).output())
+                .doesNotContain("<Event>").contains("<Unexpected").contains("locked");
+        assertThat(step.run(compiled.stylesheet(), refresh).output())
+                .doesNotContain("<Event>").contains("<Unexpected").contains("no kind matches the record");
+    }
+
+    @Test
+    void theCompiledMappingsPassTheMarkerCheck() {
         for (final Compiled compiled : List.of(
                 compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log"),
-                compiled("csv-multiline.mapping.json", "csv-multiline.ds3.xml", "csv-multiline.csv"))) {
+                compiled("csv-multiline.mapping.json", "csv-multiline.ds3.xml", "csv-multiline.csv"),
+                compiledJson("records-json.mapping.json", "records.json", 3),
+                compiledJson("records-jsonl.mapping.json", "records.jsonl", 1))) {
             final Rerun rerun = Rerun.of(new StandInXsltStep(FACTS), compiled.stylesheet(), compiled.records());
             final Attempted step = new Attempted(XsltStep.ELEMENT_TYPE, false, "", new StepResult("", List.of()),
                     null, compiled.stylesheet(), FACTS, rerun);
@@ -121,6 +154,11 @@ class TestMappingsAgainstReferenceEvents {
                 .run(Scenarios.resource(parser), Scenarios.resource(data))
                 .output();
         return compiled(mappingName, RecordSplit.split(parsed, 1));
+    }
+
+    private static Compiled compiledJson(final String mappingName, final String data, final int depth) {
+        final String parsed = new JsonStep().run(null, Scenarios.resource(data)).output();
+        return compiled(mappingName, RecordSplit.split(parsed, depth));
     }
 
     private static Compiled compiledXml(final String mappingName, final String data) {
