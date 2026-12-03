@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 15;
+    public static final int VERSION = 16;
 
     private static final Map<Template, String> BUILT_IN = new EnumMap<>(Template.class);
 
@@ -278,7 +278,8 @@ public final class Templates {
                 there is no "otherwise" to write.
                 - "event": event-logging paths below the record element, e.g. \
                 "EventDetail/Authenticate/Action", each holding an XPath expression (a constant is a quoted \
-                string, e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads. A \
+                string, e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads, joined as \
+                name=value pairs into a text element such as EventDetail/Description. A \
                 step written {$t} is an element named by table t, e.g. "EventDetail/{$detail}/Document/Name". \
                 Stroom writes the event's elements in schema order and leaves out any whose value is empty.
                 - "time": {"from": the field that holds the record's time, exactly as written}. Stroom works out \
@@ -331,32 +332,16 @@ public final class Templates {
                   }
                 }
                 ```""");
+        // The passage is shared by a stylesheet and a mapping; what only one of them says (how a stylesheet
+        // reads its input and its times, and the markers it writes) fills the ${readingRule}, ${timeRule} and
+        // ${recordsRule} slots, so that a mapping is never told to write XSLT
         BUILT_IN.put(Template.TRANSFORMATION_RULES, """
-            The stylesheet reads records:2 (use xpath-default-namespace="records:2") and writes \
-            ${targetNamespace} events: <${targetRoot} xmlns="${targetNamespace}" \
+            ${readingRule} ${targetNamespace} events: <${targetRoot} xmlns="${targetNamespace}" \
             xsi:schemaLocation="${targetSchemaLocation}" Version="${targetVersion}"> ${targetStructure} \
             Element order is enforced everywhere. Write every datetime as an ISO 8601 instant in UTC with \
-            milliseconds, e.g. 2026-11-11T09:18:19.000Z. Read every timestamp with \
-            stroom:format-date(value, pattern, $zone), declaring xmlns:stroom="stroom" on the stylesheet and \
-            <xsl:variable name="zone" select="(stroom:meta('ResolvedTimeZone')[. != ''], 'UTC')[1]"/>: that \
-            is the zone the stream or its pipeline says its times are written in, and an offset written in \
-            the timestamp is used in its place. Write the pattern as the timestamp is written and pass the \
-            value as it is: never write a year or a zone as a literal, and never make a two-digit year four \
-            digits or a four-digit year two (yy reads 2000 to 2099). Whatever the timestamp leaves out, such \
-            as its year, is taken from the time this stream was received, so the same translation is right \
-            for a stream received next year. \
+            milliseconds, e.g. 2026-11-11T09:18:19.000Z. ${timeRule}\
             Every field the input carries should land in a typed element. ${untypedRule}\
-            Every record must be accounted for: produce ${aTargetRecord} for each one. Where a record is \
-            deliberately not an event - a header line, a column banner, a heartbeat, a comment - write \
-            <Skipped xmlns="learningflow:skips" reason="..."/> in its place, saying briefly why. A record \
-            whose action, result, outcome, event type or other code is one these records do not hold is not \
-            skipped: write <Unexpected xmlns="learningflow:skips" reason="..."/> in its place, naming the \
-            value. Never give a value you have not seen the meaning of one you have (an unknown action is not \
-            a logon, an unknown result is not a failure), because the translation will serve streams holding \
-            values the sample did not; Stroom holds a stream with an unexpected record and learns again with \
-            it. Both markers are counted, shown to the reviewer and removed before anything is written, so \
-            neither is a way to make an awkward record go away: a record you cannot read is a record to ask \
-            about, not to skip.""");
+            Every record must be accounted for: produce ${aTargetRecord} for each one. ${recordsRule}""");
     }
 
     private final Map<Template, String> overrides;

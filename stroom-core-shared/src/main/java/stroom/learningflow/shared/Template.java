@@ -43,10 +43,13 @@ public enum Template implements HasDisplayValue {
     /// The target schema is a setting on the Learning Flow document, so its namespace, `xsi:schemaLocation`,
     /// version and root element are variables here rather than fixed text. So are the element one record
     /// becomes, with its article (`aTargetRecord`, e.g. "an Event"), and the rule against event-logging's
-    /// untyped `Data` and `Unknown` (`untypedRule`), which is empty for any other schema.
+    /// untyped `Data` and `Unknown` (`untypedRule`), which is empty for any other schema. What only a
+    /// stylesheet or only a mapping is told is a variable too, filled for the document's language: how the
+    /// input is read (`readingRule`), how a stylesheet reads its times (`timeRule`, empty for a mapping), and
+    /// what is written for a record that is not an event or holds an unseen code (`recordsRule`).
     TRANSFORMATION_RULES("Transformation rules",
             "targetNamespace", "targetSchemaLocation", "targetVersion", "targetRoot", "targetStructure",
-            "aTargetRecord", "untypedRule"),
+            "aTargetRecord", "untypedRule", "readingRule", "timeRule", "recordsRule"),
     /// A description of what a document in the target schema contains. The built-in text, written by hand,
     /// describes event-logging; for any other schema the description is generated from the XSD. A Learning
     /// Flow document can override it to describe its own schema in its own words.

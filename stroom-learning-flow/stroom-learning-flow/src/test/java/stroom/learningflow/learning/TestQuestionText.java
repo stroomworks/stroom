@@ -31,6 +31,7 @@ import stroom.learningflow.shared.FlowExample;
 import stroom.learningflow.shared.LearningFlow;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.Template;
+import stroom.learningflow.shared.TransformLanguage;
 import stroom.learningflow.shared.XPathAssertion;
 import stroom.util.shared.ElementId;
 import stroom.util.shared.Severity;
@@ -183,6 +184,39 @@ class TestQuestionText {
                 .contains("Do not put fields into Data elements or use the Unknown branch")
                 .contains("<records xmlns=\"records:2\"/>")
                 .doesNotContain("previous configuration");
+    }
+
+    @Test
+    void aMappingQuestionIsToldNothingOnlyAStylesheetIsTold() {
+        // A mapping question once carried the stylesheet's rules as well as its own: to declare
+        // xpath-default-namespace, read times with format-date and a $zone variable, and write marker elements,
+        // none of which a mapping can do, alongside its own rules saying not to use date functions
+        final Configuration question = new Configuration("XSLTFilter", "XSLT", SAMPLE,
+                "<records xmlns=\"records:2\"/>", null, null, List.of(), false, Question.Records.UNKNOWN,
+                List.of(), false, List.of());
+        final LearningFlowDoc mapped = LearningFlowDoc.builder().uuid("d").name("door")
+                .transformLanguage(TransformLanguage.MAPPING).build();
+        final LearningFlowDoc stylesheet = LearningFlowDoc.builder().uuid("d").name("door")
+                .transformLanguage(TransformLanguage.XSLT).build();
+
+        final String mapping = QuestionText.of(mapped).render(question);
+        final String xslt = QuestionText.of(stylesheet).render(question);
+
+        assertThat(mapping).contains("Write a mapping")
+                .contains("The translation writes event-logging:3 events")
+                .contains("give it a kind that skips it")
+                .contains("Never give a value you have not seen the meaning of one you have")
+                .doesNotContain("xpath-default-namespace")
+                .doesNotContain("stroom:format-date")
+                .doesNotContain("xsl:variable")
+                .doesNotContain("learningflow:skips")
+                .doesNotContain("${");
+        assertThat(xslt).contains("The stylesheet reads records:2 (use xpath-default-namespace=\"records:2\")")
+                .contains("stroom:format-date(value, pattern, $zone)")
+                .contains("<Unexpected xmlns=\"learningflow:skips\"")
+                .contains("Never give a value you have not seen the meaning of one you have")
+                .doesNotContain("Write a mapping")
+                .doesNotContain("${");
     }
 
     @Test

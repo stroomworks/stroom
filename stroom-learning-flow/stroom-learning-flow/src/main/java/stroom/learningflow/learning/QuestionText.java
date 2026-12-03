@@ -64,6 +64,42 @@ public final class QuestionText {
     private static final String UNTYPED_RULE = "Do not put fields into Data elements or use the Unknown branch: "
                                                + "output that validates but says nothing scores as nothing. ";
 
+    // Why no translation may give an unseen code a meaning, in either language
+    private static final String NEVER_GUESS = "Never give a value you have not seen the meaning of one you have "
+            + "(an unknown action is not a logon, an unknown result is not a failure), because the translation "
+            + "will serve streams holding values the sample did not; Stroom holds a stream with an unexpected "
+            + "record and learns again with it.";
+    // How a stylesheet reads its input, and what a mapping says in its place
+    private static final String STYLESHEET_READS = "The stylesheet reads " + RECORDS
+                                                   + " (use xpath-default-namespace=\"" + RECORDS + "\") and writes";
+    private static final String MAPPING_WRITES = "The translation writes";
+    // How a stylesheet reads its times; a mapping names the field and Stroom reads it, as its own rules say.
+    // It ends in a space, because the passage it goes into continues after it
+    private static final String STYLESHEET_TIMES = "Read every timestamp with stroom:format-date(value, pattern, "
+            + "$zone), declaring xmlns:stroom=\"stroom\" on the stylesheet and <xsl:variable name=\"zone\" "
+            + "select=\"(stroom:meta('ResolvedTimeZone')[. != ''], 'UTC')[1]\"/>: that is the zone the stream or "
+            + "its pipeline says its times are written in, and an offset written in the timestamp is used in its "
+            + "place. Write the pattern as the timestamp is written and pass the value as it is: never write a "
+            + "year or a zone as a literal, and never make a two-digit year four digits or a four-digit year two "
+            + "(yy reads 2000 to 2099). Whatever the timestamp leaves out, such as its year, is taken from the "
+            + "time this stream was received, so the same translation is right for a stream received next year. ";
+    // What a stylesheet writes for a record that is not an event, or holds a code the sample did not
+    private static final String STYLESHEET_RECORDS = "Where a record is deliberately not an event - a header line, "
+            + "a column banner, a heartbeat, a comment - write <Skipped xmlns=\"learningflow:skips\" "
+            + "reason=\"...\"/> in its place, saying briefly why. A record whose action, result, outcome, event "
+            + "type or other code is one these records do not hold is not skipped: write <Unexpected "
+            + "xmlns=\"learningflow:skips\" reason=\"...\"/> in its place, naming the value. " + NEVER_GUESS
+            + " Both markers are counted, shown to the reviewer and removed before anything is written, so neither "
+            + "is a way to make an awkward record go away: a record you cannot read is a record to ask about, not "
+            + "to skip.";
+    // The same, said in a mapping's terms: a kind skips, and a table with no row for a code relearns
+    private static final String MAPPING_RECORDS = "Where a record is deliberately not an event - a header line, a "
+            + "column banner, a heartbeat, a comment - give it a kind that skips it, saying briefly why. A record "
+            + "whose action, result, outcome, event type or other code is one these records do not hold is not "
+            + "skipped and not guessed at: the table that reads the code has no row for it, and that is what "
+            + "Stroom acts on. " + NEVER_GUESS + " A skip is counted and shown to the reviewer, so it is not a way "
+            + "to make an awkward record go away.";
+
     /// What each allowed element does, in one line, so that the model answers the chain question from
     /// descriptions it understands rather than a bare list of names.
     private static final Map<String, String> ELEMENTS = Map.of(
@@ -280,7 +316,8 @@ public final class QuestionText {
         variables.put("headers", headers(question.sample()));
         variables.put("kind", String.valueOf(question.kind()));
         variables.put("total", String.valueOf(question.total()));
-        variables.put("transformationRules", rules(Template.TRANSFORMATION_RULES));
+        variables.put("transformationRules", rules(Template.TRANSFORMATION_RULES,
+                language == TransformLanguage.MAPPING));
         variables.put("record", fenced(question.record()));
         variables.put("feedback", feedback(question.feedback()));
         variables.put("targetRecord", targetRecord());
@@ -299,7 +336,7 @@ public final class QuestionText {
         variables.put("documentType", question.documentType());
         variables.put("rules", rules(extraction
                 ? Template.EXTRACTION_RULES
-                : Template.TRANSFORMATION_RULES) + (mapped
+                : Template.TRANSFORMATION_RULES, mapped) + (mapped
                 ? "\n\n" + templates.render(Template.MAPPING_RULES, Map.of())
                 : ""));
         variables.put("input", shown(question.input()) + ownMarkup(extraction, question.input()));
@@ -327,27 +364,36 @@ public final class QuestionText {
     // renders in one pass, and a slot inside a value it substitutes would be left as written.
     //
     // Where the document names no target, the passage names event-logging 3.0.0.
-    private String rules(final Template template) {
-        return templates.render(template, Map.of(
-                "targetStructure", structure(),
-                "aTargetRecord", TargetSchema.isEventLoggingOrNone(target)
+    private String rules(final Template template, final boolean mapped) {
+        return templates.render(template, Map.ofEntries(
+                Map.entry("readingRule", mapped
+                        ? MAPPING_WRITES
+                        : STYLESHEET_READS),
+                Map.entry("timeRule", mapped
+                        ? ""
+                        : STYLESHEET_TIMES),
+                Map.entry("recordsRule", mapped
+                        ? MAPPING_RECORDS
+                        : STYLESHEET_RECORDS),
+                Map.entry("targetStructure", structure()),
+                Map.entry("aTargetRecord", TargetSchema.isEventLoggingOrNone(target)
                         ? "an Event"
-                        : "one " + targetRecord(),
-                "untypedRule", TargetSchema.isEventLoggingOrNone(target)
+                        : "one " + targetRecord()),
+                Map.entry("untypedRule", TargetSchema.isEventLoggingOrNone(target)
                         ? UNTYPED_RULE
-                        : "",
-                "targetNamespace", target == null
+                        : ""),
+                Map.entry("targetNamespace", target == null
                         ? TargetSchema.EVENT_LOGGING
-                        : target.namespaceURI(),
-                "targetSchemaLocation", target == null
+                        : target.namespaceURI()),
+                Map.entry("targetSchemaLocation", target == null
                         ? TargetSchema.EVENT_LOGGING + " file://event-logging-v3.0.0.xsd"
-                        : target.schemaLocation(),
-                "targetVersion", target == null || target.version() == null
+                        : target.schemaLocation()),
+                Map.entry("targetVersion", target == null || target.version() == null
                         ? "3.0.0"
-                        : target.version(),
-                "targetRoot", target == null || target.rootElement() == null
+                        : target.version()),
+                Map.entry("targetRoot", target == null || target.rootElement() == null
                         ? "Events"
-                        : target.rootElement()));
+                        : target.rootElement())));
     }
 
     // Returns the local name of the element one record becomes: event-logging's `Event`, or the target's own
