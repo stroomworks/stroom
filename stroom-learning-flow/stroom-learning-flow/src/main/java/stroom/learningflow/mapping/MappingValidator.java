@@ -62,7 +62,12 @@ public final class MappingValidator {
     private static final String REMAINING_HINT = " {\"remaining\": …} joins the fields no value reads into one "
             + "text, as name=value pairs; write it into an element that holds text, e.g. "
             + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
-            + "element of the event.";
+            + "element of the event: \"*\" lists them all.";
+    /// Which form of `remaining` fits which input.
+    private static final String REMAINING_FORMS = "Write {\"remaining\": \"*\"}, which lists every field a "
+            + "record names with @name or @key at any depth (Data Splitter's data, and JSON's string, number and "
+            + "map, nested keys joined as client.ip). XML whose fields are plain elements has no named fields: "
+            + "write each of those to an element of its own.";
     /// An offset or a zone a time form reads: `+05:00`, `-0130`, `+05`, `Z` or a zone name that means one zone.
     private static final String OFFSET = "(?<offset>Z(?![\\p{L}\\d])|[+-]\\d{2}:?\\d{2}(?![\\d:])"
                                          // Hours alone only where nothing follows but punctuation: "-12 bytes"
@@ -73,8 +78,8 @@ public final class MappingValidator {
                                          + "(?:UTC|GMT|EST|EDT|MST|MDT|PST|PDT)(?![\\p{L}\\d]))";
     /// An offset at the end of a time.
     private static final Pattern OFFSET_AT_END = Pattern.compile(OFFSET + "$");
-    /// One element name, as `remaining` takes.
-    private static final Pattern NAME = Pattern.compile("[A-Za-z_][\\w.-]*");
+    /// What `remaining` takes: one element name, or `*` for every field.
+    private static final Pattern NAME = Pattern.compile("\\*|[A-Za-z_][\\w.-]*");
     /// The most concrete paths one path with chosen steps is checked as.
     private static final int MOST_EXPANSIONS = 50;
     /// The fewest records of the sample at which a table that reads a different value in every one of them
@@ -306,7 +311,8 @@ public final class MappingValidator {
             }
             if (slot.isRemaining() && !NAME.matcher(slot.remaining()).matches()) {
                 problems.add(new MappingProblem(at, "\"remaining\" names the element whose fields are listed, "
-                        + "e.g. \"data\": one element name, with no predicate or function."));
+                        + "e.g. \"data\", or is \"*\" for every field: one element name or *, with no path, "
+                        + "predicate or function."));
             }
             if (!slot.isRemaining()) {
                 final Reading reading = MappingExpressions.read(slot.expression(), namespace, Use.VALUE, allowList);
@@ -485,7 +491,7 @@ public final class MappingValidator {
                     problems.add(new MappingProblem(MappingProblem.pointer(MappingReader.OUTPUT), prefix + "\"" + path
                             + "\" needs \"" + path.substring(0, path.length() - pair[0].length()) + pair[1]
                             + "\" too: a Data element has both a Name and a Value. For the record's other "
-                            + "fields, {\"remaining\": \"data\"} on a Description lists them."));
+                            + "fields, {\"remaining\": \"*\"} on a Description lists them."));
                 }
             }
         }
@@ -684,6 +690,13 @@ public final class MappingValidator {
                         Mapping.refersTo(Map.of(key, Slot.of(expression)), name))).isPresent()) {
                     return;
                 }
+                final Optional<String> remaining = remainingAt(mapping, parts);
+                if (remaining.isPresent()) {
+                    problems.add(new MappingProblem(MappingProblem.pointer(parts), "{\"remaining\": \""
+                            + remaining.get() + "\"} lists no field of any record of the sample. "
+                            + REMAINING_FORMS));
+                    return;
+                }
                 problems.add(new MappingProblem(MappingProblem.pointer(parts), test
                         ? "No record of the sample is of this kind. Describe only the kinds of record the sample "
                           + "holds; Stroom relearns when a record no kind matches arrives. A kind kept exactly "
@@ -824,9 +837,13 @@ public final class MappingValidator {
                                   final Set<String> evaluated,
                                   final String... where) {
         slots.forEach((path, slot) -> {
-            if (!slot.isRemaining() && !slot.expression().startsWith("$")) {
-                final String[] parts = Arrays.copyOf(where, where.length + 1);
-                parts[where.length] = path;
+            final String[] parts = Arrays.copyOf(where, where.length + 1);
+            parts[where.length] = path;
+            if (slot.isRemaining()) {
+                // Whether it lists any field at all; that it leaves out the fields values read is the compiler's
+                note(key(parts), probe.evaluate("if (exists(" + MappingCompiler.fields(slot.remaining())
+                        + ")) then 'found' else ''", read.record(), read.bound()), found, unreadable, evaluated);
+            } else if (!slot.expression().startsWith("$")) {
                 note(key(parts), probe.evaluate(slot.expression(), read.record(), read.bound()), found,
                         unreadable, evaluated);
             }
@@ -1166,6 +1183,21 @@ public final class MappingValidator {
                     : slotExpression(kind.event().get(parts[3]));
         }
         return Optional.empty();
+    }
+
+    /// What the `remaining` slot a found-map key names lists, where the key names one.
+    private static Optional<String> remainingAt(final Mapping mapping, final String[] parts) {
+        final Slot slot;
+        if (parts.length == 2 && parts[0].equals(MappingReader.OUTPUT)) {
+            slot = mapping.event().get(parts[1]);
+        } else if (parts.length == 4 && parts[0].equals("kinds") && parts[2].equals(MappingReader.OUTPUT)) {
+            slot = mapping.kinds().get(Integer.parseInt(parts[1])).event().get(parts[3]);
+        } else {
+            slot = null;
+        }
+        return slot != null && slot.isRemaining()
+                ? Optional.of(slot.remaining())
+                : Optional.empty();
     }
 
     private static Optional<String> slotExpression(final Slot slot) {

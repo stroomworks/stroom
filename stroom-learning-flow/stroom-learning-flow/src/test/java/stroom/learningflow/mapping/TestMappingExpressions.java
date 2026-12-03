@@ -133,6 +133,27 @@ class TestMappingExpressions {
     }
 
     @Test
+    void anXmlReferenceIsRefusedSayingHowToWriteTheCharacter() {
+        // LF18D: the model unquoted a CSV note with &quot; for its quotes, and was told the replace() wrote
+        // "a word of its own", so it gave up unquoting altogether
+        final String unquote = "replace(replace(string(data[@name='note']/@value), '^&quot;(.*)&quot;$', '$1', "
+                               + "'s'), '&quot;&quot;', '&quot;')";
+        assertThat(value(unquote).problems()).singleElement().asString()
+                .startsWith("This holds the XML reference &quot;")
+                .contains("write a double quote as \\\"")
+                .doesNotContain("word of its own");
+        assertThat(value("concat($a, '&#34;')").problems()).singleElement().asString()
+                .contains("&#34;");
+    }
+
+    @Test
+    void theSameUnquotingWrittenWithQuotesIsAllowed() {
+        final String unquote = "replace(replace(string(data[@name='note']/@value), '^\"(.*)\"$', '$1', 's'), "
+                               + "'\"\"', '\"')";
+        assertThat(value(unquote).problems()).isEmpty();
+    }
+
+    @Test
     void xpathThatCannotBeReadIsRefused() {
         assertThat(value("data[@name='action'").problems()).singleElement().asString()
                 .startsWith("This is not XPath that can be read");

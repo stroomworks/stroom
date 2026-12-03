@@ -180,7 +180,8 @@ class TestQuestionText {
         assertThat(text)
                 .contains("event-logging:3")
                 .contains("EventTime/TimeCreated, EventSource and EventDetail, in that order")
-                .contains("one of Device, Client, Server or Door")
+                .contains("Generator and Device: the device the event's generator runs on")
+                .contains("The device a user or program connected from is Client, never Device")
                 .contains("Do not put fields into Data elements or use the Unknown branch")
                 .contains("<records xmlns=\"records:2\"/>")
                 .doesNotContain("previous configuration");

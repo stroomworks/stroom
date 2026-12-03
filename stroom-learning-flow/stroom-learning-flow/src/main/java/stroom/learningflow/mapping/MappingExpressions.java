@@ -55,12 +55,16 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /// Reads the XPath in a mapping with Saxon's own parser and holds it to the language's rules.
 ///
 /// A mapping's expressions are ordinary XPath, so the model can write them as it would in a stylesheet. Three
 /// things are refused:
 ///
+/// - **An XML reference** such as `&quot;`. The expression is escaped into the stylesheet, so XPath would
+///   read the reference's own characters; a model that writes one means the character it stands for.
 /// - **A function not on the allow-list**, for the same reasons as in a learned stylesheet.
 /// - **The sibling, preceding and following axes.** A record is translated on its own; reaching into its
 ///   neighbours is how a translation works around a parser that put several rows into one record, and the
@@ -104,6 +108,8 @@ public final class MappingExpressions {
             "gYearMonth", "gMonth", "gMonthDay", "gDay", "duration", "dayTimeDuration", "yearMonthDuration");
     /// The functions that could change a time rather than select it.
     private static final Set<String> TIME_CHANGES = Set.of("substring", "replace", "translate");
+    /// An XML character or entity reference, which has no meaning in XPath.
+    private static final Pattern XML_REFERENCE = Pattern.compile("&(?:quot|apos|amp|lt|gt|#\\d+|#x\\p{XDigit}+);");
     private static final String TIMES_ARE_STROOMS = "Stroom reads the record's time itself: say which field "
                                                     + "holds it in \"time\", e.g. {\"from\": "
                                                     + "\"data[@name='time']/@value\"}, and Stroom works out how "
@@ -130,6 +136,18 @@ public final class MappingExpressions {
         if (text.contains("<xsl:") || text.strip().startsWith("<")) {
             walker.problems.add("This is XSLT, not XPath. Write the expression alone, e.g. "
                                 + "\"normalize-space(data[@name='user']/@value)\", and put decisions in a table.");
+            return walker.reading();
+        }
+        final Matcher reference = XML_REFERENCE.matcher(text);
+        if (reference.find()) {
+            // Stroom escapes the expression into the stylesheet, so a reference reaches XPath as its own
+            // characters: '&quot;' matches six characters, not a quote. Said here, before anything else is
+            // checked, because a later check would take the reference's letters for a word of its own
+            walker.problems.add("This holds the XML reference " + reference.group() + ", which XPath reads as "
+                                + "the characters " + reference.group() + ", not the one it stands for. An "
+                                + "expression is XPath inside a JSON string, not XML: write a double quote as "
+                                + "\\\" (JSON's escape), e.g. \"replace($note, '^\\\"|\\\"$', '')\", and <, > "
+                                + "and & as themselves.");
             return walker.reading();
         }
         final IndependentContext context = new IndependentContext(CONFIGURATION);

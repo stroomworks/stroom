@@ -132,6 +132,45 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
+    void remainingStarListsEveryFieldOfAJsonRecordNoValueReadsWithItsNestedKey() {
+        // LF18D: a JSON mapping could not say "the rest of the fields", so the session id and duration of a
+        // logout were lost; "data" found nothing in JSON and "*" was refused
+        final String json = resource("records-jsonl.mapping.json").replace(
+                "\"EventDetail/Authenticate/User/Id\": \"$user\"",
+                "\"EventDetail/Authenticate/User/Id\": \"$user\",\n"
+                + "    \"EventDetail/Description\": { \"remaining\": \"*\" }");
+        assertThat(json).contains("\"remaining\": \"*\"");
+        final String parsed = new JsonStep().run(null, Scenarios.resource("records.jsonl")).output();
+
+        final Compiled compiled = compiledText(json, RecordSplit.split(parsed, 1));
+
+        // Only the logouts hold a field nothing reads; a login's Description is empty and left out
+        assertThat(compiled.output())
+                .contains("<Description>session.id=s-0703 session.seconds=240</Description>")
+                .contains("<Description>session.id=s-0711 session.seconds=720</Description>");
+        assertThat(compiled.output().split("<Description>", -1)).hasSize(4);
+    }
+
+    @Test
+    void remainingThatListsNoFieldOfTheSampleIsRefusedSayingWhichFormFits() {
+        final String json = resource("records-jsonl.mapping.json").replace(
+                "\"EventDetail/Authenticate/User/Id\": \"$user\"",
+                "\"EventDetail/Authenticate/User/Id\": \"$user\",\n"
+                + "    \"EventDetail/Description\": { \"remaining\": \"data\" }");
+        final String parsed = new JsonStep().run(null, Scenarios.resource("records.jsonl")).output();
+        final MappingReader.Read read = MappingReader.read(json);
+
+        final List<MappingProblem> problems = MappingValidator.validate(read.mapping(), PROFILE,
+                AiXsltAllowList.hardCoded(), RecordSplit.split(parsed, 1), FACTS.receivedMs());
+
+        assertThat(problems).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/output/EventDetail~1Description");
+            assertThat(problem.message()).startsWith("{\"remaining\": \"data\"} lists no field of any record")
+                    .contains("Write {\"remaining\": \"*\"}");
+        });
+    }
+
+    @Test
     void theWindowsMappingIsNotTakenForDecidingOnTheNamesOfItsFields() {
         // Data Name="TargetUserName" names a field; changing the name is not changing a code the mapping
         // decides on. With only logons in the sample the hidden-decision check once took it for one
@@ -179,13 +218,17 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     private static Compiled compiled(final String mappingName, final List<String> records) {
+        return compiledText(resource(mappingName), records);
+    }
+
+    private static Compiled compiledText(final String json, final List<String> records) {
         assertThat(records).isNotEmpty();
-        final MappingReader.Read read = MappingReader.read(resource(mappingName));
+        final MappingReader.Read read = MappingReader.read(json);
         assertThat(read.problems()).isEmpty();
         assertThat(MappingValidator.validate(read.mapping(), PROFILE, AiXsltAllowList.hardCoded(), records,
                 FACTS.receivedMs())).isEmpty();
         final String stylesheet = EmbeddedMapping.embed(MappingCompiler.compile(
-                MappingValidator.settled(read.mapping(), records, FACTS.receivedMs()), PROFILE), resource(mappingName));
+                MappingValidator.settled(read.mapping(), records, FACTS.receivedMs()), PROFILE), json);
         final StringBuilder output = new StringBuilder();
         final StandInXsltStep step = new StandInXsltStep(FACTS);
         for (final String record : records) {

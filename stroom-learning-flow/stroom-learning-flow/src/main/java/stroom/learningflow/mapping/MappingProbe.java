@@ -89,7 +89,7 @@ public final class MappingProbe {
     /// @param mapping The mapping, read without problems.
     public MappingProbe(final Mapping mapping) {
         this.mapping = mapping;
-        processor = new Processor(SaxonSecurity.newConfiguration(SaxonPolicy.LOCKED));
+        processor = SaxonSecurity.newProcessor(SaxonPolicy.LOCKED);
         for (final String name : STOOD_IN) {
             processor.registerExtensionFunction(new StandIn(name));
         }

@@ -579,7 +579,17 @@ class TestMappingValidator {
                 List.of());
 
         assertThat(problems).anySatisfy(problem -> assertThat(problem.message())
-                .contains("one element name, with no predicate or function"));
+                .contains("one element name or *, with no path, predicate or function"));
+    }
+
+    @Test
+    void remainingStarIsAllowedForDataSplitterRecords() {
+        final List<MappingProblem> problems = validate(FIXED_WIDTH.replace(
+                "\"EventDetail/Authenticate/Outcome/Description\": \"$reason\"",
+                "\"EventDetail/Description\": { \"remaining\": \"*\" }"),
+                List.of());
+
+        assertThat(problems).noneSatisfy(problem -> assertThat(problem.message()).contains("remaining"));
     }
 
     @Test

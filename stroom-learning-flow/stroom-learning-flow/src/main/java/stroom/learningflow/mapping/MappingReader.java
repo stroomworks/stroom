@@ -355,7 +355,7 @@ public final class MappingReader {
                 event.put(field.getKey(), Slot.remaining(value.get("remaining").asText()));
             } else {
                 problems.add(new MappingProblem(slotAt, "A path holds an XPath expression, such as \"$user\" or "
-                        + "\"'Logon'\", or {\"remaining\": \"data\"} for the record's fields not used anywhere "
+                        + "\"'Logon'\", or {\"remaining\": \"*\"} for the record's fields not used anywhere "
                         + "else."));
             }
         });

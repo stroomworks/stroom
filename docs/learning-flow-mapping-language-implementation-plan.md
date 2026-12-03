@@ -55,6 +55,7 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 1.7 Run reports carry the mapping | Done | A turn's answer is the model's reply, so in mapping mode it is already the mapping; the answer dialog now highlights it as JSON (`TurnAnswerEditorController.modeFor`). The compiled stylesheet, with the mapping embedded at its top, is what the draft's translation view shows |
 | 1.8 Measure | Under way: no result yet | Three runs on the development instance so far, none of which measured the mapping language: see [1.8 on the development instance](#18-on-the-development-instance-3-december-2026). The next run is `LF18D` |
 | — Times, and relearning on the unexpected | Planned | See [learning-flow-mapping-time-and-relearning-plan.md](learning-flow-mapping-time-and-relearning-plan.md): `otherwise` and `unmatched` become `relearn`, and times move into the compiler |
+| — A parser that merges lines | To do | Found in LF18D: CSV_MIXED's learned parser puts every line in one record and drops the first, and the parser checks pass it. Not the mapping language's doing; see [learning-flow-parser-merges-lines.md](learning-flow-parser-merges-lines.md) |
 | — Production prompt | Done | The built-in transformation rules now tell the model to skip a record holding a code its sample did not show (built-ins version 12) |
 
 ### Review (2 December 2026)
@@ -203,6 +204,55 @@ Three runs, none of which has yet measured the mapping language:
 - **`LF18`**: the mapping question carried the stylesheet's rules too ([above](#the-mapping-question-carried-the-stylesheets-rules-3-december-2026)). Stopped by soft-deleting its streams; 15 of 16 had promoted. Its processor filters (95–110) were still enabled when last looked at; disable them in the UI if they are in the way.
 - **`LF18B`**: void. A Gradle run in the devcontainer rewrote the `build/` outputs the host Stroom was running from (`NoClassDefFoundError`). Never run Gradle here while the host instance runs from this tree.
 - **`LF18C`** (built-ins version 17, commit `f6196b2ab4`; filters 127–142): 16 of 16 promoted, no error streams, nothing served yet when last looked at. **But all eight Mapping sessions promoted XSLT, not a mapping.** In each, the validator refused all five mapping candidates, and the flow's exhaustion step (`admit`), which always asks for XSLT, wrote what was promoted. The refusals were not the model's: `TargetProfile.of` took the target root's *first* child as the record element, and event-logging 4's `Events` holds an optional `SharingData` before its `Event`s, so every path below `Event` was refused ("SharingData holds text, not "EventDetail"") and so was the time. The model then chased the feedback (`"SharingData": "concat(…)"`, then `"."`, then `""`). Its first FIXED_WIDTH mapping was right but for nothing; it compiles once the record element is fixed. Every test used event-logging 3.0.0, which has no `SharingData` there, so none caught it.
+- **`LF18D`** (commit `2fc2462e69`; filters 143–158; raw streams 2469–2476, uploaded 11:22 UTC): set up as LF18C, with the same eight samples (the RECORDS_JSON sample is LF18C's twelve-record stream, not `records.json`; the other seven are the scenario fixtures, and the raw and compressed sizes match LF18C's exactly). All 16 sessions finished within about five minutes as drafts (`AWAITING_REVIEW`; both documents promote in `REVIEW` mode, so nothing is served until a draft is accepted, which is also why LF18C served nothing). **All eight Mapping sessions drafted a mapping**, not the exhaustion step's XSLT. By language (tokens for the whole session; tries are translation candidates, the parser steps not counted):
+
+  | Feed | Mapping tokens | Mapping tries | XSLT tokens | XSLT tries |
+  |---|---|---|---|---|
+  | NESTED_ENTRIES | 4,672 | 1 | 5,113 | 1 |
+  | NESTED_AUDIT | 19,106 | 2 | 39,901 | 3 |
+  | FIXED_WIDTH | 33,880 | 2 | 17,142 | 1 |
+  | CSV_MIXED | 29,624 | 2 | 27,162 | 1 |
+  | CSV_MULTILINE | 49,579 | 2 | 30,788 | 1 |
+  | RECORDS_JSON | 40,889 | 3 | 22,870 | 2 |
+  | RECORDS_JSONL | 61,429 | 4 | 42,635 | 3 |
+  | WINDOWS_SECURITY | 67,102 | 3 | 101,777 | 3 |
+  | **Median / total** | **37,385 / 19** | | **28,975 / 15** | |
+
+  Every draft scored 1.0 but CSV_MIXED (0.984 in both languages). Only one mapping was accepted at the first try, against four stylesheets. The mapping used fewer tokens only on the two nested XML feeds and Windows; on the record-per-line feeds it took about one extra try and up to twice the tokens. The equalised offline run had the mapping cheaper on every feed, but it used a cleaner question than production sends, so this is the first measure of the production question.
+
+  **Why the mappings fell short**, replayed offline through `MappingCandidate.of` against each feed's *Learning Flow Corpus* stream (the parsed records the session was judged on). For all 11 answers the validator refused, the problems it gives now are as many as the shortfalls the next turn recorded, so the replay reproduces what the sessions were told. Two more answers compile, so their shortfalls came from the judging checks after compilation: FIXED_WIDTH's first (7) and WINDOWS_SECURITY's second (5). The refusals:
+  - *A required child left out* (3 answers): `EventSource` must hold `Device` in event-logging 4.1.0, and the question does not say so.
+  - *A path the schema does not have* (4 answers), mostly a `Description` guessed under a branch (`Authenticate`, `View`, `Delete`), and once `File/Classification`, which holds elements.
+  - *The language's own form* (4 answers): a kind with an empty `output` (meant as "nothing beyond the shared paths", which the language refuses), a predicate in `record`, `remaining` written as a path, and a `replace()` that writes a word.
+  - *CSV_MIXED's parser*, not its mapping: the DSParser learned in **both** sessions puts four CSV lines in one `<record>`. The first mapping read each field as a sequence and was refused; the accepted one reads `data[@name='who'][1]` and so makes **one event from every four lines**, dropping the rest without a word. The XSLT session's stylesheet makes four events from the same record. Both scored 0.984, so nothing flagged the loss. **The parser is not the mapping language's doing**: the extraction question is the same in both languages (`QuestionText.configuration` adds the mapping rules only for the XSLT step), both sessions wrote the same splitters turn for turn, and every run since LF18 ended on the same parser (coverage 0.936 each time). It merges the sample's data lines into one record and skips the first data line; coverage counts that line as covered because it lies inside the record's range, and nothing checks that a record holds each field once. The mapping language makes the fault worse rather than causing it: XSLT can iterate over the repeated fields, while a mapping can only take one. Recorded as a task in [learning-flow-parser-merges-lines.md](learning-flow-parser-merges-lines.md).
+
+  **The served events** (all 16 drafts accepted; Events streams 2495–2524, every Error stream only its "Served by" line). Each feed's events were checked against its input, record by record, by four reviewers (Fable); the main findings were confirmed by hand:
+
+  | Feed | Mapping | XSLT | More correct |
+  |---|---|---|---|
+  | FIXED_WIDTH | No faults (adds `Outcome/Reason`) | No faults | Equal |
+  | NESTED_ENTRIES | No faults; entry id dropped | No faults | Equal |
+  | CSV_MIXED | **1 event from 6 lines** | 5 events (jim lost) | XSLT (the parser fault above) |
+  | CSV_MULTILINE | Note keeps its CSV quoting in 15 of 20; embedded newline becomes a space in 6 | No faults | XSLT |
+  | NESTED_AUDIT | **Client ip written on the server's `Device`** in all 8; entry id dropped | No faults | XSLT |
+  | RECORDS_JSONL | **Client ip and port on the server's `Device`**, host as `System/Name`, in all 12 | No faults | XSLT |
+  | RECORDS_JSON | Session id and duration lost on the 3 logouts | No faults | XSLT |
+  | WINDOWS_SECURITY | Nothing false; drops domain, logon id, record id, parent process | Host name in `Environment`; keeps the rest | XSLT, narrowly |
+
+  Time, user, action and outcome are right everywhere in both languages. Both write constants the data does not hold (`Environment` "Production" in most feeds). **Against the go criterion "fewer semantic faults", the production question fails it**: the mapping is worse on six feeds and better on none. The causes:
+  - **The validator refused a right answer.** CSV_MULTILINE's first mapping unquoted the note correctly (`replace(replace(…, '^"(.*)"$', '$1', 's'), '""', '"')`); the decision check refused it as "`replace()` that writes a word of its own", though it writes no word, so the model fell back to `normalize-space()`, which keeps the quotes and flattens the newlines. A false positive in the decision check, and the cheapest fix here.
+  - **The client put on the device** (two feeds): the mapping wrote `EventSource/Device/IPAddress` beside the server's host name where the stylesheets wrote `Client`. Possibly nudged by the "`EventSource` must hold `Device`" refusals; the question should say what `Device` and `Client` are.
+  - **Fields the mapping does not name are lost.** The stylesheets fold leftover fields into a `Description`; the mappings mostly do not, and `remaining`, which exists for this, was misused and refused in RECORDS_JSONL.
+  - **CSV_MIXED's parser**, recorded separately.
+
+  **Fixed after LF18D (built-ins version 18, uncommitted when written):**
+  - *Not a false positive after all.* The refused unquoting wrote its quotes as `&quot;`. The compiler escapes an expression into the stylesheet, so XPath would have read the six characters `&quot;` and nothing would have been unquoted; the refusal was right, but it gave the wrong reason. `MappingExpressions` now refuses an XML reference first, saying that an expression is XPath in a JSON string and that a quote is written `\"`.
+  - *`Device` and `Client`.* The event-logging target text said EventSource needs "one of Device, Client, Server or Door"; in 4.1.0 `Device` is required and is the device the generator runs on. A model that wrote only `Client` was refused for the missing `Device` and moved the client's address there. The text now says `Device` is the host that wrote the record and the device a user or program connected from is `Client`, never `Device` (the shared text, so stylesheets are told it too).
+  - *`remaining`.* `{"remaining": "*"}` lists every field named by `@name` or `@key` at any depth, a nested JSON field by its key path (`session.id=s-0703`). A `remaining` that lists no field of any sample record is refused, saying which form fits. The mapping rules say `"*"`, and "Lose no field: one with no typed element of its own goes there". XML whose fields are plain elements still has no `remaining`.
+
+  Five new tests and two reworded ones, each failing before and passing after. The six affected classes (145 tests) and the whole learning-flow suite pass, run with plain `javac` and the JUnit launcher in the scratchpad because the host instance runs from `build/`. The exceptions are four tests that read `Templates.VERSION`, which other classes in the old jar inline as 17, and `TestDemoContentPack`, whose untracked `smart-pipelines-demo-v1.0.zip` still stamps built-ins version 17 and needs `GenerateDemoContentPack` run. Both want a real Gradle build to confirm. Checkstyle passes on the changed files.
+
+  Next: rebuild, restart and run LF18E. To consider: name a target's required children in the question (or say where a description may go); let a kind's `output` be empty; refuse a value that takes `[1]` of a field the record repeats; and look at why the CSV_MIXED parser groups lines.
 
 **Fixed (uncommitted when written):** the record element is the root's first child that may occur more than once (`ContentModels.repeatingChildrenOf`), and its first child only where none may. Tests in `TestTargetProfile` (event-logging 4's root layout, a repeating choice, no repeating child, no children) and `TestContentModels`. All 995 learning-flow tests and checkstyle pass. Rerun offline against the instance's real v4.1.0 schema, the recorded FIXED_WIDTH answers of turns 3 and 7 now compile and the rest are refused for real faults. Changelog entry added.
 

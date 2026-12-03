@@ -68,6 +68,8 @@ public final class MappingCompiler {
     private static final String INDENT = "  ";
     /// A field a record names with `[@name='…']` or `[@key='…']`, which "remaining" leaves out.
     private static final Pattern NAMED = Pattern.compile("@(?:name|key)\\s*(?:=|eq)\\s*(['\"])(.*?)\\1");
+    /// What `remaining` names to list every field of the record, whatever its element and depth.
+    static final String ANY_FIELD = "*";
 
     private MappingCompiler() {
     }
@@ -451,8 +453,25 @@ public final class MappingCompiler {
                 ? ""
                 : "[not((@name, @key) = (" + String.join(", ", named.stream().map(MappingCompiler::literal).toList())
                   + "))]";
-        return "string-join(for $lfm:field in " + element + not + " return concat(($lfm:field/@name, "
-               + "$lfm:field/@key)[1], '=', ($lfm:field/@value, string($lfm:field))[1]), ' ')";
+        // A field inside another (JSON's client.ip) is named by the keys down to it from the record
+        final String name = ANY_FIELD.equals(element)
+                ? "string-join(($lfm:field/ancestor-or-self::*[@name or @key] intersect descendant::*)"
+                  + "/(@name, @key)[1], '.')"
+                : "($lfm:field/@name, $lfm:field/@key)[1]";
+        return "string-join(for $lfm:field in " + fields(element) + not + " return concat(" + name + ", '=', "
+               + "($lfm:field/@value, string($lfm:field))[1]), ' ')";
+    }
+
+    /// The record's fields that `remaining` lists, as an XPath expression over the record: the elements it
+    /// names, or for `*` every field the record holds at any depth that holds no other field, as a JSON
+    /// record's `client` holds `ip` and `port`.
+    ///
+    /// @param element What `remaining` names: an element name, or `*`.
+    /// @return The expression.
+    static String fields(final String element) {
+        return ANY_FIELD.equals(element)
+                ? "descendant::*[@name or @key][not(*)]"
+                : element;
     }
 
     /// Wraps an expression so that its value is one string, whatever it yields.

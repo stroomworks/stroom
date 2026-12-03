@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 17;
+    public static final int VERSION = 18;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -283,8 +283,10 @@ public final class Templates {
         BUILT_IN.put(Template.TARGET_STRUCTURE, """
             holding one <Event> per record. Every Event needs \
             EventTime/TimeCreated, EventSource and EventDetail, in that order. EventSource needs System (Name, \
-            Environment), Generator and one of Device, Client, Server or Door, and should name the User where the \
-            input has one. EventDetail needs TypeId and then exactly one branch describing what happened, from \
+            Environment), Generator and Device: the device the event's generator runs on, the host that wrote \
+            the record. The device a user or program connected from is Client, never Device: its host name, \
+            IP address and port go there. EventSource should name the User where the input has one. \
+            EventDetail needs TypeId and then exactly one branch describing what happened, from \
             this list and no other: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, \
             Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. \
             Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold \
@@ -314,8 +316,10 @@ public final class Templates {
                 there is no "otherwise" to write.
                 - "output": what one record becomes, as paths in the target schema below ${outputRecord}, \
                 e.g. "${outputExample}", each holding an XPath expression (a constant is a quoted string, \
-                e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads, joined as \
-                name=value pairs into a text element${remainingExample}. A step written {$t} is an element \
+                e.g. "'Logon'"), or {"remaining": "*"} for the record's fields no value reads (fields named \
+                by @name or @key, at any depth), joined as name=value pairs into a text \
+                element${remainingExample}. Lose no field: one with no typed element of its own goes there. \
+                A step written {$t} is an element \
                 named by table t${chosenExample}. Stroom writes the elements in schema order and leaves out any \
                 whose value is empty.
                 - "time": ${mappingTime} Stroom works out how the time is written, its year and its time zone, \
