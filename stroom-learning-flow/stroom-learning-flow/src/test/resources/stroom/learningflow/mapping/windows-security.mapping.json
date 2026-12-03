@@ -13,7 +13,7 @@
     }
   },
   "time": { "from": "System/TimeCreated/@SystemTime" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Windows Security'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Microsoft-Windows-Security-Auditing'",
@@ -24,7 +24,7 @@
     {
       "name": "logon",
       "when": "$id = '4624'",
-      "event": {
+      "output": {
         "EventSource/Client/IPAddress": "EventData/Data[@Name='IpAddress']",
         "EventSource/Client/Port": "EventData/Data[@Name='IpPort']",
         "EventSource/User/Id": "$target",
@@ -37,7 +37,7 @@
     {
       "name": "logoff",
       "when": "$id = '4634'",
-      "event": {
+      "output": {
         "EventSource/User/Id": "$target",
         "EventDetail/Authenticate/Action": "'Logoff'",
         "EventDetail/Authenticate/User/Id": "$target"
@@ -46,7 +46,7 @@
     {
       "name": "process",
       "when": "$id = '4688'",
-      "event": {
+      "output": {
         "EventSource/User/Id": "$subject",
         "EventDetail/Process/Action": "'Execute'",
         "EventDetail/Process/Type": "'OS'",

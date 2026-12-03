@@ -54,14 +54,18 @@ public final class MappingReader {
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     /// The parts a mapping may have in this version of the language.
-    private static final Set<String> PARTS = Set.of("input", "record", "values", "tables", "event", "kinds",
-            "unmatched", "time");
+    /// What a record becomes, below the target schema's record element. It was once called "event", which
+    /// is still read, since a mapping stored with a translation keeps the name it was written with.
+    static final String OUTPUT = "output";
+    private static final String OLD_OUTPUT = "event";
+    private static final Set<String> PARTS = Set.of("input", "record", "values", "tables", OUTPUT, OLD_OUTPUT,
+            "kinds", "unmatched", "time");
     /// Parts the language will have, but does not yet.
     private static final Set<String> LATER = Set.of("patterns", "noValue");
-    private static final Set<String> KIND_PARTS = Set.of("name", "when", "event", "skip");
+    private static final Set<String> KIND_PARTS = Set.of("name", "when", OUTPUT, OLD_OUTPUT, "skip");
     /// The only thing `otherwise` and `unmatched` may say.
     private static final String RELEARN = "relearn";
-    private static final Set<String> TIME_PARTS = Set.of("from", "pattern");
+    private static final Set<String> TIME_PARTS = Set.of("from", "pattern", "to");
     private static final Set<String> TABLE_PARTS = Set.of("from", "match", "rows", "otherwise");
     /// A name a value or table may have: it becomes an XSLT variable, so it must be an XML name without a
     /// colon.
@@ -108,8 +112,9 @@ public final class MappingReader {
         final Map<String, String> values = values(root.get("values"), problems);
         final Map<String, Table> tables = tables(root.get("tables"), problems);
         final List<Kind> kinds = kinds(root.get("kinds"), problems);
-        final Map<String, Slot> event = slots(root.get("event"), kinds.isEmpty() && !root.has("kinds"), problems,
-                "event");
+        final String output = outputKey(root, MappingProblem.pointer(OUTPUT), problems);
+        final Map<String, Slot> event = slots(root.get(output), kinds.isEmpty() && !root.has("kinds"), problems,
+                output);
         relearn(root.get("unmatched"), MappingProblem.pointer("unmatched"), "a record no kind matches", problems);
         final Time time = time(root.get("time"), problems);
         for (final String name : tables.keySet()) {
@@ -277,6 +282,12 @@ public final class MappingReader {
         }
         final String from = text(node.get("from"), MappingProblem.pointer("time", "from"),
                 "the field that holds the time, e.g. \"data[@name='time']/@value\"", problems);
+        final JsonNode to = node.get("to");
+        if (to != null && (!to.isTextual() || to.asText().isBlank())) {
+            problems.add(new MappingProblem(MappingProblem.pointer("time", "to"), "\"to\" is the path of the "
+                    + "element the time goes in, below the record element, e.g. \"EventTime/TimeCreated\"."));
+            return null;
+        }
         final JsonNode pattern = node.get("pattern");
         if (pattern != null && (!pattern.isTextual() || pattern.asText().isBlank())) {
             problems.add(new MappingProblem(MappingProblem.pointer("time", "pattern"), "\"pattern\" is one of "
@@ -287,7 +298,9 @@ public final class MappingReader {
                 ? null
                 : new Time(from, pattern == null
                         ? null
-                        : pattern.asText());
+                        : pattern.asText(), to == null
+                        ? null
+                        : to.asText().strip());
     }
 
     /// Checks an `otherwise` or `unmatched`, which may be left out and is otherwise always "relearn": the
@@ -390,10 +403,11 @@ public final class MappingReader {
                     "an XPath test that picks out this kind's records, e.g. \"$eventId = ('4624', '4634')\"",
                     problems);
             final boolean skips = kind.has("skip");
-            if (skips == kind.has("event")) {
+            final String output = outputKey(kind, MappingProblem.pointer("kinds", index, OUTPUT), problems);
+            if (skips == kind.has(output)) {
                 problems.add(new MappingProblem(MappingProblem.pointer("kinds", index), "A kind has either an "
-                        + "\"event\" (the part of the event its records become) or a \"skip\" (why its records "
-                        + "are not events), not both or neither."));
+                        + "\"output\" (what its records become, beyond what every kind shares) or a \"skip\" "
+                        + "(why its records are not written), not both or neither."));
             }
             final String skip = skips
                     ? text(kind.get("skip"), MappingProblem.pointer("kinds", index, "skip"), "why the kind's "
@@ -402,12 +416,23 @@ public final class MappingReader {
                     : null;
             final Map<String, Slot> event = skips
                     ? Map.of()
-                    : slots(kind.get("event"), true, problems, "kinds", index, "event");
+                    : slots(kind.get(output), true, problems, "kinds", index, output);
             if (problems.size() == before && name != null && when != null) {
                 kinds.add(new Kind(name, when, event, skip));
             }
         }
         return kinds;
+    }
+
+    // The key what a record becomes is under: "output", or the older "event" where only that is given
+    private static String outputKey(final JsonNode node, final String at, final List<MappingProblem> problems) {
+        if (node.has(OUTPUT) && node.has(OLD_OUTPUT)) {
+            problems.add(new MappingProblem(at, "\"" + OLD_OUTPUT + "\" is the older name of \"" + OUTPUT
+                    + "\". Give only \"" + OUTPUT + "\"."));
+        }
+        return node.has(OUTPUT) || !node.has(OLD_OUTPUT)
+                ? OUTPUT
+                : OLD_OUTPUT;
     }
 
     private static void name(final String name, final String at, final List<MappingProblem> problems) {
@@ -429,7 +454,7 @@ public final class MappingReader {
     }
 
     private static List<String> ordered(final Set<String> parts) {
-        return List.of("input", "record", "values", "tables", "event", "time", "kinds", "unmatched").stream()
+        return List.of("input", "record", "values", "tables", OUTPUT, "time", "kinds", "unmatched").stream()
                 .filter(parts::contains)
                 .toList();
     }

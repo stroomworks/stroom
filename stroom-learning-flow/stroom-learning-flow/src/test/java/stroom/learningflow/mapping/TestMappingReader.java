@@ -43,7 +43,7 @@ class TestMappingReader {
                   "rows": { "LOGON": "Logon", "LOGOFF": "Logoff" }
                 }
               },
-              "event": {
+              "output": {
                 "EventSource/User/Id": "$user",
                 "EventDetail/Authenticate/Action": "$authAction",
                 "EventDetail/Description": { "remaining": "data" }
@@ -129,7 +129,7 @@ class TestMappingReader {
 
         assertThat(read.problems()).singleElement().satisfies(problem -> {
             assertThat(problem.pointer()).isEqualTo("/when");
-            assertThat(problem.message()).contains("input, record, values, tables, event");
+            assertThat(problem.message()).contains("input, record, values, tables, output");
         });
     }
 
@@ -162,15 +162,15 @@ class TestMappingReader {
 
     @Test
     void aMappingWithNoEventIsRefused() {
-        final String noEvent = FIXED_WIDTH.substring(0, FIXED_WIDTH.indexOf(",\n  \"event\"")) + "\n}";
+        final String noEvent = FIXED_WIDTH.substring(0, FIXED_WIDTH.indexOf(",\n  \"output\"")) + "\n}";
 
-        assertThat(problemsFor(noEvent)).containsExactly("/event");
+        assertThat(problemsFor(noEvent)).containsExactly("/output");
     }
 
     @Test
     void aSlotThatIsNeitherAnExpressionNorRemainingFieldsIsRefused() {
         assertThat(problemsFor(FIXED_WIDTH.replace("{ \"remaining\": \"data\" }", "{ \"all\": true }")))
-                .containsExactly("/event/EventDetail~1Description");
+                .containsExactly("/output/EventDetail~1Description");
     }
 
     @Test
@@ -231,7 +231,7 @@ class TestMappingReader {
     @Test
     void aKindWithBothAnEventAndASkipIsRefused() {
         assertThat(problemsFor(KINDS.replace("\"skip\": \"a health metric\"",
-                "\"skip\": \"a health metric\", \"event\": {}"))).contains("/kinds/1");
+                "\"skip\": \"a health metric\", \"output\": {}"))).contains("/kinds/1");
     }
 
     @Test
@@ -250,10 +250,10 @@ class TestMappingReader {
               "input": "xml",
               "record": "entry",
               "values": { "did": "string(did)" },
-              "event": { "EventTime/TimeCreated": "when" },
+              "output": { "EventTime/TimeCreated": "when" },
               "kinds": [
                 { "name": "logon", "when": "$did = 'login'",
-                  "event": { "EventDetail/Authenticate/Action": "'Logon'" } },
+                  "output": { "EventDetail/Authenticate/Action": "'Logon'" } },
                 { "name": "heartbeat", "when": "$did = 'ping'", "skip": "a health metric" }
               ]
             }

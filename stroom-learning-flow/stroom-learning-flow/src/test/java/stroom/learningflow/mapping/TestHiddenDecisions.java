@@ -48,7 +48,7 @@ class TestHiddenDecisions {
 
             assertThat(HiddenDecisions.find(TestMappingCompiler.mapping(json), PROFILE, RECORDS)).describedAs(decision)
                     .singleElement().satisfies(problem -> {
-                        assertThat(problem.pointer()).isEqualTo("/event/EventDetail~1Authenticate~1Outcome~1Success");
+                        assertThat(problem.pointer()).isEqualTo("/output/EventDetail~1Authenticate~1Outcome~1Success");
                         assertThat(problem.message()).contains("changes when the field result changes")
                                 .contains("through a table");
                     });

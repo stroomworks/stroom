@@ -186,8 +186,8 @@ public final class MappingCompiler {
         final Map<String, Slot> written = new LinkedHashMap<>(event);
         final Map<String, String> variables = new LinkedHashMap<>(slots);
         if (mapping.time() != null) {
-            written.put(Mapping.TIME_PATH, Slot.of("$" + TIME));
-            variables.put(Mapping.TIME_PATH, TIME);
+            written.put(mapping.time().path(), Slot.of("$" + TIME));
+            variables.put(mapping.time().path(), TIME);
         }
         final Node tree = tree(written, profile, mapping);
         final List<String> used = new ArrayList<>();

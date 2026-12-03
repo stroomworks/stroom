@@ -51,11 +51,15 @@ public final class ContentModels {
     private static final int TEXT_LIMIT = 700;
     private static final int PARENTS_SHOWN = 3;
     private static final int VALUES_SHOWN = 8;
+    /// How many named simple types are followed to reach a built-in one, against a cycle.
+    private static final int MAX_DEPTH = 10;
 
     /// Every element declaration by local name; a name declared in several places has several.
     private final Map<String, List<Element>> elements = new HashMap<>();
     private final Map<String, Element> complexTypes = new HashMap<>();
     private final Map<String, Element> groups = new HashMap<>();
+    /// Each named simple type, so that a type restricting a built-in one can be traced back to it.
+    private final Map<String, Element> simpleTypes = new HashMap<>();
     /// The values of every named simple type that is an enumeration.
     private final Map<String, List<String>> enumerations = new HashMap<>();
     private final Set<String> targetNamespaces = new LinkedHashSet<>();
@@ -137,6 +141,31 @@ public final class ContentModels {
         final List<Element> declarations = elements.getOrDefault(elementName, List.of());
         return !declarations.isEmpty() && declarations.stream()
                 .allMatch(declaration -> "boolean".equals(local(declaration.getAttribute("type"))));
+    }
+
+    /// Whether an element holds a date and time: every declaration of it has the type `xs:dateTime`, or a
+    /// named simple type that restricts it, as event-logging's `TimeCreated` does.
+    ///
+    /// @param elementName The element's local name.
+    /// @return Whether it is declared, and declared only as a date and time.
+    public boolean isDateTime(final String elementName) {
+        final List<Element> declarations = elements.getOrDefault(elementName, List.of());
+        return !declarations.isEmpty() && declarations.stream()
+                .allMatch(declaration -> "dateTime".equals(builtIn(local(declaration.getAttribute("type")))));
+    }
+
+    // The built-in type a named type comes down to, following restrictions of named simple types (event-
+    // logging's DateTimeSimpleType restricts xs:dateTime); the name itself where it is not a named simple type
+    private String builtIn(final String type) {
+        String name = type;
+        for (int depth = 0; depth < MAX_DEPTH && simpleTypes.containsKey(name); depth++) {
+            final Element restriction = firstChild(simpleTypes.get(name), "restriction");
+            if (restriction == null || !restriction.hasAttribute("base")) {
+                break;
+            }
+            name = local(restriction.getAttribute("base"));
+        }
+        return name;
     }
 
     /// Lists the children a named element must contain: those its schema declares with a minimum of one,
@@ -359,6 +388,7 @@ public final class ContentModels {
                     }
                     case "simpleType" -> {
                         if (child.hasAttribute("name")) {
+                            simpleTypes.put(child.getAttribute("name"), child);
                             final List<String> values = enumerationOf(child);
                             if (!values.isEmpty()) {
                                 enumerations.put(child.getAttribute("name"), values);

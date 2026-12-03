@@ -21,9 +21,11 @@ import stroom.learningflow.scoring.ContentModels;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /// What a target schema allows a mapping's event to hold, read from the schema's own XSD: which paths exist,
@@ -39,6 +41,9 @@ import java.util.regex.Pattern;
 /// name as one element holding the union of their children: it accepts a little more than the schema does,
 /// and the schema conformance check, which validates the compiled output for real, catches the rest.
 public final class TargetProfile {
+
+    /// How deep below the record element the profile looks for an example or a date and time.
+    private static final int MOST_DEPTH = 6;
 
     /// An attribute step: @ and a plain name, with nothing an attribute value template would evaluate.
     private static final Pattern ATTRIBUTE = Pattern.compile("@[A-Za-z_][\\w.-]*");
@@ -140,6 +145,66 @@ public final class TargetProfile {
     /// @return Whether it holds a yes or no (`xs:boolean`), e.g. `Success`.
     public boolean isBoolean(final String element) {
         return models.isBoolean(element);
+    }
+
+    /// @param element An element's local name.
+    /// @return Whether it holds a date and time (`xs:dateTime`), e.g. `TimeCreated`.
+    public boolean isDateTime(final String element) {
+        return models.isDateTime(element);
+    }
+
+    /// The paths below the record element that end at a date and time, nearest first, e.g.
+    /// `EventTime/TimeCreated`, for where a mapping's time may go.
+    ///
+    /// @return The paths; empty where the schema has none.
+    public List<String> dateTimePaths() {
+        final List<String> paths = new ArrayList<>();
+        dateTimePaths(record, "", 0, new HashSet<>(), paths);
+        return paths;
+    }
+
+    private void dateTimePaths(final String element,
+                               final String path,
+                               final int depth,
+                               final Set<String> visited,
+                               final List<String> paths) {
+        if (depth > MOST_DEPTH || !visited.add(element)) {
+            return;
+        }
+        for (final String child : models.childrenOf(element)) {
+            final String at = path.isEmpty()
+                    ? child
+                    : path + "/" + child;
+            if (models.isDateTime(child)) {
+                paths.add(at);
+            }
+        }
+        for (final String child : models.childrenOf(element)) {
+            dateTimePaths(child, path.isEmpty()
+                    ? child
+                    : path + "/" + child, depth + 1, visited, paths);
+        }
+        visited.remove(element);
+    }
+
+    /// A path below the record element that ends where text may be written, following each element's
+    /// first child, e.g. `EventTime/TimeCreated`: an example of an output path in this schema.
+    ///
+    /// @return The path, or empty where the record element holds nothing.
+    public Optional<String> examplePath() {
+        final List<String> steps = new ArrayList<>();
+        String element = record;
+        while (steps.size() <= MOST_DEPTH) {
+            final List<String> children = models.childrenOf(element);
+            if (children.isEmpty()) {
+                break;
+            }
+            element = children.getFirst();
+            steps.add(element);
+        }
+        return steps.isEmpty()
+                ? Optional.empty()
+                : Optional.of(String.join("/", steps));
     }
 
     /// @param step A path step.

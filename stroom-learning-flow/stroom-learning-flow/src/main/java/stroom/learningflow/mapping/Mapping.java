@@ -231,10 +231,33 @@ public record Mapping(Input input,
     ///                they are held apart (a date field and a time field). It may not change the time.
     /// @param pattern How the time is written, as one of the forms [TimeForms] knows; null until it is worked
     ///                out from the sample, or where the model chose one of the forms it was offered.
-    public record Time(String from, String pattern) {
+    /// @param to      The path of the element the time goes in, or null for [Mapping#TIME_PATH],
+    ///                event-logging's `EventTime/TimeCreated`.
+    public record Time(String from, String pattern, String to) {
 
         public Time {
             Objects.requireNonNull(from);
+        }
+
+        /// A time going in event-logging's `EventTime/TimeCreated`.
+        ///
+        /// @param from    The field that holds the time.
+        /// @param pattern The form the time is written in, or null where it is not yet settled.
+        public Time(final String from, final String pattern) {
+            this(from, pattern, null);
+        }
+
+        /// @return The path of the element the time goes in.
+        public String path() {
+            return to == null
+                    ? TIME_PATH
+                    : to;
+        }
+
+        /// @param settled The form the time is written in.
+        /// @return This time, its form settled.
+        public Time withPattern(final String settled) {
+            return new Time(from, settled, to);
         }
     }
 

@@ -41,7 +41,43 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 16;
+    public static final int VERSION = 17;
+
+    /// The worked example the mapping rules end with where the target is event-logging, whose paths it
+    /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
+    public static final String MAPPING_EXAMPLE = "\n\n" + """
+            For example, for a VPN log whose records look like
+            <record><data name="when" value="2026-03-01 08:00:01"/><data name="who" value="jsmith"/>\
+            <data name="gateway" value="vpn02"/><data name="event" value="CONNECT"/>\
+            <data name="status" value="OK"/></record>
+            a mapping is:
+            ```json
+            {
+              "input": "records:2",
+              "record": "record",
+              "values": {
+                "who": "normalize-space(data[@name='who']/@value)",
+                "event": "upper-case(normalize-space(data[@name='event']/@value))",
+                "status": "upper-case(normalize-space(data[@name='status']/@value))"
+              },
+              "tables": {
+                "action": { "from": "$event", "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" } },
+                "success": { "from": "$status", "rows": { "OK": "true", "FAIL": "false" } }
+              },
+              "time": { "from": "data[@name='when']/@value" },
+              "output": {
+                "EventSource/System/Name": "'Remote access'",
+                "EventSource/System/Environment": "'Production'",
+                "EventSource/Generator": "'VPN gateway log'",
+                "EventSource/Device/Name": "data[@name='gateway']/@value",
+                "EventSource/User/Id": "$who",
+                "EventDetail/TypeId": "$event",
+                "EventDetail/Authenticate/Action": "$action",
+                "EventDetail/Authenticate/User/Id": "$who",
+                "EventDetail/Authenticate/Outcome/Success": "$success"
+              }
+            }
+            ```""";
 
     private static final Map<Template, String> BUILT_IN = new EnumMap<>(Template.class);
 
@@ -276,62 +312,28 @@ public final class Templates {
                 means). A table called t is used as $t. Give every code these records hold a row. A value no \
                 row matches is not yours to decide: Stroom holds the stream and relearns with that record, so \
                 there is no "otherwise" to write.
-                - "event": event-logging paths below the record element, e.g. \
-                "EventDetail/Authenticate/Action", each holding an XPath expression (a constant is a quoted \
-                string, e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads, joined as \
-                name=value pairs into a text element such as EventDetail/Description. A \
-                step written {$t} is an element named by table t, e.g. "EventDetail/{$detail}/Document/Name". \
-                Stroom writes the event's elements in schema order and leaves out any whose value is empty.
-                - "time": {"from": the field that holds the record's time, exactly as written}. Stroom works out \
-                how the time is written, its year and its time zone, and fills EventTime/TimeCreated, so do not \
-                write that path, use no date functions, and do not change the time (no substring(), no digits \
-                of your own). Where the date and the time are in separate fields, select both, e.g. \
+                - "output": what one record becomes, as paths in the target schema below ${outputRecord}, \
+                e.g. "${outputExample}", each holding an XPath expression (a constant is a quoted string, \
+                e.g. "'Logon'"), or {"remaining": "data"} for the record's fields no value reads, joined as \
+                name=value pairs into a text element${remainingExample}. A step written {$t} is an element \
+                named by table t${chosenExample}. Stroom writes the elements in schema order and leaves out any \
+                whose value is empty.
+                - "time": ${mappingTime} Stroom works out how the time is written, its year and its time zone, \
+                so use no date functions and do not change the time (no substring(), no digits of your own). \
+                Where the date and the time are in separate fields, select both, e.g. \
                 "(data[@name='date']/@value, data[@name='time']/@value)". Add "pattern" only when Stroom asks \
                 you to choose.
-                - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
-                others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": \
-                {...}} or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test \
-                it passes; the top-level "event" then holds only what every kind shares, and each kind's \
-                "event" adds its own paths. Give every kind of record these records hold a kind; a record no \
-                kind matches is held for relearning, as an unseen code is. A kind's "when" may compare with a \
-                string, e.g. "$id = '4624'": it is the only place that may.
+                - "kinds" (only where records become different shapes of output${kindsExample}): a list, \
+                tried in order, of {"name": ..., "when": an XPath test, "output": {...}} or {"name": ..., \
+                "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; the \
+                top-level "output" then holds only what every kind shares, and each kind's "output" adds its \
+                own paths. Give every kind of record these records hold a kind; a record no kind matches is \
+                held for relearning, as an unseen code is. A kind's "when" may compare with a string, e.g. \
+                "$id = '4624'": it is the only place that may.
                 A value may not decide anything: no if/then/else, no some/every, and no comparison or \
                 contains(), starts-with(), ends-with() or matches() with a string. Every decision about a code \
                 goes in a table. Comparing with a number is allowed. Do not read a record's neighbours (no \
-                sibling, preceding or following axes). Use only fields these records hold.
-
-                For example, for a VPN log whose records look like
-                <record><data name="when" value="2026-03-01 08:00:01"/><data name="who" value="jsmith"/>\
-                <data name="gateway" value="vpn02"/><data name="event" value="CONNECT"/>\
-                <data name="status" value="OK"/></record>
-                a mapping is:
-                ```json
-                {
-                  "input": "records:2",
-                  "record": "record",
-                  "values": {
-                    "who": "normalize-space(data[@name='who']/@value)",
-                    "event": "upper-case(normalize-space(data[@name='event']/@value))",
-                    "status": "upper-case(normalize-space(data[@name='status']/@value))"
-                  },
-                  "tables": {
-                    "action": { "from": "$event", "rows": { "CONNECT": "Logon", "DISCONNECT": "Logoff" } },
-                    "success": { "from": "$status", "rows": { "OK": "true", "FAIL": "false" } }
-                  },
-                  "time": { "from": "data[@name='when']/@value" },
-                  "event": {
-                    "EventSource/System/Name": "'Remote access'",
-                    "EventSource/System/Environment": "'Production'",
-                    "EventSource/Generator": "'VPN gateway log'",
-                    "EventSource/Device/Name": "data[@name='gateway']/@value",
-                    "EventSource/User/Id": "$who",
-                    "EventDetail/TypeId": "$event",
-                    "EventDetail/Authenticate/Action": "$action",
-                    "EventDetail/Authenticate/User/Id": "$who",
-                    "EventDetail/Authenticate/Outcome/Success": "$success"
-                  }
-                }
-                ```""");
+                sibling, preceding or following axes). Use only fields these records hold.${mappingExample}""");
         // The passage is shared by a stylesheet and a mapping; what only one of them says (how a stylesheet
         // reads its input and its times, and the markers it writes) fills the ${readingRule}, ${timeRule} and
         // ${recordsRule} slots, so that a mapping is never told to write XSLT

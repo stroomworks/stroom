@@ -55,8 +55,13 @@ public enum Template implements HasDisplayValue {
     /// Flow document can override it to describe its own schema in its own words.
     TARGET_STRUCTURE("Target structure"),
     /// What a mapping is and the rules it keeps to, added to the transformation rules where the document asks
-    /// for a mapping.
-    MAPPING_RULES("Mapping rules");
+    /// for a mapping. What depends on the target schema is a variable: the element one record becomes
+    /// (`outputRecord`) and an example path below it (`outputExample`), examples that use event-logging's
+    /// paths (`remainingExample`, `chosenExample`, `kindsExample`, empty for another schema), where the time
+    /// goes (`mappingTime`), and the worked mapping (`mappingExample`, for event-logging only).
+    MAPPING_RULES("Mapping rules",
+            "outputRecord", "outputExample", "remainingExample", "chosenExample", "mappingTime", "kindsExample",
+            "mappingExample");
 
     private final String displayValue;
     private final String[] variables;

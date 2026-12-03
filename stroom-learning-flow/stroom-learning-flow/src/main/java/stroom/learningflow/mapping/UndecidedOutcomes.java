@@ -63,7 +63,7 @@ final class UndecidedOutcomes {
     private static final int MOST_CODES = 5;
     private static final Pattern CODE = Pattern.compile("\\p{L}[\\p{L}_-]{0,23}");
     private static final Pattern NUMBERED = Pattern.compile("\\[\\d+]");
-    private static final Pattern NAMED = Pattern.compile("\\[@(?:name|key)='([^']*)']");
+    private static final Pattern NAMED = Pattern.compile("\\[@(?:[nN]ame|[kK]ey)='([^']*)']");
     private static final String DATA = "Data";
 
     private UndecidedOutcomes() {
@@ -115,7 +115,7 @@ final class UndecidedOutcomes {
         final List<MappingProblem> problems = new ArrayList<>();
         found.forEach((field, message) -> {
             if (!decided.contains(field)) {
-                problems.add(new MappingProblem(MappingProblem.pointer("event"), message));
+                problems.add(new MappingProblem(MappingProblem.pointer(MappingReader.OUTPUT), message));
             }
         });
         return problems;

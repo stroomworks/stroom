@@ -67,7 +67,7 @@ class TestMappingCompiler {
                 }
               },
               "time": { "from": "$time" },
-              "event": {
+              "output": {
                 "EventDetail/Authenticate/Outcome/Description": "$reason",
                 "EventSource/System/Name": "stroom:meta('System')",
                 "EventSource/System/Environment": "'Production'",
@@ -247,7 +247,7 @@ class TestMappingCompiler {
                                  "rows": { "DROP": "Deny", "ECHO": "Permit" } }
                   },
                   "time": { "from": "data[@name='time']/@value" },
-                  "event": {
+                  "output": {
                     "EventSource/System/Name": "'netfilter'",
                     "EventSource/System/Environment": "'Production'",
                     "EventSource/Generator": "'netfilter'",
@@ -276,7 +276,7 @@ class TestMappingCompiler {
                                  "rows": { "DROP": "Deny", "": "Permit" } }
                   },
                   "time": { "from": "data[@name='time']/@value" },
-                  "event": {
+                  "output": {
                     "EventSource/System/Name": "'netfilter'",
                     "EventSource/System/Environment": "'Production'",
                     "EventSource/Generator": "'netfilter'",
@@ -302,7 +302,7 @@ class TestMappingCompiler {
                   "record": "record",
                   "values": { "src": "data[@name eq 'SRC']/@value" },
                   "time": { "from": "data[@name='time']/@value" },
-                  "event": {
+                  "output": {
                     "EventSource/System/Name": "'netfilter'",
                     "EventSource/System/Environment": "'Production'",
                     "EventSource/Generator": "'netfilter'",

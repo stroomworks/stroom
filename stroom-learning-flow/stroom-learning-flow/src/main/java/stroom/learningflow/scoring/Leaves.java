@@ -59,6 +59,8 @@ public final class Leaves {
     private static final String SKIPS = DeclaredSkips.NAMESPACE;
     private static final String NAME = "name";
     private static final String KEY = "key";
+    /// The attributes that name an element as a field, in the order they are tried.
+    private static final List<String> QUALIFIERS = List.of(NAME, "Name", KEY, "Key");
 
     private Leaves() {
     }
@@ -218,13 +220,13 @@ public final class Leaves {
                 : element.getLocalName() + "[@" + qualifier + "='" + element.getAttribute(qualifier) + "']";
     }
 
-    /// @return The attribute that names this element as a field (`name`, then `key`), or null.
+    /// @return The attribute that names this element as a field (`name`, then `key`, in either case, as
+    ///         Windows writes `<Data Name="TargetUserName">`), or null.
     private static String qualifier(final Element element) {
-        if (element.hasAttribute(NAME)) {
-            return NAME;
-        }
-        if (element.hasAttribute(KEY)) {
-            return KEY;
+        for (final String attribute : QUALIFIERS) {
+            if (element.hasAttribute(attribute)) {
+                return attribute;
+            }
         }
         return null;
     }

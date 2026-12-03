@@ -208,6 +208,10 @@ class TestMappingExpressions {
         assertThat(time("(data[@name='a']/@value, data[@name='b']/@value)[normalize-space()][1]").problems())
                 .isEmpty();
         assertThat(time("substring-before($line, ' |')").problems()).isEmpty();
+        // A field whose name holds digits is named, not written
+        assertThat(time("data[@name='c1']/@value").problems()).isEmpty();
+        assertThat(time("concat(data[@name='date2']/@value, ' ', data[@name='time2']/@value)").problems())
+                .isEmpty();
     }
 
     @Test

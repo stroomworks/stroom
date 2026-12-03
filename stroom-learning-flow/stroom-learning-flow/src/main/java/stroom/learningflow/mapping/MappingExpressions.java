@@ -240,7 +240,9 @@ public final class MappingExpressions {
                 referred.add(reference.getVariableName().getLocalPart());
             }
             if (use == Use.TIME) {
-                timeChange(expression);
+                // Inside a predicate that says which node to read, a literal names a field (data[@name='c1']),
+                // not part of the time
+                timeChange(expression, exempt);
             }
             if (expression instanceof final CastingExpression cast && use != Use.TEST
                 && DATE_TYPES.contains(cast.getTargetType().getStructuredQName().getLocalPart())) {
@@ -296,8 +298,8 @@ public final class MappingExpressions {
         }
 
         // Refuses what would change the time rather than select it or join its parts
-        private void timeChange(final Expression expression) {
-            if (expression instanceof final StringLiteral literal
+        private void timeChange(final Expression expression, final boolean selecting) {
+            if (!selecting && expression instanceof final StringLiteral literal
                 && literal.getStringValue().chars().anyMatch(Character::isDigit)) {
                 problems.add("\"time\" may not write digits of its own (\"" + literal.getStringValue() + "\"). "
                              + "Give the time exactly as the record writes it: Stroom reads a two-digit year "

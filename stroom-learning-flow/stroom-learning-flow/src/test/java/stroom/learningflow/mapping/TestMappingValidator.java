@@ -36,7 +36,7 @@ class TestMappingValidator {
                 "\"if ($action = 'LOGON') then 'Logon' else 'Logon'\""), List.of());
 
         assertThat(problems).anySatisfy(problem -> {
-            assertThat(problem.pointer()).isEqualTo("/event/EventDetail~1Authenticate~1Action");
+            assertThat(problem.pointer()).isEqualTo("/output/EventDetail~1Authenticate~1Action");
             assertThat(problem.message()).contains("Put the decision in a table");
         });
     }
@@ -116,7 +116,7 @@ class TestMappingValidator {
                         "\"EventSource/User/Id\": \"$user\", \"EventTime/TimeCreated\": \"$time\",");
 
         assertThat(validate(asPath, List.of())).anySatisfy(problem -> {
-            assertThat(problem.pointer()).isEqualTo("/event/EventTime~1TimeCreated");
+            assertThat(problem.pointer()).isEqualTo("/output/EventTime~1TimeCreated");
             assertThat(problem.message()).startsWith("Do not write the time here").contains("\"time\"");
         });
     }
@@ -217,7 +217,7 @@ class TestMappingValidator {
         for (final String json : List.of(cast, arity)) {
             assertThat(validate(json, TestMappingCompiler.RECORDS)).describedAs(json)
                     .anySatisfy(problem -> {
-                        assertThat(problem.pointer()).isEqualTo("/event/EventSource~1User~1Id");
+                        assertThat(problem.pointer()).isEqualTo("/output/EventSource~1User~1Id");
                         assertThat(problem.message()).startsWith("This cannot be evaluated on any record of the "
                                                                  + "sample: ");
                     });
@@ -233,8 +233,8 @@ class TestMappingValidator {
                         "\"EventSource/User/Id\": \"$user\",\n    \"EventDetail/Description\": \"string($n)\"");
         assertThat(json).contains("$no + 1").contains("string($n)");
 
-        assertThat(validate(json, TestMappingCompiler.RECORDS)).noneSatisfy(problem -> assertThat(problem.message())
-                .startsWith("This cannot be evaluated"));
+        assertThat(validate(json, TestMappingCompiler.RECORDS)).describedAs("nor taken for finding nothing")
+                .isEmpty();
     }
 
     @Test
@@ -267,9 +267,9 @@ class TestMappingValidator {
                 .replace("    \"EventDetail/Authenticate/Action\": \"$authAction\",\n", "")
                 .replaceFirst("\n}\\s*$", java.util.regex.Matcher.quoteReplacement(",\n  \"kinds\": ["
                         + "{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                        + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                        + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                         + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHGPASS'\", "
-                        + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\"}}]\n}\n"));
+                        + "\"output\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\"}}]\n}\n"));
         assertThat(json).contains("passwordChange")
                 .doesNotContain("\"EventDetail/Authenticate/Action\": \"$authAction\",");
         final Mapping mapping = TestMappingCompiler.mapping(json);
@@ -285,9 +285,9 @@ class TestMappingValidator {
     @Test
     void aKeptKindAndAValueOnlyItReadsNeedNoRecordButAChangedOneDoes() {
         final String replaced = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHGPASS'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
                 + "\"EventDetail/Description\": \"$policy\"}}", "\"policy\": \"data[@name='policy']/@value\",");
         final Mapping mapping = TestMappingCompiler.mapping(replaced);
         final Mapping carried = mapping;
@@ -306,11 +306,11 @@ class TestMappingValidator {
     @Test
     void aKindWhoseRecordsAnEarlierKindTakesIsReportedEvenWhenKept() {
         final String replaced = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
         final String broadFirst = kinds("{\"name\": \"anything\", \"when\": \"$action != ''\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
 
         assertThat(MappingValidator.validate(TestMappingCompiler.mapping(broadFirst), PROFILE,
                 AiXsltAllowList.hardCoded(), TestMappingCompiler.RECORDS, null,
@@ -324,9 +324,9 @@ class TestMappingValidator {
     @Test
     void aSpecificKindBeforeAGeneralOneKeptInItsOrderIsNotTakenForShadowing() {
         final String json = kinds("{\"name\": \"failed\", \"when\": \"$result = 'DENIED'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"logon\", \"when\": \"$action = 'LOGON'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}", "");
         final List<String> denied = List.of(
                 TestMappingCompiler.fixedWidth("20260921091618", "CAROL", "CICS1", "LOGON", "DENIED", "BAD PASSWORD"),
                 TestMappingCompiler.fixedWidth("20260921091830", "FRANK", "BATCH1", "LOGON", "DENIED", "REVOKED"));
@@ -339,9 +339,9 @@ class TestMappingValidator {
     @Test
     void aKeptKindMayReadItsOwnFieldInItsTestAndThroughATable() {
         final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"process\", \"when\": \"$ptype != ''\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$procAction\"}}",
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$procAction\"}}",
                 "\"ptype\": \"string(data[@name='ptype']/@value)\",")
                 .replace("\"tables\": {", "\"tables\": {\n    \"procAction\": { \"from\": \"$ptype\", "
                                           + "\"rows\": { \"EXEC\": \"Logon\" } },");
@@ -355,9 +355,9 @@ class TestMappingValidator {
     @Test
     void aKindIsKeptOnlyWhereWhatItReadsIsUnchangedToo() {
         final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHANGE  PASS'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
                 + "\"EventDetail/Description\": \"$policy\"}}", "\"policy\": \"data[@name='policy']/@value\",");
         final Mapping carried = TestMappingCompiler.mapping(json);
         final Mapping valueChanged = TestMappingCompiler.mapping(json.replace("data[@name='policy']",
@@ -379,9 +379,9 @@ class TestMappingValidator {
     void aKeptKindsTableMayGainRowsButNotLoseOrChangeThem() {
         // The table is shared with the kinds the sample holds; the relearning adds the row its held record needs
         final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"passwordChange\", \"when\": \"$action = 'CHGPASS'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"'ChangePassword'\", "
                 + "\"EventDetail/Description\": \"$policy\", "
                 + "\"EventDetail/Authenticate/Outcome/Success\": \"$granted\"}}",
                 "\"policy\": \"data[@name='policy']/@value\",");
@@ -405,9 +405,9 @@ class TestMappingValidator {
     @Test
     void aKeptKindsContainsTableMustKeepItsRowsFirstAndInOrder() {
         final String json = kinds("{\"name\": \"signOn\", \"when\": \"$action = 'LOGON' or $action = 'LOGOFF'\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$authAction\"}}, "
                 + "{\"name\": \"service\", \"when\": \"$svc != ''\", "
-                + "\"event\": {\"EventDetail/Authenticate/Action\": \"$svcAction\"}}",
+                + "\"output\": {\"EventDetail/Authenticate/Action\": \"$svcAction\"}}",
                 "\"svc\": \"string(data[@name='svc']/@value)\",")
                 .replace("\"tables\": {", "\"tables\": {\n    \"svcAction\": { \"from\": \"$svc\", "
                                           + "\"match\": \"contains\", "
@@ -527,7 +527,7 @@ class TestMappingValidator {
                 TestMappingCompiler.RECORDS);
 
         assertThat(problems).singleElement().satisfies(problem ->
-                assertThat(problem.pointer()).isEqualTo("/event/EventSource~1User~1Id"));
+                assertThat(problem.pointer()).isEqualTo("/output/EventSource~1User~1Id"));
     }
 
     @Test
@@ -652,7 +652,7 @@ class TestMappingValidator {
                 "user": "normalize-space(data[@name='user']/@value)"
               },
               "time": { "from": "data[@name='time']/@value" },
-              "event": {
+              "output": {
                 "EventSource/System/Name": "'Mainframe'",
                 "EventSource/System/Environment": "'Test'",
                 "EventSource/Generator": "'Sign-on log'",
@@ -662,10 +662,10 @@ class TestMappingValidator {
               },
               "kinds": [
                 { "name": "logon", "when": "$action = 'LOGON'",
-                  "event": { "EventDetail/Authenticate/Action": "'Logon'",
+                  "output": { "EventDetail/Authenticate/Action": "'Logon'",
                              "EventDetail/Authenticate/User/Id": "$user" } },
                 { "name": "logoff", "when": "$action = 'LOGOFF'",
-                  "event": { "EventDetail/Authenticate/Action": "'Logoff'",
+                  "output": { "EventDetail/Authenticate/Action": "'Logoff'",
                              "EventDetail/Authenticate/User/Id": "$user" } }
               ]
             }

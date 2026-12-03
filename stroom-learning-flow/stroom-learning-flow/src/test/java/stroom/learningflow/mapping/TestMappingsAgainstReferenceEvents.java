@@ -132,6 +132,19 @@ class TestMappingsAgainstReferenceEvents {
     }
 
     @Test
+    void theWindowsMappingIsNotTakenForDecidingOnTheNamesOfItsFields() {
+        // Data Name="TargetUserName" names a field; changing the name is not changing a code the mapping
+        // decides on. With only logons in the sample the hidden-decision check once took it for one
+        final List<String> logons = RecordSplit.split(Scenarios.resource("windows-security.xml"), 1).stream()
+                .filter(record -> record.contains("<EventID>4624</EventID>"))
+                .toList();
+        assertThat(logons).isNotEmpty();
+        final Mapping mapping = MappingReader.read(resource("windows-security.mapping.json")).mapping();
+
+        assertThat(HiddenDecisions.find(mapping, PROFILE, logons)).isEmpty();
+    }
+
+    @Test
     void theCompiledMappingsPassTheMarkerCheck() {
         for (final Compiled compiled : List.of(
                 compiled("fixed-width.mapping.json", "fixed-width.ds3.xml", "fixed-width.log"),

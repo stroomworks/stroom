@@ -25,6 +25,8 @@ import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.learning.Question.Records;
 import stroom.learningflow.learning.Question.Split;
 import stroom.learningflow.learning.Question.TargetFor;
+import stroom.learningflow.mapping.Mapping;
+import stroom.learningflow.mapping.TargetProfile;
 import stroom.learningflow.shared.BusinessRulesParameters;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.ExtractionQualityParameters;
@@ -41,6 +43,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /// Turns each [Question] into the prompt text sent to the model, using the document's templates.
@@ -337,7 +340,7 @@ public final class QuestionText {
         variables.put("rules", rules(extraction
                 ? Template.EXTRACTION_RULES
                 : Template.TRANSFORMATION_RULES, mapped) + (mapped
-                ? "\n\n" + templates.render(Template.MAPPING_RULES, Map.of())
+                ? "\n\n" + mappingRules()
                 : ""));
         variables.put("input", shown(question.input()) + ownMarkup(extraction, question.input()));
         variables.put("split", split(question.split(), question.oneRecord(), question.records(),
@@ -394,6 +397,49 @@ public final class QuestionText {
                 Map.entry("targetRoot", target == null || target.rootElement() == null
                         ? "Events"
                         : target.rootElement())));
+    }
+
+    // Renders the mapping rules for the target schema: its record element and an example path from it, where
+    // a mapping's time may go, and, for event-logging only, the examples and worked mapping that use its paths
+    private String mappingRules() {
+        final boolean eventLogging = TargetSchema.isEventLoggingOrNone(target);
+        final Optional<TargetProfile> profile = target == null
+                ? Optional.empty()
+                : TargetProfile.of(target);
+        final String record = recordElement(target);
+        final String example = eventLogging
+                ? "EventDetail/Authenticate/Action"
+                : profile.flatMap(TargetProfile::examplePath).orElse("Name");
+        final List<String> times = profile.map(TargetProfile::dateTimePaths).orElse(List.of());
+        final String time;
+        if (eventLogging) {
+            time = "{\"from\": the field that holds the record's time, exactly as written}. Stroom fills "
+                   + Mapping.TIME_PATH + " from it, so do not write that path.";
+        } else if (times.isEmpty()) {
+            time = "leave it out: the target schema has no element typed as a date and time for it to fill.";
+        } else {
+            time = "{\"from\": the field that holds the record's time, exactly as written, \"to\": the path of "
+                   + "the element it goes in, one the schema types as a date and time, e.g. \"" + times.getFirst()
+                   + "\"}. Stroom fills that element from it, so do not write its path as well.";
+        }
+        return templates.render(Template.MAPPING_RULES, Map.of(
+                "outputRecord", record == null
+                        ? "the record element"
+                        : "<" + record + ">",
+                "outputExample", example,
+                "remainingExample", eventLogging
+                        ? " such as EventDetail/Description"
+                        : "",
+                "chosenExample", eventLogging
+                        ? ", e.g. \"EventDetail/{$detail}/Document/Name\""
+                        : "",
+                "mappingTime", time,
+                "kindsExample", eventLogging
+                        ? ", e.g. some an Authenticate and others a Process"
+                        : "",
+                "mappingExample", eventLogging
+                        ? Templates.MAPPING_EXAMPLE
+                        : ""));
     }
 
     // Returns the local name of the element one record becomes: event-logging's `Event`, or the target's own

@@ -112,14 +112,14 @@ class TestUndecidedOutcomes {
 
     @Test
     void aCodeTheEventDecidesThroughAKindIsNotReported() {
-        final String kinds = NO_SUCCESS.replace("\"event\": {", """
+        final String kinds = NO_SUCCESS.replace("\"output\": {", """
                 "kinds": [
                     { "name": "granted", "when": "$result = 'GRANTED'",
-                      "event": { "EventDetail/Authenticate/Outcome/Success": "'true'" } },
+                      "output": { "EventDetail/Authenticate/Outcome/Success": "'true'" } },
                     { "name": "denied", "when": "$result = 'DENIED'",
-                      "event": { "EventDetail/Authenticate/Outcome/Success": "'false'" } }
+                      "output": { "EventDetail/Authenticate/Outcome/Success": "'false'" } }
                   ],
-                  "event": {""");
+                  "output": {""");
 
         assertThat(UndecidedOutcomes.find(TestMappingCompiler.mapping(kinds), PROFILE, RECORDS)).isEmpty();
     }

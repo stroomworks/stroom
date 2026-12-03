@@ -121,7 +121,7 @@ class TestUnseenValuesScorer {
                     "granted": { "from": "$result", "rows": { "GRANTED": "true", "DENIED": "false" } }
                   },
                   "time": { "from": "$time" },
-                  "event": {
+                  "output": {
                     "EventSource/System/Name": "'Mainframe'",
                     "EventSource/System/Environment": "'Test'",
                     "EventSource/Generator": "'Sign-on log'",
@@ -131,10 +131,10 @@ class TestUnseenValuesScorer {
                   },
                   "kinds": [
                     { "name": "logoff", "when": "$action = 'LOGOFF'",
-                      "event": { "EventDetail/Authenticate/Action": "'Logoff'",
+                      "output": { "EventDetail/Authenticate/Action": "'Logoff'",
                                  "EventDetail/Authenticate/User/Id": "$user" } },
                     { "name": "logon", "when": "$action = 'LOGON'",
-                      "event": { "EventDetail/Authenticate/Action": "'Logon'",
+                      "output": { "EventDetail/Authenticate/Action": "'Logon'",
                                  "EventDetail/Authenticate/User/Id": "$user",
                                  "EventDetail/Authenticate/Outcome/Success": "$granted" } }
                   ]

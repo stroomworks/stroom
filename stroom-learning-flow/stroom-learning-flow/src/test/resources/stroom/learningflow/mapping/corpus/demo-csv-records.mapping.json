@@ -6,7 +6,7 @@
     "message": "data[@name='Message']/@value"
   },
   "time": { "from": "(data[@name='Date']/@value, data[@name='Time']/@value)", "pattern": "d/M/yyyy H:mm:ss" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Test'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'CSV'",

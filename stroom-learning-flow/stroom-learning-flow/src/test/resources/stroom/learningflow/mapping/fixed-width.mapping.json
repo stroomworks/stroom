@@ -20,7 +20,7 @@
     }
   },
   "time": { "from": "$time" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Mainframe security'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Sign-on log'",

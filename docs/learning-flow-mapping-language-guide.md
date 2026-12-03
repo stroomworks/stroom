@@ -12,7 +12,7 @@ This guide is for people who read, review or edit a mapping that a Smart Pipelin
    - [record](#22-record)
    - [values](#23-values)
    - [tables](#24-tables)
-   - [event](#25-event)
+   - [output](#25-output)
    - [time](#26-time)
    - [kinds](#27-kinds)
 3. [What the validator refuses, and how to fix it](#3-what-the-validator-refuses-and-how-to-fix-it)
@@ -89,7 +89,7 @@ The mapping (`fixed-width.mapping.json`):
     "granted":    { "from": "$result", "rows": { "GRANTED": "true", "DENIED": "false" } }
   },
   "time": { "from": "$time" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Mainframe security'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Sign-on log'",
@@ -146,7 +146,7 @@ Every decision is visible at a glance: `LOGON` means `Logon`, `GRANTED` means `t
 
 ## 2. The parts of a mapping
 
-A mapping is one JSON object. Its parts are `input`, `record`, `values`, `tables`, `event`, `time` and `kinds` (`unmatched` is accepted only as `"relearn"`, which is also what leaving it out means). Any other key is refused. `patterns` and `noValue` are planned and refused as "not yet part of the language".
+A mapping is one JSON object. Its parts are `input`, `record`, `values`, `tables`, `output`, `time` and `kinds` (`unmatched` is accepted only as `"relearn"`, which is also what leaving it out means). Any other key is refused. `patterns` and `noValue` are planned and refused as "not yet part of the language".
 
 ### 2.1 input
 
@@ -332,7 +332,7 @@ Mapping (verified):
                  "rows": { "DROP": "Deny", "ACCEPT": "Permit", "": "Permit" } }
   },
   "time": { "from": "data[@name='time']/@value" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Firewall'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'netfilter'",
@@ -369,12 +369,27 @@ A table whose `from` is different in every record (a user name, a message, an id
 
 > Every one of the 12 records of the sample gives this table a different value, so it reads a value to copy, such as a name, a message or an identifier, not a code to translate. Copy it into the event with a value instead, and keep tables for codes that repeat.
 
-### 2.5 event
+### 2.5 output
 
-**What it says:** what goes where in the event: event-logging paths below the `Event` element, each holding an expression.
+**What it says:** what one record becomes: paths in the target schema below the element one record becomes, each holding an expression. For event-logging that element is `Event`, and the paths are event-logging's (`EventDetail/Authenticate/Action`).
+
+**Any target schema.** The paths, child order, required children and required choices all come from the XSD the Learning Flow document names as its target, not from event-logging. For a schema whose root `Sightings` holds a `Sighting` per record, the paths are below `Sighting`:
 
 ```json
-"event": {
+"output": {
+  "Where/Grid": "data[@name='grid']/@value",
+  "Where/Habitat": "$habitat",
+  "Bird/Species": "data[@name='species']/@value",
+  "Observer": "$observer"
+}
+```
+
+The compiled stylesheet writes that schema's own root and namespace. A choice the record element must make is checked too: leaving out both `Bird` and `Mammal` is refused with "Sighting must hold one of Bird, Mammal. Add a path for one of them, e.g. Bird/...". The root's own required attributes are not the mapping's to write: event-logging's `Version` is written by the compiler, but another schema's are not yet.
+
+**The older name.** `output` was once called `event`, at the top level and in each kind. `event` is still read, since a mapping stored with a translation keeps the name it was written with, but a mapping that gives both is refused: "\"event\" is the older name of \"output\". Give only \"output\"."
+
+```json
+"output": {
   "EventSource/System/Name": "'Mainframe security'",
   "EventSource/User/Id": "$user",
   "EventDetail/Authenticate/Action": "$authAction"
@@ -422,7 +437,7 @@ The fixture `csv-multiline.mapping.json` uses the same idea to choose between `V
 
 ```json
 "tables": { "detail": { "from": "$action", "rows": { "VIEW": "View", "DELETE": "Delete" } } },
-"event": {
+"output": {
   "EventDetail/{$detail}/Document/Name": "data[@name='document']/@value",
   "EventDetail/{$detail}/Outcome/Description": "$note"
 }
@@ -456,7 +471,7 @@ Mapping fragment (verified):
 ```json
 "values": { "user": "data[@name='user']/@value", "action": "data[@name='action']/@value" },
 "time": { "from": "data[@name='time']/@value" },
-"event": {
+"output": {
   "EventSource/Device/HostName": "data[@name='host']/@value",
   "EventDetail/Description": { "remaining": "data" },
   "EventDetail/Authenticate/Data/@Name": "'session'",
@@ -487,11 +502,19 @@ Writing `remaining` into `Data` is refused. `Data` holds elements, and the remai
 
 ### 2.6 time
 
-**What it says:** which field holds the record's time, *exactly as written*. Stroom works out how it is written, settles its year and zone, and fills `EventTime/TimeCreated`.
+**What it says:** which field holds the record's time, *exactly as written*. Stroom works out how it is written, settles its year and zone, and fills `EventTime/TimeCreated`, or the element `to` names.
 
 ```json
 "time": { "from": "data[@name='time']/@value" }
 ```
+
+**Where the time goes.** For event-logging it goes in `EventTime/TimeCreated`, and `to` is left out. For another schema, `to` names the element, a path below the record element that the schema types as a date and time (`xs:dateTime`, or a named type restricting it):
+
+```json
+"time": { "from": "data[@name='time']/@value", "to": "When" }
+```
+
+Leaving `to` out where the schema has no `EventTime/TimeCreated` is refused, naming where it may go: "The target schema has no EventTime/TimeCreated. Say which element the time goes in with "to": a path below the record element that the schema types as a date and time, e.g. "When"." Naming an element that is not a date and time is refused too ("…which the target schema does not type as a date and time, so the time Stroom writes there would not be valid."). Where the schema has no date-and-time element at all, leave `time` out.
 
 Where the date and the time are in separate fields, select both. They are joined with a space:
 
@@ -499,7 +522,7 @@ Where the date and the time are in separate fields, select both. They are joined
 "time": { "from": "(data[@name='date']/@value, data[@name='time']/@value)" }
 ```
 
-**Don't change the time.** `from` may select, but not rewrite. `substring`, `replace`, `translate`, digits of its own, arithmetic, casts and date functions are all refused:
+**Don't change the time.** `from` may select, but not rewrite. (A digit in a field's name, as in `data[@name='c1']/@value`, is naming the field, not writing the time, and is allowed.) `substring`, `replace`, `translate`, digits of its own, arithmetic, casts and date functions are all refused:
 
 > substring() could change the time. Give the time exactly as the record writes it, joining parts held in separate fields with concat() if need be.
 
@@ -572,13 +595,13 @@ A record that becomes an event must have a time. A record whose time is empty, o
 "kinds": [
   { "name": "header", "when": "$what = 'what'", "skip": "the column header line" },
   { "name": "access", "when": "$what = 'logon' or $what = 'logoff'",
-    "event": { "EventDetail/Authenticate/Action": "$authAction",
+    "output": { "EventDetail/Authenticate/Action": "$authAction",
                "EventDetail/Authenticate/User/Id": "$who" } }
 ]
 ```
 
 - Kinds are tried **in order**. A record becomes the first kind whose `when` it passes.
-- With kinds, the top-level `event` holds only what *every* kind shares. Each kind's `event` adds its own paths.
+- With kinds, the top-level `output` holds only what *every* kind shares. Each kind's `output` adds its own paths.
 - A kind with `"skip": "why"` makes no event. It writes a `Skipped` marker, which is counted and shown to the reviewer.
 - `when` is the **only** place that may compare with a string. It is a test, so deciding is its purpose.
 - Each kind name must be unique.
@@ -598,7 +621,7 @@ A record that becomes an event must have a time. A record whose time is empty, o
   "values": { "who": "data[@name='who']/@value", "what": "data[@name='what']/@value" },
   "tables": { "authAction": { "from": "$what", "rows": { "logon": "Logon", "logoff": "Logoff" } } },
   "time": { "from": "data[@name='dt']/@value" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Door Access'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'CSV'",
@@ -609,7 +632,7 @@ A record that becomes an event must have a time. A record whose time is empty, o
   "kinds": [
     { "name": "header", "when": "$what = 'what'", "skip": "the column header line" },
     { "name": "access", "when": "$what = 'logon' or $what = 'logoff'",
-      "event": { "EventDetail/Authenticate/Action": "$authAction",
+      "output": { "EventDetail/Authenticate/Action": "$authAction",
                  "EventDetail/Authenticate/User/Id": "$who" } }
   ]
 }
@@ -643,7 +666,7 @@ Specific before general is the normal way to write overlapping kinds. A `failed`
 
 ## 3. What the validator refuses, and how to fix it
 
-The validator speaks to the model, so its messages say what to do. Each problem carries a JSON pointer to the part it is about (`/event/EventDetail~1Authenticate~1Action`, where `~1` stands for `/`). All messages below were produced by running the examples. They are grouped by what they protect against.
+The validator speaks to the model, so its messages say what to do. Each problem carries a JSON pointer to the part it is about (`/output/EventDetail~1Authenticate~1Action`, where `~1` stands for `/`). All messages below were produced by running the examples. They are grouped by what they protect against.
 
 ### Decisions outside tables
 
@@ -694,7 +717,7 @@ The validator runs the mapping over the records it was learned from.
 | No time form | None of the time forms Stroom knows reads every time in the sample, such as "…" | A layout Stroom does not know, or `from` selecting more than the time |
 | Mixed time layouts | The sample's times are written in more than one way, such as "…" and "…" | Records from two sources. Give each its own kind, or point `from` at the time alone |
 
-**`stroom:` functions.** Stroom's own functions (`stroom:meta` and the others on the allow-list) are stood in for while the validator runs, and a stand-in may not do everything the real function does. So an expression that calls one is not refused for failing on every record, and neither is a value built on such a value. One known gap: a *slot* that uses such a value, such as `"no": "stroom:record-no()"`, `"n": "$no + 1"` and then `"EventDetail/TypeId": "string($n)"`, can still be refused as "This finds nothing in any record of the sample", because the stand-in's result makes `$n` empty.
+**`stroom:` functions.** Stroom's own functions (`stroom:meta` and the others on the allow-list) are stood in for while the validator runs, and a stand-in may not do everything the real function does. So an expression that calls one is not refused for failing on every record, and neither is a value built on such a value. Nor is a slot that reads such a value refused for finding nothing: with `"no": "stroom:record-no()"`, `"n": "$no + 1"` and `"EventDetail/TypeId": "string($n)"`, the stand-in's result leaves `$n` empty here, but it will not be when served.
 
 ---
 
@@ -792,7 +815,7 @@ The third record of the sample (`CAROL … DENIED BAD PASSWORD`) becomes `<Succe
     }
   },
   "time": { "from": "string[@key='time']" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'API Gateway'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'JSON'",
@@ -807,7 +830,7 @@ The third record of the sample (`CAROL … DENIED BAD PASSWORD`) becomes `<Succe
     {
       "name": "login",
       "when": "$kind = 'login'",
-      "event": {
+      "output": {
         "EventDetail/Authenticate/Action": "'Logon'",
         "EventDetail/Authenticate/Outcome/Success": "$success"
       }
@@ -815,7 +838,7 @@ The third record of the sample (`CAROL … DENIED BAD PASSWORD`) becomes `<Succe
     {
       "name": "logout",
       "when": "$kind = 'logout'",
-      "event": {
+      "output": {
         "EventDetail/Authenticate/Action": "'Logoff'"
       }
     }
@@ -876,7 +899,7 @@ For the single-document form (`records.json`, records in an `events` array), the
     }
   },
   "time": { "from": "System/TimeCreated/@SystemTime" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Windows Security'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Microsoft-Windows-Security-Auditing'",
@@ -887,7 +910,7 @@ For the single-document form (`records.json`, records in an `events` array), the
     {
       "name": "logon",
       "when": "$id = '4624'",
-      "event": {
+      "output": {
         "EventSource/Client/IPAddress": "EventData/Data[@Name='IpAddress']",
         "EventSource/Client/Port": "EventData/Data[@Name='IpPort']",
         "EventSource/User/Id": "$target",
@@ -900,7 +923,7 @@ For the single-document form (`records.json`, records in an `events` array), the
     {
       "name": "logoff",
       "when": "$id = '4634'",
-      "event": {
+      "output": {
         "EventSource/User/Id": "$target",
         "EventDetail/Authenticate/Action": "'Logoff'",
         "EventDetail/Authenticate/User/Id": "$target"
@@ -909,7 +932,7 @@ For the single-document form (`records.json`, records in an `events` array), the
     {
       "name": "process",
       "when": "$id = '4688'",
-      "event": {
+      "output": {
         "EventSource/User/Id": "$subject",
         "EventDetail/Process/Action": "'Execute'",
         "EventDetail/Process/Type": "'OS'",
@@ -972,18 +995,19 @@ Event 4624 (logon) carries `<Client><IPAddress>10.0.1.20</IPAddress><Port>49152<
 | `tables.*.rows` | object code → text | yes | Every code the sample holds |
 | `tables.*.match` | `"equals"` or `"contains"` | no | Default `equals`; `contains` rows are tried in order; `""` matches only an empty value |
 | `tables.*.otherwise` | — | — | Refused unless `"relearn"`: an unseen code always relearns |
-| `event` | object path → XPath or `{"remaining": "<element>"}` | yes, unless every kind has its own | Shared by every kind |
-| `time` | object | where the schema has `EventTime/TimeCreated` | |
+| `output` | object path → XPath or `{"remaining": "<element>"}` | yes, unless every kind has its own | Shared by every kind |
+| `time` | object | where the schema has an element typed as a date and time | |
 | `time.from` | XPath | yes | The time exactly as written; separate date and time as a sequence |
 | `time.pattern` | string | no | Only when Stroom asks the model to choose |
+| `time.to` | path | for a schema without `EventTime/TimeCreated` | The element the time goes in; typed as a date and time |
 | `kinds` | list | no | Tried in order |
 | `kinds[].name` | string | yes | Unique |
 | `kinds[].when` | XPath test | yes | The only place a comparison with a string is allowed |
-| `kinds[].event` | object | one of `event` or `skip` | Added to the shared `event` |
-| `kinds[].skip` | string | one of `event` or `skip` | Why these records are not events |
+| `kinds[].output` | object | one of `output` or `skip` | Added to the shared `output` |
+| `kinds[].skip` | string | one of `output` or `skip` | Why these records are not events |
 | `unmatched` | — | — | Refused unless `"relearn"` |
 
-Path syntax inside `event`:
+Path syntax inside `output`:
 
 | Step | Meaning |
 |---|---|

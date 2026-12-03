@@ -182,9 +182,7 @@ public final class MappingValidator {
         // The time, which may select and join, and nothing else
         if (mapping.time() != null) {
             final String at = MappingProblem.pointer("time", "from");
-            profile.problem(Mapping.TIME_PATH).ifPresent(problem -> problems.add(new MappingProblem(
-                    MappingProblem.pointer("time"), "The target schema has no " + Mapping.TIME_PATH + " for "
-                    + "\"time\" to fill. Leave \"time\" out.")));
+            timeTarget(mapping.time(), profile).ifPresent(problems::add);
             final Reading reading = MappingExpressions.read(mapping.time().from(), namespace, Use.TIME, allowList);
             reading.problems().forEach(problem -> problems.add(new MappingProblem(at, problem)));
             for (final String variable : reading.variables()) {
@@ -197,7 +195,7 @@ public final class MappingValidator {
 
         // The event: each path in the schema, each expression keeping to the rules and naming what exists,
         // for the part every kind shares and for each kind's own
-        slots(mapping.event(), mapping, profile, allowList, used, problems, "event");
+        slots(mapping.event(), mapping, profile, allowList, used, problems, MappingReader.OUTPUT);
         for (int i = 0; i < mapping.kinds().size(); i++) {
             final Kind kind = mapping.kinds().get(i);
             final String at = MappingProblem.pointer("kinds", String.valueOf(i), "when");
@@ -209,7 +207,8 @@ public final class MappingValidator {
                     problems.add(new MappingProblem(at, referenceProblem(variable, mapping, false)));
                 }
             }
-            slots(kind.event(), mapping, profile, allowList, used, problems, "kinds", String.valueOf(i), "event");
+            slots(kind.event(), mapping, profile, allowList, used, problems, "kinds", String.valueOf(i),
+                    MappingReader.OUTPUT);
         }
         for (final String table : mapping.tables().keySet()) {
             if (!used.contains(table)) {
@@ -259,7 +258,7 @@ public final class MappingValidator {
         if (resolution.form() == null) {
             throw new IllegalStateException("The time's form cannot be settled: " + resolution.problem());
         }
-        return mapping.withTime(new Mapping.Time(mapping.time().from(), resolution.form().name()));
+        return mapping.withTime(mapping.time().withPattern(resolution.form().name()));
     }
 
     /// Checks one object of event paths: each path in the schema, each expression keeping to the rules and
@@ -281,12 +280,16 @@ public final class MappingValidator {
                     ? expanded -> profile.problem(expanded).map(problem -> problem + REMAINING_HINT)
                     : profile::problem;
             check.apply(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
-            if (path.equals(Mapping.TIME_PATH)) {
-                problems.add(new MappingProblem(at, mapping.time() == null
-                        ? "Do not write the time here. Say which field holds it, exactly as written, in "
-                          + "\"time\", e.g. \"time\": {\"from\": \"data[@name='time']/@value\"}: Stroom works out "
-                          + "how it is written, its year and its time zone, and fills " + Mapping.TIME_PATH + "."
-                        : "\"time\" fills " + Mapping.TIME_PATH + ". Leave this path out."));
+            if (mapping.time() != null && path.equals(mapping.time().path())) {
+                problems.add(new MappingProblem(at, "\"time\" fills " + path + ". Leave this path out."));
+            } else if (mapping.time() == null && (path.equals(Mapping.TIME_PATH)
+                                                  || profile.isDateTime(path.substring(path.lastIndexOf('/') + 1)))) {
+                problems.add(new MappingProblem(at, "Do not write the time here. Say which field holds it, "
+                        + "exactly as written, in \"time\", e.g. \"time\": {\"from\": "
+                        + "\"data[@name='time']/@value\"" + (path.equals(Mapping.TIME_PATH)
+                        ? ""
+                        : ", \"to\": \"" + path + "\"") + "}: Stroom works out how it is written, its year and "
+                        + "its time zone, and fills " + path + "."));
             }
             for (final String step : path.split("/")) {
                 if (TargetProfile.isChosen(step)) {
@@ -412,7 +415,7 @@ public final class MappingValidator {
             return event;
         }
         final Map<String, Slot> all = new LinkedHashMap<>(event);
-        all.put(Mapping.TIME_PATH, Slot.of(mapping.time().from()));
+        all.put(mapping.time().path(), Slot.of(mapping.time().from()));
         return all;
     }
 
@@ -453,7 +456,8 @@ public final class MappingValidator {
                 final String where = parent.isEmpty()
                         ? element
                         : parent;
-                problems.add(new MappingProblem(MappingProblem.pointer("event"), prefix + where + " must hold "
+                problems.add(new MappingProblem(MappingProblem.pointer(MappingReader.OUTPUT), prefix + where
+                        + " must hold "
                         + String.join(", ", missing) + ". Add " + (missing.size() == 1
                         ? "a path"
                         : "paths") + " for " + String.join(", ", missing.stream()
@@ -463,7 +467,7 @@ public final class MappingValidator {
                         .toList()) + "."));
             }
             if (!event.containsKey(parent) && !choosing.contains(parent)) {
-                choices(profile.requiredChoices(element), written, parent, prefix, problems);
+                choices(profile.requiredChoices(element), written, parent, element, prefix, problems);
             }
         });
     }
@@ -478,7 +482,7 @@ public final class MappingValidator {
             for (final String[] pair : List.of(new String[]{"/@Value", "/@Name"}, new String[]{"/@Name", "/@Value"})) {
                 if ((path.endsWith("Data" + pair[0])) && !event.containsKey(
                         path.substring(0, path.length() - pair[0].length()) + pair[1])) {
-                    problems.add(new MappingProblem(MappingProblem.pointer("event"), prefix + "\"" + path
+                    problems.add(new MappingProblem(MappingProblem.pointer(MappingReader.OUTPUT), prefix + "\"" + path
                             + "\" needs \"" + path.substring(0, path.length() - pair[0].length()) + pair[1]
                             + "\" too: a Data element has both a Name and a Value. For the record's other "
                             + "fields, {\"remaining\": \"data\"} on a Description lists them."));
@@ -492,16 +496,21 @@ public final class MappingValidator {
     private static void choices(final List<List<String>> choices,
                                 final Set<String> written,
                                 final String parent,
+                                final String element,
                                 final String prefix,
                                 final List<MappingProblem> problems) {
-        if (parent.isEmpty()) {
-            return;
-        }
         for (final List<String> options : choices) {
             if (options.stream().noneMatch(written::contains)) {
-                problems.add(new MappingProblem(MappingProblem.pointer("event"), prefix + parent
+                // The record element's own choice is made by a top-level path, e.g. "Bird/Species"
+                final String example = parent.isEmpty()
+                        ? options.getFirst() + "/..."
+                        : parent + "/" + options.getFirst() + "/...";
+                final String where = parent.isEmpty()
+                        ? element
+                        : parent;
+                problems.add(new MappingProblem(MappingProblem.pointer(MappingReader.OUTPUT), prefix + where
                         + " must hold one of " + String.join(", ", options) + ". Add a path for one of them, e.g. "
-                        + parent + "/" + options.getFirst() + "/..."));
+                        + example));
             }
         }
     }
@@ -570,7 +579,7 @@ public final class MappingValidator {
             final MappingProbe.Read read = probe.read(record);
             read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable,
                     evaluated));
-            noteSlots(mapping.event(), probe, read, found, unreadable, evaluated, "event");
+            noteSlots(mapping.event(), probe, read, found, unreadable, evaluated, MappingReader.OUTPUT);
             // A table's value is read for every record; one that is never read is reported as a value is
             mapping.tables().keySet().forEach(name -> {
                 final String key = key("tables", name, "from");
@@ -601,7 +610,7 @@ public final class MappingValidator {
                     }
                     found.put(key("kinds", index, "when"), true);
                     noteSlots(mapping.kinds().get(read.kind()).event(), probe, read, found, unreadable, evaluated,
-                            "kinds", index, "event");
+                            "kinds", index, MappingReader.OUTPUT);
                 }
             }
             // The tables this record's event uses, each of which must have a row for the value it reads here
@@ -636,6 +645,16 @@ public final class MappingValidator {
                 : kindTests(replaced);
         final Set<Integer> kept = keptKinds(mapping, replaced, carried);
         final Set<String> keptValues = keptOnly(mapping, kept);
+        // Values whose result here is not what it will be when served: those that take a stroom: function's
+        // result, whose stand-in gives a string, and those that could not be evaluated at all. What reads
+        // them may find nothing here and something when served
+        final Set<String> unsure = new HashSet<>(standIns(mapping));
+        unreadable.forEach((key, failed) -> {
+            final String[] parts = key.split(SEPARATOR);
+            if (failed && parts.length == 2 && parts[0].equals("values")) {
+                unsure.add(parts[1]);
+            }
+        });
         found.forEach((key, any) -> {
             if (!any && !unreadable.getOrDefault(key, false)) {
                 final String[] parts = key.split(SEPARATOR);
@@ -660,6 +679,9 @@ public final class MappingValidator {
                     }
                 } else if (parts[0].equals("values") && keptValues.contains(parts[1])) {
                     // Read only by kinds kept unchanged, whose records this sample does not hold
+                    return;
+                } else if (expressionAt(mapping, parts).filter(expression -> unsure.stream().anyMatch(name ->
+                        Mapping.refersTo(Map.of(key, Slot.of(expression)), name))).isPresent()) {
                     return;
                 }
                 problems.add(new MappingProblem(MappingProblem.pointer(parts), test
@@ -1077,6 +1099,39 @@ public final class MappingValidator {
         return Optional.empty();
     }
 
+    /// Checks the element a mapping's time goes in: event-logging's `EventTime/TimeCreated` unless "to" names
+    /// another, which must be in the target schema and typed as a date and time, since the compiled time is
+    /// an instant such as 2026-09-21T09:15:00.000Z.
+    private static Optional<MappingProblem> timeTarget(final Mapping.Time time, final TargetProfile profile) {
+        final String target = time.path();
+        final List<String> candidates = profile.dateTimePaths();
+        final String examples = candidates.isEmpty()
+                ? ""
+                : " e.g. " + String.join(", ", candidates.subList(0, Math.min(3, candidates.size())).stream()
+                        .map(path -> "\"" + path + "\"").toList()) + ".";
+        final Optional<String> missing = profile.problem(target);
+        if (missing.isPresent()) {
+            if (time.to() != null) {
+                return Optional.of(new MappingProblem(MappingProblem.pointer("time", "to"), missing.get()));
+            }
+            return Optional.of(new MappingProblem(MappingProblem.pointer("time"), candidates.isEmpty()
+                    ? "The target schema has no element typed as a date and time for \"time\" to fill. Leave "
+                      + "\"time\" out."
+                    : "The target schema has no " + Mapping.TIME_PATH + ". Say which element the time goes in "
+                      + "with \"to\": a path below the record element that the schema types as a date and time,"
+                      + examples));
+        }
+        final String element = target.substring(target.lastIndexOf('/') + 1);
+        if (!profile.isDateTime(element)) {
+            return Optional.of(new MappingProblem(MappingProblem.pointer("time", "to"), "\"" + target + "\" ends "
+                    + "at " + element + ", which the target schema does not type as a date and time, so the time "
+                    + "Stroom writes there would not be valid." + (candidates.isEmpty()
+                    ? " Leave \"time\" out."
+                    : " Name one that is," + examples)));
+        }
+        return Optional.empty();
+    }
+
     /// The values that take what a `stroom:` function gives, directly or through another value. The stand-ins
     /// here give a string where the function may give a number or a node, so an expression built on one may
     /// fail here and not when served, and is not refused for it.
@@ -1101,7 +1156,7 @@ public final class MappingValidator {
         if (parts.length == 3 && parts[0].equals("tables")) {
             return Optional.ofNullable(mapping.tables().get(parts[1])).map(Table::from);
         }
-        if (parts.length == 2 && parts[0].equals("event")) {
+        if (parts.length == 2 && parts[0].equals(MappingReader.OUTPUT)) {
             return slotExpression(mapping.event().get(parts[1]));
         }
         if (parts.length >= 3 && parts[0].equals("kinds")) {

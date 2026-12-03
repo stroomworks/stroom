@@ -116,15 +116,15 @@ final class ComparisonHarness {
             means). A table called t is used as $t. Give every code these records hold a row. A value no row \
             matches is not yours to decide: Stroom holds the stream and relearns with that record, so there is \
             no "otherwise" to write.
-            - "event": event-logging paths below Event, e.g. "EventDetail/Authenticate/Action", each holding \
+            - "output": event-logging paths below Event, e.g. "EventDetail/Authenticate/Action", each holding \
             an XPath expression (a constant is a quoted string, e.g. "'Logon'"), or {"remaining": "data"} for \
             the record's fields no value reads. A step written {$t} is an element named by table t, e.g. \
             "EventDetail/{$detail}/Document/Name". Stroom writes the event's elements in schema order and \
             leaves out any whose value is empty.
             - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \
-            others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "event": {...}} \
+            others a Process): a list, tried in order, of {"name": ..., "when": an XPath test, "output": {...}} \
             or {"name": ..., "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; \
-            the top-level "event" then holds only what every kind shares, and each kind's "event" adds its own \
+            the top-level "output" then holds only what every kind shares, and each kind's "output" adds its own \
             paths. Give every kind of record these records hold a kind; a record no kind matches is held for \
             relearning, as an unseen code is. A kind's "when" may compare with a string, e.g. \
             "$id = '4624'": it is the only place that may.

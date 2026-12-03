@@ -12,7 +12,7 @@
     }
   },
   "time": { "from": "data[@name='time']/@value" },
-  "event": {
+  "output": {
     "EventSource/System/Name": "'Document store'",
     "EventSource/System/Environment": "'Test'",
     "EventSource/Generator": "'Audit export'",

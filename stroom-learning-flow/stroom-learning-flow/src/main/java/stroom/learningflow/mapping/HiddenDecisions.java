@@ -195,7 +195,7 @@ final class HiddenDecisions {
     /// Where a slot is written: in the shared event, or in a kind's.
     private static String pointer(final Mapping mapping, final int kind, final String path) {
         return mapping.kinds().isEmpty() || !mapping.kinds().get(kind).event().containsKey(path)
-                ? MappingProblem.pointer("event", path)
-                : MappingProblem.pointer("kinds", String.valueOf(kind), "event", path);
+                ? MappingProblem.pointer(MappingReader.OUTPUT, path)
+                : MappingProblem.pointer("kinds", String.valueOf(kind), MappingReader.OUTPUT, path);
     }
 }
