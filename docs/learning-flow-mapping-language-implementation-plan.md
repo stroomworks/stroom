@@ -53,7 +53,7 @@ Other modes, such as index fields, statistics and reference data, are listed in 
 | 1.5 Paths must match the sample | Done | The candidate is validated against the records the transform is given |
 | 1.6 The declared unseen-value check | Done | `Check.UNSEEN`, a gate except under Lenient; `UnseenValuesScorer`. It compares against the unchanged document, because the transform may be given every record at once |
 | 1.7 Run reports carry the mapping | Done | A turn's answer is the model's reply, so in mapping mode it is already the mapping; the answer dialog now highlights it as JSON (`TurnAnswerEditorController.modeFor`). The compiled stylesheet, with the mapping embedded at its top, is what the draft's translation view shows |
-| 1.8 Measure | Not done | |
+| 1.8 Measure | Under way: no result yet | Three runs on the development instance so far, none of which measured the mapping language: see [1.8 on the development instance](#18-on-the-development-instance-3-december-2026). The next run is `LF18D` |
 | — Times, and relearning on the unexpected | Planned | See [learning-flow-mapping-time-and-relearning-plan.md](learning-flow-mapping-time-and-relearning-plan.md): `otherwise` and `unmatched` become `relearn`, and times move into the compiler |
 | — Production prompt | Done | The built-in transformation rules now tell the model to skip a record holding a code its sample did not show (built-ins version 12) |
 
@@ -193,6 +193,28 @@ Found on the development instance: in mapping mode the transform question still 
 ### Any target schema, and "output" (3 December 2026)
 
 The part of a mapping that says what a record becomes is now `"output"` (top level and in each kind); `"event"` is still read, since stored mappings keep the name they were written with, and giving both is refused. The time may name its element with `"to"`, which must be a date and time in the target schema (`xs:dateTime` or a named type restricting it, as event-logging's `DateTimeSimpleType` does); it defaults to `EventTime/TimeCreated`. The mapping rules no longer assume event-logging: they name the target's record element and an example path from it, say where the time may go, and give the event-logging examples and worked mapping only where the target is event-logging (built-ins version 17). Building the sightings test found that a choice the record element itself must make (`Bird` or `Mammal` in `Sighting`) was never checked; it now is. Still open: the target root's own required attributes (the sightings schema's `Version`) are written only for event-logging. Separately, three faults the guide found are fixed: a digit in a field's name in `time.from` was taken for a digit of the time; a slot reading a value built on a `stroom:` function was refused as finding nothing; and `Leaves` read only lower-case `name` and `key` as naming a field, so the Windows `Data Name="…"` fields merged into one and the hidden-decision check took the names for codes.
+
+### 1.8 on the development instance (3 December 2026)
+
+*Two copies of the "Smart Pipelines MCP" Learning Flow document, identical but for the transform language: "Smart Pipelines MCP XSLT" (`324e883d-4d89-4d9b-b7c5-0751582aa6ec`) and "Smart Pipelines MCP Mapping" (`909ded93-4c04-4740-a9da-130e92550026`), in the folder `04897458-eab3-40fd-b2d6-2cac9ad5b696`. Each run makes eight feeds `<RUN>-<FORMAT>-EVENTS` (FIXED_WIDTH, CSV_MULTILINE, CSV_MIXED, WINDOWS_SECURITY, RECORDS_JSON, RECORDS_JSONL, NESTED_AUDIT, NESTED_ENTRIES), each with an XSLT and a Mapping pipeline and a processor filter for each, and uploads the eight samples at once over MCP. The target schema on the instance is **event-logging v4.1.0**.*
+
+Three runs, none of which has yet measured the mapping language:
+
+- **`LF18`**: the mapping question carried the stylesheet's rules too ([above](#the-mapping-question-carried-the-stylesheets-rules-3-december-2026)). Stopped by soft-deleting its streams; 15 of 16 had promoted. Its processor filters (95–110) were still enabled when last looked at; disable them in the UI if they are in the way.
+- **`LF18B`**: void. A Gradle run in the devcontainer rewrote the `build/` outputs the host Stroom was running from (`NoClassDefFoundError`). Never run Gradle here while the host instance runs from this tree.
+- **`LF18C`** (built-ins version 17, commit `f6196b2ab4`; filters 127–142): 16 of 16 promoted, no error streams, nothing served yet when last looked at. **But all eight Mapping sessions promoted XSLT, not a mapping.** In each, the validator refused all five mapping candidates, and the flow's exhaustion step (`admit`), which always asks for XSLT, wrote what was promoted. The refusals were not the model's: `TargetProfile.of` took the target root's *first* child as the record element, and event-logging 4's `Events` holds an optional `SharingData` before its `Event`s, so every path below `Event` was refused ("SharingData holds text, not "EventDetail"") and so was the time. The model then chased the feedback (`"SharingData": "concat(…)"`, then `"."`, then `""`). Its first FIXED_WIDTH mapping was right but for nothing; it compiles once the record element is fixed. Every test used event-logging 3.0.0, which has no `SharingData` there, so none caught it.
+
+**Fixed (uncommitted when written):** the record element is the root's first child that may occur more than once (`ContentModels.repeatingChildrenOf`), and its first child only where none may. Tests in `TestTargetProfile` (event-logging 4's root layout, a repeating choice, no repeating child, no children) and `TestContentModels`. All 995 learning-flow tests and checkstyle pass. Rerun offline against the instance's real v4.1.0 schema, the recorded FIXED_WIDTH answers of turns 3 and 7 now compile and the rest are refused for real faults. Changelog entry added.
+
+**How the LF18C sessions were read, for next time.** The turns are in the database (`learning_flow_attempt` by `doc_uuid` and `feed_name`, `learning_flow_turn` by `fk_attempt_id`). A turn's `question` is only a one-line summary, and the rendered prompt with its feedback is not stored, so to see why a mapping was refused, put the recorded answer back through `MappingCandidate.of` offline: plain `java` with the module jars under `*/build/libs` and the dependency jars from the Gradle cache (pin Saxon-HE to 9.9.1-8; the newest in the cache breaks), against the target XSD read from `doc_data` (`ext = 'xsd'`). That runs no Gradle, so it is safe while the instance is up.
+
+**Next:**
+
+1. Commit the fix (awaiting the user's go-ahead), rebuild and restart the instance.
+2. Run `LF18D` the same way, check in the turns that the Mapping sessions promote a mapping (the served stylesheet holds an `lfm:mapping` element), and wait for the streams to be served; earlier runs had served nothing a few minutes after promotion.
+3. Report by language, as listed under [1.8 Measure](#18-measure-m).
+4. To consider: in a Mapping session the exhaustion step's XSLT is promoted like a translation, which hid this failure behind 16 successful promotions. It should at least be reported as the exhaustion step's work.
+5. Prompt tidy-ups, after the measurement so that one run uses one prompt: for a mapping, say that Stroom writes the root and the mapping describes the record element; drop the "write every datetime as ISO 8601" sentence, which a mapping cannot act on; rename the example's `event` value to `code`. Still open from before: the compiler writes a root's required attributes only for event-logging.
 
 #### More harnesses (2 December 2026)
 

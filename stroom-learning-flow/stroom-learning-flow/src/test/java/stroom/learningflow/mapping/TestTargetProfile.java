@@ -16,6 +16,10 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.docref.DocRef;
+import stroom.learningflow.learning.TargetSchema;
+import stroom.xmlschema.shared.XmlSchemaDoc;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -25,6 +29,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TestTargetProfile {
 
     private static final TargetProfile PROFILE = MappingFixtures.eventLogging();
+    // The root of event-logging 4: an optional SharingData, then any number of Event
+    private static final String SHARING_FIRST = """
+            <xs:element name="SharingData" type="xs:string" minOccurs="0" maxOccurs="1"/>
+            <xs:element name="Event" minOccurs="0" maxOccurs="unbounded">
+              <xs:complexType><xs:sequence>
+                <xs:element name="TypeId" type="xs:string"/>
+              </xs:sequence></xs:complexType>
+            </xs:element>""";
 
     @Test
     void aPathMustEndWhereTextMayBeWritten() {
@@ -86,5 +98,53 @@ class TestTargetProfile {
         assertThat(PROFILE.requiredChildren("NoSuchElement")).isEmpty();
         assertThat(PROFILE.requiredChoices("EventSource")).containsExactly(List.of("Device", "Door"));
         assertThat(PROFILE.requiredChoices("System")).isEmpty();
+    }
+
+    @Test
+    void theRecordIsTheChildTheRootHoldsManyOfNotAnOptionalOneBeforeIt() {
+        final TargetProfile profile = TargetProfile.of(rooted(SHARING_FIRST)).orElseThrow();
+
+        assertThat(profile.record()).isEqualTo("Event");
+        assertThat(profile.problem("TypeId")).isEmpty();
+    }
+
+    @Test
+    void aRepeatingChoiceGivesItsFirstAlternativeAsTheRecord() {
+        final TargetProfile profile = TargetProfile.of(rooted("""
+                <xs:element name="Header" type="xs:string" minOccurs="0"/>
+                <xs:choice maxOccurs="unbounded">
+                  <xs:element name="Login" type="xs:string"/>
+                  <xs:element name="Logout" type="xs:string"/>
+                </xs:choice>""")).orElseThrow();
+
+        assertThat(profile.record()).isEqualTo("Login");
+    }
+
+    @Test
+    void whereNoChildRepeatsTheRecordIsTheFirstChild() {
+        final TargetProfile profile = TargetProfile.of(rooted("""
+                <xs:element name="Header" type="xs:string" minOccurs="0"/>
+                <xs:element name="Body" type="xs:string"/>""")).orElseThrow();
+
+        assertThat(profile.record()).isEqualTo("Header");
+    }
+
+    @Test
+    void aRootThatHoldsNoElementsHasNoProfile() {
+        assertThat(TargetProfile.of(rooted(""))).isEmpty();
+    }
+
+    private static TargetSchema rooted(final String children) {
+        final String xsd = """
+                <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:test"
+                           elementFormDefault="qualified">
+                  <xs:element name="Records">
+                    <xs:complexType><xs:sequence>
+                %s
+                    </xs:sequence></xs:complexType>
+                  </xs:element>
+                </xs:schema>""".formatted(children);
+        return new TargetSchema(new DocRef(XmlSchemaDoc.TYPE, "schema-test", "test"), "test", "urn:test",
+                "file://test.xsd", "1.0", "Records", xsd);
     }
 }

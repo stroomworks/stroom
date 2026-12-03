@@ -61,11 +61,19 @@ public final class TargetProfile {
     /// Reads a target schema's profile.
     ///
     /// @param schema The target schema.
+    /// The record element is the first child of the root that the root may hold more than one of, since the
+    /// root holds one per record; where none repeats, it is the root's first child. Event-logging 4's
+    /// `Events` holds an optional `SharingData` before its `Event`s, and taking the first child would make
+    /// every record a `SharingData`.
+    ///
     /// @return The profile, or empty where the schema's root holds no element that could be a record.
     public static Optional<TargetProfile> of(final TargetSchema schema) {
         Objects.requireNonNull(schema);
         final ContentModels models = new ContentModels(List.of(schema.text()));
-        final List<String> records = models.childrenOf(schema.rootElement());
+        final List<String> repeating = models.repeatingChildrenOf(schema.rootElement());
+        final List<String> records = repeating.isEmpty()
+                ? models.childrenOf(schema.rootElement())
+                : repeating;
         return records.isEmpty()
                 ? Optional.empty()
                 : Optional.of(new TargetProfile(schema, models, records.getFirst()));

@@ -131,6 +131,24 @@ public final class ContentModels {
         return names;
     }
 
+    /// Lists the children of a named element that it may hold more than one of: those declared with a
+    /// `maxOccurs` above one, and the alternatives of a choice that may repeat. In event-logging 4, `Events`
+    /// holds an optional `SharingData` and then any number of `Event`, so only `Event` is listed.
+    ///
+    /// A sequence's own `maxOccurs` is not read, so a child that repeats only because the sequence around it
+    /// does is not listed.
+    ///
+    /// @param elementName The element's local name.
+    /// @return The names of its repeating children, distinct, in the order the schema declares them; empty
+    ///         where the schema declares no such element or none of its children repeats.
+    public List<String> repeatingChildrenOf(final String elementName) {
+        final List<String> names = new ArrayList<>();
+        for (final Element declaration : elements.getOrDefault(elementName, List.of())) {
+            repeatingNames(particles(declaration), false, names);
+        }
+        return names;
+    }
+
     /// Says whether an element holds a yes or no: every declaration of the name gives it the type
     /// `xs:boolean`. In event-logging, `Success` and `Permitted` are, and the schema says that leaving one
     /// out means true.
@@ -270,6 +288,25 @@ public final class ContentModels {
             }
             if (particle.run() != null) {
                 names(particle.run(), into);
+            }
+        }
+    }
+
+    // Adds the names of the particles that may occur more than once, either themselves or because the
+    // choice or run they are part of may
+    private static void repeatingNames(final List<Particle> particles,
+                                       final boolean repeated,
+                                       final List<String> into) {
+        for (final Particle particle : particles) {
+            final boolean repeats = repeated || particle.maxOccurs() > 1;
+            if (particle.name() != null && repeats && !into.contains(particle.name())) {
+                into.add(particle.name());
+            }
+            if (particle.options() != null) {
+                repeatingNames(particle.options(), repeats, into);
+            }
+            if (particle.run() != null) {
+                repeatingNames(particle.run(), repeats, into);
             }
         }
     }

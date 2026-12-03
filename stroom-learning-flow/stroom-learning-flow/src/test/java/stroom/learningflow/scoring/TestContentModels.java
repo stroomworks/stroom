@@ -78,4 +78,11 @@ class TestContentModels {
     void anUnknownElementIsNothing() {
         assertThat(MODELS.describe("NoSuchElement")).isEmpty();
     }
+
+    @Test
+    void theRepeatingChildrenAreOnlyThoseTheParentMayHoldMoreThanOneOf() {
+        assertThat(MODELS.repeatingChildrenOf("Events")).containsExactly("Event");
+        assertThat(MODELS.repeatingChildrenOf("System")).isEmpty();
+        assertThat(MODELS.repeatingChildrenOf("NoSuchElement")).isEmpty();
+    }
 }

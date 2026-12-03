@@ -373,7 +373,7 @@ A table whose `from` is different in every record (a user name, a message, an id
 
 **What it says:** what one record becomes: paths in the target schema below the element one record becomes, each holding an expression. For event-logging that element is `Event`, and the paths are event-logging's (`EventDetail/Authenticate/Action`).
 
-**Any target schema.** The paths, child order, required children and required choices all come from the XSD the Learning Flow document names as its target, not from event-logging. For a schema whose root `Sightings` holds a `Sighting` per record, the paths are below `Sighting`:
+**Any target schema.** The paths, child order, required children and required choices all come from the XSD the Learning Flow document names as its target, not from event-logging. The element one record becomes is the first child the root may hold more than one of: `Event` in event-logging 4, whose `Events` holds an optional `SharingData` before its `Event`s. Only where no child of the root may repeat is it the root's first child. For a schema whose root `Sightings` holds a `Sighting` per record, the paths are below `Sighting`:
 
 ```json
 "output": {
