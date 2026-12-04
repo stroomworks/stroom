@@ -25,6 +25,7 @@ import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.EditConstraint;
+import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
@@ -36,10 +37,13 @@ import stroom.pathways.shared.PathwaysResource;
 import stroom.pathways.shared.RemoveConstraints;
 import stroom.pathways.shared.RemoveNode;
 import stroom.pathways.shared.RollbackNode;
+import stroom.pathways.shared.pathway.Constraint;
 import stroom.util.shared.EntityServiceException;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
+
+import java.util.Map;
 
 
 @AutoLogged
@@ -132,6 +136,12 @@ class PathwaysResourceImpl implements PathwaysResource {
     @Override
     public PathwayAsAt fetchPathway(final FetchPathwayRequest request) {
         return pathwaysServiceProvider.get().fetchPathway(request);
+    }
+
+    @AutoLogged(OperationType.UNLOGGED)
+    @Override
+    public Map<String, Constraint> fetchConstraints(final FetchConstraintsRequest request) {
+        return pathwaysServiceProvider.get().fetchConstraints(request);
     }
 
     @AutoLogged(OperationType.UNLOGGED)

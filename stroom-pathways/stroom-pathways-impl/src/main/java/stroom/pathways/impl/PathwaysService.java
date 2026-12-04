@@ -25,6 +25,7 @@ import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.EditConstraint;
+import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
@@ -85,9 +86,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -147,14 +150,42 @@ public class PathwaysService {
     }
 
     /**
-     * One learnt pathway in full, for the tree. The list is served summaries instead, because a
-     * pathway carries the whole model it has learnt and a page of them will not fit in memory.
+     * One learnt pathway as it stood at a moment, for the drawing, with its nodes outlined: no
+     * constraints and no change figures. {@link #fetchConstraints} gives one node's constraints.
+     *
+     * @param request the pathway and the moment it is wanted as.
+     * @return the outlined pathway, or null where the document holds no pathway of that name.
      */
     public PathwayAsAt fetchPathway(final FetchPathwayRequest request) {
-        return shardedPathwayReader
-                .fetchPathwayAsAt(doc(request.getPathwaysDocRef()), request.getName(), request.getTimeRange(),
-                        request.getToSequence())
+        return asAt(request).map(ShardedPathwayReader::outlined).orElse(null);
+    }
+
+    /**
+     * The constraints of the node at the requested path, in the pathway as it stood at the moment the
+     * wrapped request names.
+     *
+     * @param request the pathway, the moment and the path of the node.
+     * @return the node's constraints, or null where the document holds no pathway of that name or the
+     * pathway then had no node at that path.
+     * @throws EntityServiceException when the request names no pathway or no node.
+     */
+    public Map<String, Constraint> fetchConstraints(final FetchConstraintsRequest request) {
+        final FetchPathwayRequest pathwayRequest = request.getPathwayRequest();
+        final List<String> path = request.getNodePath();
+        if (pathwayRequest == null || NullSafe.isEmptyCollection(path)) {
+            throw new EntityServiceException("No pathway or node was named");
+        }
+        return asAt(pathwayRequest)
+                .map(PathwayAsAt::getPathway)
+                .map(Pathway::getRoot)
+                .map(root -> find(root, node -> Objects.equals(path, node.getNodePath())))
+                .map(node -> NullSafe.map(node.getConstraints()))
                 .orElse(null);
+    }
+
+    private Optional<PathwayAsAt> asAt(final FetchPathwayRequest request) {
+        return shardedPathwayReader.fetchPathwayAsAt(doc(request.getPathwaysDocRef()), request.getName(),
+                request.getTimeRange(), request.getToSequence());
     }
 
     public Boolean addPathway(final AddPathway addPathway) {
@@ -838,11 +869,15 @@ public class PathwaysService {
     }
 
     private static PathNode find(final PathNode node, final String uuid) {
-        if (uuid.equals(node.getUuid())) {
+        return find(node, each -> uuid.equals(each.getUuid()));
+    }
+
+    private static PathNode find(final PathNode node, final Predicate<PathNode> test) {
+        if (test.test(node)) {
             return node;
         }
         for (final PathNode child : NullSafe.list(node.getChildren())) {
-            final PathNode found = find(child, uuid);
+            final PathNode found = find(child, test);
             if (found != null) {
                 return found;
             }

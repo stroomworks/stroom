@@ -26,6 +26,7 @@ import stroom.docref.DocRef;
 import stroom.pathways.client.presenter.PathwayEditPresenter.PathwayEditView;
 import stroom.pathways.shared.ChangeSet;
 import stroom.pathways.shared.EditConstraint;
+import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwaysDoc;
@@ -74,7 +75,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -124,11 +124,19 @@ public class PathwayEditPresenter
     // parser for them lives, which is not here.
     private TimeRange timeRange;
     private PathwayAsAt asAt;
+    private FetchPathwayRequest asAtRequest;
+    // Lags asAtRequest while the rows a range's drawing waits for are fetched.
+    private FetchPathwayRequest drawnRequest;
     // What came back for the range with no change picked out. Kept so that letting go of a row does
     // not ask the server for something already in hand.
     private PathwayAsAt rangeAsAt;
+    private FetchPathwayRequest rangeRequest;
     private int positionsAsked;
     private int rangesAsked;
+    private FetchPathwayRequest constraintsRequest;
+    private List<String> constraintsPath;
+    private Map<String, Constraint> constraints;
+    private int constraintsAsked;
     private final TimeRangeSelector timeRangeSelector = new TimeRangeSelector();
     private final PathwayTreePresenter pathwayTreePresenter;
     private final ConstraintListPresenter constraintListPresenter;
@@ -520,13 +528,14 @@ public class PathwayEditPresenter
                 });
     }
 
-    // Checked against the model as it stands now, which is also what the current constraint is taken
+    // Checked against the node's constraints as they stand now, which the current constraint is taken
     // from, so the server can refuse if a trace changes it before OK is pressed. The value and the
     // optional flag rolled back to are the ones the constraint had on the node at the end of the trace
     // or user action the change belongs to.
     private void confirmRollback(final PathwayMutation mutation,
                                  final PathwayAsAt current,
-                                 final PathwayAsAt then) {
+                                 final Map<String, Constraint> held,
+                                 final Map<String, Constraint> was) {
         final PathNode node = nodeIn(current, mutation.getNodeUuid());
         final String nodeName = NullSafe.last(mutation.getNodePath());
         final String constraintName = mutation.getConstraint();
@@ -536,15 +545,14 @@ public class PathwayEditPresenter
                     null);
             return;
         }
-        final Constraint constraint = NullSafe.get(nodeIn(then, mutation.getNodeUuid()),
-                PathNode::getConstraints, map -> map.get(constraintName));
+        final Constraint constraint = NullSafe.get(was, map -> map.get(constraintName));
         if (constraint == null) {
             AlertEvent.fireWarn(this, "The constraint '" + constraintName + "' was not on node '" + nodeName
                                       + "' at this change.",
                     null);
             return;
         }
-        final Constraint previous = NullSafe.get(node.getConstraints(), map -> map.get(constraintName));
+        final Constraint previous = NullSafe.get(held, map -> map.get(constraintName));
         if (constraint.equals(previous)) {
             AlertEvent.fireWarn(this, "The constraint '" + constraintName + "' on '" + node.getName() + "' is already "
                                       + describe(constraint) + ".",
@@ -567,14 +575,16 @@ public class PathwayEditPresenter
                 : ", required");
     }
 
-    // Checked against the model as it stands now, which is also what the node's current constraints are
-    // taken from, so the server can refuse if a trace changes them before OK is pressed. The node goes
-    // back to how it stood at the end of the trace or user action the change belongs to, as the model
-    // wound back to there says: the deleted nodes above it come back with it, and a newer node of the
-    // same name standing where the first of them goes is replaced.
+    // Checked against the model and the node's constraints as they stand now, which the node's current
+    // constraints are taken from, so the server can refuse if a trace changes them before OK is pressed.
+    // The node goes back to how it stood at the end of the trace or user action the change belongs to,
+    // as the model wound back to there says: the deleted nodes above it come back with it, and a newer
+    // node of the same name standing where the first of them goes is replaced.
     private void confirmNodeRollback(final MutationRow row,
                                      final PathwayAsAt current,
-                                     final PathwayAsAt then) {
+                                     final PathwayAsAt then,
+                                     final Map<String, Constraint> held,
+                                     final Map<String, Constraint> was) {
         final PathwayMutation mutation = row.getMutation();
         final String nodeName = NullSafe.last(mutation.getNodePath());
         final List<PathNode> chain = new ArrayList<>();
@@ -583,12 +593,11 @@ public class PathwayEditPresenter
                     null);
             return;
         }
-        final PathNode was = chain.get(chain.size() - 1);
         final PathNode node = nodeIn(current, mutation.getNodeUuid());
         final Map<String, Constraint> previous = node == null
                 ? Collections.emptyMap()
-                : NullSafe.map(node.getConstraints());
-        if (node != null && previous.equals(NullSafe.map(was.getConstraints()))) {
+                : NullSafe.map(held);
+        if (node != null && previous.equals(NullSafe.map(was))) {
             AlertEvent.fireWarn(this, "The node '" + nodeName + "' already stands as it did at this change.",
                     null);
             return;
@@ -841,6 +850,7 @@ public class PathwayEditPresenter
         drawnChange = mutationListPresenter.getSelectedSequence();
         drawnAt = mutationListPresenter.getSelectedTime();
         drawnPath = pathListPresenter.getSelectionModel().getSelected();
+        drawnRequest = asAtRequest;
 
         // Set before the model is read, because the nodes are picked out as the drawing is built. The
         // tab on show decides which selection picks them out, so a path left selected behind the
@@ -954,7 +964,7 @@ public class PathwayEditPresenter
                     .icon(SvgImage.UNDO)
                     .text("Rollback node")
                     .command(() -> fetchRollback(row,
-                            (current, then) -> confirmNodeRollback(row, current, then)))
+                            (current, then, held, was) -> confirmNodeRollback(row, current, then, held, was)))
                     .build());
         }
         return List.of(locate);
@@ -972,17 +982,21 @@ public class PathwayEditPresenter
                 .icon(SvgImage.UNDO)
                 .text("Rollback constraint")
                 .command(() -> fetchRollback(row,
-                        (current, then) -> confirmRollback(mutation, current, then)))
+                        (current, then, held, was) -> confirmRollback(mutation, current, held, was)))
                 .build());
     }
 
-    private void fetchRollback(final MutationRow row,
-                               final BiConsumer<PathwayAsAt, PathwayAsAt> consumer) {
+    // The node is found by its uuid, so a newer node of the same name is not taken for it.
+    private void fetchRollback(final MutationRow row, final RollbackCheck check) {
         final ChangeSet set = row.getSet();
-        fetch(new FetchPathwayRequest(docRef, name),
-                current -> fetch(FetchPathwayRequest.atChange(docRef, name, upTo(set.getTime()),
-                                set.getLastSequence()),
-                        then -> consumer.accept(current, then)));
+        final String uuid = row.getMutation().getNodeUuid();
+        final FetchPathwayRequest now = new FetchPathwayRequest(docRef, name);
+        final FetchPathwayRequest atChange = FetchPathwayRequest.atChange(docRef, name, upTo(set.getTime()),
+                set.getLastSequence());
+        fetch(now, current -> fetch(atChange, then ->
+                fetchConstraints(now, nodeIn(current, uuid), held ->
+                        fetchConstraints(atChange, nodeIn(then, uuid), was ->
+                                check.check(current, then, held, was)))));
     }
 
     private List<Item> pathFilterItems() {
@@ -1069,14 +1083,48 @@ public class PathwayEditPresenter
 
     private void showSettledConstraints() {
         final PathNode node = shownNode();
-        constraintListPresenter.setData(node,
-                readOnly,
-                !readOnly && latest(),
-                selectedConstraints(NullSafe.get(node, PathNode::getNodePath)));
         // Taken from the drawing's figures so the drawing and Node Info cannot disagree.
         nodeInfoPresenter.setData(node,
                 pathwayTreePresenter.getChange(node),
                 pathwayTreePresenter.getUsage(node));
+        if (askedFor(pathOf(node))) {
+            showHeld(node);
+        } else {
+            askConstraints(drawnRequest, node);
+        }
+    }
+
+    private boolean askedFor(final List<String> path) {
+        return drawnRequest == constraintsRequest && Objects.equals(path, constraintsPath);
+    }
+
+    private void askConstraints(final FetchPathwayRequest request, final PathNode node) {
+        final int asked = ++constraintsAsked;
+        constraintsRequest = request;
+        constraintsPath = pathOf(node);
+        constraints = null;
+        showHeld(node);
+        fetchConstraints(request, node, reply -> {
+            if (asked == constraintsAsked) {
+                constraints = reply;
+                showHeld(shownNode());
+            }
+        });
+    }
+
+    private void showHeld(final PathNode node) {
+        final List<String> path = pathOf(node);
+        constraintListPresenter.setData(node,
+                askedFor(path)
+                        ? constraints
+                        : null,
+                readOnly,
+                !readOnly && latest(),
+                selectedConstraints(path));
+    }
+
+    private static List<String> pathOf(final PathNode node) {
+        return NullSafe.get(node, PathNode::getNodePath);
     }
 
     // Only the selected one is built into the panel, so the other stops drawing rather than being
@@ -1122,12 +1170,14 @@ public class PathwayEditPresenter
     private void showOver(final TimeRange wanted, final Consumer<Consumer<PathwayAsAt>> first) {
         timeRange = wanted;
         final int asked = ++rangesAsked;
+        final FetchPathwayRequest request = FetchPathwayRequest.over(docRef, name, wanted);
         final Consumer<PathwayAsAt> onReply = reply -> {
             if (asked == rangesAsked) {
-                show(reply);
+                show(request, reply);
             }
         };
-        final Runnable own = () -> fetch(FetchPathwayRequest.over(docRef, name, wanted), onReply);
+        final Runnable own = () -> fetch(request, onReply);
+        askConstraints(request, shownNode());
         if (first == null) {
             own.run();
         } else {
@@ -1148,7 +1198,7 @@ public class PathwayEditPresenter
         final int asked = ++positionsAsked;
         if (time == null && sequence == null) {
             // Nothing picked out, which is the range's own model - already fetched and still here.
-            showPosition(rangeAsAt);
+            showPosition(rangeRequest, rangeAsAt);
             return;
         }
         // The moment as well as the change. The change says which one of the several a single trace
@@ -1156,9 +1206,11 @@ public class PathwayEditPresenter
         // out of the shard. A day has only the moment, and is folded rather than wound back. A change
         // with no moment on it is still asked for by number, the way it was before either carried a
         // moment at all.
-        fetch(FetchPathwayRequest.atChange(docRef, name, upTo(time), sequence), reply -> {
+        final FetchPathwayRequest request = FetchPathwayRequest.atChange(docRef, name, upTo(time), sequence);
+        askConstraints(request, shownNode());
+        fetch(request, reply -> {
             if (asked == positionsAsked) {
-                showPosition(reply);
+                showPosition(request, reply);
             }
         });
     }
@@ -1183,6 +1235,22 @@ public class PathwayEditPresenter
                 .exec();
     }
 
+    private void fetchConstraints(final FetchPathwayRequest request,
+                                  final PathNode node,
+                                  final Consumer<Map<String, Constraint>> onSuccess) {
+        if (node == null) {
+            onSuccess.accept(null);
+            return;
+        }
+        restFactory
+                .create(PATHWAYS_RESOURCE)
+                .method(res -> res.fetchConstraints(new FetchConstraintsRequest(request, node.getNodePath())))
+                .onSuccess(onSuccess)
+                .onFailure(new DefaultErrorHandler(this, null))
+                .taskMonitorFactory(this)
+                .exec();
+    }
+
     private void refresh() {
         if (docRef == null || pathway == null) {
             return;
@@ -1192,14 +1260,17 @@ public class PathwayEditPresenter
         showOver(timeRange);
     }
 
-    // What came back for a position, which is the drawing and nothing else.
-    private void showPosition(final PathwayAsAt asAt) {
+    // What came back for a position, and the request it answers, which is the drawing and nothing else.
+    private void showPosition(final FetchPathwayRequest request, final PathwayAsAt asAt) {
+        this.asAtRequest = request;
         this.asAt = asAt;
         showModel();
     }
 
-    private void show(final PathwayAsAt asAt) {
+    private void show(final FetchPathwayRequest request, final PathwayAsAt asAt) {
+        this.asAtRequest = request;
         this.asAt = asAt;
+        this.rangeRequest = request;
         this.rangeAsAt = asAt;
         // Whatever came back, whichever moment it was asked for. Winding a model back replaces its
         // nodes and copies the rest of it across, so the paths, the sources and the name are the
@@ -1220,7 +1291,6 @@ public class PathwayEditPresenter
         // The paths arrive on the pathway itself, so they are on show as soon as it is opened.
         pathListPresenter.setData(pathway);
 
-        showConstraints();
         showPlayButtons();
 
         mutationListPresenter.read(docRef, pathway.getName(), timeRange, () ->
@@ -1276,6 +1346,14 @@ public class PathwayEditPresenter
         return TAB_TYPE;
     }
 
+
+    private interface RollbackCheck {
+
+        void check(PathwayAsAt current,
+                   PathwayAsAt then,
+                   Map<String, Constraint> held,
+                   Map<String, Constraint> was);
+    }
 
     public interface PathwayEditView extends View {
 

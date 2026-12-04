@@ -22,6 +22,8 @@ import stroom.pathways.shared.ChangeRow;
 import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSet;
 import stroom.pathways.shared.ChangeSetPage;
+import stroom.pathways.shared.FetchConstraintsRequest;
+import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.PathwayAsAt;
@@ -67,6 +69,9 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Reading a model as it stood at a time whose changes have left the live shard.
@@ -350,9 +355,12 @@ class TestReadingArchivedChanges {
                 service().removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), uuid));
     }
 
-    private static PathwaysService service() {
-        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, new MutationLog(BYTE_BUFFERS,
-                new PathwaySerde(BYTE_BUFFER_FACTORY)), new PathwaySerde(BYTE_BUFFER_FACTORY), null);
+    private PathwaysService service() {
+        final PathwaysStore store = mock(PathwaysStore.class);
+        when(store.readDocument(any())).thenReturn(doc);
+        final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
+        return new PathwaysService(reader, store, null, null, BYTE_BUFFERS, new MutationLog(BYTE_BUFFERS, serde),
+                serde, null);
     }
 
     @Test
@@ -604,6 +612,102 @@ class TestReadingArchivedChanges {
                 .as("nothing for the set that created the pathway")
                 .isEmpty();
         assertThat(asAt(null).getSetChanges()).as("nothing where no change was picked").isEmpty();
+    }
+
+    @Test
+    void theFetchedPathwayCarriesNoConstraintsOrChangeFigures() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+        final long picked = sets(null, null, false, List.of()).getValues().get(1).getLastSequence();
+
+        for (final FetchPathwayRequest request : List.of(
+                new FetchPathwayRequest(doc.asDocRef(), OPERATION),
+                FetchPathwayRequest.atChange(doc.asDocRef(), OPERATION, null, picked))) {
+            assertThat(nodesOf(service().fetchPathway(request).getPathway().getRoot()))
+                    .as("every node of the drawing is sent without its constraints or change figures")
+                    .hasSizeGreaterThan(1)
+                    .allSatisfy(node -> {
+                        assertThat(node.getConstraints()).isNull();
+                        assertThat(node.getTimesChanged()).isZero();
+                        assertThat(node.getLastChangedTime()).isNull();
+                    });
+        }
+    }
+
+    @Test
+    void theConstraintsFetchedAreThoseOfTheModelAsItStands() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+
+        assertSameConstraints(new FetchPathwayRequest(doc.asDocRef(), OPERATION));
+    }
+
+    @Test
+    void theConstraintsFetchedAreThoseOfTheModelAtAPickedChange() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+        final long picked = sets(null, null, false, List.of()).getValues().get(1).getLastSequence();
+        final FetchPathwayRequest request = FetchPathwayRequest.atChange(doc.asDocRef(), OPERATION, null, picked);
+        assertThat(full(request).getPathway().getRoot().getConstraints())
+                .as("the fixture only says something if the model was different then")
+                .isNotEqualTo(asAt(null).getPathway().getRoot().getConstraints());
+
+        assertSameConstraints(request);
+    }
+
+    @Test
+    void theConstraintsFetchedAtAChangeInABucketAreThoseOfTheModelThen() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        apply(withChildren("b", 20, 9, 4));
+        apply(withChildren("c", 30, 6, 12));
+        final long asAtMs = secondOfTheAppliedTimes();
+        final Long sequence = ShardedPathwayReader.lastChangeBy(liveChanges(), asAtMs);
+
+        archiveChanges();
+
+        assertThat(liveChanges()).as("the premise: the live shard no longer holds any of them").isEmpty();
+        assertSameConstraints(FetchPathwayRequest.atChange(doc.asDocRef(), OPERATION, range(asAtMs), sequence));
+    }
+
+    @Test
+    void noConstraintsAreFetchedForANodeTheModelDidNotHaveThen() throws IOException {
+        apply(trace("a", 10));
+        apply(withChildren("b", 20, 9, 4));
+        final long creating = sets(null, null, false, List.of()).getValues().get(1).getLastSequence();
+        final List<String> fetch = List.of(OPERATION, "Fetch");
+        assertThat(service().fetchConstraints(new FetchConstraintsRequest(
+                new FetchPathwayRequest(doc.asDocRef(), OPERATION), fetch)))
+                .as("the premise: the model has the node now")
+                .isNotEmpty();
+
+        assertThat(service().fetchConstraints(new FetchConstraintsRequest(
+                FetchPathwayRequest.atChange(doc.asDocRef(), OPERATION, null, creating), fetch)))
+                .isNull();
+    }
+
+    private void assertSameConstraints(final FetchPathwayRequest request) {
+        final List<PathNode> nodes = nodesOf(full(request).getPathway().getRoot());
+        assertThat(nodes)
+                .as("the fixture only says something with more than one node holding constraints")
+                .filteredOn(node -> !NullSafe.map(node.getConstraints()).isEmpty())
+                .hasSizeGreaterThan(1);
+        for (final PathNode node : nodes) {
+            assertThat(service().fetchConstraints(new FetchConstraintsRequest(request, node.getNodePath())))
+                    .as("the constraints of %s", node.getNodePath())
+                    .isEqualTo(NullSafe.map(node.getConstraints()));
+        }
+    }
+
+    private PathwayAsAt full(final FetchPathwayRequest request) {
+        return reader.fetchPathwayAsAt(doc, OPERATION, request.getTimeRange(), request.getToSequence())
+                .orElseThrow();
+    }
+
+    private static List<PathNode> nodesOf(final PathNode node) {
+        final List<PathNode> nodes = new ArrayList<>();
+        nodes.add(node);
+        NullSafe.list(node.getChildren()).forEach(child -> nodes.addAll(nodesOf(child)));
+        return nodes;
     }
 
     private ChangeSetPage sets(final String node,

@@ -36,7 +36,6 @@ import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
 import com.gwtplatform.mvp.client.MyPresenterWidget;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -62,6 +61,7 @@ public class ConstraintListPresenter
 
 
     private PathNode pathNode;
+    private Map<String, Constraint> constraints;
     private Set<String> changed = Collections.emptySet();
 
     //    private String filter;
@@ -304,6 +304,8 @@ public class ConstraintListPresenter
     }
 
     /**
+     * @param constraints the constraints the node held at the moment on show, or null where they are
+     *                    not known, which shows none.
      * @param editable whether adding, changing and removing constraints is allowed, which is only so
      *                 while the node shown is the model as it stands now.
      * @param changed the constraints the change being looked at moved, which are marked so the reader
@@ -311,10 +313,12 @@ public class ConstraintListPresenter
      *                change is being looked at.
      */
     public void setData(final PathNode pathNode,
+                        final Map<String, Constraint> constraints,
                         final boolean readOnly,
                         final boolean editable,
                         final Set<String> changed) {
         this.pathNode = pathNode;
+        this.constraints = constraints;
         this.readOnly = readOnly;
         this.editable = editable;
         this.changed = NullSafe.set(changed);
@@ -324,53 +328,17 @@ public class ConstraintListPresenter
     }
 
     private void refresh() {
-        final List<Constraint> constraints = getConstraintList(pathNode);
-        dataGrid.setRowData(constraints);
-        dataGrid.setRowCount(constraints.size());
+        final List<Constraint> list = getConstraintList();
+        dataGrid.setRowData(list);
+        dataGrid.setRowCount(list.size());
     }
 
-    private List<Constraint> getConstraintList(final PathNode pathNode) {
-        final List<Constraint> list = new ArrayList<>();
-
-        if (pathNode != null) {
-            final Map<String, Constraint> constraints = pathNode.getConstraints();
-            if (constraints != null) {
-                list.addAll(constraints
-                        .values()
-                        .stream()
-                        .sorted(Comparator.comparing(Constraint::getName))
-                        .collect(Collectors.toList()));
-
-//
-//
-//            if (constraints.getDuration() != null) {
-//                list.add(new Constraint("duration", constraints.getDuration(), false));
-//            }
-//            if (constraints.getFlags() != null) {
-//                list.add(new Constraint("flags", constraints.getFlags(), false));
-//            }
-//            if (constraints.getKind() != null) {
-//                list.add(new Constraint("kind", constraints.getKind(), false));
-//            }
-//
-//            final Map<String, ConstraintValue> requiredAttributes = NullSafe.map(constraints.getRequiredAttributes());
-//            final Map<String, ConstraintValue> optionalAttributes = NullSafe.map(constraints.getOptionalAttributes());
-//            final Set<String> keys = new HashSet<>(requiredAttributes.keySet());
-//            keys.addAll(optionalAttributes.keySet());
-//            final List<String> sortedKeys = keys.stream().sorted().collect(Collectors.toList());
-//            for (final String key : sortedKeys) {
-//                final ConstraintValue required = requiredAttributes.get(key);
-//                if (required != null) {
-//                    list.add(new Constraint("attribute." + key, required, false));
-//                }
-//                final ConstraintValue optional = optionalAttributes.get(key);
-//                if (optional != null) {
-//                    list.add(new Constraint("attribute." + key, optional, true));
-//                }
-//            }
-            }
-        }
-        return list;
+    private List<Constraint> getConstraintList() {
+        return NullSafe.map(constraints)
+                .values()
+                .stream()
+                .sorted(Comparator.comparing(Constraint::getName))
+                .collect(Collectors.toList());
     }
 
 //

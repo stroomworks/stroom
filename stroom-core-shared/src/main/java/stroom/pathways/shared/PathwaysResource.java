@@ -16,6 +16,7 @@
 
 package stroom.pathways.shared;
 
+import stroom.pathways.shared.pathway.Constraint;
 import stroom.util.shared.FetchWithUuid;
 import stroom.util.shared.ResourcePaths;
 import stroom.util.shared.RestResource;
@@ -34,6 +35,8 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import org.fusesource.restygwt.client.DirectRestService;
 
+import java.util.Map;
+
 
 @Tag(name = "Pathways")
 @Path(PathwaysResource.BASE_PATH)
@@ -44,6 +47,7 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     String BASE_PATH = "/pathways" + ResourcePaths.V2;
     String FIND_PATHWAYS_SUB_PATH = "/findPathways";
     String FETCH_PATHWAY_SUB_PATH = "/fetchPathway";
+    String FETCH_CONSTRAINTS_SUB_PATH = "/fetchConstraints";
     String FIND_CHANGE_SETS_SUB_PATH = "/findChangeSets";
     String FIND_CHANGE_ROWS_SUB_PATH = "/findChangeRows";
 
@@ -77,6 +81,14 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             operationId = "fetchPathway")
     PathwayAsAt fetchPathway(
             @Parameter(description = "request", required = true) FetchPathwayRequest request);
+
+    @POST
+    @Path(FETCH_CONSTRAINTS_SUB_PATH)
+    @Operation(
+            summary = "Fetch the constraints of one node of a learnt pathway as it stood at a moment",
+            operationId = "fetchPathwayConstraints")
+    Map<String, Constraint> fetchConstraints(
+            @Parameter(description = "request", required = true) FetchConstraintsRequest request);
 
     @POST
     @Path(FIND_CHANGE_SETS_SUB_PATH)

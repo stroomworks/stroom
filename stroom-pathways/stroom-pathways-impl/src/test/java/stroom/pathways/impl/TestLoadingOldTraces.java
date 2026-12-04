@@ -19,6 +19,8 @@ package stroom.pathways.impl;
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.pathways.shared.ChangeRow;
+import stroom.pathways.shared.FetchConstraintsRequest;
+import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
@@ -80,6 +82,9 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Loading traces whose work ran long before the window, which is what the whole rebuild is for.
@@ -514,6 +519,30 @@ class TestLoadingOldTraces {
         assertThat(asAt.isFolded())
                 .as("and a date now winds back where the history reaches it")
                 .isFalse();
+    }
+
+    @Test
+    void theConstraintsFetchedForAFoldedDateAreThoseOfTheFoldedModel() throws IOException {
+        final Instant ran = daysAgo(30);
+        load(ran, 1, 20L, "Commit");
+        final PathwayAsAt folded = fetchAt(ran);
+        assertThat(folded.isFolded()).as("the premise: the date is answered by folding").isTrue();
+        final PathNode root = folded.getPathway().getRoot();
+        assertThat(root.getConstraints()).as("the fixture only says something if the fold has constraints")
+                .isNotEmpty();
+        final PathwaysStore store = mock(PathwaysStore.class);
+        when(store.readDocument(any())).thenReturn(doc);
+        final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
+        final PathwaysService service = new PathwaysService(reader(), store, null, null, BYTE_BUFFERS,
+                new MutationLog(BYTE_BUFFERS, serde), serde, null);
+        final FetchPathwayRequest request = FetchPathwayRequest.over(doc.asDocRef(), OPERATION,
+                new TimeRange(null, null, null, ran.toString()));
+
+        for (final PathNode node : List.of(root, root.getChildren().getFirst())) {
+            assertThat(service.fetchConstraints(new FetchConstraintsRequest(request, node.getNodePath())))
+                    .as("the constraints of %s", node.getNodePath())
+                    .isEqualTo(node.getConstraints());
+        }
     }
 
     private PathwayAsAt fetchAt(final Instant when) {

@@ -105,7 +105,6 @@ public class NodeInfoPresenter extends MyPresenterWidget<PagerView> {
                 ? ""
                 : when(change.getLastUpdated())));
 
-        facts.add(new Fact("Constraints", NumberUtil.formatInt(NullSafe.map(node.getConstraints()).size())));
         facts.add(new Fact("Children", NumberUtil.formatInt(NullSafe.list(node.getChildren()).size())));
 
         dataGrid.setRowData(0, facts);

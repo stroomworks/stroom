@@ -1487,6 +1487,22 @@ public class ShardedPathwayReader {
         return -1;
     }
 
+    /**
+     * The same answer with every node of the pathway outlined: no constraints and no change figures.
+     */
+    static PathwayAsAt outlined(final PathwayAsAt asAt) {
+        final Pathway pathway = asAt.getPathway();
+        return new PathwayAsAt(pathway.copy().root(outline(pathway.getRoot())).build(),
+                asAt.getChanges(),
+                asAt.getUsage(),
+                asAt.getAsAt(),
+                asAt.getChangeCeiling(),
+                asAt.getUsageCeiling(),
+                asAt.isFolded(),
+                asAt.getLayout(),
+                asAt.getSetChanges());
+    }
+
     private static PathNode outline(final PathNode node) {
         if (node == null) {
             return null;
