@@ -18,6 +18,7 @@ package stroom.pathways.client.presenter;
 
 import stroom.core.client.ContentManager;
 import stroom.core.client.event.CloseContentEvent;
+import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwaysDoc;
 
 import com.google.inject.Inject;
@@ -25,6 +26,7 @@ import com.google.inject.Provider;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * The pathways open as tabs, one tab per pathway.
@@ -50,12 +52,15 @@ public class PathwayTabManager {
      * Opens one pathway, or brings its tab to the front where it is open already. A pathway open a
      * second time is not read again, so whatever the reader had set up on its tab is kept.
      *
+     * @param first     where a new tab takes its first model from, or null for it to fetch its own.
+     *                  Unused where the tab is open already.
      * @param onChanged told whenever a change to this pathway's model sent from its tab lands, so a
      *                  list showing it can be brought up to date. Kept only until the tab is closed.
      */
     public void open(final PathwaysDoc pathwaysDoc,
                      final String name,
                      final boolean readOnly,
+                     final Consumer<Consumer<PathwayAsAt>> first,
                      final Runnable onChanged) {
         final String key = key(pathwaysDoc, name);
         final PathwayEditPresenter existing = open.get(key);
@@ -69,7 +74,7 @@ public class PathwayTabManager {
         final PathwayEditPresenter presenter = presenterProvider.get();
         open.put(key, presenter);
         presenter.setChangedHandler(onChanged);
-        presenter.read(pathwaysDoc, name, readOnly);
+        presenter.read(pathwaysDoc, name, readOnly, first);
         // Told once the tab is open, because that is when there is something laid out to measure.
         contentManager.open(closeHandler(key), presenter, presenter, presenter, p -> presenter.onOpened());
     }

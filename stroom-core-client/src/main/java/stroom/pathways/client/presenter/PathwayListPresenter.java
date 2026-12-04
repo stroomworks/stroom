@@ -87,6 +87,7 @@ public class PathwayListPresenter
     private boolean fetching;
     private long requests;
     private final List<Consumer<PathwayAsAt>> waiting = new ArrayList<>();
+    private List<Consumer<PathwayAsAt>> joining;
 
     private String filter;
     private DocRef docRef;
@@ -311,7 +312,7 @@ public class PathwayListPresenter
                 .method(res -> res.addPathway(new AddPathway(docRef, pathway)))
                 .onSuccess(response -> {
                     refresh();
-                    pathwayTabManager.open(pathwaysDoc, pathway.getName(), readOnly, () -> {
+                    pathwayTabManager.open(pathwaysDoc, pathway.getName(), readOnly, null, () -> {
                         forget();
                         refresh();
                     });
@@ -324,14 +325,20 @@ public class PathwayListPresenter
     private void onEdit() {
         final PathwaySummary selected = selectionModel.getSelected();
         if (selected != null && pathwaysDoc != null) {
-            // The tab fetches the model itself, so it shows what the server holds rather than the copy
-            // held here for the drawing beside this list.
-            pathwayTabManager.open(pathwaysDoc, selected.getName(), readOnly, () -> {
+            pathwayTabManager.open(pathwaysDoc, selected.getName(), readOnly, inFlight(selected.getName()), () -> {
                 // The row shows a size and a time that a change to the model has just moved.
                 forget();
                 refresh();
             });
         }
+    }
+
+    // Only a fetch still on its way is shared, so a tab never opens on a reply that had already arrived
+    // before it asked.
+    private Consumer<Consumer<PathwayAsAt>> inFlight(final String name) {
+        return fetching && name.equals(selectedName)
+                ? joining::add
+                : null;
     }
 
     /**
@@ -345,7 +352,8 @@ public class PathwayListPresenter
      *
      * <p>What is held is only a fetch already on its way. The row carries nothing but its size — see
      * {@link PathwaySummary} — so everything around it wants the model, and they share one request
-     * rather than making one each. A consumer already waiting on that request is told once.
+     * rather than making one each. A consumer already waiting on that request is told once. A tab
+     * opened on the row while the request is on its way is handed the same reply.
      */
     public void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
         final String name = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
@@ -369,6 +377,8 @@ public class PathwayListPresenter
         selectedName = name;
         fetching = true;
         waiting.add(consumer);
+        final List<Consumer<PathwayAsAt>> joined = new ArrayList<>();
+        joining = joined;
         // Counted rather than matched on the name: selecting a row, leaving it and coming back starts
         // a second fetch for the same name, and the first one landing late must not answer for it.
         requests++;
@@ -387,6 +397,7 @@ public class PathwayListPresenter
                         fetching = false;
                         tell(result);
                     }
+                    joined.forEach(tab -> tab.accept(result));
                 })
                 .onFailure(new DefaultErrorHandler(this, () -> {
                     if (request == requests) {
@@ -394,6 +405,7 @@ public class PathwayListPresenter
                         // for the row before, beside a different row highlighted.
                         failed();
                     }
+                    joined.forEach(tab -> tab.accept(null));
                 }))
                 .taskMonitorFactory(pagerView)
                 .exec();

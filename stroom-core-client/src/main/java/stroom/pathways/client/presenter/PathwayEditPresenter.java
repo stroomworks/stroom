@@ -1092,29 +1092,53 @@ public class PathwayEditPresenter
     }
 
     /**
-     * Opens one pathway. The model is fetched here rather than handed over, so the tab shows what the
-     * server holds.
+     * Opens one pathway over today. The model comes from {@code first} where one is given and it
+     * replies with a model, and is otherwise fetched here.
+     *
+     * @param pathwaysDoc the document the pathway belongs to.
+     * @param name        the name of the pathway to open.
+     * @param readOnly    true if the pathway may not be changed from this tab.
+     * @param first       where the first model is taken from, or null for the tab to fetch its own.
      */
-    public void read(final PathwaysDoc pathwaysDoc, final String name, final boolean readOnly) {
+    public void read(final PathwaysDoc pathwaysDoc,
+                     final String name,
+                     final boolean readOnly,
+                     final Consumer<Consumer<PathwayAsAt>> first) {
         this.readOnly = readOnly;
         this.docRef = pathwaysDoc.asDocRef();
         this.name = name;
         // The range picks which changes are listed and plotted, not how much of the model is
         // drawn: one ending now takes nothing off it.
         timeRangeSelector.setValue(TimeRanges.TODAY);
-        showOver(TimeRanges.TODAY);
+        showOver(TimeRanges.TODAY, first);
+    }
+
+    private void showOver(final TimeRange wanted) {
+        showOver(wanted, null);
     }
 
     // A different range is a different set of rows, so both tables are rebuilt and the histogram
     // with them. The drawing answers for the latest time in it, which the server works out.
-    private void showOver(final TimeRange wanted) {
+    private void showOver(final TimeRange wanted, final Consumer<Consumer<PathwayAsAt>> first) {
         timeRange = wanted;
         final int asked = ++rangesAsked;
-        fetch(FetchPathwayRequest.over(docRef, name, wanted), reply -> {
+        final Consumer<PathwayAsAt> onReply = reply -> {
             if (asked == rangesAsked) {
                 show(reply);
             }
-        });
+        };
+        final Runnable own = () -> fetch(FetchPathwayRequest.over(docRef, name, wanted), onReply);
+        if (first == null) {
+            own.run();
+        } else {
+            first.accept(reply -> {
+                if (reply != null) {
+                    onReply.accept(reply);
+                } else if (asked == rangesAsked) {
+                    own.run();
+                }
+            });
+        }
     }
 
     // A row picked out of the table, or null to go back to the model as it stands. Only the drawing
