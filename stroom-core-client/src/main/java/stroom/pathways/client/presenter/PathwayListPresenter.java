@@ -88,6 +88,7 @@ public class PathwayListPresenter
     private long requests;
     private final List<Consumer<PathwayAsAt>> waiting = new ArrayList<>();
     private List<Consumer<PathwayAsAt>> joining;
+    private Consumer<PathwayAsAt> preview;
 
     private String filter;
     private DocRef docRef;
@@ -127,11 +128,21 @@ public class PathwayListPresenter
     protected void onBind() {
         super.onBind();
 
-        // Remembered by name as the reader moves, including when they move off everything, so a
-        // refresh puts them back where they were rather than on whatever used to be there.
-        registerHandler(selectionModel.addSelectionHandler(event ->
-                wantedSelection = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName)));
-
+        registerHandler(selectionModel.addSelectionHandler(event -> {
+            // Remembered by name as the reader moves, including when they move off everything, so a
+            // refresh puts them back where they were rather than on whatever used to be there.
+            wantedSelection = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
+            // Asked before the editor, so a tab opened by a double-click joins this fetch.
+            if (preview != null) {
+                withSelectedPathway(preview);
+            }
+            if (!readOnly) {
+                enableButtons();
+                if (event.getSelectionType().isDoubleSelect()) {
+                    onEdit();
+                }
+            }
+        }));
         registerHandler(newButton.addClickHandler(event -> {
             if (!readOnly) {
                 if (MouseUtil.isPrimary(event)) {
@@ -153,19 +164,17 @@ public class PathwayListPresenter
                 }
             }
         }));
-        registerHandler(selectionModel.addSelectionHandler(event -> {
-            if (!readOnly) {
-                enableButtons();
-                if (event.getSelectionType().isDoubleSelect()) {
-                    onEdit();
-                }
-            }
-        }));
         registerHandler(dataGrid.addColumnSortHandler(event -> refresh()));
     }
 
-    public MultiSelectionModelImpl<PathwaySummary> getSelectionModel() {
-        return selectionModel;
+    /**
+     * Sets what is given the model of each row selected, read only or not.
+     *
+     * @param preview given the model fetched for each row selected, or null when nothing is selected
+     *                or the fetch fails
+     */
+    public void setPreview(final Consumer<PathwayAsAt> preview) {
+        this.preview = preview;
     }
 
     @Override
@@ -341,21 +350,12 @@ public class PathwayListPresenter
                 : null;
     }
 
-    /**
-     * The model for the row being looked at.
-     *
-     * <p>Fetched afresh each time it is asked for, including for the row already selected. A click on
-     * a row is the reader asking to see it, and answering with what was fetched when they last looked
-     * would draw minutes-old facts against the clock as it stands: the drawing colours a node by how
-     * long since it last changed, so the same model put up again comes back older without anything
-     * having been learnt about it.
-     *
-     * <p>What is held is only a fetch already on its way. The row carries nothing but its size — see
-     * {@link PathwaySummary} — so everything around it wants the model, and they share one request
-     * rather than making one each. A consumer already waiting on that request is told once. A tab
-     * opened on the row while the request is on its way is handed the same reply.
-     */
-    public void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
+    // Fetched afresh each time, including for the row already selected: the drawing colours a node by
+    // how long since it last changed, so a model fetched when the reader last looked would come back
+    // older without anything having been learnt about it. Only a fetch still on its way is shared: a
+    // consumer already waiting on it is told once, and a tab opened on the row meanwhile is handed the
+    // same reply.
+    private void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
         final String name = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
 
         if (name == null) {
@@ -365,8 +365,6 @@ public class PathwayListPresenter
         }
 
         if (name.equals(selectedName) && fetching) {
-            // One is already on its way for this row. Everyone asking is told when it lands, so a row
-            // is fetched once however many parts of the view want it, and each told once.
             if (!waiting.contains(consumer)) {
                 waiting.add(consumer);
             }

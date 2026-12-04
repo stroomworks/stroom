@@ -33,14 +33,11 @@ import com.google.web.bindery.event.shared.EventBus;
 import com.gwtplatform.mvp.client.LayerContainer;
 import com.gwtplatform.mvp.client.View;
 
-import java.util.function.Consumer;
-
 public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, PathwaysDoc> {
 
     private final PathwayListPresenter pathwayListPresenter;
     private final PathwayTreePresenter pathwayTreePresenter;
     private final NodeInfoPresenter nodeInfoPresenter;
-    private final Consumer<PathwayAsAt> showPathway;
     // One tab rather than none, so the panel reads the same as the pathway tab's and has somewhere to
     // put a second thing about a node if one is ever wanted.
     private final TabData infoTab = new TabDataImpl("Node Info");
@@ -57,10 +54,14 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
         this.pathwayListPresenter = pathwayListPresenter;
         this.pathwayTreePresenter = pathwayTreePresenter;
         this.nodeInfoPresenter = nodeInfoPresenter;
-        showPathway = asAt -> {
+        // The figures come back with the model, so the drawing beside the list is made the same way
+        // as the one in the tab: given rather than counted, and asking for no history of its own.
+        // They carry the time ages are counted back from and the tree the nodes are placed from as
+        // well, so handing over the one object is the whole of setting this drawing up.
+        pathwayListPresenter.setPreview(asAt -> {
             pathwayTreePresenter.setFigures(asAt);
             pathwayTreePresenter.read(NullSafe.get(asAt, PathwayAsAt::getPathway));
-        };
+        });
         view.setTable(pathwayListPresenter.getView());
         view.setTree(pathwayTreePresenter.getView());
         view.getNodeTabBar().addTab(infoTab);
@@ -71,12 +72,6 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
     @Override
     protected void onBind() {
         super.onBind();
-        // The figures come back with the model, so the drawing beside the list is made the same way
-        // as the one in the tab: given rather than counted, and asking for no history of its own.
-        // They carry the time ages are counted back from and the tree the nodes are placed from as
-        // well, so handing over the one object is the whole of setting this drawing up.
-        registerHandler(pathwayListPresenter.getSelectionModel().addSelectionHandler(e ->
-                pathwayListPresenter.withSelectedPathway(showPathway)));
         // Which node is picked out on the drawing is what the panel beside it is about.
         registerHandler(pathwayTreePresenter.getSelectionModel()
                 .addSelectionChangeHandler(e -> showNode()));
