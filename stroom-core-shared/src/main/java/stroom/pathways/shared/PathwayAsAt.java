@@ -22,12 +22,14 @@ import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.util.shared.NullSafe;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +84,8 @@ public class PathwayAsAt {
      * covers every node any described day has, so each of them draws the same set and a step is a
      * change of appearance rather than a new picture.
      *
-     * <p>Its nodes carry only their uuid, name, path, children and use; no constraints and no change figures.
+     * <p>Its nodes carry only their uuid, name, children and use; no path, no constraints and no change
+     * figures.
      */
     @JsonProperty
     private final PathNode layout;
@@ -168,5 +171,39 @@ public class PathwayAsAt {
 
     public List<ChangedNode> getSetChanges() {
         return setChanges;
+    }
+
+    /**
+     * A copy of this in which every node of the pathway and of the layout has its path: its parent's
+     * path followed by its own name.
+     *
+     * @return a copy of this reply with every node's path filled in.
+     */
+    public PathwayAsAt withPaths() {
+        final Pathway pathed = pathway == null
+                ? null
+                : pathway.copy().root(withPaths(pathway.getRoot(), Collections.emptyList())).build();
+        return new PathwayAsAt(pathed,
+                changes,
+                usage,
+                asAt,
+                changeCeiling,
+                usageCeiling,
+                folded,
+                withPaths(layout, Collections.emptyList()),
+                setChanges);
+    }
+
+    private static PathNode withPaths(final PathNode node, final List<String> parentPath) {
+        if (node == null) {
+            return null;
+        }
+        final List<String> path = new ArrayList<>(parentPath);
+        path.add(node.getName());
+        final List<PathNode> children = new ArrayList<>();
+        for (final PathNode child : NullSafe.list(node.getChildren())) {
+            children.add(withPaths(child, path));
+        }
+        return node.copy().nodePath(path).children(children).build();
     }
 }

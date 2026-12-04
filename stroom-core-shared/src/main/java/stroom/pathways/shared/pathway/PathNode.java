@@ -18,6 +18,7 @@ package stroom.pathways.shared.pathway;
 
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.util.shared.AbstractBuilder;
+import stroom.util.shared.NullSafe;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -213,7 +214,7 @@ public class PathNode {
     public String toString() {
         final StringBuilder sb = new StringBuilder();
         int depth = 0;
-        for (final String part : nodePath) {
+        for (final String part : NullSafe.list(nodePath)) {
             for (int i = 0; i < depth * 3; i++) {
                 sb.append(' ');
             }

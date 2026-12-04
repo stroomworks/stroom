@@ -615,23 +615,34 @@ class TestReadingArchivedChanges {
     }
 
     @Test
-    void theFetchedPathwayCarriesNoConstraintsOrChangeFigures() throws IOException {
+    void theFetchedPathwayCarriesNoPathsConstraintsOrChangeFigures() throws IOException {
         apply(withChildren("a", 10, 5, 7));
         apply(withChildren("b", 20, 9, 4));
         final long picked = sets(null, null, false, List.of()).getValues().get(1).getLastSequence();
 
-        for (final FetchPathwayRequest request : List.of(
-                new FetchPathwayRequest(doc.asDocRef(), OPERATION),
-                FetchPathwayRequest.atChange(doc.asDocRef(), OPERATION, null, picked))) {
-            assertThat(nodesOf(service().fetchPathway(request).getPathway().getRoot()))
-                    .as("every node of the drawing is sent without its constraints or change figures")
-                    .hasSizeGreaterThan(1)
-                    .allSatisfy(node -> {
-                        assertThat(node.getConstraints()).isNull();
-                        assertThat(node.getTimesChanged()).isZero();
-                        assertThat(node.getLastChangedTime()).isNull();
-                    });
+        final PathwayAsAt current = service().fetchPathway(new FetchPathwayRequest(doc.asDocRef(), OPERATION));
+        final PathwayAsAt atChange = service().fetchPathway(
+                FetchPathwayRequest.atChange(doc.asDocRef(), OPERATION, null, picked));
+        assertThat(atChange.getLayout()).as("a pathway at a picked change is laid out from a tree").isNotNull();
+
+        assertOutlined(nodesOf(current.getPathway().getRoot()));
+        assertOutlined(nodesOf(atChange.getPathway().getRoot()));
+        assertOutlined(nodesOf(atChange.getLayout()));
+        if (current.getLayout() != null) {
+            assertOutlined(nodesOf(current.getLayout()));
         }
+    }
+
+    private static void assertOutlined(final List<PathNode> nodes) {
+        assertThat(nodes)
+                .as("every node is sent without its path, constraints or change figures")
+                .hasSizeGreaterThan(1)
+                .allSatisfy(node -> {
+                    assertThat(node.getNodePath()).isNull();
+                    assertThat(node.getConstraints()).isNull();
+                    assertThat(node.getTimesChanged()).isZero();
+                    assertThat(node.getLastChangedTime()).isNull();
+                });
     }
 
     @Test

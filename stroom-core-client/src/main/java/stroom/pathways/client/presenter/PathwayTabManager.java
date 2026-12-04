@@ -54,6 +54,7 @@ public class PathwayTabManager {
      *
      * @param first     where a new tab takes its first model from, or null for it to fetch its own.
      *                  Unused where the tab is open already.
+     * @param opened    run once the tab is open and in front, or null.
      * @param onChanged told whenever a change to this pathway's model sent from its tab lands, so a
      *                  list showing it can be brought up to date. Kept only until the tab is closed.
      */
@@ -61,22 +62,26 @@ public class PathwayTabManager {
                      final String name,
                      final boolean readOnly,
                      final Consumer<Consumer<PathwayAsAt>> first,
+                     final Runnable opened,
                      final Runnable onChanged) {
         final String key = key(pathwaysDoc, name);
         final PathwayEditPresenter existing = open.get(key);
-        if (existing != null) {
-            existing.setChangedHandler(onChanged);
-            // Opening a tab that is already open selects it rather than adding a second.
-            contentManager.open(closeHandler(key), existing, existing, existing, p -> existing.onOpened());
-            return;
-        }
-
-        final PathwayEditPresenter presenter = presenterProvider.get();
-        open.put(key, presenter);
+        final PathwayEditPresenter presenter = existing == null
+                ? presenterProvider.get()
+                : existing;
         presenter.setChangedHandler(onChanged);
-        presenter.read(pathwaysDoc, name, readOnly, first);
-        // Told once the tab is open, because that is when there is something laid out to measure.
-        contentManager.open(closeHandler(key), presenter, presenter, presenter, p -> presenter.onOpened());
+        if (existing == null) {
+            open.put(key, presenter);
+            presenter.read(pathwaysDoc, name, readOnly, first);
+        }
+        // Opening a tab that is already open selects it rather than adding a second. Told once the tab
+        // is open, because that is when there is something laid out to measure.
+        contentManager.open(closeHandler(key), presenter, presenter, presenter, p -> {
+            presenter.onOpened();
+            if (opened != null) {
+                opened.run();
+            }
+        });
     }
 
     private CloseContentEvent.Handler closeHandler(final String key) {

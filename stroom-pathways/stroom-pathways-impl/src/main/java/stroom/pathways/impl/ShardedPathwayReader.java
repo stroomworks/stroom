@@ -1488,7 +1488,8 @@ public class ShardedPathwayReader {
     }
 
     /**
-     * The same answer with every node of the pathway outlined: no constraints and no change figures.
+     * The same answer with every node of the pathway outlined: no path, no constraints and no change
+     * figures.
      */
     static PathwayAsAt outlined(final PathwayAsAt asAt) {
         final Pathway pathway = asAt.getPathway();
@@ -1510,7 +1511,6 @@ public class ShardedPathwayReader {
         return PathNode.builder()
                 .uuid(node.getUuid())
                 .name(node.getName())
-                .nodePath(node.getNodePath())
                 .children(NullSafe.list(node.getChildren()).stream()
                         .map(ShardedPathwayReader::outline)
                         .toList())

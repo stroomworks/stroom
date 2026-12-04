@@ -73,8 +73,8 @@ class PathwayViewport {
     private int awayLeft;
     private int awayTop;
     private boolean away;
-    // Centring is held as something wanted rather than done, because a drawing is replaced more than
-    // once as a pathway opens and the request has to outlive the drawing it was made for.
+    // Held until a drawing has been centred, so that one whose panel had no width by the time centring
+    // ran is centred by the next drawing, even one that keeps the reader's place.
     private boolean centreWanted;
     private boolean dragging;
     private boolean dragged;
@@ -237,26 +237,6 @@ class PathwayViewport {
 
     private void reveal() {
         panel.getElement().getStyle().clearVisibility();
-    }
-
-    /**
-     * Puts the drawing back in the middle of a panel that has changed size under it. Where the middle
-     * is has moved and the scroll the drawing was given has not, so it has to be worked out again.
-     */
-    void recentre(final Supplier<Element> centreOn) {
-        centreWanted = true;
-        hide();
-        Scheduler.get().scheduleDeferred(() -> {
-            // Fitted here where the drawing was made before there was anywhere to put it. A tab is
-            // drawn and then opened, so the first attempt has no panel to measure and the asking
-            // outlives it — this is the moment the panel turns up, and the same moment the reader
-            // first sees the drawing.
-            if (fitWanted) {
-                fitOrCentre(centreOn, FIT_ATTEMPTS);
-            } else {
-                centre(centreOn);
-            }
-        });
     }
 
     boolean isDragging() {

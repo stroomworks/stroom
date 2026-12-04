@@ -47,12 +47,14 @@ import stroom.util.shared.ResultPage;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.dropdowntree.client.view.QuickFilterPageView;
 import stroom.widget.dropdowntree.client.view.QuickFilterUiHandlers;
+import stroom.widget.util.client.DoubleClickTester;
 import stroom.widget.util.client.MouseUtil;
 import stroom.widget.util.client.MultiSelectionModelImpl;
 import stroom.widget.util.client.SelectionType;
 
 import com.google.gwt.core.client.GWT;
 import com.google.gwt.user.cellview.client.Column;
+import com.google.gwt.user.client.Timer;
 import com.google.gwt.view.client.Range;
 import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
@@ -85,9 +87,15 @@ public class PathwayListPresenter
     // same pathway.
     private String wantedSelection;
     private boolean fetching;
+    private PathwayAsAt kept;
+    private boolean arrived;
+    private boolean waited;
     private long requests;
     private final List<Consumer<PathwayAsAt>> waiting = new ArrayList<>();
     private List<Consumer<PathwayAsAt>> joining;
+    // Held so the preview's work does not delay the tab that is about to cover it.
+    private boolean tabOpening;
+    private Runnable heldPreview;
     private Consumer<PathwayAsAt> preview;
 
     private String filter;
@@ -321,7 +329,7 @@ public class PathwayListPresenter
                 .method(res -> res.addPathway(new AddPathway(docRef, pathway)))
                 .onSuccess(response -> {
                     refresh();
-                    pathwayTabManager.open(pathwaysDoc, pathway.getName(), readOnly, null, () -> {
+                    pathwayTabManager.open(pathwaysDoc, pathway.getName(), readOnly, null, null, () -> {
                         forget();
                         refresh();
                     });
@@ -334,7 +342,11 @@ public class PathwayListPresenter
     private void onEdit() {
         final PathwaySummary selected = selectionModel.getSelected();
         if (selected != null && pathwaysDoc != null) {
-            pathwayTabManager.open(pathwaysDoc, selected.getName(), readOnly, inFlight(selected.getName()), () -> {
+            final Consumer<Consumer<PathwayAsAt>> first = inFlight(selected.getName());
+            final Runnable opened = first == null
+                    ? null
+                    : holdPreview();
+            pathwayTabManager.open(pathwaysDoc, selected.getName(), readOnly, first, opened, () -> {
                 // The row shows a size and a time that a change to the model has just moved.
                 forget();
                 refresh();
@@ -342,19 +354,45 @@ public class PathwayListPresenter
         }
     }
 
-    // Only a fetch still on its way is shared, so a tab never opens on a reply that had already arrived
-    // before it asked.
+    private Runnable holdPreview() {
+        tabOpening = true;
+        final long request = requests;
+        return () -> {
+            if (request == requests) {
+                tabOpening = false;
+                final Runnable held = heldPreview;
+                heldPreview = null;
+                if (held != null) {
+                    held.run();
+                }
+            }
+        };
+    }
+
+    private void whenOpened(final Runnable tellPreview) {
+        if (tabOpening) {
+            heldPreview = tellPreview;
+        } else {
+            tellPreview.run();
+        }
+    }
+
     private Consumer<Consumer<PathwayAsAt>> inFlight(final String name) {
-        return fetching && name.equals(selectedName)
-                ? joining::add
-                : null;
+        if (!fetching || !name.equals(selectedName)) {
+            return null;
+        }
+        if (arrived) {
+            final PathwayAsAt result = kept;
+            return tab -> tab.accept(result);
+        }
+        return joining::add;
     }
 
     // Fetched afresh each time, including for the row already selected: the drawing colours a node by
     // how long since it last changed, so a model fetched when the reader last looked would come back
-    // older without anything having been learnt about it. Only a fetch still on its way is shared: a
-    // consumer already waiting on it is told once, and a tab opened on the row meanwhile is handed the
-    // same reply.
+    // older without anything having been learnt about it. A fetch is shared until its reply has come
+    // and a double-click's length has passed: a tab opened on the row meanwhile is handed the reply
+    // first, and a consumer already waiting on it is then told once, after that tab has opened.
     private void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
         final String name = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
 
@@ -381,6 +419,15 @@ public class PathwayListPresenter
         // a second fetch for the same name, and the first one landing late must not answer for it.
         requests++;
         final long request = requests;
+        new Timer() {
+            @Override
+            public void run() {
+                if (request == requests) {
+                    waited = true;
+                    settle();
+                }
+            }
+        }.schedule(DoubleClickTester.DOUBLE_CLICK_PERIOD);
 
         restFactory
                 .create(PATHWAYS_RESOURCE)
@@ -390,12 +437,14 @@ public class PathwayListPresenter
                 // model is a bare root and no drawing worth the name.
                 .method(res -> res.fetchPathway(
                         FetchPathwayRequest.over(docRef, name, TimeRanges.TODAY)))
-                .onSuccess(result -> {
-                    if (request == requests) {
-                        fetching = false;
-                        tell(result);
-                    }
+                .onSuccess(reply -> {
+                    final PathwayAsAt result = NullSafe.get(reply, PathwayAsAt::withPaths);
                     joined.forEach(tab -> tab.accept(result));
+                    if (request == requests) {
+                        kept = result;
+                        arrived = true;
+                        settle();
+                    }
                 })
                 .onFailure(new DefaultErrorHandler(this, () -> {
                     if (request == requests) {
@@ -407,6 +456,14 @@ public class PathwayListPresenter
                 }))
                 .taskMonitorFactory(pagerView)
                 .exec();
+    }
+
+    private void settle() {
+        if (arrived && waited) {
+            fetching = false;
+            final PathwayAsAt result = kept;
+            whenOpened(() -> tell(result));
+        }
     }
 
     private void tell(final PathwayAsAt pathway) {
@@ -424,7 +481,12 @@ public class PathwayListPresenter
     private void forget() {
         selectedName = null;
         fetching = false;
+        kept = null;
+        arrived = false;
+        waited = false;
         waiting.clear();
+        tabOpening = false;
+        heldPreview = null;
     }
 
     private void onRemove() {

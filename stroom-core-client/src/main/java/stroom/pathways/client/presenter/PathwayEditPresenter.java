@@ -115,9 +115,11 @@ public class PathwayEditPresenter
     // Told when a change to the model lands, so the list this was opened from can show the new size
     // and time.
     private Runnable changedHandler;
-    // Whether the split between the drawing and the constraints has been set. Once only, so that
-    // reading something else and coming back does not undo wherever the reader dragged it to.
-    private boolean split;
+    // Whether the panels have been given their shares of the tab, which needs them laid out. Once
+    // only, so that reading something else and coming back does not undo wherever the reader dragged
+    // them to. The first model is held until then, so it is drawn against the room it ends up with.
+    private boolean sized;
+    private Runnable heldReply;
     // The span the tab is showing, and what the server sent back for it. One field rather than one
     // per reader, so the toolbar, the tables and the drawing cannot disagree about what is on screen.
     // Held as it was picked: a range is written as expressions, and resolving them happens where the
@@ -1177,11 +1179,11 @@ public class PathwayEditPresenter
         timeRange = wanted;
         final int asked = ++rangesAsked;
         final FetchPathwayRequest request = FetchPathwayRequest.over(docRef, name, wanted);
-        final Consumer<PathwayAsAt> onReply = reply -> {
+        final Consumer<PathwayAsAt> onReply = reply -> whenSized(() -> {
             if (asked == rangesAsked) {
                 show(request, reply);
             }
-        };
+        });
         final Runnable own = () -> fetch(request, onReply);
         askConstraints(request, shownNode());
         if (first == null) {
@@ -1194,6 +1196,23 @@ public class PathwayEditPresenter
                     own.run();
                 }
             });
+        }
+    }
+
+    private void whenSized(final Runnable action) {
+        if (sized) {
+            action.run();
+        } else {
+            heldReply = action;
+        }
+    }
+
+    private void onSized() {
+        sized = true;
+        final Runnable action = heldReply;
+        heldReply = null;
+        if (action != null) {
+            action.run();
         }
     }
 
@@ -1235,7 +1254,7 @@ public class PathwayEditPresenter
         restFactory
                 .create(PATHWAYS_RESOURCE)
                 .method(res -> res.fetchPathway(request))
-                .onSuccess(onSuccess)
+                .onSuccess(reply -> onSuccess.accept(NullSafe.get(reply, PathwayAsAt::withPaths)))
                 .onFailure(new DefaultErrorHandler(this, null))
                 .taskMonitorFactory(this)
                 .exec();
@@ -1312,20 +1331,21 @@ public class PathwayEditPresenter
     }
 
     /**
-     * Told once the tab has been opened. A content tab is shown by being added to a layer rather than
-     * put in a slot, so nothing calls the reveal a presenter would otherwise wait for.
+     * Told each time the tab is opened, and sizes its panels until that has worked once; the first
+     * model is shown once they have a size. A content tab is shown by being added to a layer rather
+     * than put in a slot, so nothing calls the reveal a presenter would otherwise wait for.
      */
     public void onOpened() {
-        if (!split) {
-            split = true;
+        // Retried on each opening, or a tab closed before it was laid out would never show its model.
+        if (!sized) {
             // Three fifths of the height to the model and two to the tables under it. Set before
-            // the width below, so that the drawing is centred against the room it actually ends up
-            // with rather than against a height that is about to change under it.
+            // the width below, so that the model is first drawn against the room it actually ends
+            // up with rather than against a height that is about to change under it.
             getView().setLowerShare(LOWER_SHARE);
             // Three fifths to the drawing, the rest to the constraints. The drawing wants all the
             // room it can have, but a constraint's value is a whole sql statement or a set of names
             // and is worth nothing cut off at the second word.
-            getView().setTreeShare(TREE_SHARE, pathwayTreePresenter::centre);
+            getView().setTreeShare(TREE_SHARE, this::onSized);
         }
     }
 

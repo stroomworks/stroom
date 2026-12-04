@@ -150,8 +150,8 @@ public class PathwaysService {
     }
 
     /**
-     * One learnt pathway as it stood at a moment, for the drawing, with its nodes outlined: no
-     * constraints and no change figures. {@link #fetchConstraints} gives one node's constraints.
+     * One learnt pathway as it stood at a moment, for the drawing, with its nodes outlined: no path,
+     * no constraints and no change figures. {@link #fetchConstraints} gives one node's constraints.
      *
      * @param request the pathway and the moment it is wanted as.
      * @return the outlined pathway, or null where the document holds no pathway of that name.

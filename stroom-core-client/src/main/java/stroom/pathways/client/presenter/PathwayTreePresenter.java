@@ -90,10 +90,11 @@ public class PathwayTreePresenter
     private BiConsumer<PathNode, PopupPosition> nodeMenuHandler;
     private boolean blanked;
     private String wantedSelection;
-    // Whether the drawing was last made against a panel with no size. Put right when the panel has
-    // one, rather than on every showing, so a reader who zoomed in and looked at something else keeps
-    // the drawing where they left it.
-    private boolean drewWhileHidden;
+    // Whether the last drawing asked for was not made, because the panel had no size, which is what a
+    // panel on a tab nobody is looking at measures. Made when the panel has one, rather than on every
+    // showing, so a reader who zoomed in and looked at something else keeps the drawing where they
+    // left it.
+    private boolean skipped;
     private boolean stepping;
 
     private final HTML html;
@@ -151,15 +152,12 @@ public class PathwayTreePresenter
 
     @Override
     protected void onBind() {
-        // A drawing is fitted and placed against the room it has. Made while its panel was off screen
-        // it was fitted against nothing, and the fit is spent, so showing the panel again leaves it
-        // zoomed out and off centre. Watched here rather than waiting to be told: what matters is the
-        // panel having a size, and nothing above knows that better than the panel does — a tab behind
-        // another measures nothing whichever way it came to be hidden.
+        // A drawing asked for while the panel had no size is made once it has one. Watched here rather
+        // than waiting to be told: what matters is the panel having a size, and nothing above knows
+        // that better than the panel does — a tab behind another measures nothing whichever way it
+        // came to be hidden.
         GlobalResizeObserver.addListener(html.getElement(), element -> {
-            if (drewWhileHidden && html.getOffsetWidth() > 0 && html.getOffsetHeight() > 0) {
-                drewWhileHidden = false;
-                viewport.fitOnNextDraw();
+            if (skipped && sized()) {
                 refresh(false);
             }
         });
@@ -321,13 +319,6 @@ public class PathwayTreePresenter
     }
 
     /**
-     * Puts the drawing back in the middle, for a panel that has changed size around it.
-     */
-    public void centre() {
-        viewport.recentre(this::rootElement);
-    }
-
-    /**
      * The node at this path in the model on show, or null where the model on show holds none there.
      */
     public PathNode findNode(final List<String> path) {
@@ -386,7 +377,6 @@ public class PathwayTreePresenter
         final boolean nothingSelected = selectedNode == null && wantedSelection == null;
 
         this.pathway = pathway;
-        selectionModel.clear();
         refresh(samePathway);
         if (!samePathway || nothingSelected) {
             // The root is the one node every model has, and what the whole pathway is named after, so
@@ -506,8 +496,9 @@ public class PathwayTreePresenter
     private void selectRoot() {
         final PathNode root = NullSafe.get(pathway, Pathway::getRoot);
         if (root != null) {
-            if (waiting()) {
-                // Nothing is drawn, so nothing is picked out. Remembered, and done once there is.
+            if (waiting() || skipped) {
+                // Nothing of this model is drawn, so nothing is picked out. Remembered, and done once
+                // there is.
                 wantedSelection = spot(root);
             } else {
                 reselect(spot(root));
@@ -537,15 +528,19 @@ public class PathwayTreePresenter
                 : pathNode.getUuid();
     }
 
-    // Draws the whole thing. Only a new pathway needs this; selecting a node does not.
+    // Draws the whole thing, or nothing until there are figures to draw it from and a panel with a
+    // size to draw it in. Only a new pathway needs this; selecting a node does not.
     private void refresh(final boolean keepScroll) {
         // Where what was selected is drawn, so it can be picked out again once the drawing has been
         // rebuilt. Kept here rather than at each place that redraws: a spot is found by path, so the
         // same spot is picked out whichever node of that name stands there, and a redraw that forgot
         // to put the selection back would leave the node marked in one place and not in the other.
-        final String was = selectedNode == null
-                ? null
-                : spot(selectedNode);
+        // With nothing selected, whatever was already waiting to be picked out is kept: a second
+        // drawing asked for before the first was made has nothing on show to remember, and taking
+        // that as the answer would forget the node the first one asked for.
+        if (selectedNode != null) {
+            wantedSelection = spot(selectedNode);
+        }
         selectedNode = null;
         nodeMap.clear();
         selectedElement = null;
@@ -562,34 +557,65 @@ public class PathwayTreePresenter
         if (waiting()) {
             html.setHTML(SafeHtmlUtils.EMPTY_SAFE_HTML);
             blanked = true;
-            // Whatever was on show, or else whatever was already waiting to be picked out. A second
-            // drawing made before the first has anything to draw has nothing on show to remember, and
-            // taking that as the answer would forget the node the first one asked for.
-            if (was != null) {
-                wantedSelection = was;
-            }
             selectionModel.clear();
             return;
         }
 
-        // Whatever the caller says, a drawing that follows an empty panel is the first one made of
-        // this model, so it opens where a first drawing opens rather than where the last one of some
-        // other model was left.
-        final boolean keep = keepScroll && !blanked;
-        blanked = false;
+        // The selection is left alone so that nothing listening to it is told of a change.
+        if (!sized()) {
+            skipped = true;
+            viewport.fitOnNextDraw();
+            return;
+        }
 
-        // Either what was on show a moment ago, or what was asked for while there was nothing to
-        // show it on.
-        final String restore = was != null
-                ? was
-                : wantedSelection;
+        // Whatever the caller says, after an emptied panel or a drawing not made, what is on the
+        // screen is not the drawing before this one, so this opens where a first drawing opens
+        // rather than where the last one shown was left.
+        final boolean keep = keepScroll && !blanked && !skipped;
+        blanked = false;
+        skipped = false;
+
+        // Either what was on show a moment ago, kept at the top, or what was asked for while there was
+        // nothing to show it on.
+        final String restore = wantedSelection;
         wantedSelection = null;
 
         // Worked out before the drawing is built as well as after it: the drawing is made faint
         // around the nodes a path ran, and then they are marked on it.
         final Map<String, List<Integer>> wanted = wanted();
+        final RenderRequest request = request(wanted);
 
-        final RenderRequest request = new RenderRequest(pathway, layout,
+        // Changed in place where the drawing on the screen is of the same model laid out the same
+        // way, which is what stepping through the history is: only how large each node is, what
+        // colour it is and whether it is there yet moves between one step and the next. Rebuilding it
+        // every step throws away the element the reader scrolled, so the scroll and the scale have to
+        // be taken off and put back, and every animation starts again — which is what makes a replay
+        // hard to watch. The renderer says whether it managed it; anything else falls through to
+        // building the lot, which is always right.
+        final boolean changedInPlace = keep && renderer.update(html.getElement(), request);
+        if (!changedInPlace) {
+            // The element that scrolls is the one being rebuilt below, so where it had got to has to
+            // be taken off it first and put back on the one that replaces it.
+            viewport.beforeDraw();
+            html.setHTML(renderer.render(request));
+            viewport.afterDraw(keep, this::rootElement);
+        }
+        selectionModel.clear();
+        reselect(restore);
+        if (!wanted.isEmpty()) {
+            if (changedInPlace) {
+                // Asked for and thrown away. Changing a node in place takes its marking off and the
+                // marking below puts it straight back, and a run that was never settled in between is
+                // a run the browser carries on rather than starts again — so the one thing a replay
+                // has to show, which node moved this time, would never be seen after the first step.
+                html.getElement().getOffsetWidth();
+            }
+            mark(html.getElement(), wanted, runStarts, holds, highlightClass(), pulse(), stagger());
+        }
+    }
+
+    private RenderRequest request(final Map<String, List<Integer>> wanted) {
+        return new RenderRequest(pathway, layout,
                 figures.getChanges(),
                 figures.getUsage(),
                 // The moment the server answered for, never the clock here - see setFigures.
@@ -603,40 +629,10 @@ public class PathwayTreePresenter
                         ? wanted.keySet()
                         : Collections.emptySet(),
                 viewport.scale());
+    }
 
-        // Changed in place where the drawing on the screen is of the same model laid out the same
-        // way, which is what stepping through the history is: only how large each node is, what
-        // colour it is and whether it is there yet moves between one step and the next. Rebuilding it
-        // every step throws away the element the reader scrolled, so the scroll and the scale have to
-        // be taken off and put back, and every animation starts again — which is what makes a replay
-        // hard to watch. The renderer says whether it managed it; anything else falls through to
-        // building the lot, which is always right.
-        if (html.getOffsetWidth() <= 0 || html.getOffsetHeight() <= 0) {
-            // Fitted and placed against a panel with no size, which is what a panel on a tab nobody
-            // is looking at measures. Noted so it can be made again once there is something to
-            // measure.
-            drewWhileHidden = true;
-        }
-
-        final boolean changedInPlace = keep && renderer.update(html.getElement(), request);
-        if (!changedInPlace) {
-            // The element that scrolls is the one being rebuilt below, so where it had got to has to
-            // be taken off it first and put back on the one that replaces it.
-            viewport.beforeDraw();
-            html.setHTML(renderer.render(request));
-            viewport.afterDraw(keep, this::rootElement);
-        }
-        reselect(restore);
-        if (!wanted.isEmpty()) {
-            if (changedInPlace) {
-                // Asked for and thrown away. Changing a node in place takes its marking off and the
-                // marking below puts it straight back, and a run that was never settled in between is
-                // a run the browser carries on rather than starts again — so the one thing a replay
-                // has to show, which node moved this time, would never be seen after the first step.
-                html.getElement().getOffsetWidth();
-            }
-            mark(html.getElement(), wanted, runStarts, holds, highlightClass(), pulse(), stagger());
-        }
+    private boolean sized() {
+        return html.getOffsetWidth() > 0 && html.getOffsetHeight() > 0;
     }
 
     // The most any one node has been used, over the model as it stands rather than the part on show,
@@ -652,17 +648,8 @@ public class PathwayTreePresenter
         return most;
     }
 
-    /**
-     * Puts the middle of the drawing in the middle of the view.
-     *
-     * <p>Deferred, because the panel has no width in the turn the drawing is put on the page, and
-     * centring against a width of nothing puts the middle of the drawing against the left edge.
-     *
-     * <p>Held as something wanted rather than done to one element, because opening a pathway draws it
-     * three times — once for the model, again when its changes arrive, and again when the readings do
-     * — and the drawing is rebuilt each time. Pinned to the element it was asked for, it would fire
-     * against one already thrown away, which is why the middle was only sometimes found.
-     */
+    // What a new drawing is centred on. Looked up when centring runs rather than when the drawing is
+    // made, because centring waits for the browser to lay the drawing out and it may be replaced first.
     private Element rootElement() {
         final PathNode root = layout == null
                 ? NullSafe.get(pathway, Pathway::getRoot)
