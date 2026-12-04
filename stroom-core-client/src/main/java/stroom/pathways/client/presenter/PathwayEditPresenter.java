@@ -137,6 +137,7 @@ public class PathwayEditPresenter
     private List<String> constraintsPath;
     private Map<String, Constraint> constraints;
     private int constraintsAsked;
+    private List<String> listedPath;
     private final TimeRangeSelector timeRangeSelector = new TimeRangeSelector();
     private final PathwayTreePresenter pathwayTreePresenter;
     private final ConstraintListPresenter constraintListPresenter;
@@ -841,7 +842,8 @@ public class PathwayEditPresenter
         stopButton.setVisible(stepper.isRunning());
     }
 
-    // The model as it stood at the change being looked at, or as it stands now where none is.
+    // The model as it stood at the change being looked at, or as it stands now where none is, and the
+    // constraints of the node picked out on it.
     private void showModel() {
         if (pathway == null) {
             return;
@@ -879,10 +881,11 @@ public class PathwayEditPresenter
                 : shown);
 
         // Which of a node's constraints the change being looked at moved is marked in the table beside
-        // the drawing, and there may no longer be a change being looked at. Whichever way this went,
-        // asked for rather than waited for: the node picked out has not moved, so the selection that
-        // usually brings this on says nothing.
-        showConstraints();
+        // the drawing, and there may no longer be a change being looked at. Shown straight after the
+        // read, which has already picked the node out again, so the table changes with the drawing
+        // rather than a moment after it; and asked for rather than waited for, because a node that
+        // has not moved brings no selection event.
+        showSettledConstraints();
     }
 
     // Nothing for the creating set, whose nodes were learnt rather than changed.
@@ -1054,13 +1057,13 @@ public class PathwayEditPresenter
     // node out again, and the selection model treats that as no change and says nothing, so this has to
     // be asked for rather than waited for.
     /**
-     * Shows what is known about the node picked out on the drawing, once the picking has settled.
+     * Shows what is known about the node picked out on the drawing, once a change to the tree's
+     * selection has settled.
      *
      * <p>Deferred and folded into one, because reading a pathway clears the selection and then picks
-     * its root, which arrives here as two changes in a row — three where the read itself asks as well.
-     * Acting on each empties both panels and fills them again, and a table that empties is shorter
-     * than one that does not, so what sits under it jumps for a state that never lasted long enough
-     * to read.
+     * its root, which arrives here as two changes in a row. Acting on each empties both panels and
+     * fills them again, and a table that empties is shorter than one that does not, so what sits
+     * under it jumps for a state that never lasted long enough to read.
      */
     private void showConstraints() {
         if (nodePending) {
@@ -1087,11 +1090,10 @@ public class PathwayEditPresenter
         nodeInfoPresenter.setData(node,
                 pathwayTreePresenter.getChange(node),
                 pathwayTreePresenter.getUsage(node));
-        if (askedFor(pathOf(node))) {
-            showHeld(node);
-        } else {
+        if (!askedFor(pathOf(node))) {
             askConstraints(drawnRequest, node);
         }
+        showHeld(node);
     }
 
     private boolean askedFor(final List<String> path) {
@@ -1103,7 +1105,6 @@ public class PathwayEditPresenter
         constraintsRequest = request;
         constraintsPath = pathOf(node);
         constraints = null;
-        showHeld(node);
         fetchConstraints(request, node, reply -> {
             if (asked == constraintsAsked) {
                 constraints = reply;
@@ -1114,8 +1115,13 @@ public class PathwayEditPresenter
 
     private void showHeld(final PathNode node) {
         final List<String> path = pathOf(node);
+        final boolean held = askedFor(path);
+        if (!held && Objects.equals(path, listedPath)) {
+            return;
+        }
+        listedPath = path;
         constraintListPresenter.setData(node,
-                askedFor(path)
+                held
                         ? constraints
                         : null,
                 readOnly,
