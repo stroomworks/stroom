@@ -847,7 +847,6 @@ public class PathwayEditPresenter
     // The model as it stood at the change being looked at, or as it stands now where none is, and the
     // constraints of the node picked out on it.
     private void showModel() {
-        timing("showModel start");
         if (pathway == null) {
             return;
         }
@@ -879,21 +878,16 @@ public class PathwayEditPresenter
         // learner is still running, so a copy kept from when the tab was opened misses whatever has
         // been learnt since, and a node missing from the layout is never drawn at all.
         pathwayTreePresenter.setFigures(asAt);
-        timing("setFigures done");
-        timing("tree read start");
         pathwayTreePresenter.read(NullSafe.get(shown, Pathway::getRoot) == null
                 ? null
                 : shown);
-        timing("tree read end");
 
         // Which of a node's constraints the change being looked at moved is marked in the table beside
         // the drawing, and there may no longer be a change being looked at. Shown straight after the
         // read, which has already picked the node out again, so the table changes with the drawing
         // rather than a moment after it; and asked for rather than waited for, because a node that
         // has not moved brings no selection event.
-        timing("settled constraints start");
         showSettledConstraints();
-        timing("showModel end");
     }
 
     // Nothing for the creating set, whose nodes were learnt rather than changed.
@@ -1196,10 +1190,8 @@ public class PathwayEditPresenter
             own.run();
         } else {
             first.accept(reply -> {
-                timing("editor joined reply received");
                 if (reply != null) {
                     onReply.accept(reply);
-                    timing("editor joined reply handled");
                 } else if (asked == rangesAsked) {
                     own.run();
                 }
@@ -1262,12 +1254,7 @@ public class PathwayEditPresenter
         restFactory
                 .create(PATHWAYS_RESOURCE)
                 .method(res -> res.fetchPathway(request))
-                .onSuccess(reply -> {
-                    timing("editor reply received");
-                    final PathwayAsAt withPaths = NullSafe.get(reply, PathwayAsAt::withPaths);
-                    timing("editor paths rebuilt");
-                    onSuccess.accept(withPaths);
-                })
+                .onSuccess(reply -> onSuccess.accept(NullSafe.get(reply, PathwayAsAt::withPaths)))
                 .onFailure(new DefaultErrorHandler(this, null))
                 .taskMonitorFactory(this)
                 .exec();
@@ -1306,7 +1293,6 @@ public class PathwayEditPresenter
     }
 
     private void show(final FetchPathwayRequest request, final PathwayAsAt asAt) {
-        timing("show start");
         this.asAtRequest = request;
         this.asAt = asAt;
         this.rangeRequest = request;
@@ -1326,18 +1312,14 @@ public class PathwayEditPresenter
         final List<String> sources = NullSafe.get(pathway.getPaths(), Paths::getSources);
         pathListPresenter.setSources(sources);
         mutationListPresenter.setSources(sources);
-        timing("sources set");
 
         // The paths arrive on the pathway itself, so they are on show as soon as it is opened.
         pathListPresenter.setData(pathway);
-        timing("path list set");
 
         showPlayButtons();
-        timing("play buttons");
 
         mutationListPresenter.read(docRef, pathway.getName(), timeRange, () ->
                 showAtPosition(mutationListPresenter.getSelectedTime(), mutationListPresenter.getSelectedSequence()));
-        timing("mutation read returned");
     }
 
     /**

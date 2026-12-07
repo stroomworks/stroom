@@ -253,7 +253,6 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
      *                  request fails.
      */
     public void read(final DocRef docRef, final String name, final TimeRange timeRange, final Runnable placed) {
-        timing("mutation read entry");
         final boolean samePathway = Objects.equals(this.docRef, docRef) && Objects.equals(this.name, name);
         final boolean sameRange = samePathway && Objects.equals(this.timeRange, timeRange);
         this.docRef = docRef;
@@ -278,14 +277,10 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
 
         placing = true;
         this.placed = placed;
-        timing("fetchAround start");
         fetchAround(kept, () -> {
         });
-        timing("fetchAround end");
         if (kept == null) {
-            timing("mutation runPlaced start");
             runPlaced();
-            timing("mutation runPlaced end");
         }
     }
 

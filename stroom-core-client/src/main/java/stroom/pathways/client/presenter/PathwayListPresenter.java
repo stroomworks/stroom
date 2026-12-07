@@ -438,17 +438,13 @@ public class PathwayListPresenter
                 .method(res -> res.fetchPathway(
                         FetchPathwayRequest.over(docRef, name, TimeRanges.TODAY)))
                 .onSuccess(reply -> {
-                    timing("list reply received");
                     final PathwayAsAt result = NullSafe.get(reply, PathwayAsAt::withPaths);
-                    timing("list paths rebuilt");
                     joined.forEach(tab -> tab.accept(result));
-                    timing("list tabs told");
                     if (request == requests) {
                         kept = result;
                         arrived = true;
                         settle();
                     }
-                    timing("list onSuccess end");
                 })
                 .onFailure(new DefaultErrorHandler(this, () -> {
                     if (request == requests) {

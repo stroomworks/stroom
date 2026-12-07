@@ -393,18 +393,8 @@ class PathwayGraphRenderer {
         // is not scaled along with it when the view is zoomed.
         appendKey(hb, request.isLegendVisible());
         appendZoom(hb);
-        final SafeHtml html = hb.toSafeHtml();
-        timing("assemble done");
-        return html;
+        return hb.toSafeHtml();
     }
-
-    private static void timing(final String label) {
-        Console.info("T " + Math.round(now()) + " " + label);
-    }
-
-    private static native double now() /*-{
-        return $wnd.performance.now();
-    }-*/;
 
     /**
      * Brings a drawing already on the screen up to date rather than building it again, and says
@@ -423,7 +413,6 @@ class PathwayGraphRenderer {
      * cannot find what it expects. The caller then builds the whole thing, which is always correct.
      */
     public boolean update(final Element element, final RenderRequest request) {
-        timing("renderer update start");
         final PathNode root = layoutRoot(request);
         if (root == null || element == null) {
             return false;
@@ -491,7 +480,6 @@ class PathwayGraphRenderer {
         });
 
         move(onScreen, curves, stood);
-        timing("renderer update end");
         return true;
     }
 
@@ -815,7 +803,6 @@ class PathwayGraphRenderer {
         final PathNode shown = NullSafe.get(request.getPathway(), Pathway::getRoot);
         final Map<List<String>, PathNode> shownNodes = new HashMap<>();
         collect(shown, shownNodes);
-        timing("collect done");
         onPath = NullSafe.set(request.getOnPath());
 
         final Map<String, NodeChange> changes = request.getChanges();
@@ -824,9 +811,7 @@ class PathwayGraphRenderer {
         final Map<String, Point> places = new HashMap<>();
         final Map<String, Integer> leaves = new HashMap<>();
         leaves(root, shownNodes, leaves);
-        timing("leaves done");
         place(root, 0, 0, 2 * Math.PI, places, 0, leaves);
-        timing("place done");
 
         // Only part of the outermost ring is ever occupied — a branch that goes deep reaches it, the
         // rest stop short — so a canvas sized to the ring is mostly empty. Measured to what was
@@ -855,7 +840,6 @@ class PathwayGraphRenderer {
         draw(root, places, edges, markers,
                 new Scale(request.getChangeCeiling(), request.getUsageCeiling()),
                 request.getAsAt(), changes, shownNodes, usage);
-        timing("draw done");
 
         // The gradients come before the lines that point at them.
         final HtmlBuilder inner = new HtmlBuilder();
