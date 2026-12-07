@@ -47,7 +47,6 @@ import stroom.query.api.TimeRanges;
 import stroom.query.client.view.TimeRangeSelector;
 import stroom.svg.client.SvgPresets;
 import stroom.svg.shared.SvgImage;
-import stroom.util.client.Console;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.customdatebox.client.ClientDateUtil;
@@ -1273,14 +1272,6 @@ public class PathwayEditPresenter
                 .taskMonitorFactory(this)
                 .exec();
     }
-
-    private static void timing(final String label) {
-        Console.info("T " + Math.round(now()) + " " + label);
-    }
-
-    private static native double now() /*-{
-        return $wnd.performance.now();
-    }-*/;
 
     private void fetchConstraints(final FetchPathwayRequest request,
                                   final PathNode node,

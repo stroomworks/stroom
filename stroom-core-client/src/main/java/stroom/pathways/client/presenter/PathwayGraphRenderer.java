@@ -21,7 +21,6 @@ import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
-import stroom.util.client.Console;
 import stroom.util.shared.NullSafe;
 import stroom.widget.htree.client.treelayout.Point;
 import stroom.widget.util.client.HtmlBuilder;

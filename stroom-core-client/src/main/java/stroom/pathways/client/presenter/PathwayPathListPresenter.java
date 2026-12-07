@@ -31,7 +31,6 @@ import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.svg.shared.SvgImage;
-import stroom.util.client.Console;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.InlineSvgToggleButton;

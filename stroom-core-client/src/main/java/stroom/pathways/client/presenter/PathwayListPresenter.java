@@ -40,7 +40,6 @@ import stroom.pathways.shared.pathway.Pathway;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.query.api.TimeRanges;
 import stroom.svg.client.SvgPresets;
-import stroom.util.client.Console;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.ModelStringUtil;
 import stroom.util.shared.NullSafe;
@@ -462,14 +461,6 @@ public class PathwayListPresenter
                 .taskMonitorFactory(pagerView)
                 .exec();
     }
-
-    private static void timing(final String label) {
-        Console.info("T " + Math.round(now()) + " " + label);
-    }
-
-    private static native double now() /*-{
-        return $wnd.performance.now();
-    }-*/;
 
     private void settle() {
         if (arrived && waited) {

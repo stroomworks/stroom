@@ -45,7 +45,6 @@ import stroom.preferences.client.DateTimeFormatter;
 import stroom.query.api.TimeRange;
 import stroom.svg.client.SvgPresets;
 import stroom.svg.shared.SvgImage;
-import stroom.util.client.Console;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.Expander;
 import stroom.util.shared.NullSafe;
@@ -289,14 +288,6 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
             timing("mutation runPlaced end");
         }
     }
-
-    private static void timing(final String label) {
-        Console.info("T " + Math.round(now()) + " " + label);
-    }
-
-    private static native double now() /*-{
-        return $wnd.performance.now();
-    }-*/;
 
     // Run from the last window reply after a read, since a toggle or filter change can replace its request.
     private void place() {
