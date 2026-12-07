@@ -815,6 +815,11 @@
     text-align: right;
 }
 
+/* Not laid out at all while the drawing is zoomed out too far to read them. */
+.pathway-graph--unnamed .pathway-graph-label {
+    display: none;
+}
+
 /* The drawing is scaled by the view rather than drawn again at a new size. Scaling does not change
  * what a thing takes up, so the box around it carries the scaled size and the scrollbars follow it. */
 .pathway-graph-canvas {

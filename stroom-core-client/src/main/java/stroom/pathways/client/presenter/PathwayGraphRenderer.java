@@ -21,6 +21,7 @@ import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.util.client.Console;
 import stroom.util.shared.NullSafe;
 import stroom.widget.htree.client.treelayout.Point;
 import stroom.widget.util.client.HtmlBuilder;
@@ -144,6 +145,10 @@ class PathwayGraphRenderer {
      * let up as a walk passes, and whatever tells it when has to know what to look for.
      */
     static final String LABEL_CLASS = "pathway-graph-label";
+    private static final String UNNAMED_CLASS = "pathway-graph--unnamed";
+    // What the names inherit from the stylesheet's div rule at the smallest font setting.
+    private static final double LABEL_PX = 13;
+    private static final double READABLE_PX = 7;
 
     // What a line the model draws is called. Written when the drawing is built and looked for when
     // one already on the screen is brought up to date, which is how the lines the model draws are
@@ -175,10 +180,36 @@ class PathwayGraphRenderer {
     }
 
     /**
-     * Brings the drawing up to date with how far it is being scaled, without drawing it again: a line
-     * thinner than a pixel is drawn faint rather than thin, and vanishes in stretches.
+     * Brings the drawing up to date with how far it is being scaled, without drawing it again: names
+     * too small to read are hidden, and lines are kept at least a pixel wide on the screen.
+     *
+     * @param element the panel the drawing is in.
+     * @param zoom    how far the drawing is being scaled.
      */
     public void rescale(final Element element, final double zoom) {
+        names(element, zoom);
+        lines(element, zoom);
+    }
+
+    private void names(final Element element, final double zoom) {
+        final boolean readable = zoom * LABEL_PX >= READABLE_PX;
+        if (readable == named || element == null) {
+            return;
+        }
+        final Element graph = byClass(element, "pathway-graph");
+        if (graph == null) {
+            return;
+        }
+        named = readable;
+        if (readable) {
+            graph.removeClassName(UNNAMED_CLASS);
+        } else {
+            graph.addClassName(UNNAMED_CLASS);
+        }
+    }
+
+    // A line thinner than a pixel is drawn faint rather than thin, and vanishes in stretches.
+    private void lines(final Element element, final double zoom) {
         final int was = minEdge;
         minEdge = minEdge(zoom);
         if (minEdge == was || element == null) {
@@ -262,6 +293,7 @@ class PathwayGraphRenderer {
     // The thinnest a line may be drawn at the scale the drawing is being shown at. Kept because the
     // scale changes without the drawing being made again.
     private int minEdge = MIN_EDGE;
+    private boolean named;
 
     private record Appearance(String className,
                               String style,
@@ -334,6 +366,7 @@ class PathwayGraphRenderer {
         drawnSize = painted.size();
         drawnLegend = request.isLegendVisible();
         drawnVeiled = !NullSafe.set(request.getOnPath()).isEmpty();
+        named = false;
 
         final HtmlBuilder canvas = new HtmlBuilder();
         canvas.div(d -> d.append(painted.curves()), Attribute.className("pathway-curves"));
@@ -356,13 +389,23 @@ class PathwayGraphRenderer {
         hb.div(d -> d.div(inner -> inner.append(scaled.toSafeHtml()),
                         Attribute.className("pathway-graph-sizer"),
                         Attribute.style(painted.size().style())),
-                Attribute.className("pathway pathway-graph"));
+                Attribute.className("pathway pathway-graph " + UNNAMED_CLASS));
         // Beside the drawing rather than inside it, so it stays put while the drawing is scrolled and
         // is not scaled along with it when the view is zoomed.
         appendKey(hb, request.isLegendVisible());
         appendZoom(hb);
-        return hb.toSafeHtml();
+        final SafeHtml html = hb.toSafeHtml();
+        timing("assemble done");
+        return html;
     }
+
+    private static void timing(final String label) {
+        Console.info("T " + Math.round(now()) + " " + label);
+    }
+
+    private static native double now() /*-{
+        return $wnd.performance.now();
+    }-*/;
 
     /**
      * Brings a drawing already on the screen up to date rather than building it again, and says
@@ -381,6 +424,7 @@ class PathwayGraphRenderer {
      * cannot find what it expects. The caller then builds the whole thing, which is always correct.
      */
     public boolean update(final Element element, final RenderRequest request) {
+        timing("renderer update start");
         final PathNode root = layoutRoot(request);
         if (root == null || element == null) {
             return false;
@@ -448,6 +492,7 @@ class PathwayGraphRenderer {
         });
 
         move(onScreen, curves, stood);
+        timing("renderer update end");
         return true;
     }
 
@@ -771,6 +816,7 @@ class PathwayGraphRenderer {
         final PathNode shown = NullSafe.get(request.getPathway(), Pathway::getRoot);
         final Map<List<String>, PathNode> shownNodes = new HashMap<>();
         collect(shown, shownNodes);
+        timing("collect done");
         onPath = NullSafe.set(request.getOnPath());
 
         final Map<String, NodeChange> changes = request.getChanges();
@@ -779,7 +825,9 @@ class PathwayGraphRenderer {
         final Map<String, Point> places = new HashMap<>();
         final Map<String, Integer> leaves = new HashMap<>();
         leaves(root, shownNodes, leaves);
+        timing("leaves done");
         place(root, 0, 0, 2 * Math.PI, places, 0, leaves);
+        timing("place done");
 
         // Only part of the outermost ring is ever occupied — a branch that goes deep reaches it, the
         // rest stop short — so a canvas sized to the ring is mostly empty. Measured to what was
@@ -808,6 +856,7 @@ class PathwayGraphRenderer {
         draw(root, places, edges, markers,
                 new Scale(request.getChangeCeiling(), request.getUsageCeiling()),
                 request.getAsAt(), changes, shownNodes, usage);
+        timing("draw done");
 
         // The gradients come before the lines that point at them.
         final HtmlBuilder inner = new HtmlBuilder();

@@ -198,32 +198,29 @@ class PathwayViewport {
      */
     void afterDraw(final boolean keepScroll,
                    final Supplier<Element> centreOn) {
+        final Element scroller = scroller();
+        if (scroller != null && !keepScroll) {
+            centreWanted = true;
+        }
+        if (centreWanted && fitWanted) {
+            hide();
+            // The held zoom is not applied first: at zoom 1 it would show every name before the fit.
+            // The asking is not cleared here: a drawing made before there is a panel to put it in
+            // cannot be fitted yet, and what wants fitting has to outlive the attempt that could not.
+            fitOrCentre(centreOn, FIT_ATTEMPTS);
+            return;
+        }
+
         // Before the scroll is touched: the scrollbars only reach the scaled size once the box
         // carrying it has been resized.
         applyZoom();
-
-        final Element scroller = scroller();
-        if (scroller != null) {
-            if (keepScroll) {
-                scroller.setScrollLeft(scrollLeft);
-                scroller.setScrollTop(scrollTop);
-            } else {
-                centreWanted = true;
-            }
+        if (scroller != null && keepScroll) {
+            scroller.setScrollLeft(scrollLeft);
+            scroller.setScrollTop(scrollTop);
         }
         if (centreWanted) {
             hide();
-            // Fitted where that was asked for, centred otherwise. The asking is not cleared here: a
-            // drawing made before there is a panel to put it in cannot be fitted yet, and what wants
-            // fitting has to outlive the attempt that could not.
-            final boolean fit = fitWanted;
-            Scheduler.get().scheduleDeferred(() -> {
-                if (fit) {
-                    fitOrCentre(centreOn, FIT_ATTEMPTS);
-                } else {
-                    centre(centreOn);
-                }
-            });
+            Scheduler.get().scheduleDeferred(() -> centre(centreOn));
         }
     }
 
@@ -490,6 +487,7 @@ class PathwayViewport {
             Scheduler.get().scheduleDeferred(() -> fitOrCentre(centreOn, attemptsLeft - 1));
             return;
         }
+        applyZoom();
         centre(centreOn);
     }
 

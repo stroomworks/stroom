@@ -31,6 +31,7 @@ import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.svg.shared.SvgImage;
+import stroom.util.client.Console;
 import stroom.util.client.DataGridUtil;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.InlineSvgToggleButton;
@@ -488,6 +489,8 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
      * gives above.
      */
     public void setData(final Pathway pathway) {
+        timing("path list setData start rows="
+               + NullSafe.size(NullSafe.get(pathway, Pathway::getPaths, Paths::getPaths)));
         // The same pathway again is a refresh or a new range, and its nodes keep their uuids. The node
         // the table is narrowed to is kept, and the narrowing with it, where the model still has that
         // node: the drawing still has it picked out, so it has no change to report and would never
@@ -523,6 +526,7 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         if (paths == null) {
             rows = Collections.emptyList();
             show();
+            timing("path list setData end rows=0");
             return;
         }
 
@@ -536,7 +540,16 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         if (keptFilter != Filter.OFF) {
             setFilter(keptFilter);
         }
+        timing("path list setData end rows=" + rows.size());
     }
+
+    private static void timing(final String label) {
+        Console.info("T " + Math.round(now()) + " " + label);
+    }
+
+    private static native double now() /*-{
+        return $wnd.performance.now();
+    }-*/;
 
     private static boolean contains(final PathNode node, final String uuid) {
         if (node == null || uuid == null) {

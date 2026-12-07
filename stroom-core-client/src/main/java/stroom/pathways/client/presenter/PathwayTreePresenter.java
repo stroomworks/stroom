@@ -25,6 +25,7 @@ import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.svg.client.Preset;
+import stroom.util.client.Console;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.popup.client.presenter.PopupPosition;
@@ -38,6 +39,7 @@ import com.google.gwt.dom.client.NodeList;
 import com.google.gwt.dom.client.Style;
 import com.google.gwt.dom.client.Style.Position;
 import com.google.gwt.event.dom.client.ContextMenuEvent;
+import com.google.gwt.safehtml.shared.SafeHtml;
 import com.google.gwt.safehtml.shared.SafeHtmlUtils;
 import com.google.gwt.user.client.ui.HTML;
 import com.google.gwt.user.client.ui.Widget;
@@ -358,6 +360,7 @@ public class PathwayTreePresenter
     }
 
     public void read(final Pathway pathway) {
+        timing("read entry");
         // Reading the same pathway again is the model being wound back, and the reader is looking at
         // the same tree, so it stays where they left it. A different pathway starts at the top.
         final boolean samePathway = this.pathway != null
@@ -548,6 +551,7 @@ public class PathwayTreePresenter
         if (pathway != null && pathway.getRoot() != null) {
             addNode(pathway.getRoot());
         }
+        timing("refresh start nodes=" + nodeMap.size());
 
         // A drawing that says how much each node has changed cannot be made before that is known.
         // Drawn anyway, every node would appear at its smallest and in the colour of never having
@@ -558,6 +562,7 @@ public class PathwayTreePresenter
             html.setHTML(SafeHtmlUtils.EMPTY_SAFE_HTML);
             blanked = true;
             selectionModel.clear();
+            timing("refresh skipped waiting for figures");
             return;
         }
 
@@ -565,6 +570,7 @@ public class PathwayTreePresenter
         if (!sized()) {
             skipped = true;
             viewport.fitOnNextDraw();
+            timing("refresh skipped panel with no size");
             return;
         }
 
@@ -584,6 +590,7 @@ public class PathwayTreePresenter
         // around the nodes a path ran, and then they are marked on it.
         final Map<String, List<Integer>> wanted = wanted();
         final RenderRequest request = request(wanted);
+        timing("request built");
 
         // Changed in place where the drawing on the screen is of the same model laid out the same
         // way, which is what stepping through the history is: only how large each node is, what
@@ -592,16 +599,23 @@ public class PathwayTreePresenter
         // be taken off and put back, and every animation starts again — which is what makes a replay
         // hard to watch. The renderer says whether it managed it; anything else falls through to
         // building the lot, which is always right.
+        timing("update start");
         final boolean changedInPlace = keep && renderer.update(html.getElement(), request);
+        timing("update end inPlace=" + changedInPlace);
         if (!changedInPlace) {
             // The element that scrolls is the one being rebuilt below, so where it had got to has to
             // be taken off it first and put back on the one that replaces it.
             viewport.beforeDraw();
-            html.setHTML(renderer.render(request));
+            final SafeHtml built = renderer.render(request);
+            timing("render built chars=" + built.asString().length());
+            html.setHTML(built);
+            timing("setHTML done");
             viewport.afterDraw(keep, this::rootElement);
+            timing("afterDraw done");
         }
         selectionModel.clear();
         reselect(restore);
+        timing("reselect done");
         if (!wanted.isEmpty()) {
             if (changedInPlace) {
                 // Asked for and thrown away. Changing a node in place takes its marking off and the
@@ -611,8 +625,18 @@ public class PathwayTreePresenter
                 html.getElement().getOffsetWidth();
             }
             mark(html.getElement(), wanted, runStarts, holds, highlightClass(), pulse(), stagger());
+            timing("mark done");
         }
+        timing("refresh end");
     }
+
+    private static void timing(final String label) {
+        Console.info("T " + Math.round(now()) + " " + label);
+    }
+
+    private static native double now() /*-{
+        return $wnd.performance.now();
+    }-*/;
 
     private RenderRequest request(final Map<String, List<Integer>> wanted) {
         return new RenderRequest(pathway, layout,
