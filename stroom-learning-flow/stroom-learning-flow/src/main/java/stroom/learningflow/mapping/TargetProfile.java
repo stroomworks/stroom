@@ -161,6 +161,17 @@ public final class TargetProfile {
         return models.isDateTime(element);
     }
 
+    /// Says what the schema declares at one path below the record element: the values it allows, whether
+    /// it holds a date and time or a yes or no, and its documentation. Unlike [#isBoolean] and
+    /// [#isDateTime], this follows the path, so an `Action` in one branch is not given another branch's
+    /// values.
+    ///
+    /// @param path A path below the record element, e.g. `EventDetail/Authenticate/Action`.
+    /// @return What is declared there, or empty where the schema declares no such path.
+    public Optional<ContentModels.Declared> declaredAt(final String path) {
+        return models.declaredAt(record, List.of(path.split("/")));
+    }
+
     /// The paths below the record element that end at a date and time, nearest first, e.g.
     /// `EventTime/TimeCreated`, for where a mapping's time may go.
     ///

@@ -50,7 +50,8 @@ import java.util.regex.Pattern;
 ///                  its records skipped; empty where every record becomes the same shape of event.
 /// @param time      Where each record's time is, for `EventTime/TimeCreated`; null where the mapping says
 ///                  nothing of it. How the time is written is worked out from the sample ([TimeForms]), not
-///                  said by the model, unless the sample cannot settle it.
+///                  said by the model, unless the sample cannot settle it. A kind may have a time of its own,
+///                  which its records use instead ([Kind#time]).
 public record Mapping(Input input,
                       String record,
                       Map<String, String> values,
@@ -86,6 +87,27 @@ public record Mapping(Input input,
     /// @return This mapping with that time.
     public Mapping withTime(final Time time) {
         return new Mapping(input, record, values, tables, event, kinds, time);
+    }
+
+    /// @param kinds The kinds, their times settled.
+    /// @return This mapping with those kinds.
+    public Mapping withKinds(final List<Kind> kinds) {
+        return new Mapping(input, record, values, tables, event, kinds, time);
+    }
+
+    /// The time a kind's records are read with: the kind's own, or where it has none, the mapping's.
+    ///
+    /// @param kind A kind of this mapping, or null where there are none.
+    /// @return The time, or null where neither the kind nor the mapping has one.
+    public Time timeOf(final Kind kind) {
+        return kind != null && kind.time() != null
+                ? kind.time()
+                : time;
+    }
+
+    /// @return Whether the mapping or any of its kinds says where a record's time is.
+    public boolean hasTime() {
+        return time != null || kinds.stream().anyMatch(kind -> kind.time() != null);
     }
 
     /// Every path of the event a kind's records become: the shared part, then the kind's own.
@@ -207,12 +229,32 @@ public record Mapping(Input input,
     /// @param when  An XPath test over one record. This is where a comparison with a code belongs.
     /// @param event The kind's own part of the event; empty where the kind is skipped.
     /// @param skip  Why the kind's records are skipped, or null where they become events.
-    public record Kind(String name, String when, Map<String, Slot> event, String skip) {
+    /// @param time  Where the kind's records hold their time, used for them in place of the mapping's, so
+    ///              that records which write their time differently (a syslog's BSD and RFC 5424 lines)
+    ///              can each say where theirs is and have its form settled from their own times; null where
+    ///              the kind's records use the mapping's time.
+    public record Kind(String name, String when, Map<String, Slot> event, String skip, Time time) {
 
         public Kind {
             Objects.requireNonNull(name);
             Objects.requireNonNull(when);
             event = Collections.unmodifiableMap(new LinkedHashMap<>(event));
+        }
+
+        /// A kind whose records use the mapping's time.
+        ///
+        /// @param name  The kind's name.
+        /// @param when  The test that picks out its records.
+        /// @param event The kind's own part of the event.
+        /// @param skip  Why its records are skipped, or null.
+        public Kind(final String name, final String when, final Map<String, Slot> event, final String skip) {
+            this(name, when, event, skip, null);
+        }
+
+        /// @param settled The kind's own time, its form settled.
+        /// @return This kind with that time.
+        public Kind withTime(final Time settled) {
+            return new Kind(name, when, event, skip, settled);
         }
 
         /// @return Whether the kind's records are skipped rather than becoming events.

@@ -1,8 +1,53 @@
 # Learning Flow: guidance carried by the target schema
 
-*Design note, 3 December 2026, branch `ai_translations_server_mapping_language`. Status: **proposed, not built**.
+*Design note, 3 December 2026, branch `ai_translations_server_mapping_language`. Status: **the guidance and
+the path list are built for the mapping question (7 December), see below; the rest is proposed, not built**.
 Written after the 1.8 runs LF18D, LF18E and LF18F; see
 [the mapping language plan](learning-flow-mapping-language-implementation-plan.md#18-on-the-development-instance-3-december-2026).*
+
+## Built, 7 December: the mapping question lists paths instead of describing the schema
+
+With the mapping language, the model decides only which value goes to which path: Stroom writes the root,
+its attributes, the order of the elements and the times. So the mapping question no longer carries the
+stylesheet's rules about the schema. It used to carry them through `TRANSFORMATION_RULES`: the root,
+namespace, `xsi:schemaLocation` and `Version`; "Element order is enforced everywhere" and "in that order";
+and "write every datetime as an ISO 8601 instant", which contradicted the mapping rules. For another schema it
+also carried `TargetStructure`'s content-model summary. In their place:
+
+- **`Template.MAPPING_TARGET`** (new, overridable, built-ins version 21): the target's guidance, the rules on
+  untyped elements and on records that are not events (as before), then the path list. The mapping rules
+  follow. The target question and the stylesheet's questions are unchanged: they write XML themselves and
+  still need the structure.
+- **`TargetPaths`** lists the paths an `output` may write, in schema order, one per line. Each line says
+  whether the path is "required" or "required in X" (required once X is written), gives the values its
+  enumeration allows (read along the path, so a Process's `Action` is not offered `Logon`), and says
+  whether it holds a date and time (and that `"time"` fills event-logging's) or true or false. It ends with
+  what the guidance says the path is for. An element that must hold exactly one of several gets a line
+  saying so (`EventDetail holds exactly one of: Authenticate, …`), since a flat list cannot show that.
+  Which paths: every required path, always; then the paths the guidance names, in its order; or, where
+  it names none, the paths nearest the record, each with the first sentence of its `xs:documentation`.
+  The list stops at 60 lines or 6,000 characters, and a closing sentence says when the schema allows more.
+- **`TargetGuidance`** reads the guidance from the XSD's own `xs:schema/xs:annotation/xs:appinfo`, or for
+  event-logging without it, from the built-in `event-logging-guidance.xml` in the same vocabulary. That
+  copy holds `TARGET_STRUCTURE`'s meaning (including LF18E and LF18F's Device and Client wording) without
+  its order sentences, and about 50 paths. A path a version of event-logging lacks is left out.
+  `TestTargetGuidance` checks that every one is in 3.0.0. Both 3.0.0 and 4.1.0 list them all within the
+  budget.
+- **`ContentModels.declaredAt`** follows a path through the declarations it passes rather than every
+  element of a name, for the values, types and documentation above.
+
+**The vocabulary differs from the proposal below:** paths are named once, in the schema-level annotation
+(`<lft:path name="EventSource/Device">what it is for</lft:path>`), instead of with `lft:common` and
+`lft:guidance` on each element declaration. Event-logging declares elements inside types that many parents
+share (`Device`, `Client` and `Server` are all `DeviceComplexType`), so an annotation on a declaration
+cannot say "the Device of EventSource" as against any other. A path also makes the existence check simple,
+and keeps the whole annotation in one place for the content pack. The namespace is the one proposed below,
+`urn:stroom:learning-flow:target:1`, until decision 1 settles it.
+
+**Not built yet:** `record`, `time`, `remainder`, `fallback`, `rootAttribute` and `example`; the Setup tab's
+checks on the annotation (a path that does not exist is now left out of the list without a word); and the
+annotated event-logging content pack. **Not measured yet:** this changes only the prompt, so the offline
+replays of LF18D to LF18F, which run the validator, show nothing. LF18G on the dev instance is the test.
 
 ## The problem
 

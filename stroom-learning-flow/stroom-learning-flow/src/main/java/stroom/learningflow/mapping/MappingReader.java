@@ -62,9 +62,15 @@ public final class MappingReader {
             "kinds", "unmatched", "time");
     /// Parts the language will have, but does not yet.
     private static final Set<String> LATER = Set.of("patterns", "noValue");
-    private static final Set<String> KIND_PARTS = Set.of("name", "when", OUTPUT, OLD_OUTPUT, "skip");
+    private static final Set<String> KIND_PARTS = Set.of("name", "when", OUTPUT, OLD_OUTPUT, "skip", "time");
     /// The only thing `otherwise` and `unmatched` may say.
     private static final String RELEARN = "relearn";
+    /// What a kind has, for the messages that say so.
+    private static final String KIND_HAS = "\"name\", \"when\", and either \"" + OUTPUT + "\" or \"skip\".";
+    /// That a kind may have a time of its own.
+    private static final String KIND_TIME = " A kind whose records write their time differently from the "
+                                            + "others may also have a \"time\" of its own, used for its records "
+                                            + "in place of the mapping's.";
     private static final Set<String> TIME_PARTS = Set.of("from", "pattern", "to");
     private static final Set<String> TABLE_PARTS = Set.of("from", "match", "rows", "otherwise");
     /// A name a value or table may have: it becomes an XSLT variable, so it must be an XML name without a
@@ -116,7 +122,7 @@ public final class MappingReader {
         final Map<String, Slot> event = slots(root.get(output), kinds.isEmpty() && !root.has("kinds"), problems,
                 output);
         relearn(root.get("unmatched"), MappingProblem.pointer("unmatched"), "a record no kind matches", problems);
-        final Time time = time(root.get("time"), problems);
+        final Time time = time(root.get("time"), problems, "time");
         for (final String name : tables.keySet()) {
             if (values.containsKey(name)) {
                 problems.add(new MappingProblem(MappingProblem.pointer("tables", name), "A value is also "
@@ -262,11 +268,12 @@ public final class MappingReader {
 
     /// Reads where a record's time is: `{"from": "…"}`, with a `"pattern"` only where the model was asked
     /// to choose one.
-    private static Time time(final JsonNode node, final List<MappingProblem> problems) {
+    // Reads a time, the mapping's or a kind's, whose pointer is "where"
+    private static Time time(final JsonNode node, final List<MappingProblem> problems, final String... where) {
         if (node == null) {
             return null;
         }
-        final String at = MappingProblem.pointer("time");
+        final String at = MappingProblem.pointer(where);
         final String how = "\"time\" says which field holds the time, exactly as written, e.g. {\"from\": "
                            + "\"data[@name='time']/@value\"}. Stroom works out how it is written, its year and "
                            + "its time zone.";
@@ -276,21 +283,21 @@ public final class MappingReader {
         }
         for (final Map.Entry<String, JsonNode> entry : node.properties()) {
             if (!TIME_PARTS.contains(entry.getKey())) {
-                problems.add(new MappingProblem(MappingProblem.pointer("time", entry.getKey()), "\""
+                problems.add(new MappingProblem(MappingProblem.pointer(below(where, entry.getKey())), "\""
                         + entry.getKey() + "\" is not part of \"time\". " + how));
             }
         }
-        final String from = text(node.get("from"), MappingProblem.pointer("time", "from"),
+        final String from = text(node.get("from"), MappingProblem.pointer(below(where, "from")),
                 "the field that holds the time, e.g. \"data[@name='time']/@value\"", problems);
         final JsonNode to = node.get("to");
         if (to != null && (!to.isTextual() || to.asText().isBlank())) {
-            problems.add(new MappingProblem(MappingProblem.pointer("time", "to"), "\"to\" is the path of the "
+            problems.add(new MappingProblem(MappingProblem.pointer(below(where, "to")), "\"to\" is the path of the "
                     + "element the time goes in, below the record element, e.g. \"EventTime/TimeCreated\"."));
             return null;
         }
         final JsonNode pattern = node.get("pattern");
         if (pattern != null && (!pattern.isTextual() || pattern.asText().isBlank())) {
-            problems.add(new MappingProblem(MappingProblem.pointer("time", "pattern"), "\"pattern\" is one of "
+            problems.add(new MappingProblem(MappingProblem.pointer(below(where, "pattern")), "\"pattern\" is one of "
                     + "the forms Stroom offered, as text. Leave it out unless Stroom asked you to choose."));
             return null;
         }
@@ -370,8 +377,8 @@ public final class MappingReader {
         }
         if (!node.isArray() || node.isEmpty()) {
             problems.add(new MappingProblem(MappingProblem.pointer("kinds"), "\"kinds\" is a list of kinds of "
-                    + "record, each {\"name\": …, \"when\": an XPath test, \"event\": {…}} or {\"name\": …, "
-                    + "\"when\": …, \"skip\": \"why\"}."));
+                    + "record, each {\"name\": …, \"when\": an XPath test, \"" + OUTPUT + "\": {…}} or "
+                    + "{\"name\": …, \"when\": …, \"skip\": \"why\"}." + KIND_TIME));
             return kinds;
         }
         final Set<String> names = new HashSet<>();
@@ -381,14 +388,14 @@ public final class MappingReader {
             final int before = problems.size();
             if (!kind.isObject()) {
                 problems.add(new MappingProblem(MappingProblem.pointer("kinds", index), "A kind is an object with "
-                        + "\"name\", \"when\", and either \"event\" or \"skip\"."));
+                        + KIND_HAS + KIND_TIME));
                 continue;
             }
             for (final Map.Entry<String, JsonNode> entry : kind.properties()) {
                 if (!KIND_PARTS.contains(entry.getKey())) {
                     problems.add(new MappingProblem(MappingProblem.pointer("kinds", index, entry.getKey()), "\""
-                            + entry.getKey() + "\" is not part of a kind. A kind has \"name\", \"when\", and "
-                            + "either \"event\" or \"skip\"."));
+                            + entry.getKey() + "\" is not part of a kind. A kind has " + KIND_HAS
+                            + KIND_TIME));
                 }
             }
             final String name = text(kind.get("name"), MappingProblem.pointer("kinds", index, "name"),
@@ -421,11 +428,23 @@ public final class MappingReader {
                     // that an output was needed); what such an event then lacks, the required-children check
                     // says
                     : slots(kind.get(output), false, problems, "kinds", index, output);
+            final Time time = time(kind.get("time"), problems, "kinds", index, "time");
+            if (skips && kind.has("time")) {
+                problems.add(new MappingProblem(MappingProblem.pointer("kinds", index, "time"), "A kind that "
+                        + "skips its records writes no time. Leave \"time\" out of it."));
+            }
             if (problems.size() == before && name != null && when != null) {
-                kinds.add(new Kind(name, when, event, skip));
+                kinds.add(new Kind(name, when, event, skip, time));
             }
         }
         return kinds;
+    }
+
+    // The pointer's parts for a part below "where"
+    private static String[] below(final String[] where, final String part) {
+        final String[] parts = Arrays.copyOf(where, where.length + 1);
+        parts[where.length] = part;
+        return parts;
     }
 
     // The key what a record becomes is under: "output", or the older "event" where only that is given

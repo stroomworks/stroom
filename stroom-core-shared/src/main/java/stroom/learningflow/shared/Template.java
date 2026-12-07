@@ -54,6 +54,13 @@ public enum Template implements HasDisplayValue {
     /// describes event-logging; for any other schema the description is generated from the XSD. A Learning
     /// Flow document can override it to describe its own schema in its own words.
     TARGET_STRUCTURE("Target structure"),
+    /// What the configuration question tells a mapping about its target, in place of the transformation
+    /// rules: Stroom writes the root, its attributes and the elements' order, so the passage says where
+    /// values go rather than how the schema is built. `targetGuidance` is what the target schema says of
+    /// itself (empty where it says nothing), `targetPaths` the list of paths a mapping may write with what each
+    /// is for, and `aTargetRecord`, `untypedRule` and `recordsRule` are as in the transformation rules.
+    MAPPING_TARGET("Mapping target",
+            "aTargetRecord", "untypedRule", "recordsRule", "targetGuidance", "targetPaths"),
     /// What a mapping is and the rules it keeps to, added to the transformation rules where the document asks
     /// for a mapping. What depends on the target schema is a variable: the element one record becomes
     /// (`outputRecord`) and an example path below it (`outputExample`), examples that use event-logging's

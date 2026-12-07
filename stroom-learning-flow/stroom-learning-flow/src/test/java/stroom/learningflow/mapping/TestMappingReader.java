@@ -262,6 +262,54 @@ class TestMappingReader {
         assertThat(problemsFor(KINDS.replace("\"when\": \"$did = 'login'\",", ""))).containsExactly("/kinds/0/when");
     }
 
+    @Test
+    void aKindMayHaveATimeOfItsOwn() {
+        // LF18H: a syslog's BSD and RFC 5424 lines write their time differently, and were told to have kinds of
+        // their own, but a kind could not say where its time was
+        final MappingReader.Read read = MappingReader.read(KINDS.replace("\"when\": \"$did = 'login'\",",
+                "\"when\": \"$did = 'login'\", \"time\": { \"from\": \"at\", \"to\": \"EventTime/TimeCreated\" },"));
+
+        assertThat(read.problems()).isEmpty();
+        final Mapping mapping = read.mapping();
+        assertThat(mapping.kinds().getFirst().time()).isEqualTo(new Mapping.Time("at", null,
+                "EventTime/TimeCreated"));
+        assertThat(mapping.kinds().get(1).time()).isNull();
+        assertThat(mapping.timeOf(mapping.kinds().getFirst())).isSameAs(mapping.kinds().getFirst().time());
+        assertThat(mapping.timeOf(mapping.kinds().get(1))).isNull();
+        assertThat(mapping.hasTime()).isTrue();
+    }
+
+    @Test
+    void aKindsTimeIsReadAsTheMappingsIsAndProblemsPointIntoTheKind() {
+        assertThat(problemsFor(KINDS.replace("\"when\": \"$did = 'login'\",",
+                "\"when\": \"$did = 'login'\", \"time\": { \"at\": \"at\" },")))
+                .containsExactly("/kinds/0/time/at", "/kinds/0/time/from");
+    }
+
+    @Test
+    void aKindThatSkipsHasNoTime() {
+        assertThat(problemsFor(KINDS.replace("\"skip\": \"a health metric\"",
+                "\"skip\": \"a health metric\", \"time\": { \"from\": \"at\" }")))
+                .containsExactly("/kinds/1/time");
+    }
+
+    @Test
+    void whatAKindHasIsSaidWithTheNameOutput() {
+        // LF18H: told a kind has "either \"event\" or \"skip\"", the model wrote "event"
+        final MappingReader.Read read = MappingReader.read(KINDS.replace("\"skip\": \"a health metric\"",
+                "\"skip\": \"a health metric\", \"tag\": \"x\""));
+
+        assertThat(read.problems()).singleElement().satisfies(problem -> assertThat(problem.message())
+                .contains("A kind has \"name\", \"when\", and either \"output\" or \"skip\".")
+                .contains("a \"time\" of its own")
+                .doesNotContain("\"event\""));
+        assertThat(MappingReader.read(KINDS.replace(
+                        "{ \"name\": \"heartbeat\", \"when\": \"$did = 'ping'\", \"skip\": \"a health metric\" }",
+                        "\"heartbeat\""))
+                .problems()).singleElement().satisfies(problem -> assertThat(problem.message())
+                .startsWith("A kind is an object with \"name\", \"when\", and either \"output\" or \"skip\"."));
+    }
+
     private static final String KINDS = """
             {
               "input": "xml",

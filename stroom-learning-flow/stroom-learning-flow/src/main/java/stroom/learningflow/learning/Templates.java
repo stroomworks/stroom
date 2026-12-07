@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 20;
+    public static final int VERSION = 22;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -294,6 +294,14 @@ public final class Templates {
             Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. \
             Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold \
             their own typed elements — a Description is a child of the branch's element, never the branch.""");
+        // A mapping is told where values go, not how the schema is built: Stroom writes the root, its
+        // attributes and the order of the elements, so the stylesheet's rules on those are not repeated here
+        BUILT_IN.put(Template.MAPPING_TARGET, """
+                The mapping turns each record into ${aTargetRecord}; Stroom writes the document around them. \
+                ${targetGuidance}Every field the input carries should land in a typed element. ${untypedRule}\
+                Every record must be accounted for. ${recordsRule}
+
+                ${targetPaths}""");
         BUILT_IN.put(Template.CONFIGURATION_MAPPING, """
                 Write a mapping for the ${elementType} element. Stroom checks the mapping and compiles it into \
                 the ${documentType} document the element runs.
@@ -332,7 +340,9 @@ public final class Templates {
                 so use no date functions and do not change the time (no substring(), no digits of your own). \
                 Where the date and the time are in separate fields, select both, e.g. \
                 "(data[@name='date']/@value, data[@name='time']/@value)". Add "pattern" only when Stroom asks \
-                you to choose.
+                you to choose. Where kinds of record write their time differently (e.g. a syslog's \
+                "Sep 21 09:15:00" and "2026-09-21T09:15:02Z" lines), give each such kind a "time" of its own, \
+                {"from": ...}, which its records use in place of the top-level one.
                 - "kinds" (only where records become different shapes of output${kindsExample}): a list, \
                 tried in order, of {"name": ..., "when": an XPath test, "output": {...}} or {"name": ..., \
                 "when": ..., "skip": "why"}. A record becomes the first kind whose test it passes; the \

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ~ Copyright 2026 Crown Copyright
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<!--
+  Event-logging's guidance for the mapping question, in the vocabulary a schema carries in its own
+  xs:appinfo (see TargetGuidance). It is used where the target is event-logging and its XSD carries no
+  annotation, and is written for every version: a path a version does not have is left out of the list.
+
+  The required paths (EventTime/TimeCreated, EventSource/System/Name and the rest) are listed whatever is
+  named here; they are named only to say what they are for. The order here is the order of importance:
+  where the list is too long for its budget, the last are left out.
+-->
+<lft:target xmlns:lft="urn:stroom:learning-flow:target:1">
+    <lft:guidance>
+        Every Event says when (EventTime), where and by whom (EventSource) and what happened (EventDetail).
+        EventDetail holds the record's TypeId and then exactly one branch saying what happened, with the
+        branch's own elements below it. Write no placeholder such as Unknown for a value the record does not
+        hold: leave the path out. EventSource should name the User where the record has one.
+    </lft:guidance>
+
+    <lft:path name="EventSource/System/Name">The system the records come from.</lft:path>
+    <lft:path name="EventSource/System/Environment">Its environment, e.g. Production.</lft:path>
+    <lft:path name="EventSource/Generator">The program or log that wrote the record.</lft:path>
+    <lft:path name="EventSource/Device">
+        The device the event's generator runs on: the host that wrote the record, or where the record names no
+        such host, the terminal or workstation it was recorded at. Never the device a user or program
+        connected from, which is Client.
+    </lft:path>
+    <lft:path name="EventSource/Device/HostName"/>
+    <lft:path name="EventSource/Device/IPAddress"/>
+    <lft:path name="EventSource/Device/Location">
+        A place (a site, a building, a room) goes here, never in a host name.
+    </lft:path>
+    <lft:path name="EventSource/Device/Location/Site"/>
+    <lft:path name="EventSource/Device/Location/Building"/>
+    <lft:path name="EventSource/Device/Location/Room"/>
+    <lft:path name="EventSource/Client">
+        The device a user or program connected from: its host name, IP address and port go here, never in
+        Device.
+    </lft:path>
+    <lft:path name="EventSource/Client/HostName"/>
+    <lft:path name="EventSource/Client/IPAddress"/>
+    <lft:path name="EventSource/Client/Port"/>
+    <lft:path name="EventSource/User/Id">The user who did what the event records.</lft:path>
+    <lft:path name="EventSource/User/Name"/>
+    <lft:path name="EventDetail/TypeId">The record's own code or name for what happened.</lft:path>
+    <lft:path name="EventDetail/Description">
+        A sentence saying what happened, or with {"remaining": "*"}, the record's fields that no typed element
+        takes.
+    </lft:path>
+
+    <lft:path name="EventDetail/Authenticate">A logon, a logoff, or another use of credentials.</lft:path>
+    <lft:path name="EventDetail/Authenticate/Action"/>
+    <lft:path name="EventDetail/Authenticate/User/Id">The user who logged on or off.</lft:path>
+    <lft:path name="EventDetail/Authenticate/Outcome/Success"/>
+    <lft:path name="EventDetail/Authenticate/Outcome/Reason"/>
+    <lft:path name="EventDetail/Process">A program, command or job that was run.</lft:path>
+    <lft:path name="EventDetail/Process/Action"/>
+    <lft:path name="EventDetail/Process/Type"/>
+    <lft:path name="EventDetail/Process/Command"/>
+    <lft:path name="EventDetail/Process/Arguments"/>
+    <lft:path name="EventDetail/Process/ProcessId"/>
+    <lft:path name="EventDetail/View">
+        Something read or opened. Create, Update and Delete hold the same objects as View: a File, a Document,
+        a Configuration and others.
+    </lft:path>
+    <lft:path name="EventDetail/View/File/Path"/>
+    <lft:path name="EventDetail/View/File/Name"/>
+    <lft:path name="EventDetail/View/Document/Name"/>
+    <lft:path name="EventDetail/Network">
+        A connection or traffic seen on a network. Its action (Connect, Deny, Send and others) holds a Source,
+        where the traffic came from, and a Destination, where it went.
+    </lft:path>
+    <lft:path name="EventDetail/Network/Connect/Source/Device/IPAddress"/>
+    <lft:path name="EventDetail/Network/Connect/Source/Port"/>
+    <lft:path name="EventDetail/Network/Connect/Destination/Device/IPAddress"/>
+    <lft:path name="EventDetail/Network/Connect/Destination/Port"/>
+    <lft:path name="EventDetail/Network/Connect/Source/TransportProtocol"/>
+    <lft:path name="EventDetail/Alert">A warning or detection the record raises.</lft:path>
+    <lft:path name="EventDetail/Alert/Type"/>
+    <lft:path name="EventDetail/Alert/Severity"/>
+    <lft:path name="EventDetail/Alert/Subject"/>
+</lft:target>

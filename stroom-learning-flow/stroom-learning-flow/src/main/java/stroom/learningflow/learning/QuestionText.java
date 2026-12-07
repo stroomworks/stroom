@@ -26,6 +26,8 @@ import stroom.learningflow.learning.Question.Records;
 import stroom.learningflow.learning.Question.Split;
 import stroom.learningflow.learning.Question.TargetFor;
 import stroom.learningflow.mapping.Mapping;
+import stroom.learningflow.mapping.TargetGuidance;
+import stroom.learningflow.mapping.TargetPaths;
 import stroom.learningflow.mapping.TargetProfile;
 import stroom.learningflow.shared.BusinessRulesParameters;
 import stroom.learningflow.shared.CheckSetting;
@@ -337,11 +339,13 @@ public final class QuestionText {
         variables.put("headers", headers(question.sample()));
         variables.put("elementType", question.elementType());
         variables.put("documentType", question.documentType());
-        variables.put("rules", rules(extraction
-                ? Template.EXTRACTION_RULES
-                : Template.TRANSFORMATION_RULES, mapped) + (mapped
-                ? "\n\n" + mappingRules()
-                : ""));
+        // A mapping is told where its values go and the rules of the language, not the stylesheet's rules
+        // on the root, its attributes, element order and how times are written, all of which Stroom does
+        variables.put("rules", mapped
+                ? mappingTarget() + "\n\n" + mappingRules()
+                : rules(extraction
+                        ? Template.EXTRACTION_RULES
+                        : Template.TRANSFORMATION_RULES, false));
         variables.put("input", shown(question.input()) + ownMarkup(extraction, question.input()));
         variables.put("split", split(question.split(), question.oneRecord(), question.records(),
                 question.otherKinds()));
@@ -379,12 +383,8 @@ public final class QuestionText {
                         ? MAPPING_RECORDS
                         : STYLESHEET_RECORDS),
                 Map.entry("targetStructure", structure()),
-                Map.entry("aTargetRecord", TargetSchema.isEventLoggingOrNone(target)
-                        ? "an Event"
-                        : "one " + targetRecord()),
-                Map.entry("untypedRule", TargetSchema.isEventLoggingOrNone(target)
-                        ? UNTYPED_RULE
-                        : ""),
+                Map.entry("aTargetRecord", aTargetRecord()),
+                Map.entry("untypedRule", untypedRule()),
                 Map.entry("targetNamespace", target == null
                         ? TargetSchema.EVENT_LOGGING
                         : target.namespaceURI()),
@@ -397,6 +397,42 @@ public final class QuestionText {
                 Map.entry("targetRoot", target == null || target.rootElement() == null
                         ? "Events"
                         : target.rootElement())));
+    }
+
+    // Renders what a mapping is told of its target: the target's own guidance and the paths it may write,
+    // each with what it is for. Where no target is named there is no XSD to list paths from, and the
+    // passage carries event-logging's guidance alone
+    private String mappingTarget() {
+        final TargetGuidance guidance = TargetGuidance.of(target);
+        final String paths = target == null
+                ? ""
+                : TargetProfile.of(target)
+                        .map(profile -> TargetPaths.of(profile, guidance, TargetSchema.isEventLoggingOrNone(target)
+                                ? Mapping.TIME_PATH
+                                : null))
+                        .orElse("");
+        return templates.render(Template.MAPPING_TARGET, Map.of(
+                "aTargetRecord", aTargetRecord(),
+                "untypedRule", untypedRule(),
+                "recordsRule", MAPPING_RECORDS,
+                "targetGuidance", guidance.guidance()
+                        .map(text -> text + " ")
+                        .orElse(""),
+                "targetPaths", paths)).strip();
+    }
+
+    // The element one record becomes, with its article, e.g. "an Event"
+    private String aTargetRecord() {
+        return TargetSchema.isEventLoggingOrNone(target)
+                ? "an Event"
+                : "one " + targetRecord();
+    }
+
+    // Event-logging's rule against its untyped Data and Unknown, which another schema doesn't have
+    private String untypedRule() {
+        return TargetSchema.isEventLoggingOrNone(target)
+                ? UNTYPED_RULE
+                : "";
     }
 
     // Renders the mapping rules for the target schema: its record element and an example path from it, where

@@ -172,6 +172,124 @@ public final class ContentModels {
                 .allMatch(declaration -> "dateTime".equals(builtIn(local(declaration.getAttribute("type")))));
     }
 
+    /// Says what the schema declares for the element at one path, following the declarations the path
+    /// passes through rather than every element of the same name. Event-logging declares `Action` in each
+    /// branch with its own values, so `EventDetail/Authenticate/Action` has `Logon` among them and
+    /// `EventDetail/Process/Action` does not.
+    ///
+    /// Where a step matches several declarations (a name declared by two declarations of its parent, or a
+    /// parent declared in several places), what they declare is put together: their values joined, and a
+    /// type held only where every one of them has it.
+    ///
+    /// @param root  The local name of the element the path starts from, e.g. `Event`.
+    /// @param steps The path's steps below it, e.g. `[EventDetail, Authenticate, Action]`. Empty for the
+    ///              root itself.
+    /// @return What is declared there, or empty where the schema declares no such path.
+    public Optional<Declared> declaredAt(final String root, final List<String> steps) {
+        List<Element> current = elements.getOrDefault(root, List.of());
+        for (final String step : steps) {
+            final List<Element> next = new ArrayList<>();
+            for (final Element declaration : current) {
+                final List<Particle> named = new ArrayList<>();
+                namedParticles(particles(declaration), named);
+                for (final Particle particle : named) {
+                    if (step.equals(particle.name())) {
+                        for (final Element resolved : resolve(particle.declaration())) {
+                            if (!next.contains(resolved)) {
+                                next.add(resolved);
+                            }
+                        }
+                    }
+                }
+            }
+            if (next.isEmpty()) {
+                return Optional.empty();
+            }
+            current = next;
+        }
+        if (current.isEmpty()) {
+            return Optional.empty();
+        }
+        final List<String> values = new ArrayList<>();
+        final List<String> types = new ArrayList<>();
+        String documentation = null;
+        for (final Element declaration : current) {
+            for (final String value : allValuesOf(declaration)) {
+                if (!values.contains(value)) {
+                    values.add(value);
+                }
+            }
+            types.add(builtIn(local(declaration.getAttribute("type"))));
+            if (documentation == null) {
+                documentation = documentationOf(declaration);
+            }
+        }
+        return Optional.of(new Declared(
+                List.copyOf(values),
+                types.stream().allMatch("dateTime"::equals),
+                types.stream().allMatch("boolean"::equals),
+                documentation));
+    }
+
+    // Adds every named particle, including the options of a choice and the parts of a run, but not the
+    // children a required child is expanded into for its description
+    private static void namedParticles(final List<Particle> particles, final List<Particle> into) {
+        for (final Particle particle : particles) {
+            if (particle.name() != null) {
+                into.add(particle);
+            }
+            if (particle.options() != null) {
+                namedParticles(particle.options(), into);
+            }
+            if (particle.run() != null) {
+                namedParticles(particle.run(), into);
+            }
+        }
+    }
+
+    // The declarations a particle's declaration stands for: itself, or where it is a `ref`, the global
+    // declarations it refers to
+    private List<Element> resolve(final Element declaration) {
+        if (declaration == null) {
+            return List.of();
+        }
+        if (!declaration.hasAttribute("ref")) {
+            return List.of(declaration);
+        }
+        return elements.getOrDefault(local(declaration.getAttribute("ref")), List.of()).stream()
+                .filter(global -> global.getParentNode() instanceof final Element parent
+                                  && "schema".equals(parent.getLocalName()))
+                .toList();
+    }
+
+    /// The values an element may hold where its type is an enumeration, named or inline, whether or not the
+    /// element is required.
+    private List<String> allValuesOf(final Element declaration) {
+        if (declaration.hasAttribute("type")) {
+            return enumerations.getOrDefault(local(declaration.getAttribute("type")), List.of());
+        }
+        final Element simpleType = firstChild(declaration, "simpleType");
+        return simpleType == null
+                ? List.of()
+                : enumerationOf(simpleType);
+    }
+
+    /// The text of a declaration's first `xs:documentation`, with its white space collapsed; null where it
+    /// has none.
+    private static String documentationOf(final Element declaration) {
+        final Element annotation = firstChild(declaration, "annotation");
+        final Element documentation = annotation == null
+                ? null
+                : firstChild(annotation, "documentation");
+        if (documentation == null) {
+            return null;
+        }
+        final String text = documentation.getTextContent().replaceAll("\\s+", " ").strip();
+        return text.isEmpty()
+                ? null
+                : text;
+    }
+
     // The built-in type a named type comes down to, following restrictions of named simple types (event-
     // logging's DateTimeSimpleType restricts xs:dateTime); the name itself where it is not a named simple type
     private String builtIn(final String type) {
@@ -493,7 +611,7 @@ public final class ContentModels {
                                 options.add(run.get(0));
                             } else if (!run.isEmpty()) {
                                 options.add(new Particle(null, null, minOccurs(alternative), maxOccurs(alternative),
-                                        null, run, List.of()));
+                                        null, run, List.of(), null));
                             }
                         } else {
                             collect(wrap(alternative), options, depth);
@@ -501,7 +619,7 @@ public final class ContentModels {
                     }
                     if (!options.isEmpty()) {
                         into.add(new Particle(null, options, minOccurs(child), maxOccurs(child), null, null,
-                                List.of()));
+                                List.of(), null));
                     }
                 }
                 case "group" -> {
@@ -533,7 +651,7 @@ public final class ContentModels {
             }
         }
         return new Particle(name, null, minOccurs(declaration), maxOccurs(declaration), within, null,
-                valuesOf(declaration));
+                valuesOf(declaration), declaration);
     }
 
     /// The values a required element may hold where its type is an enumeration, named or inline.
@@ -664,14 +782,16 @@ public final class ContentModels {
     }
 
     /// One thing an element may contain: a named child, a choice among `options`, or, as one option of a
-    /// choice, a `run` of children in order.
+    /// choice, a `run` of children in order. A named child keeps the `declaration` it was read from, which
+    /// may be a `ref` to a global one; the others have none.
     private record Particle(String name,
                             List<Particle> options,
                             int minOccurs,
                             int maxOccurs,
                             List<Particle> within,
                             List<Particle> run,
-                            List<String> values) {
+                            List<String> values,
+                            Element declaration) {
 
         String render(final boolean open) {
             final String body;
@@ -700,5 +820,15 @@ public final class ContentModels {
                             : "");
             return body + count;
         }
+    }
+
+    /// What a schema declares for the element at one path.
+    ///
+    /// @param values        The only values it may hold, where its type is an enumeration; else empty.
+    /// @param dateTime      Whether it holds a date and time.
+    /// @param bool          Whether it holds a yes or no.
+    /// @param documentation The text of its `xs:documentation`, or null where it has none.
+    public record Declared(List<String> values, boolean dateTime, boolean bool, String documentation) {
+
     }
 }

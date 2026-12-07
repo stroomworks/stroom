@@ -85,4 +85,59 @@ class TestContentModels {
         assertThat(MODELS.repeatingChildrenOf("System")).isEmpty();
         assertThat(MODELS.repeatingChildrenOf("NoSuchElement")).isEmpty();
     }
+
+    @Test
+    void whatIsDeclaredAtAPathFollowsThePathNotTheName() {
+        // Event-logging declares Action in each branch with its own values. A list of paths that gave every
+        // Action the values of every other would offer a Process the value Logon
+        final ContentModels.Declared authenticate = MODELS.declaredAt("Event",
+                List.of("EventDetail", "Authenticate", "Action")).orElseThrow();
+        final ContentModels.Declared process = MODELS.declaredAt("Event",
+                List.of("EventDetail", "Process", "Action")).orElseThrow();
+
+        assertThat(authenticate.values()).contains("Logon", "Logoff").doesNotContain("Execute");
+        assertThat(process.values()).contains("Execute").doesNotContain("Logon");
+    }
+
+    @Test
+    void aPathDeclaresItsTypeAndAPlainTextOneNoValues() {
+        assertThat(MODELS.declaredAt("Event", List.of("EventTime", "TimeCreated")))
+                .hasValueSatisfying(declared -> assertThat(declared.dateTime()).isTrue());
+        assertThat(MODELS.declaredAt("Event", List.of("EventDetail", "Authenticate", "Outcome", "Success")))
+                .hasValueSatisfying(declared -> assertThat(declared.bool()).isTrue());
+        assertThat(MODELS.declaredAt("Event", List.of("EventSource", "Device", "HostName")))
+                .hasValueSatisfying(declared -> {
+                    assertThat(declared.values()).isEmpty();
+                    assertThat(declared.dateTime()).isFalse();
+                    assertThat(declared.bool()).isFalse();
+                });
+    }
+
+    @Test
+    void aPathTheSchemaDoesNotHaveDeclaresNothing() {
+        assertThat(MODELS.declaredAt("Event", List.of("EventDetail", "Process", "Logon"))).isEmpty();
+        assertThat(MODELS.declaredAt("NoSuchElement", List.of())).isEmpty();
+    }
+
+    @Test
+    void aReferenceIsFollowedToTheGlobalDeclarationAndItsDocumentationRead() {
+        final ContentModels models = new ContentModels(List.of("""
+                <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:s="urn:s:1" targetNamespace="urn:s:1">
+                  <xs:element name="Record">
+                    <xs:complexType><xs:sequence><xs:element ref="s:Where"/></xs:sequence></xs:complexType>
+                  </xs:element>
+                  <xs:element name="Where">
+                    <xs:annotation><xs:documentation>  Where it was
+                        seen. Grid first.  </xs:documentation></xs:annotation>
+                    <xs:simpleType><xs:restriction base="xs:string">
+                      <xs:enumeration value="north"/><xs:enumeration value="south"/>
+                    </xs:restriction></xs:simpleType>
+                  </xs:element>
+                </xs:schema>"""));
+
+        assertThat(models.declaredAt("Record", List.of("Where"))).hasValueSatisfying(declared -> {
+            assertThat(declared.values()).containsExactly("north", "south");
+            assertThat(declared.documentation()).isEqualTo("Where it was seen. Grid first.");
+        });
+    }
 }

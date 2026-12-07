@@ -23,6 +23,7 @@ import stroom.learningflow.mapping.Mapping.Table;
 import stroom.learningflow.mapping.MappingExpressions.Reading;
 import stroom.learningflow.mapping.MappingExpressions.Use;
 import stroom.learningflow.transformation.AiXsltAllowList;
+import stroom.util.shared.NullSafe;
 
 import net.sf.saxon.s9api.Axis;
 import net.sf.saxon.s9api.XdmNode;
@@ -88,6 +89,8 @@ public final class MappingValidator {
     private static final int FEWEST_FOR_FREE_TEXT = 10;
     /// Keeps the parts of a pointer apart in a key, since a path holds '/'.
     private static final String SEPARATOR = "\u0001";
+    /// The owner of the mapping's own time, where a kind's time is owned by the kind's index.
+    private static final int MAPPING_TIME = -1;
 
     private MappingValidator() {
     }
@@ -185,23 +188,21 @@ public final class MappingValidator {
             }
         });
 
-        // The time, which may select and join, and nothing else
+        // The times, the mapping's and each kind's, which may select and join, and nothing else
         if (mapping.time() != null) {
-            final String at = MappingProblem.pointer("time", "from");
-            timeTarget(mapping.time(), profile).ifPresent(problems::add);
-            final Reading reading = MappingExpressions.read(mapping.time().from(), namespace, Use.TIME, allowList);
-            reading.problems().forEach(problem -> problems.add(new MappingProblem(at, problem)));
-            for (final String variable : reading.variables()) {
-                used.add(variable);
-                if (!mapping.values().containsKey(variable)) {
-                    problems.add(new MappingProblem(at, referenceProblem(variable, mapping, false)));
-                }
+            time(mapping.time(), mapping, profile, allowList, used, problems, "time");
+        }
+        for (int i = 0; i < mapping.kinds().size(); i++) {
+            final Mapping.Time time = mapping.kinds().get(i).time();
+            if (time != null) {
+                time(time, mapping, profile, allowList, used, problems, "kinds", String.valueOf(i), "time");
             }
         }
 
         // The event: each path in the schema, each expression keeping to the rules and naming what exists,
         // for the part every kind shares and for each kind's own
-        slots(mapping.event(), mapping, profile, allowList, used, problems, MappingReader.OUTPUT);
+        slots(mapping.event(), filledByTime(mapping, null), mapping, profile, allowList, used, problems,
+                MappingReader.OUTPUT);
         for (int i = 0; i < mapping.kinds().size(); i++) {
             final Kind kind = mapping.kinds().get(i);
             final String at = MappingProblem.pointer("kinds", String.valueOf(i), "when");
@@ -213,8 +214,8 @@ public final class MappingValidator {
                     problems.add(new MappingProblem(at, referenceProblem(variable, mapping, false)));
                 }
             }
-            slots(kind.event(), mapping, profile, allowList, used, problems, "kinds", String.valueOf(i),
-                    MappingReader.OUTPUT);
+            slots(kind.event(), filledByTime(mapping, kind), mapping, profile, allowList, used, problems,
+                    "kinds", String.valueOf(i), MappingReader.OUTPUT);
         }
         for (final String table : mapping.tables().keySet()) {
             if (!used.contains(table)) {
@@ -243,33 +244,115 @@ public final class MappingValidator {
     /// @return The mapping with its time's form settled; the mapping as it was where it has no time.
     /// @throws IllegalStateException Where the form cannot be settled, which [#validate] would have refused.
     public static Mapping settled(final Mapping mapping, final List<String> sample, final Long receivedMs) {
-        if (mapping.time() == null) {
+        if (!mapping.hasTime()) {
             return mapping;
         }
         final MappingProbe probe = new MappingProbe(mapping);
-        final List<String> times = new ArrayList<>();
+        // Each time's values, keyed by its owner: MAPPING_TIME for the mapping's, or the index of its kind
+        final Map<Integer, List<String>> times = new HashMap<>();
         for (final String document : sample) {
             for (final XdmNode record : probe.records(document)) {
                 final MappingProbe.Read read = probe.read(record);
                 if (!probe.eventOf(read.kind()).isEmpty()) {
-                    probe.evaluate(mapping.time().from(), record, read.bound())
+                    final Kind kind = kindOf(mapping, read.kind());
+                    probe.evaluate(mapping.timeOf(kind).from(), record, read.bound())
                             .map(MappingProbe::string)
                             .map(String::strip)
                             .filter(time -> !time.isEmpty())
-                            .ifPresent(times::add);
+                            .ifPresent(time -> times.computeIfAbsent(timeOwner(kind, read.kind()),
+                                    ignored -> new ArrayList<>()).add(time));
                 }
             }
         }
-        final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, mapping.time().pattern());
+        final List<Kind> kinds = new ArrayList<>();
+        for (int i = 0; i < mapping.kinds().size(); i++) {
+            final Kind kind = mapping.kinds().get(i);
+            kinds.add(kind.time() == null
+                    ? kind
+                    : kind.withTime(settle(kind.time(), times.getOrDefault(i, List.of()), receivedMs)));
+        }
+        final Mapping.Time time = mapping.time() == null
+                ? null
+                // A mapping's time that every kind replaces with its own reads no record, and is never written
+                : times.containsKey(MAPPING_TIME)
+                        ? settle(mapping.time(), times.get(MAPPING_TIME), receivedMs)
+                        : mapping.time();
+        return mapping.withKinds(kinds).withTime(time);
+    }
+
+    private static Mapping.Time settle(final Mapping.Time time, final List<String> times, final Long receivedMs) {
+        final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, time.pattern());
         if (resolution.form() == null) {
             throw new IllegalStateException("The time's form cannot be settled: " + resolution.problem());
         }
-        return mapping.withTime(mapping.time().withPattern(resolution.form().name()));
+        return time.withPattern(resolution.form().name());
+    }
+
+    // The kind a record is of, or null where the mapping has no kinds or the record is of none
+    private static Kind kindOf(final Mapping mapping, final int kind) {
+        return kind >= 0 && kind < mapping.kinds().size()
+                ? mapping.kinds().get(kind)
+                : null;
+    }
+
+    // Whose time a record of a kind is read with: the kind's index where it has its own, else MAPPING_TIME
+    private static int timeOwner(final Kind kind, final int index) {
+        return kind != null && kind.time() != null
+                ? index
+                : MAPPING_TIME;
+    }
+
+    // Where the time is in a JSON pointer: "time", or "kinds/i/time"
+    private static String[] timePointer(final int owner, final String... below) {
+        final String[] where = owner == MAPPING_TIME
+                ? new String[]{"time"}
+                : new String[]{"kinds", String.valueOf(owner), "time"};
+        final String[] parts = Arrays.copyOf(where, where.length + below.length);
+        System.arraycopy(below, 0, parts, where.length, below.length);
+        return parts;
+    }
+
+    /// Checks one time, the mapping's or a kind's: the element it fills, and its expression, which may select
+    /// and join, and nothing else.
+    private static void time(final Mapping.Time time,
+                             final Mapping mapping,
+                             final TargetProfile profile,
+                             final AiXsltAllowList allowList,
+                             final Set<String> used,
+                             final List<MappingProblem> problems,
+                             final String... where) {
+        final String[] fromParts = Arrays.copyOf(where, where.length + 1);
+        fromParts[where.length] = "from";
+        final String at = MappingProblem.pointer(fromParts);
+        timeTarget(time, profile, where).ifPresent(problems::add);
+        final Reading reading = MappingExpressions.read(time.from(), mapping.input().namespace(), Use.TIME,
+                allowList);
+        reading.problems().forEach(problem -> problems.add(new MappingProblem(at, problem)));
+        for (final String variable : reading.variables()) {
+            used.add(variable);
+            if (!mapping.values().containsKey(variable)) {
+                problems.add(new MappingProblem(at, referenceProblem(variable, mapping, false)));
+            }
+        }
+    }
+
+    // The paths a time fills in an object of event paths: for a kind's, its time's; for the part every kind
+    // shares, every time's, since it is written for every kind
+    private static Set<String> filledByTime(final Mapping mapping, final Kind kind) {
+        final Set<String> filled = new LinkedHashSet<>();
+        if (kind != null) {
+            NullSafe.consume(mapping.timeOf(kind), time -> filled.add(time.path()));
+            return filled;
+        }
+        NullSafe.consume(mapping.time(), time -> filled.add(time.path()));
+        mapping.kinds().forEach(each -> NullSafe.consume(each.time(), time -> filled.add(time.path())));
+        return filled;
     }
 
     /// Checks one object of event paths: each path in the schema, each expression keeping to the rules and
     /// naming what exists.
     private static void slots(final Map<String, Slot> slots,
+                              final Set<String> filled,
                               final Mapping mapping,
                               final TargetProfile profile,
                               final AiXsltAllowList allowList,
@@ -286,9 +369,9 @@ public final class MappingValidator {
                     ? expanded -> profile.problem(expanded).map(problem -> problem + REMAINING_HINT)
                     : profile::problem;
             check.apply(path).ifPresent(problem -> problems.add(new MappingProblem(at, problem)));
-            if (mapping.time() != null && path.equals(mapping.time().path())) {
+            if (filled.contains(path)) {
                 problems.add(new MappingProblem(at, "\"time\" fills " + path + ". Leave this path out."));
-            } else if (mapping.time() == null && (path.equals(Mapping.TIME_PATH)
+            } else if (filled.isEmpty() && (path.equals(Mapping.TIME_PATH)
                                                   || profile.isDateTime(path.substring(path.lastIndexOf('/') + 1)))) {
                 problems.add(new MappingProblem(at, "Do not write the time here. Say which field holds it, "
                         + "exactly as written, in \"time\", e.g. \"time\": {\"from\": "
@@ -405,24 +488,24 @@ public final class MappingValidator {
                                  final TargetProfile profile,
                                  final List<MappingProblem> problems) {
         if (mapping.kinds().isEmpty()) {
-            required(withTime(mapping, mapping.event()), "", profile, problems);
+            required(withTime(mapping.time(), mapping.event()), "", profile, problems);
             return;
         }
         for (final Kind kind : mapping.kinds()) {
             if (!kind.skips()) {
-                required(withTime(mapping, mapping.eventOf(kind)), "Kind \"" + kind.name() + "\": ", profile,
-                        problems);
+                required(withTime(mapping.timeOf(kind), mapping.eventOf(kind)), "Kind \"" + kind.name() + "\": ",
+                        profile, problems);
             }
         }
     }
 
-    /// @return An event's paths, with the path the mapping's time fills where it has one.
-    private static Map<String, Slot> withTime(final Mapping mapping, final Map<String, Slot> event) {
-        if (mapping.time() == null) {
+    /// @return An event's paths, with the path its time fills where it has one.
+    private static Map<String, Slot> withTime(final Mapping.Time time, final Map<String, Slot> event) {
+        if (time == null) {
             return event;
         }
         final Map<String, Slot> all = new LinkedHashMap<>(event);
-        all.put(mapping.time().path(), Slot.of(mapping.time().from()));
+        all.put(time.path(), Slot.of(time.from()));
         return all;
     }
 
@@ -578,10 +661,11 @@ public final class MappingValidator {
         final Set<String> evaluated = new HashSet<>();
         final Map<String, Set<String>> uncovered = new LinkedHashMap<>();
         final Map<String, List<String>> reads = new LinkedHashMap<>();
-        final List<String> times = new ArrayList<>();
-        int timeless = 0;
+        // What each time reads, keyed by its owner: MAPPING_TIME for the mapping's, or its kind's index
+        final Map<Integer, List<String>> times = new HashMap<>();
+        final Map<Integer, Integer> timeless = new HashMap<>();
+        final Map<Integer, String> dropped = new HashMap<>();
         int unmatched = 0;
-        String dropped = null;
         for (final XdmNode record : records) {
             final MappingProbe.Read read = probe.read(record);
             read.values().forEach((name, value) -> note(key("values", name), value, found, unreadable,
@@ -624,17 +708,20 @@ public final class MappingValidator {
             }
             // The tables this record's event uses, each of which must have a row for the value it reads here
             final Map<String, Slot> writes = probe.eventOf(read.kind());
-            if (mapping.time() != null && !writes.isEmpty()) {
-                final String time = probe.evaluate(mapping.time().from(), record, read.bound())
+            final Kind kind = kindOf(mapping, read.kind());
+            final Mapping.Time recordTime = mapping.timeOf(kind);
+            if (recordTime != null && !writes.isEmpty()) {
+                final int owner = timeOwner(kind, read.kind());
+                final String time = probe.evaluate(recordTime.from(), record, read.bound())
                         .map(MappingProbe::string)
                         .map(String::strip)
                         .orElse("");
                 if (time.isEmpty()) {
-                    timeless++;
+                    timeless.merge(owner, 1, Integer::sum);
                 } else {
-                    times.add(time);
-                    if (dropped == null) {
-                        dropped = offsetLeftOut(time, record).orElse(null);
+                    times.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(time);
+                    if (!dropped.containsKey(owner)) {
+                        offsetLeftOut(time, record).ifPresent(problem -> dropped.put(owner, problem));
                     }
                 }
             }
@@ -724,22 +811,14 @@ public final class MappingValidator {
         uncovered.forEach((name, values) -> problems.add(new MappingProblem(MappingProblem.pointer("tables", name,
                 "rows"), "The sample holds " + quoted(values) + ", which no row covers, so those records would "
                 + "be held as unexpected. Add a row for each value the sample holds.")));
-        if (timeless > 0) {
-            problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), timeless + " record(s) of "
-                    + "the sample that become events have no time here. Point \"from\" at a field every one of "
-                    + "them holds, e.g. (data[@name='a']/@value, data[@name='b']/@value)[normalize-space()][1], "
-                    + "or give records that are deliberately not events a kind that skips them."));
-        } else if (mapping.time() != null && times.isEmpty()) {
-            // Nothing to settle the time's form from, so nothing could be compiled
-            problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), "No record of the sample "
-                    + "becomes an event, so the time's form cannot be worked out. Describe the records the sample "
-                    + "holds as events; skip only records that are deliberately not events."));
-        } else if (dropped != null) {
-            problems.add(new MappingProblem(MappingProblem.pointer("time", "from"), dropped));
-        } else if (mapping.time() != null) {
-            final TimeForms.Resolution resolution = TimeForms.resolve(times, receivedMs, mapping.time().pattern());
-            if (resolution.problem() != null) {
-                problems.add(new MappingProblem(MappingProblem.pointer("time"), resolution.problem()));
+        if (mapping.time() != null) {
+            timeAgainstSample(MAPPING_TIME, mapping.time(), false, times, timeless, dropped, receivedMs,
+                    problems);
+        }
+        for (int i = 0; i < mapping.kinds().size(); i++) {
+            if (mapping.kinds().get(i).time() != null) {
+                timeAgainstSample(i, mapping.kinds().get(i).time(), kept.contains(i), times, timeless, dropped,
+                        receivedMs, problems);
             }
         }
         if (unmatched > 0) {
@@ -748,6 +827,52 @@ public final class MappingValidator {
                     + "record the sample holds; a kind may skip records that are deliberately not events."));
         }
         return problems;
+    }
+
+    /// Checks what one time, the mapping's or a kind's, read in the sample: that every record it was read for
+    /// holds one, and that one form reads them all.
+    private static void timeAgainstSample(final int owner,
+                                          final Mapping.Time time,
+                                          final boolean kept,
+                                          final Map<Integer, List<String>> times,
+                                          final Map<Integer, Integer> timeless,
+                                          final Map<Integer, String> dropped,
+                                          final Long receivedMs,
+                                          final List<MappingProblem> problems) {
+        final String from = MappingProblem.pointer(timePointer(owner, "from"));
+        final List<String> read = times.getOrDefault(owner, List.of());
+        if (timeless.containsKey(owner)) {
+            problems.add(new MappingProblem(from, timeless.get(owner) + " record(s) of the sample that become "
+                    + "events have no time here. Point \"from\" at a field every one of them holds, e.g. "
+                    + "(data[@name='a']/@value, data[@name='b']/@value)[normalize-space()][1], or give records "
+                    + "that are deliberately not events a kind that skips them."));
+        } else if (read.isEmpty() && owner != MAPPING_TIME && kept) {
+            // Kept from the mapping this replaces, whose records this sample does not hold; the form it was
+            // settled in then is not stored, so it cannot be settled again here
+            problems.add(new MappingProblem(from, "No record of the sample is of this kind, so how its time is "
+                    + "written cannot be worked out. Read its time with the mapping's \"time\", or describe "
+                    + "only the kinds of record the sample holds."));
+        } else if (read.isEmpty() && owner != MAPPING_TIME) {
+            // A kind no record of the sample is of is reported as such
+            return;
+        } else if (read.isEmpty() && !times.isEmpty()) {
+            problems.add(new MappingProblem(from, "Every kind that writes an event has a \"time\" of its "
+                    + "own, so no record is read with this one. Leave the mapping's \"time\" out, or leave "
+                    + "the kinds' own out where they read their time as this does."));
+        } else if (read.isEmpty()) {
+            // Nothing to settle the time's form from, so nothing could be compiled
+            problems.add(new MappingProblem(from, "No record of the sample becomes an event, so the time's form "
+                    + "cannot be worked out. Describe the records the sample holds as events; skip only records "
+                    + "that are deliberately not events."));
+        } else if (dropped.containsKey(owner)) {
+            problems.add(new MappingProblem(from, dropped.get(owner)));
+        } else {
+            final TimeForms.Resolution resolution = TimeForms.resolve(read, receivedMs, time.pattern());
+            if (resolution.problem() != null) {
+                problems.add(new MappingProblem(MappingProblem.pointer(timePointer(owner)),
+                        resolution.problem()));
+            }
+        }
     }
 
     /// Where the record writes an offset straight after the time "from" selects, and the time leaves it out,
@@ -919,6 +1044,7 @@ public final class MappingValidator {
     private static Map<String, Slot> uses(final Kind kind) {
         final Map<String, Slot> uses = new LinkedHashMap<>(kind.event());
         uses.put("when", Slot.of(kind.when()));
+        NullSafe.consume(kind.time(), time -> uses.put("time", Slot.of(time.from())));
         return uses;
     }
 
@@ -1071,9 +1197,7 @@ public final class MappingValidator {
         }
         final Map<String, Slot> keptUses = new LinkedHashMap<>();
         final Map<String, Slot> otherUses = new LinkedHashMap<>(mapping.event());
-        if (mapping.time() != null) {
-            otherUses.put("time", Slot.of(mapping.time().from()));
-        }
+        NullSafe.consume(mapping.time(), time -> otherUses.put("time", Slot.of(time.from())));
         for (int i = 0; i < mapping.kinds().size(); i++) {
             final Map<String, Slot> uses = uses(mapping.kinds().get(i));
             final int index = i;
@@ -1123,7 +1247,12 @@ public final class MappingValidator {
     /// Checks the element a mapping's time goes in: event-logging's `EventTime/TimeCreated` unless "to" names
     /// another, which must be in the target schema and typed as a date and time, since the compiled time is
     /// an instant such as 2026-09-21T09:15:00.000Z.
-    private static Optional<MappingProblem> timeTarget(final Mapping.Time time, final TargetProfile profile) {
+    private static Optional<MappingProblem> timeTarget(final Mapping.Time time,
+                                                       final TargetProfile profile,
+                                                       final String... where) {
+        final String[] toParts = Arrays.copyOf(where, where.length + 1);
+        toParts[where.length] = "to";
+        final String to = MappingProblem.pointer(toParts);
         final String target = time.path();
         final List<String> candidates = profile.dateTimePaths();
         final String examples = candidates.isEmpty()
@@ -1133,9 +1262,9 @@ public final class MappingValidator {
         final Optional<String> missing = profile.problem(target);
         if (missing.isPresent()) {
             if (time.to() != null) {
-                return Optional.of(new MappingProblem(MappingProblem.pointer("time", "to"), missing.get()));
+                return Optional.of(new MappingProblem(to, missing.get()));
             }
-            return Optional.of(new MappingProblem(MappingProblem.pointer("time"), candidates.isEmpty()
+            return Optional.of(new MappingProblem(MappingProblem.pointer(where), candidates.isEmpty()
                     ? "The target schema has no element typed as a date and time for \"time\" to fill. Leave "
                       + "\"time\" out."
                     : "The target schema has no " + Mapping.TIME_PATH + ". Say which element the time goes in "
@@ -1144,7 +1273,7 @@ public final class MappingValidator {
         }
         final String element = target.substring(target.lastIndexOf('/') + 1);
         if (!profile.isDateTime(element)) {
-            return Optional.of(new MappingProblem(MappingProblem.pointer("time", "to"), "\"" + target + "\" ends "
+            return Optional.of(new MappingProblem(to, "\"" + target + "\" ends "
                     + "at " + element + ", which the target schema does not type as a date and time, so the time "
                     + "Stroom writes there would not be valid." + (candidates.isEmpty()
                     ? " Leave \"time\" out."

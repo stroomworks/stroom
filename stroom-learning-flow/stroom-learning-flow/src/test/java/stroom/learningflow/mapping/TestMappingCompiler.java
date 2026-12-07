@@ -43,6 +43,61 @@ class TestMappingCompiler {
     private static final StreamFacts FACTS = new StreamFacts(1L, "SMART-FIXED_WIDTH-EVENTS", "Raw Events",
             Instant.parse("2026-09-21T12:00:00Z").toEpochMilli(), Map.of("System", "Mainframe"));
 
+    /// LF18H's syslog, whose BSD lines write "Sep 21 09:15:00" and whose RFC 5424 lines write an ISO 8601
+    /// instant in the same field: one kind for each, each saying where its own time is, so that each has its
+    /// form settled from its own records.
+    static final String SYSLOG = """
+            {
+              "input": "records:2",
+              "record": "record",
+              "values": {
+                "host": "normalize-space(data[@name='host']/@value)",
+                "tokens": "tokenize(normalize-space(data[@name='message']/@value), ' ')",
+                "result": "upper-case($tokens[1])",
+                "user": "string($tokens[4])"
+              },
+              "tables": {
+                "success": { "from": "$result", "rows": { "ACCEPTED": "true", "FAILED": "false" } }
+              },
+              "output": {
+                "EventSource/System/Name": "'Syslog'",
+                "EventSource/System/Environment": "'Production'",
+                "EventSource/Generator": "normalize-space(data[@name='app']/@value)",
+                "EventSource/Device/HostName": "$host",
+                "EventSource/User/Id": "$user",
+                "EventDetail/TypeId": "concat($tokens[1], ' ', $tokens[2])",
+                "EventDetail/Authenticate/Action": "'Logon'",
+                "EventDetail/Authenticate/User/Id": "$user",
+                "EventDetail/Authenticate/Outcome/Success": "$success",
+                "EventDetail/Description": { "remaining": "*" }
+              },
+              "kinds": [
+                {
+                  "name": "rfc5424",
+                  "when": "matches(data[@name='time']/@value, '^[0-9]{4}-')",
+                  "time": { "from": "data[@name='time']/@value" },
+                  "output": {}
+                },
+                {
+                  "name": "bsd",
+                  "when": "true()",
+                  "time": { "from": "data[@name='time']/@value" },
+                  "output": {}
+                }
+              ]
+            }
+            """;
+    /// When the syslog's stream was received, which gives its BSD lines their year.
+    static final long SYSLOG_RECEIVED = Instant.parse("2026-09-21T12:00:00Z").toEpochMilli();
+    /// LF18H's syslog sample: two BSD lines and two RFC 5424 lines.
+    static final List<String> SYSLOG_RECORDS = List.of(
+            syslog("Sep 21 09:15:00", "gate01", "Accepted password for alice from 10.0.0.5 port 51022 ssh2"),
+            syslog("2026-09-21T09:15:02.000Z", "gate02.example.org",
+                    "Accepted password for bob from 10.0.0.6 port 51023 ssh2"),
+            syslog("Sep 21 09:15:04", "gate01", "Accepted password for carol from 10.0.0.7 port 51024 ssh2"),
+            syslog("2026-09-21T09:15:30.000Z", "gate02.example.org",
+                    "Failed password for frank from 10.0.0.20 port 51037 ssh2"));
+
     /// The fixed-width mapping of the design note, in full.
     static final String FIXED_WIDTH = """
             {
@@ -181,6 +236,29 @@ class TestMappingCompiler {
         assertThatThrownBy(() -> MappingCompiler.compile(mapping(), PROFILE))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("settled from the sample");
+    }
+
+    @Test
+    void kindsThatWriteTheirTimeDifferentlyEachReadItInTheirOwnForm() {
+        // LF18H: one "time" could not read both forms, and a kind could not have its own
+        final Mapping mapping = MappingValidator.settled(mapping(SYSLOG), SYSLOG_RECORDS, SYSLOG_RECEIVED);
+        final String stylesheet = MappingCompiler.compile(mapping, PROFILE);
+
+        assertThat(mapping.kinds()).extracting(kind -> kind.time().pattern())
+                .doesNotContainNull()
+                .doesNotHaveDuplicates();
+        assertThat(run(stylesheet, SYSLOG_RECORDS.get(0)))
+                .contains("<TimeCreated>2026-09-21T09:15:00.000Z</TimeCreated>")
+                .contains("<Id>alice</Id>");
+        assertThat(run(stylesheet, SYSLOG_RECORDS.get(1)))
+                .contains("<TimeCreated>2026-09-21T09:15:02.000Z</TimeCreated>")
+                .contains("<HostName>gate02.example.org</HostName>")
+                .describedAs("the kind's time is not one of the remaining fields")
+                .doesNotContain("time=");
+        // Each kind's time is guarded by its own form: an ISO time in a record the BSD kind takes is unexpected
+        assertThat(run(stylesheet, syslog("21/09/2026 09:15", "gate01", "Accepted password for x from y port 1")))
+                .doesNotContain("<Event>")
+                .contains("is not written as " + mapping.kinds().get(1).time().pattern());
     }
 
     @Test
@@ -420,6 +498,12 @@ class TestMappingCompiler {
         return "<records xmlns=\"records:2\"><record>"
                + data("time", time) + data("user", user) + data("terminal", terminal)
                + data("action", action) + data("result", result) + data("reason", reason)
+               + "</record></records>";
+    }
+
+    static String syslog(final String time, final String host, final String message) {
+        return "<records xmlns=\"records:2\"><record>" + data("priority", "38") + data("time", time)
+               + data("host", host) + data("app", "sshd") + data("message", message)
                + "</record></records>";
     }
 

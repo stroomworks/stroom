@@ -235,7 +235,7 @@ public final class TimeForms {
                                           + mixed(times, received) + ", and no time form Stroom knows reads "
                                           + "them all. Point \"from\" at the time itself, written the same way "
                                           + "in every record, or give records that write it differently a kind "
-                                          + "of their own.");
+                                          + "of their own, with its own \"time\".");
             }
             return Resolution.problem("None of the time forms Stroom knows reads every time in the sample, "
                                       + "such as \"" + unreadable.get() + "\". Point \"from\" at the "

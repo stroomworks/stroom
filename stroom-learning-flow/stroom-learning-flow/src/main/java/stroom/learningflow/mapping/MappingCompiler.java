@@ -129,14 +129,11 @@ public final class MappingCompiler {
             variable(in, "lfm:from." + name, joined(table.from()), out);
             variable(in, name, chain(name, table), out);
         });
-        if (mapping.time() != null) {
-            variable(in, TIME_IN, "normalize-space(" + joined(mapping.time().from()) + ")", out);
-            variable(in, TIME, time(mapping.time()), out);
-        }
+        final TimeVariables time = timeVariables(mapping.time(), "", in, out);
         // One variable per slot, the shared part's first, then each kind's
         final Map<String, String> shared = slotVariables(mapping.event(), "", mapping, in, out);
         if (mapping.kinds().isEmpty()) {
-            event(mapping, profile, mapping.event(), shared, in, out);
+            event(mapping, profile, mapping.event(), shared, time, in, out);
         } else {
             out.append(in).append("<xsl:choose>\n");
             for (int i = 0; i < mapping.kinds().size(); i++) {
@@ -148,9 +145,13 @@ public final class MappingCompiler {
                 } else {
                     final Map<String, String> slots = new LinkedHashMap<>(shared);
                     final StringBuilder inner = new StringBuilder();
+                    // A kind with a time of its own reads it into variables of its own
+                    final TimeVariables kindTime = kind.time() == null
+                            ? time
+                            : timeVariables(kind.time(), "." + i, in + INDENT.repeat(2), inner);
                     slots.putAll(slotVariables(kind.event(), i + ".", mapping, in + INDENT.repeat(2), inner));
                     out.append(inner);
-                    event(mapping, profile, mapping.eventOf(kind), slots, in + INDENT.repeat(2), out);
+                    event(mapping, profile, mapping.eventOf(kind), slots, kindTime, in + INDENT.repeat(2), out);
                 }
                 out.append(in).append(INDENT).append("</xsl:when>\n");
             }
@@ -160,6 +161,22 @@ public final class MappingCompiler {
                     .append(in).append("</xsl:choose>\n");
         }
         out.append(INDENT).append("</xsl:template>\n\n");
+    }
+
+    /// Declares the variables a time is read into: as the record writes it, and as its element takes it.
+    ///
+    /// @return The time and its variables, or null where there is no time.
+    private static TimeVariables timeVariables(final Mapping.Time time,
+                                               final String suffix,
+                                               final String in,
+                                               final StringBuilder out) {
+        if (time == null) {
+            return null;
+        }
+        final TimeVariables variables = new TimeVariables(time, TIME_IN + suffix, TIME + suffix);
+        variable(in, variables.in(), "normalize-space(" + joined(time.from()) + ")", out);
+        variable(in, variables.out(), time(time, variables.in()), out);
+        return variables;
     }
 
     /// Declares a variable for each slot, holding its value as one string.
@@ -188,13 +205,14 @@ public final class MappingCompiler {
                               final TargetProfile profile,
                               final Map<String, Slot> event,
                               final Map<String, String> slots,
+                              final TimeVariables time,
                               final String in,
                               final StringBuilder out) {
         final Map<String, Slot> written = new LinkedHashMap<>(event);
         final Map<String, String> variables = new LinkedHashMap<>(slots);
-        if (mapping.time() != null) {
-            written.put(mapping.time().path(), Slot.of("$" + TIME));
-            variables.put(mapping.time().path(), TIME);
+        if (time != null) {
+            written.put(time.time().path(), Slot.of("$" + time.out()));
+            variables.put(time.time().path(), time.out());
         }
         final Node tree = tree(written, profile, mapping);
         final List<String> used = new ArrayList<>();
@@ -203,20 +221,20 @@ public final class MappingCompiler {
                 used.add(table);
             }
         }
-        if (used.isEmpty() && mapping.time() == null) {
+        if (used.isEmpty() && time == null) {
             write(tree, variables, profile, in, out);
             return;
         }
         out.append(in).append("<xsl:choose>\n");
-        if (mapping.time() != null) {
-            out.append(in).append(INDENT).append("<xsl:when test=\"$").append(TIME_IN).append(" = ''\">\n");
+        if (time != null) {
+            out.append(in).append(INDENT).append("<xsl:when test=\"$").append(time.in()).append(" = ''\">\n");
             unexpected(in + INDENT.repeat(2), "the record has no time", out);
             out.append(in).append(INDENT).append("</xsl:when>\n")
-                    .append(in).append(INDENT).append("<xsl:when test=\"$").append(TIME).append(" = ''\">\n")
+                    .append(in).append(INDENT).append("<xsl:when test=\"$").append(time.out()).append(" = ''\">\n")
                     .append(in).append(INDENT.repeat(2)).append("<").append(DeclaredSkips.UNEXPECTED)
                     .append(" xmlns=\"").append(DeclaredSkips.NAMESPACE).append("\" reason=\"")
-                    .append(attribute(template("the time \""))).append("{$").append(TIME_IN).append("}")
-                    .append(attribute(template("\" is not written as " + mapping.time().pattern())))
+                    .append(attribute(template("the time \""))).append("{$").append(time.in()).append("}")
+                    .append(attribute(template("\" is not written as " + time.time().pattern())))
                     .append("\"/>\n")
                     .append(in).append(INDENT).append("</xsl:when>\n");
         }
@@ -393,14 +411,14 @@ public final class MappingCompiler {
 
     /// What reads the record's time: `stroom:format-date` in the settled form, guarded by what a time in that
     /// form looks like, giving an empty string for a time it cannot read.
-    private static String time(final Mapping.Time time) {
+    private static String time(final Mapping.Time time, final String variable) {
         if (time.pattern() == null) {
             throw new IllegalArgumentException("The time's form must be settled from the sample before the "
                                                + "mapping is compiled");
         }
         final TimeForms.Form form = TimeForms.named(time.pattern())
                 .orElseThrow(() -> new IllegalArgumentException("No time form is called " + time.pattern()));
-        final String in = "$" + TIME_IN;
+        final String in = "$" + variable;
         final String read;
         if (TimeForms.EPOCH_MILLIS.equals(form.name())) {
             read = "stroom:format-date(" + in + ")";
@@ -501,6 +519,9 @@ public final class MappingCompiler {
         mapping.kinds().forEach(kind -> {
             slots.addAll(kind.event().values());
             expressions.add(kind.when());
+            if (kind.time() != null) {
+                expressions.add(kind.time().from());
+            }
         });
         slots.stream()
                 .filter(slot -> !slot.isRemaining())
@@ -572,5 +593,17 @@ public final class MappingCompiler {
             this.name = name;
             this.path = path;
         }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A time and the variables it is read into.
+    ///
+    /// @param time The time, its form settled.
+    /// @param in   The variable holding the time as the record writes it.
+    /// @param out  The variable holding it as its element takes it, or empty where it is not in its form.
+    private record TimeVariables(Mapping.Time time, String in, String out) {
     }
 }

@@ -16,6 +16,7 @@
 
 package stroom.learningflow.learning;
 
+import stroom.docref.DocRef;
 import stroom.learningflow.extraction.DataSplitterStep;
 import stroom.learningflow.extraction.NodeFixture;
 import stroom.learningflow.learning.Question.Chain;
@@ -36,6 +37,7 @@ import stroom.learningflow.shared.XPathAssertion;
 import stroom.util.shared.ElementId;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
+import stroom.xmlschema.shared.XmlSchemaDoc;
 
 import org.junit.jupiter.api.Test;
 
@@ -206,7 +208,7 @@ class TestQuestionText {
         final String xslt = QuestionText.of(stylesheet).render(question);
 
         assertThat(mapping).contains("Write a mapping")
-                .contains("The translation writes event-logging:3 events")
+                .contains("The mapping turns each record into an Event; Stroom writes the document around them.")
                 .contains("give it a kind that skips it")
                 .contains("Never give a value you have not seen the meaning of one you have")
                 // LF18E: normalize-space() on a multi-line note turned its line breaks into spaces
@@ -216,6 +218,13 @@ class TestQuestionText {
                 .doesNotContain("stroom:format-date")
                 .doesNotContain("xsl:variable")
                 .doesNotContain("learningflow:skips")
+                // Stroom writes the root, its attributes, the order and the times, so the stylesheet's rules
+                // on those are not a mapping's
+                .doesNotContain("xsi:schemaLocation")
+                .doesNotContain("Version=")
+                .doesNotContain("Element order is enforced")
+                .doesNotContain("in that order")
+                .doesNotContain("ISO 8601")
                 .doesNotContain("${");
         assertThat(xslt).contains("The stylesheet reads records:2 (use xpath-default-namespace=\"records:2\")")
                 .contains("stroom:format-date(value, pattern, $zone)")
@@ -335,5 +344,64 @@ class TestQuestionText {
                 "user,time,action,place\nalice,2026-09-22T09:00:00Z,logon,lobby\n");
         assertThat(reordered.output()).contains("<data name=\"user\" value=\"alice\"/>")
                 .contains("<data name=\"place\" value=\"lobby\"/>");
+    }
+
+    @Test
+    void aMappingQuestionListsThePathsItMayWriteWithWhatEachIsFor() {
+        final LearningFlowDoc mapped = LearningFlowDoc.builder().uuid("d").name("door")
+                .transformLanguage(TransformLanguage.MAPPING).build();
+        final String text = QuestionText.of(mapped, eventLogging()).render(mappingQuestion());
+
+        assertThat(text)
+                .contains("Every Event says when (EventTime), where and by whom (EventSource) and what happened "
+                          + "(EventDetail).")
+                .contains("Do not put fields into Data elements or use the Unknown branch")
+                .contains("The paths below <Event> that \"output\" may write, in schema order.")
+                .contains("\n- EventSource/Device: The device the event's generator runs on: the host that wrote "
+                          + "the record")
+                .contains("\n- EventDetail holds exactly one of: Authenticate,")
+                .doesNotContain("The translation writes")
+                .doesNotContain("Element order is enforced")
+                .doesNotContain("${");
+        assertThat(text.indexOf("The paths below <Event>"))
+                .describedAs("where values go comes before the rules of the language")
+                .isLessThan(text.indexOf("Write a mapping rather than a stylesheet"));
+    }
+
+    @Test
+    void aMappingQuestionNamingNoTargetHasEventLoggingsGuidanceButNoPaths() {
+        // With no target named there is no XSD to list paths from
+        final LearningFlowDoc mapped = LearningFlowDoc.builder().uuid("d").name("door")
+                .transformLanguage(TransformLanguage.MAPPING).build();
+        final String text = QuestionText.of(mapped).render(mappingQuestion());
+
+        assertThat(text)
+                .contains("Write no placeholder such as Unknown")
+                .doesNotContain("The paths below");
+    }
+
+    @Test
+    void aFlowThatOverridesTheMappingTargetIsToldItsOwnWords() {
+        final LearningFlowDoc mapped = LearningFlowDoc.builder().uuid("d").name("door")
+                .transformLanguage(TransformLanguage.MAPPING)
+                .flow(new LearningFlow(List.of(), Map.of(Template.MAPPING_TARGET,
+                        "Badge events only. ${targetPaths}"), null))
+                .build();
+        final String text = QuestionText.of(mapped, eventLogging()).render(mappingQuestion());
+
+        assertThat(text)
+                .contains("Badge events only. The paths below <Event>")
+                .doesNotContain("Every Event says when");
+    }
+
+    private static Configuration mappingQuestion() {
+        return new Configuration("XSLTFilter", "XSLT", SAMPLE, "<records xmlns=\"records:2\"/>", null, null,
+                List.of(), false, Question.Records.UNKNOWN, List.of(), false, List.of());
+    }
+
+    private static TargetSchema eventLogging() {
+        return new TargetSchema(new DocRef(XmlSchemaDoc.TYPE, "event-logging-3.0.0", "event-logging v3.0.0"),
+                "event-logging v3.0.0", TargetSchema.EVENT_LOGGING, "file://event-logging-v3.0.0.xsd", "3.0.0",
+                "Events", NodeFixture.eventLoggingSchema());
     }
 }

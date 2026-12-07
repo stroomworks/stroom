@@ -447,6 +447,97 @@ class TestMappingValidator {
     }
 
     @Test
+    void timesWrittenTwoWaysInOneFieldAreRefusedWithTheWayOut() {
+        // LF18H's syslog: one "time" over BSD and RFC 5424 lines. The way out it is told of must be one the
+        // reader takes
+        final String oneTime = TestMappingCompiler.SYSLOG
+                .replace("\"time\": { \"from\": \"data[@name='time']/@value\" },\n", "")
+                .replace("\"input\": \"records:2\",", "\"input\": \"records:2\", \"time\": { \"from\": "
+                                                       + "\"data[@name='time']/@value\" },");
+
+        assertThat(syslog(oneTime)).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/time");
+            assertThat(problem.message()).contains("written in more than one way")
+                    .contains("a kind of their own, with its own \"time\"");
+        });
+    }
+
+    @Test
+    void kindsThatWriteTheirTimeDifferentlyMayEachSayWhereTheirsIs() {
+        assertThat(syslog(TestMappingCompiler.SYSLOG)).isEmpty();
+    }
+
+    @Test
+    void aKindsTimeIsSettledFromItsOwnRecordsOnly() {
+        // Were the BSD kind's time settled over every record, the RFC 5424 lines' times would be among them
+        final Mapping settled = MappingValidator.settled(TestMappingCompiler.mapping(TestMappingCompiler.SYSLOG),
+                TestMappingCompiler.SYSLOG_RECORDS, TestMappingCompiler.SYSLOG_RECEIVED);
+
+        assertThat(settled.time()).isNull();
+        assertThat(settled.kinds().get(0).time().pattern()).isNotEqualTo(settled.kinds().get(1).time().pattern());
+    }
+
+    @Test
+    void aKindThatWritesTheTimeItsOwnTimeFillsIsRefused() {
+        final String written = TestMappingCompiler.SYSLOG.replaceFirst("\"output\": \\{}",
+                "\"output\": { \"EventTime/TimeCreated\": \"data[@name='time']/@value\" }");
+
+        assertThat(syslog(written)).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/kinds/0/output/EventTime~1TimeCreated");
+            assertThat(problem.message()).isEqualTo("\"time\" fills EventTime/TimeCreated. Leave this path out.");
+        });
+    }
+
+    @Test
+    void theSharedOutputMayNotWriteATimeAKindFills() {
+        final String written = TestMappingCompiler.SYSLOG.replace("\"EventSource/System/Name\": \"'Syslog'\",",
+                "\"EventSource/System/Name\": \"'Syslog'\", \"EventTime/TimeCreated\": \"'x'\",");
+
+        assertThat(validate(written, List.of())).singleElement().satisfies(problem -> assertThat(problem.pointer())
+                .isEqualTo("/output/EventTime~1TimeCreated"));
+    }
+
+    @Test
+    void aMappingsTimeThatEveryKindReplacesIsRefused() {
+        final String unused = TestMappingCompiler.SYSLOG.replace("\"input\": \"records:2\",",
+                "\"input\": \"records:2\", \"time\": { \"from\": \"data[@name='time']/@value\" },");
+
+        assertThat(syslog(unused)).singleElement().satisfies(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/time/from");
+            assertThat(problem.message()).startsWith("Every kind that writes an event has a \"time\" of its own");
+        });
+    }
+
+    @Test
+    void aKindsRecordsWithNoTimeWhereItsOwnTimeLooksAreReportedAtTheKind() {
+        final String elsewhere = TestMappingCompiler.SYSLOG.replaceFirst(
+                "\"time\": \\{ \"from\": \"data\\[@name='time']/@value\" }",
+                "\"time\": { \"from\": \"data[@name='stamp']/@value\" }");
+
+        assertThat(syslog(elsewhere)).anySatisfy(problem -> {
+            assertThat(problem.pointer()).isEqualTo("/kinds/0/time/from");
+            assertThat(problem.message()).startsWith("2 record(s) of the sample that become events have no time");
+        });
+    }
+
+    @Test
+    void aKindWithNoTimeOfItsOwnUsesTheMappings() {
+        // The RFC 5424 kind keeps its own; the BSD kind falls back to the mapping's, which reads BSD lines only
+        final String fallBack = TestMappingCompiler.SYSLOG
+                .replace("\"name\": \"bsd\",\n      \"when\": \"true()\",\n      \"time\": { \"from\": "
+                         + "\"data[@name='time']/@value\" },", "\"name\": \"bsd\", \"when\": \"true()\",")
+                .replace("\"input\": \"records:2\",", "\"input\": \"records:2\", \"time\": { \"from\": "
+                                                       + "\"data[@name='time']/@value\" },");
+        assertThat(TestMappingCompiler.mapping(fallBack).kinds().get(1).time()).isNull();
+
+        assertThat(syslog(fallBack)).isEmpty();
+        final Mapping settled = MappingValidator.settled(TestMappingCompiler.mapping(fallBack),
+                TestMappingCompiler.SYSLOG_RECORDS, TestMappingCompiler.SYSLOG_RECEIVED);
+        assertThat(settled.timeOf(settled.kinds().get(1))).isSameAs(settled.time());
+        assertThat(settled.time().pattern()).isNotEqualTo(settled.kinds().get(0).time().pattern());
+    }
+
+    @Test
     void timesThatDoNotTellDayFromMonthAreReadDayFirstUnlessThePatternSaysOtherwise() {
         final List<String> sample = List.of(
                 TestMappingCompiler.fixedWidth("01/09/2026 10:00:00", "A", "TSO01", "LOGON", "GRANTED", "OK"),
@@ -749,6 +840,11 @@ class TestMappingValidator {
                     "PASSWORD OK"));
         }
         return records;
+    }
+
+    private static List<MappingProblem> syslog(final String json) {
+        return MappingValidator.validate(TestMappingCompiler.mapping(json), PROFILE, AiXsltAllowList.hardCoded(),
+                TestMappingCompiler.SYSLOG_RECORDS, TestMappingCompiler.SYSLOG_RECEIVED);
     }
 
     private static List<MappingProblem> validate(final String json, final List<String> sample) {
