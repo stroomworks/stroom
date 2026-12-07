@@ -23,6 +23,7 @@ import stroom.document.client.component.DocumentationTabController;
 import stroom.document.client.editor.DocumentEditor;
 import stroom.document.client.editor.LinkTabPanel;
 import stroom.learningflow.client.component.LearnedTranslationController;
+import stroom.learningflow.client.component.MappingTabController;
 import stroom.learningflow.client.component.PipelineAiTabController;
 import stroom.learningflow.client.component.QualityTabController;
 import stroom.learningflow.shared.LearningFlowElements;
@@ -60,7 +61,7 @@ import java.util.function.Consumer;
 
 /// A pipeline's editor: its Data (for a user who may view data), Structure (where a Smart Pipeline element
 /// selected unfolds to what it has learned), Learning Status (where the pipeline, or a parent it inherits from,
-/// has a Smart Pipeline element), Quality Assurance (likewise), Processors and Active Tasks (for a
+/// has a Smart Pipeline element), Quality Assurance and Mapping (likewise), Processors and Active Tasks (for a
 /// user who may manage processors), Documentation and Permissions tabs (see [DocumentEditor]). It opens on
 /// Data, or Processors, or Structure, the first the user may see.
 ///
@@ -73,6 +74,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     private static final TabData STRUCTURE = new TabDataImpl("Structure");
     private static final TabData AI_TRANSLATION = new TabDataImpl("Learning Status");
     private static final TabData QUALITY = new TabDataImpl("Quality Assurance");
+    private static final TabData MAPPING = new TabDataImpl("Mapping");
     private static final TabData PROCESSORS = new TabDataImpl("Processors");
     private static final TabData TASKS = new TabDataImpl("Active Tasks");
     private static final TabData DOCUMENTATION = new TabDataImpl("Documentation");
@@ -83,6 +85,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     private final PipelineAiTabController aiTranslation;
     private final LearnedTranslationController learnedTranslation;
     private final QualityTabController quality;
+    private final MappingTabController mapping;
     private final SteppingScreenController stepping;
     private final PipelineElementTypesFactory pipelineElementTypesFactory;
     private final PipelineModelFactory pipelineModelFactory;
@@ -113,6 +116,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     /// @param aiTranslationProvider       Makes the Learning Status tab.
     /// @param learnedTranslationProvider  Makes what a Smart Pipeline has learned, on the Structure tab.
     /// @param qualityProvider             Makes the Quality Assurance tab.
+    /// @param mappingProvider             Makes the Mapping tab.
     @Inject
     public PipelineEditor(final EventBus eventBus,
                           final LinkTabPanel view,
@@ -128,7 +132,8 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
                           final PipelineModelFactory pipelineModelFactory,
                           final Provider<PipelineAiTabController> aiTranslationProvider,
                           final Provider<LearnedTranslationController> learnedTranslationProvider,
-                          final Provider<QualityTabController> qualityProvider) {
+                          final Provider<QualityTabController> qualityProvider,
+                          final Provider<MappingTabController> mappingProvider) {
         super(eventBus, view);
         this.processors = own(processors);
         this.pipelineElementTypesFactory = pipelineElementTypesFactory;
@@ -184,9 +189,19 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
             // Learning Status passes it the elements
         });
         setTabHidden(QUALITY, true);
+        // The Mapping tab shows a translation learned as a mapping a record at a time, beside the record and what
+        // it became, for the same elements. Whether a translation is a mapping is found only by asking for one, so
+        // the tab is offered wherever Quality Assurance is, and says so where there is no mapping
+        mapping = make(mappingProvider);
+        addOwnedTab(MAPPING, mapping, (tab, docRef, doc) -> {
+            // Learning Status passes it the elements
+        });
+        setTabHidden(MAPPING, true);
         aiTranslation.setOnElements(found -> {
             quality.setElements(getDocRef(), found);
             setTabHidden(QUALITY, found.isEmpty());
+            mapping.setElements(getDocRef(), found);
+            setTabHidden(MAPPING, found.isEmpty());
         });
 
         if (securityContext.hasAppPermission(AppPermission.MANAGE_PROCESSORS_PERMISSION)) {
@@ -342,14 +357,16 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
         steppingModeButton.setVisible(STRUCTURE.equals(tab));
         aiTranslation.setShowing(contentVisible && AI_TRANSLATION.equals(tab));
         quality.setShowing(contentVisible && QUALITY.equals(tab));
+        mapping.setShowing(contentVisible && MAPPING.equals(tab));
     }
 
-    /// The Learning Status and Quality Assurance tabs refresh themselves only while they are on screen.
+    /// The Learning Status, Quality Assurance and Mapping tabs refresh themselves only while they are on screen.
     @Override
     public void onContentTabVisible(final boolean visible) {
         contentVisible = visible;
         aiTranslation.setShowing(visible && AI_TRANSLATION.equals(getSelectedTab()));
         quality.setShowing(visible && QUALITY.equals(getSelectedTab()));
+        mapping.setShowing(visible && MAPPING.equals(getSelectedTab()));
     }
 
     @Override

@@ -1,0 +1,203 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+   A Smart Pipeline's Mapping tab (stroom.learningflow.client.component.MappingTab): which element and which
+   translation; for a draft, a bar to approve it or send it back; then a record at a time, stepped through, in
+   three panes side by side that stack where the tab is narrow, with the review checklist beside them.
+*/
+
+.mapping-tab {
+    display: flex;
+    flex-direction: column;
+}
+
+.mapping-tab__chooser {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    padding: 10px 12px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.mapping-tab__select {
+    width: calc(320px * var(--text-scale));
+    max-width: 100%;
+}
+
+/* A draft's bar: what it is, then what can be done to it */
+.mapping-tab__draft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--row__background-color--hovered);
+}
+
+.mapping-tab__draft-text {
+    flex: 1 1 320px;
+}
+
+.mapping-tab__draft-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.mapping-tab__nothing {
+    flex: none;
+    padding: 24px 16px;
+    color: var(--text-color--low-emphasis);
+}
+
+/* The records and their panes, with the review checklist beside them, or below them where the tab is narrow */
+.mapping-tab__content {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 8px 12px 12px;
+}
+
+.mapping-tab__main {
+    flex: 3 1 calc(640px * var(--text-scale));
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mapping-tab__rail {
+    flex: 1 1 calc(280px * var(--text-scale));
+    max-width: calc(440px * var(--text-scale));
+}
+
+.mapping-tab__records {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mapping-tab__position {
+    color: var(--text-color--low-emphasis);
+}
+
+.mapping-tab__panes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(280px * var(--text-scale)), 1fr));
+    gap: 12px;
+    align-items: start;
+}
+
+/* What the part selected reads and what reads it, or how to select one */
+.mapping-tab__trace {
+    padding: 6px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.mapping-tab__trace-hint {
+    color: var(--text-color--low-emphasis);
+}
+
+.mapping-tab__trace-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mapping-tab__trace-title {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.mapping-tab__trace-text {
+    overflow-wrap: anywhere;
+}
+
+.mapping-tab__trace-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+/* One chip per record shown, marked by what the record became, the current one marked as such; the strip scrolls
+   sideways where there are many */
+.mapping-tab__chips {
+    /* Not shrunk by the column it is in, which a strip that scrolls sideways otherwise is */
+    flex: none;
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 2px 0 4px;
+}
+
+.mapping-tab__chip {
+    flex: none;
+    min-width: 28px;
+    min-height: 24px;
+    padding: 0 6px;
+    border: 1px solid var(--border-color);
+    border-bottom-width: 3px;
+    border-radius: 3px;
+    line-height: 20px;
+    text-align: center;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+}
+
+.mapping-tab__chip--event {
+    border-bottom-color: rgb(40, 167, 69);
+}
+
+.mapping-tab__chip--held {
+    border-bottom-color: rgb(255, 193, 7);
+}
+
+.mapping-tab__chip--skipped {
+    border-bottom-color: var(--text-color--low-emphasis);
+}
+
+.mapping-tab__chip--current {
+    border-color: var(--focus-border);
+    background-color: var(--row__background-color--selected);
+    font-weight: 600;
+}
+
+/* What the step shown found, or every step at once; kept a line at a time */
+.mapping-tab__step-status {
+    padding: 4px 10px;
+    border-left: 3px solid var(--focus-border);
+    white-space: pre-line;
+}
+
+/* A record suggested to try a value the sample didn't hold, rather than one of the stream's */
+.mapping-tab__chip--suggested {
+    border-style: dashed;
+    border-bottom-style: solid;
+    font-style: italic;
+}
+
+/* Why values changed couldn't be tried */
+.mapping-tab__try-status {
+    padding: 4px 10px;
+    border-left: 3px solid rgb(255, 193, 7);
+}

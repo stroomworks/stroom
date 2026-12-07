@@ -151,6 +151,35 @@ class TestTimeForms {
     }
 
     @Test
+    void aSlashedTimeWithAFractionOfASecondIsRead() {
+        // As ausearch -i writes it; 21 is a day, so month-first
+        assertThat(resolve("09/21/2025 23:58:02.114", "09/21/2025 23:58:02.118").form().name())
+                .isEqualTo("M/d/yyyy H:mm:ss[.SSS]");
+        assertThat(read("M/d/yyyy H:mm:ss[.SSS]", "09/21/2025 23:58:02.114"))
+                .isEqualTo("2025-09-21T23:58:02.114Z");
+        assertThat(resolve("21/09/2025 23:58:02.114").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss[.SSS]");
+    }
+
+    @Test
+    void aSlashedTimeWithAFractionOfASecondFollowsTheSameDayAndMonthRules() {
+        // No day above 12: the reading nearer to when the stream was received wins, as without a fraction
+        assertThat(resolve("09/01/2026 10:00:00.5", "09/02/2026 10:00:00.25").form().name())
+                .isEqualTo("M/d/yyyy H:mm:ss[.SSS]");
+        assertThat(resolve("03/03/2026 10:00:00.100").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss[.SSS]");
+    }
+
+    @Test
+    void aSlashedTimeWithoutAFractionKeepsTheFormItWasReadWithBefore() {
+        assertThat(resolve("01/09/2026 10:00:00", "21/09/2026 10:00:00").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss");
+        // Some times with a fraction and some without are read only by the form that allows both
+        assertThat(resolve("21/09/2026 10:00:00", "21/09/2026 10:00:01.5").form().name())
+                .isEqualTo("d/M/yyyy H:mm:ss[.SSS]");
+    }
+
+    @Test
     void theModelsChoiceIsTakenOnlyFromTheFormsThatReadEveryTime() {
         assertThat(TimeForms.resolve(List.of("01/09/2026 10:00:00"), RECEIVED_MS, "M/d/yyyy H:mm:ss").form()
                 .name()).isEqualTo("M/d/yyyy H:mm:ss");

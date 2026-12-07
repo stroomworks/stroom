@@ -1,0 +1,107 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+   The Mapping tab's review checklist (stroom.learningflow.client.component.ReviewChecklistPane): how many items
+   are ticked, then each item by section, its tick box and a button to show it, then what to judge.
+*/
+
+.review-checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 10px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.review-checklist__title {
+    margin: 0;
+    color: var(--heading-color);
+    font-size: var(--font-size-14);
+    font-weight: 600;
+}
+
+.review-checklist__summary {
+    color: var(--text-color--low-emphasis);
+}
+
+.review-checklist__items {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.review-checklist__section {
+    margin-top: 4px;
+    font-weight: 600;
+}
+
+.review-checklist__item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: 8px;
+    border-left: 3px solid var(--border-color);
+}
+
+.review-checklist__item--ticked {
+    border-left-color: rgb(40, 167, 69);
+}
+
+.review-checklist__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 24px;
+}
+
+.review-checklist__tick {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.review-checklist__show {
+    flex: none;
+    min-height: 24px;
+}
+
+.review-checklist__words {
+    overflow-wrap: anywhere;
+    font-size: var(--font-size-12);
+}
+
+/* The parts an item is about, listed under it once asked for, each with a button to show it */
+.review-checklist__part {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 24px;
+}
+
+.review-checklist__part-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--monospace-font-family);
+    font-size: var(--font-size-12);
+}
+
+.review-checklist__parts {
+    margin-top: 2px;
+}

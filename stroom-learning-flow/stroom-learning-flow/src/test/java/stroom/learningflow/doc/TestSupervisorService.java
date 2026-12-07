@@ -22,9 +22,12 @@ import stroom.learningflow.element.LearnerDocuments;
 import stroom.learningflow.element.PipelineStreamHeld;
 import stroom.learningflow.element.PipelineZones;
 import stroom.learningflow.element.StageFactory;
+import stroom.learningflow.fragment.FragmentCodes;
 import stroom.learningflow.fragment.FragmentParts;
+import stroom.learningflow.learning.StepRunner;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.learning.TargetSchemas;
+import stroom.learningflow.mapping.EmbeddedMapping;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
@@ -36,6 +39,7 @@ import stroom.learningflow.shared.LearnerCriteria;
 import stroom.learningflow.shared.LearnerRef;
 import stroom.learningflow.shared.LearnerState;
 import stroom.learningflow.shared.LearningFlowDoc;
+import stroom.learningflow.shared.MappingTryRequest;
 import stroom.learningflow.shared.PromotionMode;
 import stroom.learningflow.shared.QuestionKind;
 import stroom.learningflow.shared.ReasonRequest;
@@ -46,11 +50,13 @@ import stroom.learningflow.shared.SupervisorResource;
 import stroom.learningflow.shared.TimeZoneSource;
 import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.Guidance;
+import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Inputs;
 import stroom.learningflow.stage.Learner;
 import stroom.learningflow.stage.LearningPipelines;
 import stroom.learningflow.stage.Promotion;
 import stroom.learningflow.stage.SpendBreaker;
+import stroom.learningflow.stage.Stage;
 import stroom.learningflow.state.InMemoryAttempts;
 import stroom.learningflow.state.InMemoryDeletedPipelines;
 import stroom.learningflow.state.InMemoryGuidance;
@@ -61,6 +67,7 @@ import stroom.security.api.SecurityContext;
 import stroom.security.mock.MockSecurityContext;
 import stroom.security.shared.AppPermission;
 import stroom.security.shared.DocumentPermission;
+import stroom.util.pipeline.scope.PipelineScopeRunnable;
 import stroom.util.shared.PermissionException;
 import stroom.xmlschema.shared.XmlSchemaDoc;
 
@@ -112,6 +119,8 @@ class TestSupervisorService {
     private final FragmentParts fragmentParts = Mockito.mock(FragmentParts.class);
     // Holds the stream a draft is judged over; nothing is held unless a draft is judged
     private final PipelineStreamHeld streamHeld = Mockito.mock(PipelineStreamHeld.class);
+    // Runs what it is given, as a pipeline scope would, without one
+    private final PipelineScopeRunnable pipelineScope = Mockito.mock(PipelineScopeRunnable.class);
     // No target schema resolves unless a test sets one
     private TargetSchemas targetSchemas = TargetSchemas.none();
     private final SupervisorService resource = resource(MockSecurityContext::new);
@@ -567,6 +576,121 @@ class TestSupervisorService {
         Mockito.verifyNoInteractions(streamHeld);
     }
 
+    /// The mapping's preview quotes the stream as findings do, so it is refused for the same reasons, and
+    /// for a translation learned as a stylesheet, which has no mapping. None of these runs anything.
+    @Test
+    void theMappingsPreviewIsRefusedWithTheReason() {
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2"))
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final long none = attemptWithATurn();
+        attempts.closed(none, AttemptStatus.ABANDONED, "Gave up", null, null, 0L);
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+
+        assertThat(resource(() -> noData).fetchMapping(drafted).getRefusal())
+                .contains("only to someone who may view data");
+        assertThat(resource.fetchMapping(none).getRefusal()).contains("no translation left to run");
+        assertThat(resource.fetchMapping(drafted).getRefusal())
+                .describedAs("the stream it learned from is gone")
+                .contains("has been deleted");
+        assertThatThrownBy(() -> resource(grants(Map.of())).fetchMapping(drafted))
+                .describedAs("not to a stranger")
+                .isInstanceOf(PermissionException.class);
+
+        readable(drafted);
+        final FragmentCodes codes = Mockito.mock(FragmentCodes.class);
+        Mockito.when(stageFactory.codes()).thenReturn(codes);
+        Mockito.when(codes.stylesheets(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2")))
+                .thenReturn(Map.of("xsltFilter", "<xsl:stylesheet/>"));
+        assertThat(resource.fetchMapping(drafted).getRefusal()).contains("learned as a stylesheet");
+        Mockito.verifyNoInteractions(streamHeld);
+    }
+
+    /// A draft learned as a mapping is run over the stream it learned from, holding that stream, as findings
+    /// are judged; what the run made of it is the preview's to say.
+    @Test
+    void aDraftsMappingIsRunOverTheStreamItLearnedFrom() {
+        final DocRef fragment = new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2");
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(fragment)
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final Input input = readable(drafted);
+        final FragmentCodes codes = Mockito.mock(FragmentCodes.class);
+        Mockito.when(stageFactory.codes()).thenReturn(codes);
+        Mockito.when(codes.stylesheets(fragment)).thenReturn(Map.of("xsltFilter",
+                EmbeddedMapping.embed("<xsl:stylesheet version=\"2.0\"/>", "{}")));
+        final Stage stage = Mockito.mock(Stage.class);
+        Mockito.when(stageFactory.create()).thenReturn(stage);
+        // The run wrote nothing, which the preview says
+        Mockito.when(stage.run(Mockito.any(), Mockito.eq(input))).thenReturn(List.of());
+
+        assertThat(resource.fetchMapping(drafted).getRefusal()).contains("wrote nothing");
+        Mockito.verify(streamHeld).hold(input.id(), learner(OURS));
+        Mockito.verify(stage).run(Mockito.argThat(binding -> "draft-1".equals(binding.getUuid())),
+                Mockito.eq(input));
+    }
+
+    /// A record with values changed is tried as the preview's records are run: for the same translations, to
+    /// the same people, holding the stream it learned from, through the stylesheet prepared once and closed.
+    @Test
+    void aRecordWithValuesChangedIsTriedHoldingTheStreamItLearnedFrom() {
+        final DocRef fragment = new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2");
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(fragment)
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final long none = attemptWithATurn();
+        attempts.closed(none, AttemptStatus.ABANDONED, "Gave up", null, null, 0L);
+        final MappingTryRequest request = new MappingTryRequest(1, "<records xmlns=\"records:2\"/>", List.of());
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+
+        assertThat(resource(() -> noData).tryMapping(drafted, request).getRefusal())
+                .contains("only to someone who may view data");
+        assertThat(resource.tryMapping(none, request).getRefusal()).contains("no translation left to run");
+        assertThatThrownBy(() -> resource.tryMapping(drafted, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> resource(grants(Map.of())).tryMapping(drafted, request))
+                .isInstanceOf(PermissionException.class);
+
+        final Input input = readable(drafted);
+        final FragmentCodes codes = Mockito.mock(FragmentCodes.class);
+        Mockito.when(stageFactory.codes()).thenReturn(codes);
+        final String stylesheet = EmbeddedMapping.embed("<xsl:stylesheet version=\"2.0\"/>", "{}");
+        Mockito.when(codes.stylesheets(fragment)).thenReturn(Map.of("xsltFilter", stylesheet));
+        final Stage stage = Mockito.mock(Stage.class);
+        Mockito.when(stageFactory.create()).thenReturn(stage);
+        final StepRunner.Prepared prepared = Mockito.mock(StepRunner.Prepared.class);
+        Mockito.when(stage.transform(stylesheet)).thenReturn(prepared);
+
+        // The mapping, "{}", can't be read, which the reply says
+        assertThat(resource.tryMapping(drafted, request).getRefusal()).contains("can't be read");
+        Mockito.verify(streamHeld).hold(input.id(), learner(OURS));
+        Mockito.verify(prepared).close();
+    }
+
+    // Makes the stream a session learned from readable
+    private Input readable(final long id) {
+        final long inputId = attempts.byId(id).orElseThrow().attempt().inputId();
+        final Input input = new Input(inputId, "FIREWALL", "Raw Events", Map.of(), "line 1\n", "pipeline-1",
+                null, 0L);
+        Mockito.when(inputs.byId(inputId)).thenReturn(Optional.of(input));
+        return input;
+    }
+
     /// What the checks found is offered for the translation a run put to use as well as for a draft, since
     /// advice never stops a translation being put to use and is said nowhere else. It is judged only while
     /// nothing later has replaced it, or a later run's translation would be passed off as this run's.
@@ -676,11 +800,13 @@ class TestSupervisorService {
         final DocFinder docFinder = Mockito.mock(DocFinder.class);
         Mockito.when(docFinder.decorate(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.when(stageFactory.breaker()).thenAnswer(invocation -> new SpendBreaker(spend, 0L, 0));
+        Mockito.doAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get())
+                .when(pipelineScope).scopeResult(Mockito.any());
         return new SupervisorService(
                 () -> attemptsUsed,
                 () -> store,
                 () -> stageFactory,
-                () -> null,
+                () -> pipelineScope,
                 securityContext::get,
                 () -> guidance,
                 () -> null,

@@ -1,0 +1,82 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+   The Mapping tab's Source pane (stroom.learningflow.client.component.SourcePane): a record as received, then
+   as parsed, each as numbered code, or a field a text box while its values are changed; and a note on a record
+   that is a copy of one of the stream's with values changed.
+*/
+
+.source-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 10px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.source-pane__title {
+    margin: 0;
+    color: var(--heading-color);
+    font-size: var(--font-size-14);
+    font-weight: 600;
+}
+
+.source-pane__part {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.source-pane__label {
+    color: var(--text-color--low-emphasis);
+    font-size: var(--font-size-12);
+}
+
+/* Says that the record is a copy of one of the stream's with values changed */
+.source-pane__note {
+    padding-left: 8px;
+    border-left: 3px solid var(--focus-border);
+    font-size: var(--font-size-12);
+}
+
+/* A field a row, its name beside a text box holding its value, while values are changed */
+.source-pane__editors {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.source-pane__editor {
+    display: grid;
+    grid-template-columns: minmax(0, 12em) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+}
+
+.source-pane__editor-name {
+    overflow: hidden;
+    font-family: var(--monospace-font-family);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.source-pane__editor-value {
+    min-width: 0;
+    font-family: var(--monospace-font-family);
+}

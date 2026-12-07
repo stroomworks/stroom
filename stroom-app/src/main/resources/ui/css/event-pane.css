@@ -1,0 +1,60 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+   The Mapping tab's Event pane (stroom.learningflow.client.component.EventPane): what a record became in words,
+   coloured where it became no event, then the stylesheet's output as numbered code.
+*/
+
+.event-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 10px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.event-pane__title {
+    margin: 0;
+    color: var(--heading-color);
+    font-size: var(--font-size-14);
+    font-weight: 600;
+}
+
+.event-pane__outcome {
+    padding-left: 8px;
+    border-left: 3px solid rgb(40, 167, 69);
+}
+
+.event-pane__outcome--skipped {
+    border-left-color: var(--text-color--low-emphasis);
+}
+
+.event-pane__outcome--held {
+    border-left-color: rgb(255, 193, 7);
+}
+
+.event-pane__unexplained {
+    color: var(--text-color--low-emphasis);
+    font-size: var(--font-size-12);
+}
+
+/* What serving would do with a record held */
+.event-pane__note {
+    font-size: var(--font-size-12);
+}

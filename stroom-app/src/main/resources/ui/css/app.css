@@ -265,6 +265,12 @@
 @import url("disclosure.css");
 @import url("learned-translation.css");
 @import url("quality-tab.css");
+@import url("mapping-tab.css");
+@import url("source-pane.css");
+@import url("mapping-pane.css");
+@import url("event-pane.css");
+@import url("code-lines.css");
+@import url("review-checklist.css");
 @import url("feed-detail.css");
 @import url("conversation-list.css");
 @import url("check-editor.css");

@@ -71,6 +71,9 @@ public final class NodeFixture {
             + "data_splitter_v3_0.XMLSchema.9e1e2567-ba83-4720-95c0-f882b951bd3e.xsd";
     private static final String EVENTS_SCHEMA_FILE = "XML_Schemas/event_logging/"
             + "event_logging_v3_0_0.XMLSchema.4fe14042-770e-4297-8711-d92e607bc4d5.xsd";
+    /// Event-logging 4.1.0, whose `Events` may hold an optional `SharingData` before its `Event`s.
+    private static final String EVENTS_4_1_0_SCHEMA_FILE = "XML_Schemas/event_logging/"
+            + "event_logging_v4_1_0.XMLSchema.befcc474-36e4-4db4-a610-bd1fe6825cb1.xsd";
     /// The schema group of the event-logging 3.0.0 schema, as the pack's `.meta` file declares it.
     public static final String EVENTS_SCHEMA_GROUP = "EVENTS";
     private static final String EVENTS_NAMESPACE_URI = "event-logging:3";
@@ -118,11 +121,24 @@ public final class NodeFixture {
     /// Returns the text of the event-logging 3.0.0 schema, for code that reads a schema rather than
     /// validating against one.
     public static String eventLoggingSchema() {
+        return eventLoggingPackFile(EVENTS_SCHEMA_FILE);
+    }
+
+    /// Returns the text of the event-logging 4.1.0 schema, for code that reads a schema rather than
+    /// validating against one. Its `Events` may hold an optional `SharingData` before its `Event`s, so its
+    /// root's first child is not its record element.
+    ///
+    /// @return The XSD text.
+    public static String eventLogging410Schema() {
+        return eventLoggingPackFile(EVENTS_4_1_0_SCHEMA_FILE);
+    }
+
+    private static String eventLoggingPackFile(final String file) {
         final ContentPack pack = ContentPacks.EVENT_LOGGING_XML_SCHEMA_PACK;
         final Path packDir = ContentPackZipDownloader.downloadContentPack(
                 pack,
                 FileSystemTestUtil.getExplodedContentPacksDir());
-        return StreamUtil.fileToString(packDir.resolve(pack.getPath()).resolve(EVENTS_SCHEMA_FILE));
+        return StreamUtil.fileToString(packDir.resolve(pack.getPath()).resolve(file));
     }
 
     /// Returns a schema conformance scorer that uses a new schema filter for each run and reports errors

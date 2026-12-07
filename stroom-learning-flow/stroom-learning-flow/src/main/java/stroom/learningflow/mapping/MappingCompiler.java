@@ -426,6 +426,17 @@ public final class MappingCompiler {
 
     /// The record's fields that no value reads, as `name=value` pairs.
     private static String remaining(final String element, final Mapping mapping) {
+        return "string-join(for $lfm:field in " + unread(element, mapping) + " return concat(($lfm:field/@name, "
+               + "$lfm:field/@key)[1], '=', ($lfm:field/@value, string($lfm:field))[1]), ' ')";
+    }
+
+    /// The fields a slot holding the remaining fields lists: the elements it names, less those that some
+    /// expression of the mapping names with `[@name='…']` or `[@key='…']`.
+    ///
+    /// @param element The element whose fields the slot lists, e.g. `data`.
+    /// @param mapping The mapping.
+    /// @return An XPath expression for those elements, over one record.
+    static String unread(final String element, final Mapping mapping) {
         final Set<String> named = new LinkedHashSet<>();
         final List<String> expressions = new ArrayList<>(mapping.values().values());
         mapping.tables().values().forEach(table -> expressions.add(table.from()));
@@ -447,12 +458,10 @@ public final class MappingCompiler {
                 named.add(matcher.group(2));
             }
         }
-        final String not = named.isEmpty()
-                ? ""
-                : "[not((@name, @key) = (" + String.join(", ", named.stream().map(MappingCompiler::literal).toList())
-                  + "))]";
-        return "string-join(for $lfm:field in " + element + not + " return concat(($lfm:field/@name, "
-               + "$lfm:field/@key)[1], '=', ($lfm:field/@value, string($lfm:field))[1]), ' ')";
+        return named.isEmpty()
+                ? element
+                : element + "[not((@name, @key) = ("
+                  + String.join(", ", named.stream().map(MappingCompiler::literal).toList()) + "))]";
     }
 
     /// Wraps an expression so that its value is one string, whatever it yields.

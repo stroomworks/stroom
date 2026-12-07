@@ -23,7 +23,11 @@ import stroom.learningflow.element.PipelineZones;
 import stroom.learningflow.element.ResolvedZone;
 import stroom.learningflow.element.StageFactory;
 import stroom.learningflow.fragment.FragmentParts;
+import stroom.learningflow.learning.StepRunner;
 import stroom.learningflow.learning.TargetSchemas;
+import stroom.learningflow.mapping.EmbeddedMapping;
+import stroom.learningflow.mapping.MappingPreviews;
+import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AmendTurnRequest;
 import stroom.learningflow.shared.AttemptCriteria;
@@ -40,6 +44,9 @@ import stroom.learningflow.shared.LearnerCriteria;
 import stroom.learningflow.shared.LearnerRef;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
+import stroom.learningflow.shared.MappingPreview;
+import stroom.learningflow.shared.MappingTried;
+import stroom.learningflow.shared.MappingTryRequest;
 import stroom.learningflow.shared.ReasonRequest;
 import stroom.learningflow.shared.RebuiltPrompt;
 import stroom.learningflow.shared.SupervisorAttempt;
@@ -63,6 +70,7 @@ import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearningPipelines;
 import stroom.learningflow.stage.Rebuilt;
 import stroom.learningflow.stage.SpendBreaker;
+import stroom.learningflow.stage.Stage;
 import stroom.security.api.SecurityContext;
 import stroom.security.shared.AppPermission;
 import stroom.security.shared.DocumentPermission;
@@ -112,6 +120,10 @@ public class SupervisorService {
     /// The maximum number of rows a page may hold, whatever the request asks for. Without a limit, any user
     /// with VIEW on one document could fetch the whole table in one request.
     private static final int PAGE_LIMIT = 1000;
+    /// Said of a translation whose fragment holds no stylesheet with a mapping.
+    private static final String LEARNED_AS_XSLT = "This translation was learned as a stylesheet rather than as a "
+                                                  + "mapping, so it has no mapping to show. Its stylesheet can be "
+                                                  + "opened instead.";
     /// The number of rows a page holds if the request does not say.
     private static final int PAGE_LENGTH = 100;
 
@@ -480,34 +492,117 @@ public class SupervisorService {
     /// @return What each check found, or why it can't be shown.
     public DraftFindings fetchFindings(final long id) {
         final Recorded attempt = read(id);
-        if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
-            return DraftFindings.refused("What the checks found quotes the stream's own text, so it is shown "
-                                         + "only to someone who may view data.");
-        }
-        final Optional<Binding> binding = translationOf(attempt);
-        if (binding.isEmpty()) {
-            return DraftFindings.refused("This run has no translation left to judge: it wrote none, what it "
-                                         + "wrote was rejected or removed, or a later run has replaced it.");
-        }
-        if (attempt.attempt().isImprovement() || attempt.attempt().inputId() == null) {
-            return DraftFindings.refused("This run improved a translation from the records it was accepted on "
-                                         + "rather than from a stream, so there is no stream to judge it over.");
-        }
-        final long inputId = attempt.attempt().inputId();
-        final Optional<Input> input = inputsProvider.get().byId(inputId);
-        if (input.isEmpty()) {
-            return DraftFindings.refused("The stream this run learned from has been deleted, or can't be read, "
-                                         + "so the translation can't be judged over it again.");
+        final Rerun rerun = rerun(attempt, "What the checks found", "judge", "judged");
+        if (rerun.refusal() != null) {
+            return DraftFindings.refused(rerun.refusal());
         }
         final LearningFlowDoc doc = documentOf(attempt);
         // Run in a pipeline scope, because judging runs the translation as a pipeline, and hold the stream in
         // it, so that the functions a stylesheet may use (the year a timestamp lacks, the stream's time zone)
         // answer for this stream as they did when it was judged before
         final List<Verdict> verdicts = pipelineScopeProvider.get().scopeResult(() -> {
-            streamHeldProvider.get().hold(inputId, attempt.attempt().learner());
-            return stageFactoryProvider.get().create().rejudge(doc, binding.get(), input.get());
+            streamHeldProvider.get().hold(rerun.input().id(), attempt.attempt().learner());
+            return stageFactoryProvider.get().create().rejudge(doc, rerun.binding(), rerun.input());
         });
         return new DraftFindings(Findings.of(verdicts), null);
+    }
+
+    /// Runs the translation a session wrote over the stream it learned from, for the review screen of a
+    /// translation learned as a mapping: the mapping, what reads what, and what each record became. Like
+    /// [#fetchFindings], it is offered for a draft and for the translation the session put to use while
+    /// nothing later has replaced it, requires VIEW on the pipeline and permission to view data, and records
+    /// nothing.
+    ///
+    /// @param id The session's id.
+    /// @return The preview, or why it can't be shown.
+    public MappingPreview fetchMapping(final long id) {
+        final Recorded attempt = read(id);
+        final Rerun rerun = rerun(attempt, "The mapping's preview", "run", "run");
+        if (rerun.refusal() != null) {
+            return MappingPreview.refused(rerun.refusal());
+        }
+        final StageFactory stages = stageFactoryProvider.get();
+        final Optional<String> stylesheet = mappedStylesheet(stages, rerun.binding());
+        if (stylesheet.isEmpty()) {
+            return MappingPreview.refused(LEARNED_AS_XSLT);
+        }
+        // In a pipeline scope holding the stream, as for the findings, so that what is shown is what the
+        // translation makes of this stream; the records it suggests are run in the same scope
+        return pipelineScopeProvider.get().scopeResult(() -> {
+            streamHeldProvider.get().hold(rerun.input().id(), attempt.attempt().learner());
+            final Stage stage = stages.create();
+            final List<Attempted> steps = stage.run(rerun.binding(), rerun.input());
+            try (StepRunner.Prepared transform = stage.transform(stylesheet.get())) {
+                return MappingPreviews.of(steps, stylesheet.get(), transform);
+            }
+        });
+    }
+
+    /// Runs one record of a translation's preview ([#fetchMapping]), with some of its values changed, through
+    /// the translation, so that a person reviewing it can see what it does with values the sample didn't
+    /// hold. It is offered for the same translations, to the same people, and records nothing.
+    ///
+    /// @param id      The session's id.
+    /// @param request The record, as the preview gave it, and the values to change.
+    /// @return What the record became, or why it couldn't be run.
+    public MappingTried tryMapping(final long id, final MappingTryRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("No record was given to try");
+        }
+        final Recorded attempt = read(id);
+        final Rerun rerun = rerun(attempt, "Trying a record", "run", "run");
+        if (rerun.refusal() != null) {
+            return MappingTried.refused(rerun.refusal());
+        }
+        final StageFactory stages = stageFactoryProvider.get();
+        final Optional<String> stylesheet = mappedStylesheet(stages, rerun.binding());
+        if (stylesheet.isEmpty()) {
+            return MappingTried.refused(LEARNED_AS_XSLT);
+        }
+        // Held in the stream's scope, as the preview is, so that a record tried answers as the stream's do
+        return pipelineScopeProvider.get().scopeResult(() -> {
+            streamHeldProvider.get().hold(rerun.input().id(), attempt.attempt().learner());
+            try (StepRunner.Prepared transform = stages.create().transform(stylesheet.get())) {
+                return MappingPreviews.tried(stylesheet.get(), request, transform);
+            }
+        });
+    }
+
+    // The stylesheet of a translation's fragment that holds a mapping; empty for one learned as a stylesheet
+    private static Optional<String> mappedStylesheet(final StageFactory stages, final Binding binding) {
+        return stages.codes().stylesheets(binding.getPipeline()).values()
+                .stream()
+                .filter(code -> EmbeddedMapping.json(code).isPresent())
+                .findFirst();
+    }
+
+    /// The translation a session wrote and the stream it learned from, to run the one over the other again;
+    /// or why that can't be done.
+    ///
+    /// @param attempt The session.
+    /// @param what    What the result is called, which starts the refusal for want of permission to view data.
+    /// @param verb    What is done to the translation, e.g. "judge".
+    /// @param done    The same, done, e.g. "judged".
+    private Rerun rerun(final Recorded attempt, final String what, final String verb, final String done) {
+        if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
+            return Rerun.refused(what + " quotes the stream's own text, so it is shown only to someone who may "
+                                 + "view data.");
+        }
+        final Optional<Binding> binding = translationOf(attempt);
+        if (binding.isEmpty()) {
+            return Rerun.refused("This run has no translation left to " + verb + ": it wrote none, what it "
+                                 + "wrote was rejected or removed, or a later run has replaced it.");
+        }
+        if (attempt.attempt().isImprovement() || attempt.attempt().inputId() == null) {
+            return Rerun.refused("This run improved a translation from the records it was accepted on rather "
+                                 + "than from a stream, so there is no stream to " + verb + " it over.");
+        }
+        final Optional<Input> input = inputsProvider.get().byId(attempt.attempt().inputId());
+        if (input.isEmpty()) {
+            return Rerun.refused("The stream this run learned from has been deleted, or can't be read, so the "
+                                 + "translation can't be " + done + " over it again.");
+        }
+        return new Rerun(binding.get(), input.get(), null);
     }
 
     /// Records a person's answer in place of the model's for one turn, and leaves the session for the
@@ -1073,5 +1168,17 @@ public class SupervisorService {
     private static SupervisorTurn turn(final Turn turn) {
         return new SupervisorTurn(turn.number(), turn.stepId(), turn.candidate(), turn.kind(),
                 turn.question(), turn.answer(), turn.answeredBy(), turn.outcome(), turn.score());
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A translation and a stream to run it over, or why it can't be.
+    private record Rerun(Binding binding, Input input, String refusal) {
+
+        private static Rerun refused(final String refusal) {
+            return new Rerun(null, null, refusal);
+        }
     }
 }

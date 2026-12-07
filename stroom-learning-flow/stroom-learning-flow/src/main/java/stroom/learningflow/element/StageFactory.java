@@ -213,6 +213,14 @@ public class StageFactory {
                 codes, places, wake, Clock.systemUTC());
     }
 
+    /// Gives what reads a fragment's documents as text, such as the stylesheet a translation runs. It runs
+    /// no pipeline and so needs no pipeline scope.
+    ///
+    /// @return The reader.
+    public FragmentCodes codes() {
+        return codes;
+    }
+
     /// Creates the actions a person can take on a session or a learner on this node: grant, exhaust,
     /// amend, relearn and give up. These run no pipeline and so need no pipeline scope.
     ///

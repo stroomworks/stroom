@@ -228,6 +228,35 @@ public interface SupervisorResource extends RestResource, DirectRestService {
             operationId = "fetchLearningFlowAttemptFindings")
     DraftFindings fetchFindings(@PathParam("id") long id);
 
+    /// Runs the translation an attempt wrote over the stream it learned from, for the review screen of a
+    /// translation learned as a mapping: the mapping, what reads what, and what each record became. It is
+    /// offered for the same translations as [#fetchFindings], to the same people, since it quotes the
+    /// stream too. Nothing is recorded.
+    ///
+    /// @param id The attempt.
+    /// @return The preview, or why it can't be shown.
+    @GET
+    @Path("/attempts/{id}/mapping")
+    @Operation(
+            summary = "Run the mapping an attempt wrote over the stream it learned from, record by record",
+            operationId = "fetchLearningFlowAttemptMapping")
+    MappingPreview fetchMapping(@PathParam("id") long id);
+
+    /// Runs one record of a translation's preview, with some of its values changed, through the translation, as
+    /// [#fetchMapping] runs the stream's records, so that a person reviewing it can see what it does with values
+    /// the sample didn't hold. It is offered for the same translations, to the same people. Nothing is recorded.
+    ///
+    /// @param id      The attempt.
+    /// @param request The record and the values to change.
+    /// @return What the record became, or why it couldn't be run.
+    @POST
+    @Path("/attempts/{id}/mapping/try")
+    @Operation(
+            summary = "Run a record with values changed through the mapping an attempt wrote",
+            operationId = "tryLearningFlowAttemptMapping")
+    MappingTried tryMapping(@PathParam("id") long id,
+                            @Parameter(description = "request", required = true) MappingTryRequest request);
+
     /// @param id      The attempt.
     /// @param number  The turn.
     /// @param request The answer to give instead.

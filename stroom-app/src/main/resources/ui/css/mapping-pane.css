@@ -1,0 +1,152 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+   The Mapping tab's Mapping pane (stroom.learningflow.client.component.MappingPane): the mapping in sections, a
+   part a line, with what the record shown read beside it, and the row and kind it took marked.
+*/
+
+.mapping-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 10px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+.mapping-pane__title {
+    margin: 0;
+    color: var(--heading-color);
+    font-size: var(--font-size-14);
+    font-weight: 600;
+}
+
+.mapping-pane__content {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.mapping-pane__section {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mapping-pane__section-title {
+    color: var(--text-color--low-emphasis);
+    font-size: var(--font-size-12);
+}
+
+.mapping-pane__item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    /* Tall enough to be a target for a pointer or a finger, as each part can be selected */
+    min-height: 24px;
+    gap: 0 8px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-family: var(--monospace-font-family);
+    font-size: var(--font-size-12);
+}
+
+.mapping-pane__item--nested {
+    margin-left: 16px;
+}
+
+.mapping-pane__item--hit,
+.mapping-pane__item--taken {
+    background-color: var(--row__background-color--selected);
+}
+
+.mapping-pane__item--missing {
+    background-color: rgba(255, 193, 7, .2);
+}
+
+.mapping-pane__code {
+    font-family: inherit;
+    overflow-wrap: anywhere;
+}
+
+.mapping-pane__reading {
+    font-family: inherit;
+    color: var(--text-color--low-emphasis);
+}
+
+/* On a marked row the low-emphasis colour is too faint against the mark */
+.mapping-pane__item--hit > .mapping-pane__reading,
+.mapping-pane__item--taken > .mapping-pane__reading,
+.mapping-pane__item--missing > .mapping-pane__reading {
+    color: var(--text-color);
+}
+
+/* Selecting a part (MappingTab): the part selected is marked strongly, the parts linked to it by a bar at the
+   start, which leaves a row's or kind's own mark showing, and, while something is marked, the others are dimmed */
+.mapping-pane__item--keyed {
+    cursor: pointer;
+}
+
+.mapping-pane__item--keyed:hover {
+    box-shadow: inset 3px 0 0 var(--border-color);
+}
+
+.mapping-pane__item--linked {
+    box-shadow: inset 3px 0 0 var(--focus-border);
+    background-color: var(--code-editor__selected-word-background-color);
+}
+
+.mapping-pane__item--selected {
+    box-shadow: inset 3px 0 0 var(--focus-border);
+    background-color: var(--code-editor__selection-background-color);
+}
+
+.mapping-pane__item--linked > .mapping-pane__reading,
+.mapping-pane__item--selected > .mapping-pane__reading {
+    color: var(--text-color);
+}
+
+/* Not a row or kind already marked as the record's: the faint colour is too faint against its mark */
+.mapping-tab--tracing .mapping-pane__item--keyed:not(.mapping-pane__item--linked):not(.mapping-pane__item--selected):not(.mapping-pane__item--hit):not(.mapping-pane__item--taken):not(.mapping-pane__item--missing) {
+    color: var(--text-color--low-emphasis);
+}
+
+/* The title, and the choice of how the mapping is shown */
+.mapping-pane__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+
+.mapping-pane__layout {
+    flex: none;
+}
+
+/* Says that the stylesheet was changed by hand, so the mapping no longer describes what runs */
+.mapping-pane__stale {
+    padding-left: 8px;
+    border-left: 3px solid rgb(255, 193, 7);
+    font-size: var(--font-size-12);
+}
+
+/* A mapping that no longer describes what runs, greyed out */
+.mapping-pane--stale .mapping-pane__content {
+    color: var(--text-color--low-emphasis);
+}

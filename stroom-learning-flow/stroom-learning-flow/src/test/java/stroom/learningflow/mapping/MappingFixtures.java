@@ -30,11 +30,23 @@ final class MappingFixtures {
             TargetSchema.EVENT_LOGGING, "file://event-logging-v3.0.0.xsd", "3.0.0", "Events",
             NodeFixture.eventLoggingSchema());
 
+    /// Event-logging 4.1.0, the version a new Learning Flow document targets, read from the same content pack.
+    /// Its `Events` may hold an optional `SharingData` before its `Event`s.
+    static final TargetSchema EVENT_LOGGING_4_1_0 = new TargetSchema(
+            new DocRef(XmlSchemaDoc.TYPE, "event-logging-4.1.0", "event-logging v4.1.0"), "event-logging v4.1.0",
+            TargetSchema.EVENT_LOGGING, "file://event-logging-v4.1.0.xsd", "4.1.0", "Events",
+            NodeFixture.eventLogging410Schema());
+
     private MappingFixtures() {
     }
 
     /// @return The profile of event-logging 3.0.0.
     static TargetProfile eventLogging() {
         return TargetProfile.of(EVENT_LOGGING).orElseThrow();
+    }
+
+    /// @return The profile of event-logging 4.1.0.
+    static TargetProfile eventLogging410() {
+        return TargetProfile.of(EVENT_LOGGING_4_1_0).orElseThrow();
     }
 }

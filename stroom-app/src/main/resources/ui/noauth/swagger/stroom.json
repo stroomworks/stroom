@@ -8254,6 +8254,73 @@
         "tags" : [ "Learning Flow Supervisor" ]
       }
     },
+    "/learningFlowSupervisor/v1/attempts/{id}/mapping" : {
+      "get" : {
+        "operationId" : "fetchLearningFlowAttemptMapping",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MappingPreview"
+                }
+              }
+            },
+            "description" : "default response"
+          }
+        },
+        "summary" : "Run the mapping an attempt wrote over the stream it learned from, record by record",
+        "tags" : [ "Learning Flow Supervisor" ]
+      }
+    },
+    "/learningFlowSupervisor/v1/attempts/{id}/mapping/try" : {
+      "post" : {
+        "operationId" : "tryLearningFlowAttemptMapping",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/MappingTryRequest"
+              }
+            }
+          },
+          "description" : "request",
+          "required" : true
+        },
+        "responses" : {
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MappingTried"
+                }
+              }
+            },
+            "description" : "default response"
+          }
+        },
+        "summary" : "Run a record with values changed through the mapping an attempt wrote",
+        "tags" : [ "Learning Flow Supervisor" ]
+      }
+    },
     "/learningFlowSupervisor/v1/attempts/{id}/reject" : {
       "post" : {
         "operationId" : "rejectLearningFlowAttempt",
@@ -26098,6 +26165,330 @@
           },
           "refStreamDefinition" : {
             "$ref" : "#/components/schemas/RefStreamDefinition"
+          }
+        }
+      },
+      "MappingEdge" : {
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "type" : "string"
+          },
+          "to" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingKindView" : {
+        "type" : "object",
+        "properties" : {
+          "event" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingSlotView"
+            }
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "skip" : {
+            "type" : "string"
+          },
+          "when" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingPreview" : {
+        "type" : "object",
+        "properties" : {
+          "edges" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingEdge"
+            }
+          },
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingPreviewRecord"
+            }
+          },
+          "refusal" : {
+            "type" : "string"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "uses" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "view" : {
+            "$ref" : "#/components/schemas/MappingView"
+          }
+        }
+      },
+      "MappingPreviewField" : {
+        "type" : "object",
+        "properties" : {
+          "end" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "start" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "value" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingPreviewLeaf" : {
+        "type" : "object",
+        "properties" : {
+          "path" : {
+            "type" : "string"
+          },
+          "slot" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingPreviewReading" : {
+        "type" : "object",
+        "properties" : {
+          "input" : {
+            "type" : "string"
+          },
+          "key" : {
+            "type" : "string"
+          },
+          "row" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingPreviewRecord" : {
+        "type" : "object",
+        "properties" : {
+          "changed" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "explained" : {
+            "type" : "boolean"
+          },
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingPreviewField"
+            }
+          },
+          "kind" : {
+            "type" : "string"
+          },
+          "leaves" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingPreviewLeaf"
+            }
+          },
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "outcome" : {
+            "type" : "string",
+            "enum" : [ "EVENT", "SKIPPED", "HELD" ]
+          },
+          "output" : {
+            "type" : "string"
+          },
+          "parsed" : {
+            "type" : "string"
+          },
+          "raw" : {
+            "type" : "string"
+          },
+          "readings" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingPreviewReading"
+            }
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "suggestion" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingRowView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "meaning" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingSlotView" : {
+        "type" : "object",
+        "properties" : {
+          "expression" : {
+            "type" : "string"
+          },
+          "path" : {
+            "type" : "string"
+          },
+          "remaining" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingTableView" : {
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "type" : "string"
+          },
+          "match" : {
+            "type" : "string",
+            "enum" : [ "EQUALS", "CONTAINS" ]
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "rows" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingRowView"
+            }
+          }
+        }
+      },
+      "MappingTimeView" : {
+        "type" : "object",
+        "properties" : {
+          "from" : {
+            "type" : "string"
+          },
+          "pattern" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingTried" : {
+        "type" : "object",
+        "properties" : {
+          "record" : {
+            "$ref" : "#/components/schemas/MappingPreviewRecord"
+          },
+          "refusal" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingTryRequest" : {
+        "type" : "object",
+        "properties" : {
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingPreviewField"
+            }
+          },
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "parsed" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingValueView" : {
+        "type" : "object",
+        "properties" : {
+          "expression" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        }
+      },
+      "MappingView" : {
+        "type" : "object",
+        "properties" : {
+          "editedByHand" : {
+            "type" : "boolean"
+          },
+          "event" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingSlotView"
+            }
+          },
+          "inputKind" : {
+            "type" : "string",
+            "enum" : [ "RECORDS", "JSON", "XML" ]
+          },
+          "inputNamespace" : {
+            "type" : "string"
+          },
+          "json" : {
+            "type" : "string"
+          },
+          "jsonKeys" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "kinds" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingKindView"
+            }
+          },
+          "record" : {
+            "type" : "string"
+          },
+          "tables" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingTableView"
+            }
+          },
+          "time" : {
+            "$ref" : "#/components/schemas/MappingTimeView"
+          },
+          "values" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MappingValueView"
+            }
           }
         }
       },

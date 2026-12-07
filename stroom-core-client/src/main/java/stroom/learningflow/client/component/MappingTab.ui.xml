@@ -1,0 +1,85 @@
+<!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
+<!-- A Smart Pipeline's Mapping tab (mapping-tab.css): which Smart Pipeline element, where it has more than one,
+     and which of its translations (a draft awaiting review, or the one in use); for a draft, a bar to approve
+     it or send it back; then the sample's records one at a time, and records suggested to try values the sample
+     didn't hold, chosen from a strip, with a button to step through how the record shown is worked out and one
+     to change its values; a bar saying what the part selected reads and what
+     reads it, and three panes, the record, the mapping and the event, where it is marked; beside them the review
+     checklist; or why there is nothing to show -->
+<ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
+             xmlns:g="urn:import:com.google.gwt.user.client.ui"
+             xmlns:b="urn:import:stroom.widget.button.client"
+             xmlns:c="urn:import:stroom.widget.component.client"
+             xmlns:form="urn:import:stroom.widget.form.client"
+             xmlns:l="urn:import:stroom.widget.selection.client"
+             xmlns:tx="urn:import:stroom.widget.text.client"
+             xmlns:s="urn:import:stroom.learningflow.client.component">
+    <g:FlowPanel styleName="max mapping-tab">
+        <g:FlowPanel styleName="form mapping-tab__chooser">
+            <form:FormGroup ui:field="elementGroup" identity="learningFlowMappingElement"
+                            label="Smart Pipeline element" visible="false"
+                            helpText="This pipeline has more than one Smart Pipeline element. Each learns its own translation.">
+                <l:SelectionBox ui:field="element" addStyleNames="mapping-tab__select"/>
+            </form:FormGroup>
+            <form:FormGroup ui:field="translationGroup" identity="learningFlowMappingTranslation"
+                            label="Translation"
+                            helpText="A draft awaiting review, or the translation in use. Each is run again over the stream it learned from.">
+                <l:SelectionBox ui:field="translation" addStyleNames="mapping-tab__select"/>
+            </form:FormGroup>
+        </g:FlowPanel>
+        <c:AriaPanel ui:field="draftBar" styleName="mapping-tab__draft" role="region" ariaLabel="Draft"
+                     visible="false">
+            <tx:Label ui:field="draftText" styleName="mapping-tab__draft-text"/>
+            <g:FlowPanel styleName="mapping-tab__draft-actions">
+                <b:Button ui:field="sendBack" text="Send back with notes…" opensDialog="true"
+                          addStyleNames="allow-focus button--contained-secondary"/>
+                <b:Button ui:field="approve" text="Approve and use it" opensDialog="true"
+                          addStyleNames="allow-focus button--contained-primary"/>
+            </g:FlowPanel>
+        </c:AriaPanel>
+        <tx:Label ui:field="nothing" styleName="mapping-tab__nothing" visible="false"/>
+        <g:FlowPanel ui:field="content" styleName="mapping-tab__content" visible="false">
+            <g:FlowPanel styleName="mapping-tab__main">
+                <g:FlowPanel styleName="mapping-tab__records">
+                    <b:Toolbar name="Sample records">
+                        <b:ToolbarButton ui:field="previous" svg="STEP_BACKWARD" title="Previous record"/>
+                        <b:ToolbarButton ui:field="next" svg="STEP_FORWARD" title="Next record"/>
+                    </b:Toolbar>
+                    <c:AriaPanel styleName="mapping-tab__position" ariaLive="polite">
+                        <tx:Label ui:field="position"/>
+                    </c:AriaPanel>
+                    <b:Button ui:field="stepThrough" text="Step through this record"
+                              addStyleNames="allow-focus button--contained-secondary"/>
+                    <b:Button ui:field="changeValues" text="Change values"
+                              addStyleNames="allow-focus button--contained-secondary"/>
+                </g:FlowPanel>
+                <c:AriaPanel ui:field="chips" styleName="mapping-tab__chips" role="group" ariaLabel="Records shown"/>
+                <c:AriaPanel ariaLive="polite">
+                    <tx:Label ui:field="stepStatus" styleName="mapping-tab__step-status" visible="false"/>
+                    <tx:Label ui:field="tryStatus" styleName="mapping-tab__try-status" visible="false"/>
+                </c:AriaPanel>
+                <c:AriaPanel styleName="mapping-tab__trace" role="region" ariaLabel="Trace">
+                    <tx:Label ui:field="traceHint" styleName="mapping-tab__trace-hint"/>
+                    <c:AriaPanel ui:field="traceDetail" styleName="mapping-tab__trace-detail" ariaLive="polite"
+                                 visible="false">
+                        <tx:Label ui:field="traceTitle" styleName="mapping-tab__trace-title"/>
+                        <tx:Label ui:field="traceLinks" styleName="mapping-tab__trace-text"/>
+                        <tx:Label ui:field="traceRecord" styleName="mapping-tab__trace-text"/>
+                        <tx:Label ui:field="traceUses" styleName="mapping-tab__trace-text"/>
+                        <g:FlowPanel styleName="mapping-tab__trace-actions">
+                            <b:Button ui:field="traceNext" addStyleNames="allow-focus button--contained-secondary"/>
+                            <b:Button ui:field="traceClear" text="Clear"
+                                      addStyleNames="allow-focus button--contained-secondary"/>
+                        </g:FlowPanel>
+                    </c:AriaPanel>
+                </c:AriaPanel>
+                <g:FlowPanel styleName="mapping-tab__panes">
+                    <s:SourcePane ui:field="source"/>
+                    <s:MappingPane ui:field="mapping"/>
+                    <s:EventPane ui:field="event"/>
+                </g:FlowPanel>
+            </g:FlowPanel>
+            <s:ReviewChecklistPane ui:field="checklist" addStyleNames="mapping-tab__rail"/>
+        </g:FlowPanel>
+    </g:FlowPanel>
+</ui:UiBinder>

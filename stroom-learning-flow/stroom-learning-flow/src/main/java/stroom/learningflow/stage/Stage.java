@@ -161,6 +161,9 @@ public final class Stage {
     private final Judging judging;
     /// Handles learning, relearning, improving and resuming sessions.
     private final Learning learning;
+    /// Runs a stylesheet over records one at a time, as a fragment's XSLT element runs them; null where the
+    /// stage was given no runner for it.
+    private final StepRunner transform;
 
     /// Creates a stage over its runtime state and the elements it can learn.
     ///
@@ -233,6 +236,10 @@ public final class Stage {
                 codes, places, wake, clock);
         this.judging = new Judging(scorers, this.targetSchemas, fragmentRunner);
         this.sessions = new Sessions(advisors, attempts, breaker, writer, places, clock, lease, node, build);
+        this.transform = runners.stream()
+                .filter(runner -> XsltStep.ELEMENT_TYPE.equals(runner.elementType()))
+                .findFirst()
+                .orElse(null);
         this.learning = new Learning(List.copyOf(runners), this.scorers, this.targetSchemas, attempts,
                 learnerBindings, states, spend, breaker, guidance, outputs, regressionSet, wake, places, writer, codes,
                 clock, lease, node, promotion, sessions, judging, fragmentRunner);
@@ -296,6 +303,30 @@ public final class Stage {
         final Scorecard scorecard = Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null));
         return judging.judge(scorecard, binding.getPipeline(), input.data(), binding.getRecordBoundary())
                 .verdicts();
+    }
+
+    /// Runs a translation over a stream, as findings run it but without judging it, for a person reviewing
+    /// what each record became ([stroom.learningflow.mapping.MappingPreviews]). Nothing is recorded.
+    ///
+    /// @param binding The translation, usually a draft.
+    /// @param input   The stream to run it over, usually the one it learned from.
+    /// @return What each element of the translation's fragment was given and wrote.
+    public List<Attempted> run(final Binding binding, final Input input) {
+        return fragmentRunner.run(binding.getPipeline(), input.data(), binding.getRecordBoundary());
+    }
+
+    /// Prepares a translation's stylesheet to run over records one at a time, as its fragment's XSLT element
+    /// runs them, for a person reviewing it who changes a record's values to see what it does with values the
+    /// sample didn't hold ([stroom.learningflow.mapping.MappingPreviews]). Nothing is recorded.
+    ///
+    /// @param stylesheet The stylesheet.
+    /// @return The stylesheet, ready to run, which the caller must close.
+    /// @throws IllegalStateException Where the stage was given no runner for stylesheets.
+    public StepRunner.Prepared transform(final String stylesheet) {
+        if (transform == null) {
+            throw new IllegalStateException("This stage has no runner for stylesheets");
+        }
+        return transform.prepare(stylesheet);
     }
 
     /// Gets what each of the fragment's elements made of the stream on this stage's last run, a list per

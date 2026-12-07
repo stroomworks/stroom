@@ -29,6 +29,9 @@ import stroom.learningflow.shared.ImproveOutcome;
 import stroom.learningflow.shared.ImproveRequest;
 import stroom.learningflow.shared.LearnerCriteria;
 import stroom.learningflow.shared.LearningFlowDoc;
+import stroom.learningflow.shared.MappingPreview;
+import stroom.learningflow.shared.MappingTried;
+import stroom.learningflow.shared.MappingTryRequest;
 import stroom.learningflow.shared.ReasonRequest;
 import stroom.learningflow.shared.RebuiltPrompt;
 import stroom.learningflow.shared.SupervisorAttempt;
@@ -157,6 +160,18 @@ public class SupervisorResourceImpl implements SupervisorResource {
     @AutoLogged(OperationType.VIEW)
     public DraftFindings fetchFindings(final long id) {
         return serviceProvider.get().fetchFindings(id);
+    }
+
+    @Override
+    @AutoLogged(OperationType.VIEW)
+    public MappingPreview fetchMapping(final long id) {
+        return serviceProvider.get().fetchMapping(id);
+    }
+
+    @Override
+    @AutoLogged(value = OperationType.PROCESS, verb = "Trying a record with values changed through a learned mapping")
+    public MappingTried tryMapping(final long id, final MappingTryRequest request) {
+        return serviceProvider.get().tryMapping(id, request);
     }
 
     @Override

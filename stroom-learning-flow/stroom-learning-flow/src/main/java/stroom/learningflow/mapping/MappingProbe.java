@@ -46,6 +46,7 @@ import net.sf.saxon.sxpath.IndependentContext;
 import net.sf.saxon.trans.XPathException;
 import net.sf.saxon.value.SequenceType;
 import net.sf.saxon.value.StringValue;
+import org.w3c.dom.Document;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,6 +58,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
+import javax.xml.transform.dom.DOMSource;
 
 /// Evaluates a mapping's values, tables and kinds on records without compiling it, with Stroom's own
 /// functions stood in for by ones that return their first argument.
@@ -125,6 +127,20 @@ public final class MappingProbe {
             // A record that does not parse, or a pattern that is not a path, finds nothing here
         }
         return records;
+    }
+
+    /// Builds a document this probe can read from a DOM, such as a record changed for an experiment
+    /// ([MappingLineage]).
+    ///
+    /// @param document A namespace-aware DOM document.
+    /// @return The document, as a node the probe's expressions can be evaluated on.
+    /// @throws IllegalArgumentException Where Saxon cannot read the DOM.
+    public XdmNode build(final Document document) {
+        try {
+            return builder.build(new DOMSource(document));
+        } catch (final SaxonApiException e) {
+            throw new IllegalArgumentException("Unable to read the document: " + e.getMessage(), e);
+        }
     }
 
     /// Reads one record: the value each value and table holds, and which kind it is.
@@ -254,17 +270,28 @@ public final class MappingProbe {
         return text.toString();
     }
 
-    private static XdmValue lookUp(final Table table, final String from) {
-        for (final Map.Entry<String, String> row : table.rows().entrySet()) {
+    /// Which row of a table a code matches, as the compiled stylesheet chooses it: the first that matches.
+    ///
+    /// @param table The table.
+    /// @param from  The code the table read.
+    /// @return The row's code, or empty where no row matches, which makes the record unexpected.
+    public static Optional<String> row(final Table table, final String from) {
+        for (final String code : table.rows().keySet()) {
             final boolean matches = switch (table.match()) {
-                case EQUALS -> from.equals(row.getKey());
-                case CONTAINS -> Mapping.containsCode(from, row.getKey());
+                case EQUALS -> from.equals(code);
+                case CONTAINS -> Mapping.containsCode(from, code);
             };
             if (matches) {
-                return new XdmAtomicValue(row.getValue());
+                return Optional.of(code);
             }
         }
-        return XdmEmptySequence.getInstance();
+        return Optional.empty();
+    }
+
+    private static XdmValue lookUp(final Table table, final String from) {
+        return row(table, from)
+                .<XdmValue>map(code -> new XdmAtomicValue(table.rows().get(code)))
+                .orElse(XdmEmptySequence.getInstance());
     }
 
     private static XPathCompiler compiler(final Processor processor, final Mapping mapping) {

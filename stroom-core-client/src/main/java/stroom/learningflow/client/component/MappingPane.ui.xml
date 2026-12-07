@@ -1,0 +1,24 @@
+<!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
+<!-- The Mapping tab's Mapping pane (mapping-pane.css): the mapping a translation was learned as, readable in
+     sections (values, tables, time, kinds, the event), with what the record shown read and which row and kind it
+     took, or as the JSON the model wrote; and where its stylesheet was changed by hand, a note saying the mapping
+     no longer describes what runs -->
+<ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
+             xmlns:g="urn:import:com.google.gwt.user.client.ui"
+             xmlns:c="urn:import:stroom.widget.component.client"
+             xmlns:form="urn:import:stroom.widget.form.client"
+             xmlns:tx="urn:import:stroom.widget.text.client"
+             xmlns:s="urn:import:stroom.learningflow.client.component">
+    <c:AriaPanel ui:field="pane" styleName="mapping-pane" role="region" ariaLabel="Mapping">
+        <g:FlowPanel styleName="mapping-pane__head">
+            <g:HTMLPanel>
+                <h3 class="mapping-pane__title">Mapping</h3>
+            </g:HTMLPanel>
+            <form:RadioGroup ui:field="layout" addStyleNames="mapping-pane__layout"/>
+        </g:FlowPanel>
+        <tx:Label ui:field="stale" styleName="mapping-pane__stale" visible="false"
+                  text="This translation's stylesheet has been changed by hand since it was compiled from its mapping, so the mapping no longer describes what runs. It is shown greyed out and linked to nothing; the Event pane shows what the stylesheet really wrote."/>
+        <g:FlowPanel ui:field="content" styleName="mapping-pane__content"/>
+        <s:CodeLines ui:field="json" role="group" ariaLabel="Mapping as JSON" visible="false"/>
+    </c:AriaPanel>
+</ui:UiBinder>

@@ -42,6 +42,8 @@ public final class TargetProfile {
 
     /// An attribute step: @ and a plain name, with nothing an attribute value template would evaluate.
     private static final Pattern ATTRIBUTE = Pattern.compile("@[A-Za-z_][\\w.-]*");
+    /// The record element of every version of event-logging.
+    private static final String EVENT_LOGGING_RECORD = "Event";
 
     private final TargetSchema schema;
     private final ContentModels models;
@@ -60,10 +62,27 @@ public final class TargetProfile {
     public static Optional<TargetProfile> of(final TargetSchema schema) {
         Objects.requireNonNull(schema);
         final ContentModels models = new ContentModels(List.of(schema.text()));
-        final List<String> records = models.childrenOf(schema.rootElement());
-        return records.isEmpty()
+        final List<String> children = models.childrenOf(schema.rootElement());
+        return children.isEmpty()
                 ? Optional.empty()
-                : Optional.of(new TargetProfile(schema, models, records.getFirst()));
+                : Optional.of(new TargetProfile(schema, models, recordElement(schema, models, children)));
+    }
+
+    /// Picks the element the root holds one of per record. The root's first child is not always it: from
+    /// event-logging 4.0.0, `Events` may hold an optional `SharingData` before its `Event`s, and taking that
+    /// as the record refused every path a mapping wrote. Event-logging's record is always `Event`. For any
+    /// other schema it is the first child the root may hold more than one of, or, where none may repeat,
+    /// the first child.
+    private static String recordElement(final TargetSchema schema,
+                                        final ContentModels models,
+                                        final List<String> children) {
+        if (schema.isEventLogging() && children.contains(EVENT_LOGGING_RECORD)) {
+            return EVENT_LOGGING_RECORD;
+        }
+        final List<String> repeating = models.repeatingChildrenOf(schema.rootElement());
+        return repeating.isEmpty()
+                ? children.getFirst()
+                : repeating.getFirst();
     }
 
     /// @return The schema this profile is of.

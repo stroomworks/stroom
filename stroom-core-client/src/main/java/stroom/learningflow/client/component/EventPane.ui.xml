@@ -1,0 +1,21 @@
+<!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
+<!-- The Mapping tab's Event pane (event-pane.css): what the translation's stylesheet wrote for one record (an
+     event, or why it was skipped or held, and for a record held what serving would do), and the stylesheet's
+     output itself -->
+<ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
+             xmlns:g="urn:import:com.google.gwt.user.client.ui"
+             xmlns:c="urn:import:stroom.widget.component.client"
+             xmlns:tx="urn:import:stroom.widget.text.client"
+             xmlns:s="urn:import:stroom.learningflow.client.component">
+    <c:AriaPanel styleName="event-pane" role="region" ariaLabel="Event">
+        <g:HTMLPanel>
+            <h3 class="event-pane__title">Event</h3>
+        </g:HTMLPanel>
+        <tx:Label ui:field="outcome" styleName="event-pane__outcome"/>
+        <tx:Label ui:field="held" styleName="event-pane__note" visible="false"
+                  text="In service the stream would wait here, and Smart Pipelines would learn again with this record in view."/>
+        <tx:Label ui:field="unexplained" styleName="event-pane__unexplained" visible="false"
+                  text="The mapping can't account for what the stylesheet wrote for this record, so nothing here is linked to it. The stylesheet may have been changed by hand."/>
+        <s:CodeLines ui:field="output" role="group" ariaLabel="Output"/>
+    </c:AriaPanel>
+</ui:UiBinder>

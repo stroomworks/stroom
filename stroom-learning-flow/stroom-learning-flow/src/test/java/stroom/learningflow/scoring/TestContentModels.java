@@ -78,4 +78,35 @@ class TestContentModels {
     void anUnknownElementIsNothing() {
         assertThat(MODELS.describe("NoSuchElement")).isEmpty();
     }
+
+    @Test
+    void onlyEventRepeatsInTheRootOfEventLogging4() {
+        final ContentModels v410 = new ContentModels(List.of(NodeFixture.eventLogging410Schema()));
+
+        assertThat(v410.childrenOf("Events")).containsExactly("SharingData", "Event");
+        assertThat(v410.repeatingChildrenOf("Events")).containsExactly("Event");
+    }
+
+    @Test
+    void theOptionsOfARepeatingChoiceRepeat() {
+        final ContentModels models = new ContentModels(List.of("""
+                <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:example:log">
+                  <xs:element name="Log">
+                    <xs:complexType>
+                      <xs:sequence>
+                        <xs:element name="Header" type="xs:string" minOccurs="0"/>
+                        <xs:choice maxOccurs="unbounded">
+                          <xs:element name="Login" type="xs:string"/>
+                          <xs:element name="Logout" type="xs:string"/>
+                        </xs:choice>
+                        <xs:element name="Trailer" type="xs:string"/>
+                      </xs:sequence>
+                    </xs:complexType>
+                  </xs:element>
+                </xs:schema>"""));
+
+        assertThat(models.repeatingChildrenOf("Log")).containsExactly("Login", "Logout");
+        assertThat(models.repeatingChildrenOf("Header")).isEmpty();
+        assertThat(models.repeatingChildrenOf("NoSuchElement")).isEmpty();
+    }
 }

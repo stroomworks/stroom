@@ -115,6 +115,11 @@ public final class TimeForms {
             pattern("yyyy-MM-dd", "\\d{4}-\\d{2}-\\d{2}"),
             pattern("d/M/yyyy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
             pattern("M/d/yyyy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}"),
+            // The same with a fraction of a second, as `ausearch -i` writes `09/21/2025 23:58:02.114`. These
+            // are forms of their own, rather than the two above widened, because a compiled stylesheet names
+            // its form; where no time has a fraction they read alike, and the two above are kept
+            pattern("d/M/yyyy H:mm:ss[.SSS]", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
+            pattern("M/d/yyyy H:mm:ss[.SSS]", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2}(\\.\\d{1,9})?"),
             pattern("d/M/yy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{2} \\d{1,2}:\\d{2}:\\d{2}"),
             pattern("M/d/yy H:mm:ss", "\\d{1,2}/\\d{1,2}/\\d{2} \\d{1,2}:\\d{2}:\\d{2}"),
             pattern("d/M/yyyy h:mm:ss a", "\\d{1,2}/\\d{1,2}/\\d{4} \\d{1,2}:\\d{2}:\\d{2} [AaPp][Mm]"),

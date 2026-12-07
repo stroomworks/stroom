@@ -16,6 +16,11 @@
 
 package stroom.learningflow.mapping;
 
+import stroom.docref.DocRef;
+import stroom.learningflow.learning.TargetSchema;
+import stroom.learningflow.transformation.AiXsltAllowList;
+import stroom.xmlschema.shared.XmlSchemaDoc;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -86,5 +91,74 @@ class TestTargetProfile {
         assertThat(PROFILE.requiredChildren("NoSuchElement")).isEmpty();
         assertThat(PROFILE.requiredChoices("EventSource")).containsExactly(List.of("Device", "Door"));
         assertThat(PROFILE.requiredChoices("System")).isEmpty();
+    }
+
+    @Test
+    void theRecordOfEventLogging4IsEventNotTheSharingDataBeforeIt() {
+        // Events holds an optional SharingData before its Events from 4.0.0. Taken as the record, it refused
+        // every path a mapping wrote, because SharingData holds text.
+        final TargetProfile profile = MappingFixtures.eventLogging410();
+
+        assertThat(profile.record()).isEqualTo("Event");
+        assertThat(profile.problem("EventTime/TimeCreated")).isEmpty();
+        assertThat(profile.problem("EventSource/Device/HostName")).isEmpty();
+        assertThat(profile.problem("EventDetail/Authenticate/Action")).isEmpty();
+        assertThat(profile.problem("EventDetail/Network/Deny/Source/Device/IPAddress")).isEmpty();
+    }
+
+    @Test
+    void aMappingThatEventLogging3AcceptsIsNotRefusedForItsPathsBy4() {
+        final List<String> records = ComparisonHarness.feeds().stream()
+                .filter(feed -> feed.name().equals("fixed-width"))
+                .findFirst()
+                .orElseThrow()
+                .records();
+        final String mapping = ComparisonHarness.resource("/stroom/learningflow/mapping/fixed-width.mapping.json");
+
+        final MappingCandidate candidate = MappingCandidate.of(mapping, MappingFixtures.EVENT_LOGGING_4_1_0,
+                AiXsltAllowList.hardCoded(), records, ComparisonHarness.FACTS.receivedMs());
+
+        assertThat(candidate.problems()).isEmpty();
+        assertThat(candidate.compiled()).isTrue();
+    }
+
+    @Test
+    void anotherSchemasRecordIsTheChildItsRootMayRepeat() {
+        final TargetProfile profile = TargetProfile.of(schema("""
+                <xs:element name="Header" type="xs:string" minOccurs="0"/>
+                <xs:element name="Entry" type="xs:string" maxOccurs="unbounded"/>""")).orElseThrow();
+
+        assertThat(profile.record()).isEqualTo("Entry");
+    }
+
+    @Test
+    void anotherSchemasRecordIsItsRootsFirstChildWhereNoneRepeats() {
+        final TargetProfile profile = TargetProfile.of(schema("""
+                <xs:element name="Entry" type="xs:string"/>
+                <xs:element name="Trailer" type="xs:string" minOccurs="0"/>""")).orElseThrow();
+
+        assertThat(profile.record()).isEqualTo("Entry");
+    }
+
+    @Test
+    void aRootThatHoldsNoElementsHasNoProfile() {
+        assertThat(TargetProfile.of(schema(""))).isEmpty();
+    }
+
+    // A schema that is not event-logging, whose root Export holds the given element declarations in sequence
+    private static TargetSchema schema(final String children) {
+        final String xsd = """
+                <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:example:export"
+                           elementFormDefault="qualified">
+                  <xs:element name="Export">
+                    <xs:complexType>
+                      <xs:sequence>
+                %s
+                      </xs:sequence>
+                    </xs:complexType>
+                  </xs:element>
+                </xs:schema>""".formatted(children);
+        return new TargetSchema(new DocRef(XmlSchemaDoc.TYPE, "export", "export"), "export", "urn:example:export",
+                "file://export.xsd", null, "Export", xsd);
     }
 }
