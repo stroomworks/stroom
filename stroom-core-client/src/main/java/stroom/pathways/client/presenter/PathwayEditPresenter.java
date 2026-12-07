@@ -47,6 +47,9 @@ import stroom.query.api.TimeRanges;
 import stroom.query.client.view.TimeRangeSelector;
 import stroom.svg.client.SvgPresets;
 import stroom.svg.shared.SvgImage;
+import stroom.task.client.SimpleTask;
+import stroom.task.client.TaskMonitor;
+import stroom.task.client.TaskMonitorFactory;
 import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.customdatebox.client.ClientDateUtil;
@@ -120,6 +123,9 @@ public class PathwayEditPresenter
     // them to. The first model is held until then, so it is drawn against the room it ends up with.
     private boolean sized;
     private Runnable heldReply;
+
+    private SimpleTask waiting;
+    private TaskMonitor waitMonitor;
     // The span the tab is showing, and what the server sent back for it. One field rather than one
     // per reader, so the toolbar, the tables and the drawing cannot disagree about what is on screen.
     // Held as it was picked: a range is written as expressions, and resolving them happens where the
@@ -1189,7 +1195,9 @@ public class PathwayEditPresenter
         if (first == null) {
             own.run();
         } else {
+            waiting = new SimpleTask("Waiting for " + name);
             first.accept(reply -> {
+                endWait();
                 if (reply != null) {
                     onReply.accept(reply);
                 } else if (asked == rangesAsked) {
@@ -1197,6 +1205,24 @@ public class PathwayEditPresenter
                 }
             });
         }
+    }
+
+    // The tab runs its open callback before it hands this its task monitor factory.
+    @Override
+    public void setTaskMonitorFactory(final TaskMonitorFactory taskMonitorFactory) {
+        super.setTaskMonitorFactory(taskMonitorFactory);
+        if (waiting != null && waitMonitor == null) {
+            waitMonitor = createTaskMonitor();
+            waitMonitor.onStart(waiting);
+        }
+    }
+
+    private void endWait() {
+        if (waitMonitor != null) {
+            waitMonitor.onEnd(waiting);
+        }
+        waiting = null;
+        waitMonitor = null;
     }
 
     private void whenSized(final Runnable action) {
