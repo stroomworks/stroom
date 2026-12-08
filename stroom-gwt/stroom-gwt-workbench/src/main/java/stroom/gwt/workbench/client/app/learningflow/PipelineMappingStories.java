@@ -51,6 +51,12 @@ public final class PipelineMappingStories {
     private static final String APPROVE = "Approve and use it";
     private static final String SEND_BACK = "Send back with notes…";
     private static final String NEXT = "Next record";
+    private static final String PREVIOUS = "Previous record";
+    /// The firewall's runs: run 7's draft awaiting review, and run 8, whose translation is in use.
+    private static final String TWO_RUNS = "{\"values\": [" + LearningFlowFixtures.AWAITING_REVIEW + ", "
+                                           + LearningFlowFixtures.FIREWALL_PROMOTED.replace("\"id\": 7", "\"id\": 8")
+                                           + "], \"pageResponse\": {\"offset\": 0, \"length\": 2, \"total\": 2, "
+                                           + "\"exact\": true}}";
 
     private PipelineMappingStories() {
         // Static utility
@@ -71,10 +77,10 @@ public final class PipelineMappingStories {
                     play.expect(play.getByRole("button", StroomDom.button(APPROVE))).toBeVisible();
                     play.expect(play.getByText("Record 1 of 5")).toBeVisible();
                     final Play source = play.within(play.getByRole("region", "Source"));
-                    // As received, with each field found in it marked as a span
-                    play.expect(source.getByText("ALICE", ".code-lines__span")).toBeVisible();
-                    play.expect(source.getByText("PASSWORD OK", ".code-lines__span")).toBeVisible();
+                    // As parsed, a field a line; the record as received is a toggle away
                     play.expect(source.getByText(TextMatch.startingWith("user"))).toBeVisible();
+                    play.expect(source.getByRole("radio", "Parsed")).toBeChecked();
+                    play.expect(source.queryByRole("group", "Record as received")).toBeNull();
                     final Play mapping = play.within(play.getByRole("region", "Mapping"));
                     play.expect(mapping.getByText("$user = normalize-space(data[@name='user']/@value)"))
                             .toBeVisible();
@@ -91,6 +97,44 @@ public final class PipelineMappingStories {
                     play.expect(play.queryByText("Smart Pipeline element")).not().toBeVisible();
                     play.expect(play.getByRole("button", "Previous record")).toHaveAttribute("aria-disabled",
                             "true");
+                    DocEditors.expectNoProblems(play);
+                })
+                // The record as received, chosen with the Source pane's toggle, with each field found in it marked
+                // as a span; the choice is kept from record to record, and changing values shows the fields as
+                // parsed, with no choice
+                .story("SourceAsReceived", context -> render(context, false, LearningFlowFixtures.AWAITING_REVIEW,
+                        MappingFixtures.FIXED_WIDTH))
+                .withPlay(play -> {
+                    openTab(play);
+                    final Play source = play.within(play.findByRole("region", "Source"));
+                    play.click(source.getByRole("radio", "As received"));
+                    play.expect(source.getByText("ALICE", ".code-lines__span")).toBeVisible();
+                    play.expect(source.getByText("PASSWORD OK", ".code-lines__span")).toBeVisible();
+                    play.expect(source.queryByRole("group", "Record as parsed")).toBeNull();
+                    play.click(play.getByRole("button", NEXT));
+                    play.expect(play.findByText("Record 2 of 5")).toBeVisible();
+                    play.expect(source.getByRole("group", "Record as received")).toBeVisible();
+                    play.click(play.getByRole("button", StroomDom.button("Change values")));
+                    play.expect(source.getByRole("group", "Values to try")).toBeVisible();
+                    play.expect(source.queryByRole("radio", "As received")).toBeNull();
+                    play.expect(source.queryByRole("group", "Record as received")).toBeNull();
+                    DocEditors.expectNoProblems(play);
+                })
+                // With a draft and a translation in use, either can be chosen; the draft is shown first
+                .story("TwoTranslations", context -> AiPipelines.render(context, false, AiPipelines.ONE_ELEMENT,
+                        routes(RestFixtures.builder()
+                                        .route(RequestMatcher.post("/learningFlowSupervisor/v1/attempts/find")
+                                                        .withJsonBodyContaining(
+                                                                "{\"learner\": {\"pipelineUuid\": \"p-1\"}}"),
+                                                RestReply.json(TWO_RUNS)),
+                                LearningFlowFixtures.AWAITING_REVIEW, MappingFixtures.FIXED_WIDTH),
+                        null))
+                .withPlay(play -> {
+                    openTab(play);
+                    play.expect(play.findByText("Record 1 of 5")).toBeVisible();
+                    play.expect(play.getByText("Translation")).toBeVisible();
+                    play.expect(play.getByText("Draft from run 7, awaiting review")).toBeVisible();
+                    play.expect(play.getByRole("region", "Draft")).toBeVisible();
                     DocEditors.expectNoProblems(play);
                 })
                 // Selecting a row marks what it reads and what reads it in every pane, and the trace bar says so;
@@ -203,23 +247,25 @@ public final class PipelineMappingStories {
                             .toHaveLength(0);
                     DocEditors.expectNoProblems(play);
                 })
-                // The records strip: a chip per record, saying what it became; choosing one shows it, and the arrow
-                // keys move between them
-                .story("RecordsStrip", context -> render(context, false, LearningFlowFixtures.AWAITING_REVIEW,
+                // The previous and next buttons move a record at a time, saying where the record is; after the
+                // stream's records come the suggested ones, counted on their own
+                .story("RecordStepper", context -> render(context, false, LearningFlowFixtures.AWAITING_REVIEW,
                         MappingFixtures.FIXED_WIDTH))
                 .withPlay(play -> {
                     openTab(play);
-                    final Play strip = play.within(play.findByRole("group", "Records shown"));
-                    play.expect(strip.getByRole("button", "Record 1: an event, of kind session"))
-                            .toHaveAttribute("aria-current", "true");
-                    play.click(strip.getByRole("button", "Record 4: held for relearning, of kind session"));
-                    play.expect(play.findByText("Record 4 of 5")).toBeVisible();
-                    play.expect(strip.getByRole("button", "Record 4: held for relearning, of kind session"))
-                            .toHaveClass("mapping-tab__chip--current");
-                    play.keyboard("{ArrowRight}");
+                    play.expect(play.findByText("Record 1 of 5")).toBeVisible();
+                    play.expect(play.getByRole("button", PREVIOUS)).toHaveAttribute("aria-disabled", "true");
+                    for (int record = 2; record <= 5; record++) {
+                        play.click(play.getByRole("button", NEXT));
+                        play.expect(play.findByText("Record " + record + " of 5")).toBeVisible();
+                    }
+                    play.expect(play.within(play.getByRole("region", "Event"))
+                            .getByText("Skipped, as its kind says: Heartbeats are not events.")).toBeVisible();
+                    play.click(play.getByRole("button", NEXT));
+                    play.expect(play.findByText("Suggested record 1 of 2: authAction: not in the sample"))
+                            .toBeVisible();
+                    play.click(play.getByRole("button", PREVIOUS));
                     play.expect(play.findByText("Record 5 of 5")).toBeVisible();
-                    play.expect(strip.getByRole("button", "Record 5: skipped, of kind heartbeat"))
-                            .toHaveAttribute("aria-current", "true");
                     DocEditors.expectNoProblems(play);
                 })
                 // After the stream's records, a record suggested for each table: a copy of one with a code the table
@@ -228,12 +274,9 @@ public final class PipelineMappingStories {
                         MappingFixtures.FIXED_WIDTH))
                 .withPlay(play -> {
                     openTab(play);
-                    final Play strip = play.within(play.findByRole("group", "Records shown"));
-                    final String granted = "Suggested, granted: not in the sample (record 1 with result changed): "
-                                           + "held for relearning, of kind session";
-                    play.expect(strip.getByRole("button", granted)).toHaveClass("mapping-tab__chip--suggested");
-                    play.click(strip.getByRole("button", granted));
-                    play.expect(play.findByText("Suggested record: granted: not in the sample")).toBeVisible();
+                    showRecord(play, 7);
+                    play.expect(play.findByText("Suggested record 2 of 2: granted: not in the sample"))
+                            .toBeVisible();
                     play.expect(play.within(play.getByRole("region", "Source")).getByText(
                             "Not a record of the stream: record 1 with result changed to try it.")).toBeVisible();
                     final Play event = play.within(play.getByRole("region", "Event"));
@@ -399,65 +442,12 @@ public final class PipelineMappingStories {
                     play.expect(event.getByText(TextMatch.containing("Staging"))).toBeVisible();
                     DocEditors.expectNoProblems(play);
                 })
-                // Stepping through a record that becomes an event: each value, the time, the kind and each table,
-                // then the event written a value at a time; Stop shows it whole again
-                .story("StepThroughEvent", context -> render(context, false, LearningFlowFixtures.AWAITING_REVIEW,
-                        MappingFixtures.FIXED_WIDTH))
-                .withPlay(play -> {
-                    openTab(play);
-                    play.click(play.findByRole("button", StroomDom.button("Step through this record")));
-                    play.expect(play.findByText(TextMatch.startingWith("Step 1 of "))).toBeVisible();
-                    play.expect(play.getByText(TextMatch.endingWith(": $time reads \"20260921091500\".")))
-                            .toBeVisible();
-                    // The value being read is marked, and the event isn't written yet
-                    play.expect(play.within(play.getByRole("region", "Mapping"))
-                            .getByText("$time = data[@name='time']/@value").closest(".mapping-pane__item"))
-                            .toHaveClass("mapping-pane__item--selected");
-                    play.expect(play.within(play.getByRole("region", "Event"))
-                            .getByText(TextMatch.containing("<Action>Logon</Action>")).closest(".code-lines__line"))
-                            .toHaveClass("code-lines__line--unwritten");
-                    play.expect(play.getByRole("button", StroomDom.button("Stop"))).toBeVisible();
-                    // The event's first value is written, and the rest aren't yet (a story has 15 seconds, too few
-                    // to see every step of this record)
-                    play.waitFor(12_000, () -> play.expect(play.getByText(TextMatch.endingWith(
-                            ": It writes EventTime/TimeCreated as \"2026-09-21T09:15:00.000Z\"."))).toBeVisible());
-                    final Play event = play.within(play.getByRole("region", "Event"));
-                    play.expect(event.getByText(TextMatch.containing("<TimeCreated>")).closest(".code-lines__line"))
-                            .not().toHaveClass("code-lines__line--unwritten");
-                    play.expect(event.getByText(TextMatch.containing("<Action>Logon</Action>"))
-                            .closest(".code-lines__line")).toHaveClass("code-lines__line--unwritten");
-                    // Stopped, the whole event is shown again
-                    play.click(play.getByRole("button", StroomDom.button("Stop")));
-                    play.expect(event.getByText(TextMatch.containing("<Action>Logon</Action>"))
-                            .closest(".code-lines__line")).not().toHaveClass("code-lines__line--unwritten");
-                    DocEditors.expectNoProblems(play);
-                })
-                // Stepping through a held record ends at the code no row matches
-                .story("StepThroughHeld", context -> render(context, false, LearningFlowFixtures.AWAITING_REVIEW,
-                        MappingFixtures.FIXED_WIDTH))
-                .withPlay(play -> {
-                    openTab(play);
-                    play.click(play.within(play.findByRole("group", "Records shown"))
-                            .getByRole("button", "Record 4: held for relearning, of kind session"));
-                    play.expect(play.findByText("Record 4 of 5")).toBeVisible();
-                    play.click(play.getByRole("button", StroomDom.button("Step through this record")));
-                    play.expect(play.findByText(TextMatch.startingWith("Step 1 of 11: "))).toBeVisible();
-                    play.waitFor(30_000, () -> play.expect(play.getByText(TextMatch.endingWith(
-                            ": $granted looks up \"MAYBE\", and no row matches."))).toBeVisible());
-                    play.waitFor(5_000, () -> play.expect(play.getByText(
-                            "Step 11 of 11: So the record is held for relearning, because table granted has no row "
-                            + "for \"MAYBE\".")).toBeVisible());
-                    DocEditors.expectNoProblems(play);
-                })
                 // A record whose code no row matches is held for relearning, and the code is shown with no row
                 .story("HeldRecord", context -> render(context, false, LearningFlowFixtures.AWAITING_REVIEW,
                         MappingFixtures.FIXED_WIDTH))
                 .withPlay(play -> {
                     openTab(play);
-                    play.expect(play.findByText("Record 1 of 5")).toBeVisible();
-                    for (int i = 0; i < 3; i++) {
-                        play.click(play.getByRole("button", NEXT));
-                    }
+                    showRecord(play, 4);
                     play.expect(play.findByText("Record 4 of 5")).toBeVisible();
                     play.expect(play.within(play.getByRole("region", "Event")).getByText(
                             "Held for relearning, because table granted has no row for \"MAYBE\"."))
@@ -472,10 +462,7 @@ public final class PipelineMappingStories {
                         MappingFixtures.FIXED_WIDTH))
                 .withPlay(play -> {
                     openTab(play);
-                    play.expect(play.findByText("Record 1 of 5")).toBeVisible();
-                    for (int i = 0; i < 4; i++) {
-                        play.click(play.getByRole("button", NEXT));
-                    }
+                    showRecord(play, 5);
                     play.expect(play.findByText("Record 5 of 5")).toBeVisible();
                     play.expect(play.within(play.getByRole("region", "Event"))
                             .getByText("Skipped, as its kind says: Heartbeats are not events.")).toBeVisible();
@@ -502,12 +489,16 @@ public final class PipelineMappingStories {
                             .toBeVisible();
                     DocEditors.expectNoProblems(play);
                 })
-                // The translation in use has no draft bar
+                // The translation in use says so, with nothing to approve or send back; as the only translation,
+                // it isn't offered as a choice
                 .story("InUse", context -> render(context, false, LearningFlowFixtures.FIREWALL_PROMOTED,
                         MappingFixtures.FIXED_WIDTH))
                 .withPlay(play -> {
                     openTab(play);
                     play.expect(play.findByText("Record 1 of 5")).toBeVisible();
+                    play.expect(play.within(play.getByRole("region", "Translation in use"))
+                            .getByText(TextMatch.startingWith("Run 7 learned this translation on"))).toBeVisible();
+                    play.expect(play.queryByText("Translation")).not().toBeVisible();
                     // Hidden, so not in the accessibility tree
                     play.expect(play.queryByRole("button", StroomDom.button(APPROVE))).toBeNull();
                     play.expect(play.queryByRole("region", "Draft")).toBeNull();
@@ -628,6 +619,14 @@ public final class PipelineMappingStories {
         play.click(DocEditors.tab(play, TAB));
     }
 
+    // Shows the record at a place among those shown, from 1, by pressing Next from the first
+    private static void showRecord(final Play play, final int place) {
+        play.expect(play.findByText(TextMatch.startingWith("Record 1 of "))).toBeVisible();
+        for (int i = 1; i < place; i++) {
+            play.click(play.getByRole("button", NEXT));
+        }
+    }
+
     private static void openSendBack(final Play play) {
         openTab(play);
         play.click(play.findByRole("button", StroomDom.button(SEND_BACK)));
@@ -644,7 +643,14 @@ public final class PipelineMappingStories {
 
     // The firewall pipeline's routes, with the given run as its only learning run and the given preview of it
     private static RestFixtures.Builder routes(final String run, final String preview) {
-        return LearningFlowFixtures.pipelineRoutes(RestFixtures.builder()
+        return routes(RestFixtures.builder(), run, preview);
+    }
+
+    // The same, after a story's own routes, which are matched first
+    private static RestFixtures.Builder routes(final RestFixtures.Builder first,
+                                               final String run,
+                                               final String preview) {
+        return LearningFlowFixtures.pipelineRoutes(first
                         .get(MAPPING, RestReply.json(preview)),
                 LearningFlowFixtures.DOC, run, "[" + LearningFlowFixtures.FIREWALL_LEARNER + "]");
     }

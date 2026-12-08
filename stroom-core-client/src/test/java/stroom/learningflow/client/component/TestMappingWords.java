@@ -74,10 +74,8 @@ class TestMappingWords {
     void aSuggestedRecordSaysWhatItTriesAndWhatItWasCopiedFrom() {
         final MappingPreviewRecord suggested = copy("granted: not in the sample", List.of("result"));
 
-        assertThat(MappingWords.chipText(suggested)).isEqualTo("granted: not in the sample");
-        assertThat(MappingWords.chip(suggested)).isEqualTo(
-                "Suggested, granted: not in the sample (record 1 with result changed): held for relearning");
-        assertThat(MappingWords.suggested(suggested)).isEqualTo("Suggested record: granted: not in the sample");
+        assertThat(MappingWords.suggested(suggested, 0, 2))
+                .isEqualTo("Suggested record 1 of 2: granted: not in the sample");
         assertThat(MappingWords.copied(suggested))
                 .isEqualTo("Not a record of the stream: record 1 with result changed to try it.");
     }
@@ -88,7 +86,6 @@ class TestMappingWords {
                 .isEqualTo("Not a record of the stream: record 1 with result, user and terminal changed to try it.");
         assertThat(MappingWords.copied(record(Outcome.EVENT, null))).isNull();
         assertThat(MappingWords.copied(null)).isNull();
-        assertThat(MappingWords.chipText(record(Outcome.EVENT, null))).isEqualTo("1");
     }
 
     @Test

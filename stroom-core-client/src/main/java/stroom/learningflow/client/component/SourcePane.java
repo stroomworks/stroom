@@ -21,6 +21,7 @@ import stroom.learningflow.shared.MappingPreviewField;
 import stroom.learningflow.shared.MappingPreviewRecord;
 import stroom.widget.component.client.AriaPanel;
 import stroom.widget.component.client.Component;
+import stroom.widget.form.client.RadioGroup;
 import stroom.widget.form.client.TextBox;
 import stroom.widget.text.client.Label;
 
@@ -35,9 +36,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/// The **Source** pane of the Mapping tab ([MappingTab]): one record of the sample as received, where the stream
-/// was parsed from text, and as parsed, a field a line with each field's name beside its value. Each field, and
-/// where it was found in the record as received, can be selected.
+/// The **Source** pane of the Mapping tab ([MappingTab]): one record of the sample as parsed, a field a line with
+/// each field's name beside its value; or, where the stream was parsed from text, as received, chosen with a
+/// toggle beside the title, which is kept from record to record. Each field, and where it was found in the record
+/// as received, can be selected.
 ///
 /// While a person changes the record's values to try them, each field is a text box instead. A record that is a
 /// copy of one of the stream's with values changed says so.
@@ -46,7 +48,7 @@ public class SourcePane extends Component {
     private static final Binder BINDER = GWT.create(Binder.class);
 
     @UiField
-    FlowPanel received;
+    RadioGroup<Layout> layout;
     @UiField
     CodeLines raw;
     @UiField
@@ -61,10 +63,20 @@ public class SourcePane extends Component {
     /// Each field's name and text box, while values are changed.
     private final List<String> editedNames = new ArrayList<>();
     private final List<TextBox> editedValues = new ArrayList<>();
+    /// Whether the record shown has its text as received.
+    private boolean hasRaw;
+    /// Whether its values are being changed.
+    private boolean editing;
 
     /// Makes the pane, empty.
     public SourcePane() {
         initWidget(BINDER.createAndBindUi(this));
+        layout.setAccessibleName("Show the record");
+        layout.addItem(Layout.PARSED, "Parsed");
+        layout.addItem(Layout.RECEIVED, "As received");
+        layout.setValue(Layout.PARSED);
+        layout.setOnChange(chosen -> showLayout());
+        showLayout();
     }
 
     /// @param onSelect Called with the key of the field chosen.
@@ -92,8 +104,8 @@ public class SourcePane extends Component {
         editors.clear();
         editedNames.clear();
         editedValues.clear();
-        editors.setVisible(values != null);
-        fields.setVisible(values == null);
+        editing = values != null;
+        showLayout();
         if (values == null) {
             return;
         }
@@ -144,7 +156,7 @@ public class SourcePane extends Component {
         final String text = record == null
                 ? null
                 : record.getRaw();
-        received.setVisible(text != null);
+        hasRaw = text != null;
         final String copied = MappingWords.copied(record);
         note.setVisible(copied != null);
         note.setText(copied == null
@@ -165,7 +177,30 @@ public class SourcePane extends Component {
         fields.setLines(record == null
                 ? List.of()
                 : MappingWords.fieldLines(record.getFields()), keys);
+        showLayout();
     }
+
+    // Shows the record as parsed, or as received where it has such text and was chosen so; the text boxes in
+    // place of the fields while values are changed, with no choice, since values are changed as parsed
+    private void showLayout() {
+        final boolean showRaw = hasRaw && !editing && layout.getValue() == Layout.RECEIVED;
+        layout.setVisible(hasRaw && !editing);
+        raw.setVisible(showRaw);
+        fields.setVisible(!showRaw && !editing);
+        editors.setVisible(editing);
+    }
+
+    // --------------------------------------------------------------------------------
+
+
+    /// How the record is shown.
+    enum Layout {
+        /// A field a line, as the mapping reads it.
+        PARSED,
+        /// As it was received, before it was parsed.
+        RECEIVED
+    }
+
 
     // --------------------------------------------------------------------------------
 

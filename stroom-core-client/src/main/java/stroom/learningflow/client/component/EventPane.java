@@ -61,13 +61,6 @@ public class EventPane extends Component {
         output.setOnHover(onHover);
     }
 
-    /// Shows only the lines of the event written so far, while a record is stepped through.
-    ///
-    /// @param written The keys of the slots written so far; null shows the whole output.
-    public void reveal(final Set<String> written) {
-        output.reveal(written);
-    }
-
     /// Marks the lines written by the parts linked to the part selected.
     ///
     /// @param selected The key selected, or null for none.

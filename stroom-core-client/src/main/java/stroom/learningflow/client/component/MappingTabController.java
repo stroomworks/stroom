@@ -56,10 +56,9 @@ import java.util.function.Function;
 ///
 /// As on the Quality Assurance tab, access follows the pipeline's permissions, the owner passes in the
 /// pipeline's Smart Pipeline elements as found by the Learning Status tab, and the tab is read when it is shown
-/// and when another element or translation is chosen, not on a timer. The only timers are the one that shows the
-/// steps of a record being stepped through ([StepThrough]) and the one that waits for a person to stop typing
-/// before running a record with values changed ([SupervisorResource#tryMapping]); both stop when the tab is
-/// disposed.
+/// and when another element or translation is chosen, not on a timer. The only timer is the one that waits for a
+/// person to stop typing before running a record with values changed ([SupervisorResource#tryMapping]); it stops
+/// when the tab is disposed.
 public class MappingTabController extends Controller {
 
     private static final SupervisorResource SUPERVISOR_RESOURCE = GWT.create(SupervisorResource.class);
@@ -67,8 +66,6 @@ public class MappingTabController extends Controller {
     static final String NOTHING_TO_SHOW = "There is nothing to show yet: this element has no draft awaiting "
                                           + "review and no translation in use.";
     private static final int RUNS = 50;
-    /// How long each step of stepping through a record is shown for.
-    static final int STEP_MS = 900;
     /// How long after a value is changed the record is run, so that it is run once a person stops typing.
     static final int TRY_MS = 400;
 
@@ -83,11 +80,6 @@ public class MappingTabController extends Controller {
     private boolean showing;
     /// A counter identifying the latest request, so that replies to an earlier, slower one are ignored.
     private int asked;
-    /// Shows the steps of a record one after another, each for [#STEP_MS].
-    private final Timer stepper;
-    /// How many steps the record being stepped through has, and the next to show.
-    private int stepCount;
-    private int nextStep;
     /// Runs the record shown with its values changed, [#TRY_MS] after the last change.
     private final Timer trier;
     /// The record whose values were changed, and the values, waiting for [#trier].
@@ -130,18 +122,6 @@ public class MappingTabController extends Controller {
             }
         });
         view.setOnAction(this::act);
-        stepper = new Timer() {
-            @Override
-            public void run() {
-                if (nextStep < stepCount) {
-                    view.showStep(nextStep++);
-                } else {
-                    cancel();
-                    view.endSteps();
-                }
-            }
-        };
-        onDispose(stepper::cancel);
         trier = new Timer() {
             @Override
             public void run() {
@@ -157,14 +137,6 @@ public class MappingTabController extends Controller {
                 tryBase = base;
                 tryChanges = changes;
                 trier.schedule(TRY_MS);
-            }
-        });
-        view.setOnStepping(start -> {
-            stepper.cancel();
-            if (start) {
-                step();
-            } else {
-                view.endSteps();
             }
         });
     }
@@ -195,25 +167,6 @@ public class MappingTabController extends Controller {
                 .taskMonitorFactory(taskMonitor())
                 .exec();
     }
-
-    // Steps through the record shown, a step at a time; or, for someone who prefers reduced motion, shows every
-    // step at once
-    private void step() {
-        if (prefersReducedMotion()) {
-            view.showAllSteps();
-            return;
-        }
-        stepCount = view.beginSteps();
-        nextStep = 0;
-        if (stepCount > 0) {
-            view.showStep(nextStep++);
-            stepper.scheduleRepeating(STEP_MS);
-        }
-    }
-
-    private static native boolean prefersReducedMotion() /*-{
-        return !!($wnd.matchMedia && $wnd.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    }-*/;
 
     /// Sets the pipeline and its Smart Pipeline elements, as found by the Learning Status tab. The element
     /// chosen before stays chosen if it is still present; otherwise the first is chosen.
@@ -255,7 +208,7 @@ public class MappingTabController extends Controller {
         }
         if (element.getDocument() == null) {
             view.setTranslations(List.of(), null);
-            view.setDraft(null);
+            view.setSummary(null, false);
             view.showNothing(PipelineAiTabController.NO_DOCUMENT);
             return;
         }
@@ -291,13 +244,13 @@ public class MappingTabController extends Controller {
     private void readPreview(final int request) {
         final MappingChoice choice = translation;
         if (choice == null) {
-            view.setDraft(null);
+            view.setSummary(null, false);
             view.showNothing(NOTHING_TO_SHOW);
             return;
         }
-        view.setDraft(choice.isDraft()
+        view.setSummary(choice.isDraft()
                 ? draftText(choice.getRun())
-                : null);
+                : inUseText(choice.getRun()), choice.isDraft());
         restFactory
                 .create(SUPERVISOR_RESOURCE)
                 .method(resource -> resource.fetchMapping(choice.getRun().getId()))
@@ -324,6 +277,12 @@ public class MappingTabController extends Controller {
                 ? ""
                 : ", scoring " + PlainWords.percent(run.getScore()))
                + ". It waits for someone to approve it or send it back.";
+    }
+
+    // What the translation in use is: which run wrote it, and when
+    private String inUseText(final SupervisorAttempt run) {
+        return "Run " + run.getId() + " learned this translation on "
+               + dateTimeFormatter.format(run.getUpdateTimeMs()) + ". It is in use.";
     }
 
     private void act(final DraftAction action) {

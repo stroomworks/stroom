@@ -1,11 +1,11 @@
 <!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
 <!-- A Smart Pipeline's Mapping tab (mapping-tab.css): which Smart Pipeline element, where it has more than one,
-     and which of its translations (a draft awaiting review, or the one in use); for a draft, a bar to approve
-     it or send it back; then the sample's records one at a time, and records suggested to try values the sample
-     didn't hold, chosen from a strip, with a button to step through how the record shown is worked out and one
-     to change its values; a bar saying what the part selected reads and what
-     reads it, and three panes, the record, the mapping and the event, where it is marked; beside them the review
-     checklist; or why there is nothing to show -->
+     and which of its translations, where it has more than one (a draft awaiting review, or the one in use); a bar
+     saying which translation is shown, with buttons to approve or send back a draft; then the sample's records
+     one at a time, and records suggested to try values the sample didn't hold, moved through with the previous
+     and next buttons, with a button to change the record's values; a bar saying what the part selected reads and
+     what reads it, and three panes, the record, the mapping and the event, where it is marked; beside them the
+     review checklist; or why there is nothing to show -->
 <ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
              xmlns:g="urn:import:com.google.gwt.user.client.ui"
              xmlns:b="urn:import:stroom.widget.button.client"
@@ -27,10 +27,10 @@
                 <l:SelectionBox ui:field="translation" addStyleNames="mapping-tab__select"/>
             </form:FormGroup>
         </g:FlowPanel>
-        <c:AriaPanel ui:field="draftBar" styleName="mapping-tab__draft" role="region" ariaLabel="Draft"
+        <c:AriaPanel ui:field="summary" styleName="mapping-tab__summary" role="region" ariaLabel="Draft"
                      visible="false">
-            <tx:Label ui:field="draftText" styleName="mapping-tab__draft-text"/>
-            <g:FlowPanel styleName="mapping-tab__draft-actions">
+            <tx:Label ui:field="summaryText" styleName="mapping-tab__summary-text"/>
+            <g:FlowPanel ui:field="draftActions" styleName="mapping-tab__summary-actions">
                 <b:Button ui:field="sendBack" text="Send back with notes…" opensDialog="true"
                           addStyleNames="allow-focus button--contained-secondary"/>
                 <b:Button ui:field="approve" text="Approve and use it" opensDialog="true"
@@ -48,14 +48,10 @@
                     <c:AriaPanel styleName="mapping-tab__position" ariaLive="polite">
                         <tx:Label ui:field="position"/>
                     </c:AriaPanel>
-                    <b:Button ui:field="stepThrough" text="Step through this record"
-                              addStyleNames="allow-focus button--contained-secondary"/>
                     <b:Button ui:field="changeValues" text="Change values"
                               addStyleNames="allow-focus button--contained-secondary"/>
                 </g:FlowPanel>
-                <c:AriaPanel ui:field="chips" styleName="mapping-tab__chips" role="group" ariaLabel="Records shown"/>
                 <c:AriaPanel ariaLive="polite">
-                    <tx:Label ui:field="stepStatus" styleName="mapping-tab__step-status" visible="false"/>
                     <tx:Label ui:field="tryStatus" styleName="mapping-tab__try-status" visible="false"/>
                 </c:AriaPanel>
                 <c:AriaPanel styleName="mapping-tab__trace" role="region" ariaLabel="Trace">

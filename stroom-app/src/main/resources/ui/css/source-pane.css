@@ -15,9 +15,9 @@
  */
 
 /*
-   The Mapping tab's Source pane (stroom.learningflow.client.component.SourcePane): a record as received, then
-   as parsed, each as numbered code, or a field a text box while its values are changed; and a note on a record
-   that is a copy of one of the stream's with values changed.
+   The Mapping tab's Source pane (stroom.learningflow.client.component.SourcePane): a record as parsed or, chosen
+   with a toggle beside the title, as received, as numbered code; or a field a text box while its values are
+   changed; and a note on a record that is a copy of one of the stream's with values changed.
 */
 
 .source-pane {
@@ -30,22 +30,24 @@
     border-radius: 4px;
 }
 
+/* The title, and the toggle between the record as parsed and as received */
+.source-pane__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+
+.source-pane__layout {
+    flex: none;
+}
+
 .source-pane__title {
     margin: 0;
     color: var(--heading-color);
     font-size: var(--font-size-14);
     font-weight: 600;
-}
-
-.source-pane__part {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.source-pane__label {
-    color: var(--text-color--low-emphasis);
-    font-size: var(--font-size-12);
 }
 
 /* Says that the record is a copy of one of the stream's with values changed */

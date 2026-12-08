@@ -96,8 +96,3 @@
 .mapping-tab--tracing .code-lines__line--keyed:not(.code-lines__line--linked):not(.code-lines__line--selected) {
     color: var(--text-color--low-emphasis);
 }
-
-/* A line of the event not yet written, while a record is stepped through: kept in its place, but not shown */
-.code-lines__line--unwritten {
-    visibility: hidden;
-}

@@ -26,7 +26,6 @@ import com.google.gwt.event.dom.client.MouseOverEvent;
 import com.google.gwt.user.client.ui.Widget;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -46,7 +45,6 @@ import java.util.function.Consumer;
 final class TraceMarks {
 
     private final List<Entry> entries = new ArrayList<>();
-    private final Set<Widget> hidden = new HashSet<>();
     private Consumer<String> onSelect = key -> {
     };
     private Consumer<String> onHover = key -> {
@@ -70,13 +68,12 @@ final class TraceMarks {
     /// Forgets every part, when what shows them is filled again.
     void clear() {
         entries.clear();
-        hidden.clear();
         stop = null;
     }
 
-    /// @return Whether a part is in the tab order and shown, so that what holds the parts needn't be in it too.
+    /// @return Whether a part is in the tab order, so that what holds the parts needn't be in it too.
     boolean hasStop() {
-        return stop != null && !hidden.contains(stop.widget);
+        return stop != null;
     }
 
     /// Makes a part selectable.
@@ -111,25 +108,6 @@ final class TraceMarks {
             widget.addDomHandler(event -> onKeyDown(entry, event), KeyDownEvent.getType());
             if (stop == null || (key.equals(stopKey) && !stop.key.equals(stopKey))) {
                 makeStop(entry);
-            }
-        }
-    }
-
-    /// Hides or shows a part, as a line of an event not yet written; a hidden part is passed over by the arrow
-    /// keys, and isn't left in the tab order.
-    ///
-    /// @param widget   The part.
-    /// @param isHidden Whether it is hidden.
-    void setHidden(final Widget widget, final boolean isHidden) {
-        if (isHidden) {
-            hidden.add(widget);
-        } else {
-            hidden.remove(widget);
-        }
-        if (stop == null || hidden.contains(stop.widget)) {
-            final List<Entry> reachable = reachable();
-            if (!reachable.isEmpty()) {
-                makeStop(reachable.get(0));
             }
         }
     }
@@ -199,11 +177,11 @@ final class TraceMarks {
         entry.widget.getElement().setTabIndex(0);
     }
 
-    // The parts reached from the keyboard, in order, leaving out those hidden
+    // The parts reached from the keyboard, in order
     private List<Entry> reachable() {
         final List<Entry> reachable = new ArrayList<>();
         for (final Entry entry : entries) {
-            if (entry.focusable && !hidden.contains(entry.widget)) {
+            if (entry.focusable) {
                 reachable.add(entry);
             }
         }

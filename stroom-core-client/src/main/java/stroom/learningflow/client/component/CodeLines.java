@@ -38,9 +38,6 @@ import java.util.function.Consumer;
 public class CodeLines extends AriaPanel {
 
     private final TraceMarks marks = new TraceMarks();
-    /// Each keyed line and its key, to hide the lines not yet written while a record is stepped through.
-    private final List<AriaPanel> keyedLines = new ArrayList<>();
-    private final List<String> lineKeys = new ArrayList<>();
 
     /// Makes it, empty.
     public CodeLines() {
@@ -118,19 +115,6 @@ public class CodeLines extends AriaPanel {
         marks.mark(selected, linked);
     }
 
-    /// Hides the keyed lines whose keys aren't among those given, so that the lines appear as they are written;
-    /// lines with no key are always shown.
-    ///
-    /// @param written The keys of the lines to show; null shows every line.
-    public void reveal(final Set<String> written) {
-        for (int i = 0; i < keyedLines.size(); i++) {
-            final boolean unwritten = written != null && !written.contains(lineKeys.get(i));
-            keyedLines.get(i).setStyleName("code-lines__line--unwritten", unwritten);
-            marks.setHidden(keyedLines.get(i), unwritten);
-        }
-        updateTabStop();
-    }
-
     // One tab stop: a line if any can take the focus, or else the whole, to scroll it
     private void updateTabStop() {
         getElement().setTabIndex(marks.hasStop()
@@ -141,8 +125,6 @@ public class CodeLines extends AriaPanel {
     private void clearLines() {
         clear();
         marks.clear();
-        keyedLines.clear();
-        lineKeys.clear();
     }
 
     private void addLine(final int index, final String text, final String key, final List<Span> spans) {
@@ -178,8 +160,6 @@ public class CodeLines extends AriaPanel {
         row.add(content);
         if (key != null) {
             marks.add(row, key, "code-lines__line", true);
-            keyedLines.add(row);
-            lineKeys.add(key);
         }
         add(row);
     }

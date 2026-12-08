@@ -1,26 +1,24 @@
 <!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
-<!-- The Mapping tab's Source pane (source-pane.css): one record of the sample, as received where it was parsed
-     from text, then as parsed, a field a line, or a field a text box while its values are changed; and where the
-     record is a copy with values changed, a note saying so -->
+<!-- The Mapping tab's Source pane (source-pane.css): one record of the sample, as parsed, a field a line, or a
+     field a text box while its values are changed; or, where it was parsed from text, as received, chosen with a
+     toggle beside the title; and where the record is a copy with values changed, a note saying so -->
 <ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
              xmlns:g="urn:import:com.google.gwt.user.client.ui"
              xmlns:c="urn:import:stroom.widget.component.client"
+             xmlns:form="urn:import:stroom.widget.form.client"
              xmlns:tx="urn:import:stroom.widget.text.client"
              xmlns:s="urn:import:stroom.learningflow.client.component">
     <c:AriaPanel styleName="source-pane" role="region" ariaLabel="Source">
-        <g:HTMLPanel>
-            <h3 class="source-pane__title">Source</h3>
-        </g:HTMLPanel>
+        <g:FlowPanel styleName="source-pane__head">
+            <g:HTMLPanel>
+                <h3 class="source-pane__title">Source</h3>
+            </g:HTMLPanel>
+            <form:RadioGroup ui:field="layout" addStyleNames="source-pane__layout"/>
+        </g:FlowPanel>
         <tx:Label ui:field="note" styleName="source-pane__note" visible="false"/>
-        <g:FlowPanel ui:field="received" styleName="source-pane__part">
-            <tx:Label styleName="source-pane__label" text="As received"/>
-            <s:CodeLines ui:field="raw" role="group" ariaLabel="Record as received"/>
-        </g:FlowPanel>
-        <g:FlowPanel styleName="source-pane__part">
-            <tx:Label styleName="source-pane__label" text="As parsed, a field a line"/>
-            <s:CodeLines ui:field="fields" role="group" ariaLabel="Record as parsed"/>
-            <c:AriaPanel ui:field="editors" styleName="source-pane__editors" role="group"
-                         ariaLabel="Values to try" visible="false"/>
-        </g:FlowPanel>
+        <s:CodeLines ui:field="fields" role="group" ariaLabel="Record as parsed"/>
+        <c:AriaPanel ui:field="editors" styleName="source-pane__editors" role="group"
+                     ariaLabel="Values to try" visible="false"/>
+        <s:CodeLines ui:field="raw" role="group" ariaLabel="Record as received" visible="false"/>
     </c:AriaPanel>
 </ui:UiBinder>

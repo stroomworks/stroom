@@ -90,36 +90,6 @@ final class MappingWords {
                 : reason;
     }
 
-    /// What a record's chip in the records strip says it is, as its accessible name and tooltip.
-    ///
-    /// @param record The record.
-    /// @return E.g. `Record 4: held for relearning`, `Record 1: an event, of kind logon` or `Suggested,
-    ///         granted: not in the sample (record 1 with result changed): held for relearning`.
-    static String chip(final MappingPreviewRecord record) {
-        final String became = switch (record.getOutcome()) {
-            case EVENT -> "an event";
-            case HELD -> "held for relearning";
-            case SKIPPED -> "skipped";
-        };
-        final String which = record.getSuggestion() == null
-                ? "Record " + record.getNumber()
-                : "Suggested, " + record.getSuggestion() + " (" + copy(record) + ")";
-        return which + ": " + became + (record.getKind() == null
-                ? ""
-                : ", of kind " + record.getKind());
-    }
-
-    /// What a record's chip in the records strip shows.
-    ///
-    /// @param record The record.
-    /// @return Its number in the stream, or for a suggested record what it tries, e.g.
-    ///         `granted: not in the sample`.
-    static String chipText(final MappingPreviewRecord record) {
-        return record.getSuggestion() == null
-                ? String.valueOf(record.getNumber())
-                : record.getSuggestion();
-    }
-
     /// Says that a record isn't one of the stream's but a copy of one with values changed.
     ///
     /// @param record The record.
@@ -145,12 +115,14 @@ final class MappingWords {
         return "record " + record.getNumber() + " with " + names + " changed";
     }
 
-    /// What a suggested record is, in place of where it is among the stream's records.
+    /// Where a suggested record is among the suggestions, which follow the stream's records, and what it tries.
     ///
     /// @param record The record.
-    /// @return E.g. `Suggested record: granted: not in the sample`.
-    static String suggested(final MappingPreviewRecord record) {
-        return "Suggested record: " + record.getSuggestion();
+    /// @param index  Its place among the suggestions, from 0.
+    /// @param count  How many suggestions there are.
+    /// @return E.g. `Suggested record 1 of 2: granted: not in the sample`.
+    static String suggested(final MappingPreviewRecord record, final int index, final int count) {
+        return "Suggested record " + (index + 1) + " of " + count + ": " + record.getSuggestion();
     }
 
     /// Where the record shown is among those shown and in the stream.
