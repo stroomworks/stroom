@@ -177,32 +177,42 @@ public class TracesDocStoreImpl
                 .build();
         checkDocumentPermission(docRef, DocumentPermission.EDIT);
         validateSettings(document);
-        checkShardCountUnchanged(docRef, document);
+        checkAgainstStored(docRef, document);
         return super.writeDocument(document);
+    }
+
+    private void checkAgainstStored(final DocRef docRef, final TracesDoc document) {
+        final TracesDoc oldDoc = readStored(docRef);
+        checkShardCountUnchanged(oldDoc, document);
+        checkPathwaysLink(oldDoc, document);
+    }
+
+    private TracesDoc readStored(final DocRef docRef) {
+        try {
+            return getStore().readDocument(docRef);
+        } catch (final DocumentNotFoundException e) {
+            return null;
+        }
     }
 
     // Refuses a shard count change to a store that already holds data. A trace's bucket is derived
     // from the shard count, so changing it once data exists leaves that data where nothing will look
-    // for it again. Both saving and importing can change it, and an import replaces a document that
-    // already exists, so both ask. docRef names the document being written over: for a save the
-    // document itself, and for an import the reference carried in the import file, which is how an
-    // existing store with that uuid is found.
-    private void checkShardCountUnchanged(final DocRef docRef, final TracesDoc document) {
-        final TracesDoc oldDoc;
-        try {
-            oldDoc = getStore().readDocument(docRef);
-        } catch (final DocumentNotFoundException e) {
-            // Nothing is being written over, so there is no shard count to preserve. Reported by
-            // throwing rather than by a null return, and reached whenever the node has not held this
-            // store before — the ordinary case for an import, and for a save that names a document
-            // the docstore does not have.
-            return;
-        }
+    // for it again.
+    private void checkShardCountUnchanged(final TracesDoc oldDoc, final TracesDoc document) {
         if (SharedFileStore.shardCountOf(document) > 0
                 && SharedFileStore.shardCountOf(oldDoc) != SharedFileStore.shardCountOf(document)
                 && hasSharedFileStoreData(oldDoc)) {
             throw new EntityServiceException(
                     "Cannot change shard count: data has already been written to this store.");
+        }
+    }
+
+    // The merge writes traces into the linked Pathways document as the processing user, not the caller.
+    private void checkPathwaysLink(final TracesDoc oldDoc, final TracesDoc document) {
+        final DocRef newLink = document.getPathwaysDocRef();
+        final DocRef oldLink = oldDoc == null ? null : oldDoc.getPathwaysDocRef();
+        if (newLink != null && !newLink.equals(oldLink)) {
+            checkDocumentPermission(newLink, DocumentPermission.EDIT);
         }
     }
 
@@ -295,8 +305,9 @@ public class TracesDocStoreImpl
     // ---------------------------------------------------------------------
 
     /**
-     * Rejects an imported document that names no shared file store, or that changes the shard count
-     * of a store already holding data, before either reaches the docstore.
+     * Rejects an imported document that names no shared file store, that changes the shard count
+     * of a store already holding data, or that links a Pathways document the caller may not edit
+     * where the stored copy does not already link it, before any of these reaches the docstore.
      *
      * <p>The underlying store deserialises and persists without going through
      * {@link #writeDocument}, so this is the only point at which an imported trace store can be
@@ -312,7 +323,7 @@ public class TracesDocStoreImpl
             try {
                 final TracesDoc incoming = serialiser.read(importExportDocument);
                 validateSettings(incoming);
-                checkShardCountUnchanged(docRef, incoming);
+                checkAgainstStored(docRef, incoming);
             } catch (final IOException | RuntimeException e) {
                 importState.addMessage(Severity.ERROR, e.getMessage());
                 return docRef;

@@ -18,13 +18,18 @@ package stroom.pathways.impl;
 
 import stroom.cluster.lock.api.ClusterLockService;
 import stroom.docref.DocRef;
+import stroom.docstore.api.DocumentNotFoundException;
 import stroom.docstore.api.Store;
 import stroom.docstore.api.StoreFactory;
+import stroom.importexport.api.ImportExportDocument;
+import stroom.importexport.shared.ImportState;
+import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.TracesDoc;
 import stroom.planb.shared.SharedFileStoreSettings;
 import stroom.planb.shared.TraceSettings;
 import stroom.security.api.SecurityContext;
 import stroom.security.shared.DocumentPermission;
+import stroom.util.shared.Message;
 import stroom.util.shared.PermissionException;
 
 import jakarta.inject.Provider;
@@ -34,6 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -61,6 +67,10 @@ import static org.mockito.Mockito.when;
 class TestTracesDocStorePermissions {
 
     private static final String UUID = "6a0f2c11-9a34-4a1e-8f77-2b05c3d4e5f6";
+    private static final DocRef PATHWAYS_A = new DocRef(
+            PathwaysDoc.TYPE, "1b2c3d4e-0000-4000-8000-00000000000a", "pathways_a");
+    private static final DocRef PATHWAYS_B = new DocRef(
+            PathwaysDoc.TYPE, "1b2c3d4e-0000-4000-8000-00000000000b", "pathways_b");
 
     @TempDir
     Path tempDir;
@@ -189,6 +199,64 @@ class TestTracesDocStorePermissions {
                 .isInstanceOf(PermissionException.class);
     }
 
+    @Test
+    void writeIsRefusedWhenLinkingPathwaysWithoutEdit() {
+        allowEditOnTracesOnly();
+        when(store.readDocument(any())).thenReturn(doc());
+
+        assertThatThrownBy(() -> storeImpl.writeDocument(linkedDoc(PATHWAYS_A)))
+                .isInstanceOf(PermissionException.class);
+        verify(store, never()).writeDocument(any());
+    }
+
+    @Test
+    void writeKeepingTheSameLinkIsAllowedWithoutPathwaysPermission() {
+        allowEditOnTracesOnly();
+        final TracesDoc doc = linkedDoc(PATHWAYS_A);
+        when(store.readDocument(any())).thenReturn(linkedDoc(PATHWAYS_A));
+        when(store.writeDocument(any())).thenReturn(doc);
+
+        storeImpl.writeDocument(doc);
+
+        verify(store).writeDocument(any());
+    }
+
+    @Test
+    void writeIsRefusedWhenMovingTheLinkWithoutEditOnTheNewPathways() {
+        allowEditOnTracesOnly();
+        when(store.readDocument(any())).thenReturn(linkedDoc(PATHWAYS_A));
+
+        assertThatThrownBy(() -> storeImpl.writeDocument(linkedDoc(PATHWAYS_B)))
+                .isInstanceOf(PermissionException.class);
+        verify(store, never()).writeDocument(any());
+    }
+
+    @Test
+    void importIsRefusedWhenChangingTheLinkWithoutEdit() throws IOException {
+        allowEditOnTracesOnly();
+        when(store.readDocument(any())).thenReturn(linkedDoc(PATHWAYS_A));
+        when(serialiser.read(any(ImportExportDocument.class))).thenReturn(linkedDoc(PATHWAYS_B));
+        final ImportState importState = new ImportState(docRef(), "test");
+
+        storeImpl.importDocument(docRef(), new ImportExportDocument(), importState, null);
+
+        verify(store, never()).importDocument(any(), any(), any(), any());
+        assertRefusedEdit(importState);
+    }
+
+    @Test
+    void importOfANewStoreIsRefusedWhenLinkingWithoutEdit() throws IOException {
+        allowEditOnTracesOnly();
+        when(store.readDocument(any())).thenThrow(new DocumentNotFoundException(docRef()));
+        when(serialiser.read(any(ImportExportDocument.class))).thenReturn(linkedDoc(PATHWAYS_A));
+        final ImportState importState = new ImportState(docRef(), "test");
+
+        storeImpl.importDocument(docRef(), new ImportExportDocument(), importState, null);
+
+        verify(store, never()).importDocument(any(), any(), any(), any());
+        assertRefusedEdit(importState);
+    }
+
     /**
      * The housekeeping sweep must see every trace store, whoever is asking.
      *
@@ -205,6 +273,25 @@ class TestTracesDocStorePermissions {
         assertThat(storeImpl.getLiveSharedPathData().values())
                 .as("a caller who may see nothing still gets the whole live set")
                 .containsExactly(Set.of(UUID));
+    }
+
+    private void allowEditOnTracesOnly() {
+        when(securityContext.hasDocumentPermission(any(), any())).thenAnswer(invocation ->
+                TracesDoc.TYPE.equals(invocation.<DocRef>getArgument(0).getType()));
+    }
+
+    private static void assertRefusedEdit(final ImportState importState) {
+        assertThat(importState.getMessageList())
+                .extracting(Message::getMessage)
+                .singleElement()
+                .asString()
+                .startsWith("You are not authorised to edit");
+    }
+
+    private TracesDoc linkedDoc(final DocRef pathwaysDocRef) {
+        return doc().copyTraces()
+                .pathwaysDocRef(pathwaysDocRef)
+                .build();
     }
 
     private static DocRef docRef() {
