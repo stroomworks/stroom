@@ -17,13 +17,17 @@
 package stroom.pathways.impl;
 
 import stroom.cluster.lock.api.ClusterLockService;
+import stroom.docref.DocRef;
 import stroom.docstore.api.Store;
 import stroom.docstore.api.StoreFactory;
+import stroom.importexport.api.ImportExportDocument;
+import stroom.importexport.shared.ImportState;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.planb.impl.PlanBConstants;
 import stroom.planb.shared.SharedFileStoreSettings;
 import stroom.security.api.SecurityContext;
 import stroom.util.shared.EntityServiceException;
+import stroom.util.shared.Severity;
 
 import jakarta.inject.Provider;
 import org.assertj.core.api.Assumptions;
@@ -170,6 +174,46 @@ class TestPathwaysStoreSharedFileStoreGuard {
         } finally {
             unreadable.toFile().setExecutable(true, true);
         }
+    }
+
+    @Test
+    void anImportMayChangeTheShardCountWhileNothingHasBeenWritten() throws IOException {
+        final ImportState importState = importOver(doc(4, shared), doc(8, shared));
+
+        verify(store).importDocument(any(), any(), any(), any());
+        assertThat(importState.getMessageList()).isEmpty();
+    }
+
+    @Test
+    void anImportCannotChangeTheShardCountOnceAModelExists() throws IOException {
+        givenAModel();
+
+        final ImportState importState = importOver(doc(4, shared), doc(8, shared));
+
+        verify(store, never()).importDocument(any(), any(), any(), any());
+        assertThat(importState.getMessageList())
+                .anyMatch(m -> m.getSeverity() == Severity.ERROR && m.getMessage().contains("shard count"));
+    }
+
+    @Test
+    void anImportCannotChangeTheSharedPathOnceAModelExists() throws IOException {
+        givenAModel();
+
+        final ImportState importState = importOver(doc(4, shared), doc(4, tempDir.resolve("somewhere_else")));
+
+        verify(store, never()).importDocument(any(), any(), any(), any());
+        assertThat(importState.getMessageList())
+                .anyMatch(m -> m.getSeverity() == Severity.ERROR && m.getMessage().contains("shared path"));
+    }
+
+    private ImportState importOver(final PathwaysDoc existing, final PathwaysDoc incoming) throws IOException {
+        final DocRef target = existing.asDocRef();
+        final ImportState importState = new ImportState(target, "test");
+        when(store.readDocument(any())).thenReturn(existing);
+        when(serialiser.read(any(ImportExportDocument.class))).thenReturn(incoming);
+        when(store.importDocument(any(), any(), any(), any())).thenReturn(target);
+        storeImpl.importDocument(target, new ImportExportDocument(), importState, null);
+        return importState;
     }
 
     private void givenAModel() throws IOException {
