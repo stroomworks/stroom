@@ -50,12 +50,12 @@ public class RollbackNode {
                         @JsonProperty("name") final String name,
                         @JsonProperty("nodeUuid") final String nodeUuid,
                         @JsonProperty("previous") final Map<String, Constraint> previous,
-                        @JsonProperty("toSequence") final long toSequence) {
+                        @JsonProperty("toSequence") final Long toSequence) {
         this.docRef = docRef;
         this.name = name;
         this.nodeUuid = nodeUuid;
         this.previous = previous;
-        this.toSequence = toSequence;
+        this.toSequence = Objects.requireNonNull(toSequence, "toSequence");
     }
 
     public DocRef getDocRef() {
