@@ -16,6 +16,7 @@ import stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowCorpus;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeferral;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeletedPipeline;
+import stroom.learningflow.impl.db.jooq.tables.LearningFlowFlaggedRecord;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowGuidance;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowLearnerState;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowOutput;
@@ -27,6 +28,7 @@ import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowBindingRecord
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowCorpusRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowDeferralRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowDeletedPipelineRecord;
+import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowFlaggedRecordRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowGuidanceRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowLearnerStateRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowOutputRecord;
@@ -55,6 +57,8 @@ public class Keys {
     public static final UniqueKey<LearningFlowDeferralRecord> KEY_LEARNING_FLOW_DEFERRAL_LEARNING_FLOW_DEFERRAL_LEARNER_META = Internal.createUniqueKey(LearningFlowDeferral.LEARNING_FLOW_DEFERRAL, DSL.name("KEY_learning_flow_deferral_learning_flow_deferral_learner_meta"), new TableField[] { LearningFlowDeferral.LEARNING_FLOW_DEFERRAL.PIPELINE_UUID, LearningFlowDeferral.LEARNING_FLOW_DEFERRAL.ELEMENT_ID, LearningFlowDeferral.LEARNING_FLOW_DEFERRAL.META_ID }, true);
     public static final UniqueKey<LearningFlowDeferralRecord> KEY_LEARNING_FLOW_DEFERRAL_PRIMARY = Internal.createUniqueKey(LearningFlowDeferral.LEARNING_FLOW_DEFERRAL, DSL.name("KEY_learning_flow_deferral_PRIMARY"), new TableField[] { LearningFlowDeferral.LEARNING_FLOW_DEFERRAL.ID }, true);
     public static final UniqueKey<LearningFlowDeletedPipelineRecord> KEY_LEARNING_FLOW_DELETED_PIPELINE_PRIMARY = Internal.createUniqueKey(LearningFlowDeletedPipeline.LEARNING_FLOW_DELETED_PIPELINE, DSL.name("KEY_learning_flow_deleted_pipeline_PRIMARY"), new TableField[] { LearningFlowDeletedPipeline.LEARNING_FLOW_DELETED_PIPELINE.PIPELINE_UUID }, true);
+    public static final UniqueKey<LearningFlowFlaggedRecordRecord> KEY_LEARNING_FLOW_FLAGGED_RECORD_LEARNING_FLOW_FLAGGED_RECORD_ATTEMPT_POSITION = Internal.createUniqueKey(LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD, DSL.name("KEY_learning_flow_flagged_record_learning_flow_flagged_record_attempt_position"), new TableField[] { LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD.FK_ATTEMPT_ID, LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD.POSITION }, true);
+    public static final UniqueKey<LearningFlowFlaggedRecordRecord> KEY_LEARNING_FLOW_FLAGGED_RECORD_PRIMARY = Internal.createUniqueKey(LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD, DSL.name("KEY_learning_flow_flagged_record_PRIMARY"), new TableField[] { LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD.ID }, true);
     public static final UniqueKey<LearningFlowGuidanceRecord> KEY_LEARNING_FLOW_GUIDANCE_PRIMARY = Internal.createUniqueKey(LearningFlowGuidance.LEARNING_FLOW_GUIDANCE, DSL.name("KEY_learning_flow_guidance_PRIMARY"), new TableField[] { LearningFlowGuidance.LEARNING_FLOW_GUIDANCE.ID }, true);
     public static final UniqueKey<LearningFlowLearnerStateRecord> KEY_LEARNING_FLOW_LEARNER_STATE_LEARNING_FLOW_LEARNER_STATE_LEARNER = Internal.createUniqueKey(LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE, DSL.name("KEY_learning_flow_learner_state_learning_flow_learner_state_learner"), new TableField[] { LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE.PIPELINE_UUID, LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE.ELEMENT_ID }, true);
     public static final UniqueKey<LearningFlowLearnerStateRecord> KEY_LEARNING_FLOW_LEARNER_STATE_PRIMARY = Internal.createUniqueKey(LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE, DSL.name("KEY_learning_flow_learner_state_PRIMARY"), new TableField[] { LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE.ID }, true);
@@ -71,5 +75,6 @@ public class Keys {
     // FOREIGN KEY definitions
     // -------------------------------------------------------------------------
 
+    public static final ForeignKey<LearningFlowFlaggedRecordRecord, LearningFlowAttemptRecord> LEARNING_FLOW_FLAGGED_RECORD_ATTEMPT_FK = Internal.createForeignKey(LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD, DSL.name("learning_flow_flagged_record_attempt_fk"), new TableField[] { LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD.FK_ATTEMPT_ID }, Keys.KEY_LEARNING_FLOW_ATTEMPT_PRIMARY, new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<LearningFlowTurnRecord, LearningFlowAttemptRecord> LEARNING_FLOW_TURN_ATTEMPT_FK = Internal.createForeignKey(LearningFlowTurn.LEARNING_FLOW_TURN, DSL.name("learning_flow_turn_attempt_fk"), new TableField[] { LearningFlowTurn.LEARNING_FLOW_TURN.FK_ATTEMPT_ID }, Keys.KEY_LEARNING_FLOW_ATTEMPT_PRIMARY, new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
 }

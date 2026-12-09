@@ -55,6 +55,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt.LEARNING_FLOW_ATTEMPT;
+import static stroom.learningflow.impl.db.jooq.tables.LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowTurn.LEARNING_FLOW_TURN;
 
 /// The database implementation of [Attempts], which stores learning sessions (attempts) and their turns.
@@ -485,6 +486,9 @@ public class AttemptsDao implements Attempts {
             }
             context.deleteFrom(LEARNING_FLOW_TURN)
                     .where(LEARNING_FLOW_TURN.FK_ATTEMPT_ID.in(old))
+                    .execute();
+            context.deleteFrom(LEARNING_FLOW_FLAGGED_RECORD)
+                    .where(LEARNING_FLOW_FLAGGED_RECORD.FK_ATTEMPT_ID.in(old))
                     .execute();
             return context.deleteFrom(LEARNING_FLOW_ATTEMPT)
                     .where(LEARNING_FLOW_ATTEMPT.ID.in(old))

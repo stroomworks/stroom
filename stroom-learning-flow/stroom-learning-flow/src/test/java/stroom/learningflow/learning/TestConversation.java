@@ -75,6 +75,16 @@ class TestConversation {
     private static final Failing BAD_CSV = failing("008_invalid_xml_FAIL");
     private static final String XSLT = Scenarios.resource("csv-logon.xsl");
     private static final String EXPECTED_EVENTS = Scenarios.resource("csv-logon.events.xml");
+    /// A failed logon as the Data Splitter cuts it, which csv-logon.xsl translates as a logoff.
+    private static final String FAILED_LOGON = """
+            <records xmlns="records:2"><record>\
+            <data name="dt" value="2020-06-17T08:15:00.000Z"/><data name="who" value="amy"/>\
+            <data name="where" value="office"/><data name="what" value="failed"/>\
+            </record></records>""";
+    /// csv-logon.xsl, translating a failed logon as a logon rather than a logoff.
+    private static final String FAILED_IS_A_LOGON = XSLT.replace("<xsl:otherwise>Logoff</xsl:otherwise>",
+            "<xsl:when test=\"data[@name='what']/@value = 'failed'\">Logon</xsl:when>"
+            + "<xsl:otherwise>Logoff</xsl:otherwise>");
     /// The sample as the stage would build it: the stream's text plus its feed and type.
     private static final Sample SAMPLE = Sample.of(CSV.input(), "DOOR-ACCESS", "Raw Events");
 
@@ -547,6 +557,73 @@ class TestConversation {
 
         assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
         assertThat(model.questions()).describedAs("the chain, the parser and one transform").hasSize(3);
+    }
+
+    @Test
+    void aCandidateThatWritesWhatAPersonMarkedAsWrongIsAskedAgain() {
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT),
+                CannedAdvisor.fenced(FAILED_IS_A_LOGON));
+        final Conversation conversation = conversation(model).flaggedBy(List.of(markedFailedLogon()));
+
+        final Outcome outcome = conversation.run(policy(), SAMPLE);
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions())
+                .describedAs("the chain, the parser, the transform that wrote what was marked, and the one "
+                             + "that didn't")
+                .hasSize(4);
+        assertThat(model.questions().get(3).feedback()).extracting(StoredError::getMessage)
+                .anyMatch(message -> message.contains("On record 7 (1 of 1 a person marked as translated wrongly)")
+                                     && message.contains("writes exactly what the person marked as wrong")
+                                     && message.contains("<Action>Logoff</Action>"));
+    }
+
+    @Test
+    void aCandidateThatTranslatesAMarkedRecordDifferentlyPassesAtOnce() {
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(FAILED_IS_A_LOGON));
+        final Conversation conversation = conversation(model).flaggedBy(List.of(markedFailedLogon()));
+
+        final Outcome outcome = conversation.run(policy(), SAMPLE);
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions())
+                .describedAs("the parser is not held to the marked records: only the transform writes events")
+                .hasSize(3);
+    }
+
+    @Test
+    void aCandidateThatFailsOnAMarkedRecordIsAskedAgain() {
+        final String failsOnIt = XSLT.replace("<xsl:template match=\"record\">",
+                "<xsl:template match=\"record[data[@name='what']/@value = 'failed']\">\n"
+                + "    <xsl:message terminate=\"yes\">cannot translate a failed logon</xsl:message>\n"
+                + "  </xsl:template>\n\n"
+                + "  <xsl:template match=\"record\">");
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(failsOnIt),
+                CannedAdvisor.fenced(FAILED_IS_A_LOGON));
+        final Conversation conversation = conversation(model).flaggedBy(List.of(markedFailedLogon()));
+
+        final Outcome outcome = conversation.run(policy(), SAMPLE);
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions())
+                .describedAs("the sample has no failed logon, so only the marked record shows the fault")
+                .hasSize(4);
+    }
+
+    // The failed logon a person marked, as the Data Splitter cuts it, with what csv-logon.xsl wrote for it
+    private static FlaggedRecord markedFailedLogon() {
+        final String output = new StandInXsltStep().run(XSLT, FAILED_LOGON).output();
+        assertThat(output).contains("<Action>Logoff</Action>");
+        return new FlaggedRecord(7, FAILED_LOGON, output);
     }
 
     private static Golden golden(final String stem) {

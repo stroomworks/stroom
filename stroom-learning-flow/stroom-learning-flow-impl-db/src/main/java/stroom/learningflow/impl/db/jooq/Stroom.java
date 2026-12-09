@@ -17,6 +17,7 @@ import stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowCorpus;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeferral;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeletedPipeline;
+import stroom.learningflow.impl.db.jooq.tables.LearningFlowFlaggedRecord;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowGuidance;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowLearnerState;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowOutput;
@@ -62,6 +63,11 @@ public class Stroom extends SchemaImpl {
      * The table <code>stroom.learning_flow_deleted_pipeline</code>.
      */
     public final LearningFlowDeletedPipeline LEARNING_FLOW_DELETED_PIPELINE = LearningFlowDeletedPipeline.LEARNING_FLOW_DELETED_PIPELINE;
+
+    /**
+     * The table <code>stroom.learning_flow_flagged_record</code>.
+     */
+    public final LearningFlowFlaggedRecord LEARNING_FLOW_FLAGGED_RECORD = LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD;
 
     /**
      * The table <code>stroom.learning_flow_guidance</code>.
@@ -114,6 +120,7 @@ public class Stroom extends SchemaImpl {
             LearningFlowCorpus.LEARNING_FLOW_CORPUS,
             LearningFlowDeferral.LEARNING_FLOW_DEFERRAL,
             LearningFlowDeletedPipeline.LEARNING_FLOW_DELETED_PIPELINE,
+            LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD,
             LearningFlowGuidance.LEARNING_FLOW_GUIDANCE,
             LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE,
             LearningFlowOutput.LEARNING_FLOW_OUTPUT,

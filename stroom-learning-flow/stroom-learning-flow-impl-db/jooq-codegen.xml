@@ -21,7 +21,7 @@
             <name>org.jooq.meta.mysql.MySQLDatabase</name>
             <inputSchema>__INPUT_SCHEMA__</inputSchema>
             <outputSchema>stroom</outputSchema>
-            <includes>learning_flow_learner_state|learning_flow_binding|learning_flow_spend|learning_flow_attempt|learning_flow_turn|learning_flow_output|learning_flow_guidance|learning_flow_deferral|learning_flow_corpus|learning_flow_snapshot|learning_flow_deleted_pipeline|learning_flow_assessment</includes>
+            <includes>learning_flow_learner_state|learning_flow_binding|learning_flow_spend|learning_flow_attempt|learning_flow_turn|learning_flow_output|learning_flow_guidance|learning_flow_deferral|learning_flow_corpus|learning_flow_snapshot|learning_flow_deleted_pipeline|learning_flow_assessment|learning_flow_flagged_record</includes>
             <excludes>learning_flow_schema_history</excludes>
             <recordVersionFields>version</recordVersionFields>
             <forcedTypes>

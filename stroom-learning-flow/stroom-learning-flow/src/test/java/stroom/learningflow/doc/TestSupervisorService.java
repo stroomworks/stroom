@@ -39,6 +39,12 @@ import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.PromotionMode;
 import stroom.learningflow.shared.QuestionKind;
 import stroom.learningflow.shared.ReasonRequest;
+import stroom.learningflow.shared.RecordReviewPage;
+import stroom.learningflow.shared.RecordReviewRequest;
+import stroom.learningflow.shared.ReviewStream;
+import stroom.learningflow.shared.ReviewStreamRole;
+import stroom.learningflow.shared.ReviewTranslation;
+import stroom.learningflow.shared.ReviseRequest;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.SupervisorGuidance;
 import stroom.learningflow.shared.SupervisorLearner;
@@ -46,15 +52,19 @@ import stroom.learningflow.shared.SupervisorResource;
 import stroom.learningflow.shared.TimeZoneSource;
 import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.Guidance;
+import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Inputs;
 import stroom.learningflow.stage.Learner;
 import stroom.learningflow.stage.LearningPipelines;
+import stroom.learningflow.stage.Produced;
 import stroom.learningflow.stage.Promotion;
 import stroom.learningflow.stage.SpendBreaker;
 import stroom.learningflow.state.InMemoryAttempts;
+import stroom.learningflow.state.InMemoryDeferrals;
 import stroom.learningflow.state.InMemoryDeletedPipelines;
 import stroom.learningflow.state.InMemoryGuidance;
 import stroom.learningflow.state.InMemoryLearnerBindings;
+import stroom.learningflow.state.InMemoryOutputs;
 import stroom.learningflow.state.InMemorySpend;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.security.api.SecurityContext;
@@ -75,6 +85,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,6 +123,9 @@ class TestSupervisorService {
     private final FragmentParts fragmentParts = Mockito.mock(FragmentParts.class);
     // Holds the stream a draft is judged over; nothing is held unless a draft is judged
     private final PipelineStreamHeld streamHeld = Mockito.mock(PipelineStreamHeld.class);
+    // The streams waiting on learners, and those each translation has translated
+    private final InMemoryDeferrals deferrals = new InMemoryDeferrals();
+    private final InMemoryOutputs outputs = new InMemoryOutputs();
     // No target schema resolves unless a test sets one
     private TargetSchemas targetSchemas = TargetSchemas.none();
     private final SupervisorService resource = resource(MockSecurityContext::new);
@@ -639,6 +653,114 @@ class TestSupervisorService {
 
     /// Approving, retracting or giving up changes what serves a pipeline, so an auditor must see which it was,
     /// not an "Uncategorised remote API call".
+    /// A translation's records quote the stream, so they are refused without permission to view data, as a
+    /// session's prompt is; and a learner with nothing learned has nothing to show. Neither replays anything.
+    @Test
+    void recordsAreRefusedWithTheReason() {
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+
+        assertThat(resource(() -> noData).reviewRecords("pipeline-1", "learningFlow", null).getRefusal())
+                .contains("only to someone who may view data");
+        assertThat(resource.reviewRecords("pipeline-1", "learningFlow", null).getRefusal())
+                .contains("no translation to review yet");
+        assertThatThrownBy(() -> resource(grants(Map.of())).reviewRecords("pipeline-1", "learningFlow", null))
+                .describedAs("and nothing at all to a stranger")
+                .isInstanceOf(PermissionException.class);
+        Mockito.verifyNoInteractions(stageFactory);
+    }
+
+    /// A revision is refused before anything is asked of the stage when the person may not change the
+    /// pipeline or see its data, when it names too many records or nothing at all, or when the translation it
+    /// names has changed since the person looked.
+    @Test
+    void aRevisionIsRefusedWithTheReason() {
+        final ReviseRequest marked = new ReviseRequest("draft-1", 1L, List.of(7), null);
+
+        assertThatThrownBy(() -> resource(grants(Map.of(pipeline(OURS), Set.of(DocumentPermission.VIEW))))
+                .revise("pipeline-1", "learningFlow", marked))
+                .describedAs("it spends the model's tokens and may rebind the learner, so it needs EDIT")
+                .isInstanceOf(PermissionException.class);
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+        assertThatThrownBy(() -> resource(() -> noData).revise("pipeline-1", "learningFlow", marked))
+                .describedAs("the records are the stream's own text, put to the model")
+                .isInstanceOf(PermissionException.class)
+                .hasMessageContaining("view data");
+        assertThatThrownBy(() -> resource.revise("pipeline-1", "learningFlow",
+                new ReviseRequest("draft-1", 1L, IntStream.rangeClosed(1, ReviseRequest.MOST_RECORDS + 1)
+                        .boxed()
+                        .toList(), null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("at most " + ReviseRequest.MOST_RECORDS);
+        assertThatThrownBy(() -> resource.revise("pipeline-1", "learningFlow",
+                new ReviseRequest("draft-1", 1L, List.of(), "  ")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Mark at least one record");
+        assertThatThrownBy(() -> resource.revise("pipeline-1", "learningFlow",
+                new ReviseRequest(null, 1L, List.of(7), null)))
+                .describedAs("the translation reviewed is named, never assumed")
+                .isInstanceOf(IllegalArgumentException.class);
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("serving-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-1", "FIREWALL learned 1"))
+                .build());
+        assertThat(resource.revise("pipeline-1", "learningFlow", marked).getSaid())
+                .describedAs("a draft approved since the person looked")
+                .contains("has since been approved, replaced or removed");
+        Mockito.verifyNoInteractions(stageFactory);
+    }
+
+    /// The draft awaiting review is offered first, then the translation in use, and each is offered over the
+    /// stream it learned from and the streams it bears on: those waiting for a draft, or those a translation
+    /// in use has translated. No other stream may be asked for, since only those are the learner's.
+    @Test
+    void theDraftIsOfferedFirstOverTheStreamsItBearsOn() {
+        final DocRef fragment = new DocRef(PipelineDoc.TYPE, "fragment-1", "FIREWALL learned 1");
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("serving-1")
+                .pipeline(fragment)
+                .build());
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2"))
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        Mockito.when(store.listDocuments()).thenReturn(Set.of(new DocRef(LearningFlowDoc.TYPE, "doc-1")));
+        Mockito.when(inputs.byId(1L)).thenReturn(Optional.of(new Input(1L, "F", "T", Map.of(), "text", null)));
+        deferrals.deferred(learner(OURS), "doc-1", 7L, "F", "T", null, "Waiting for review", 0);
+        outputs.emitted(5L, "pipeline-1", new Produced("doc-1", "serving-1", fragment, null, 1.0));
+        outputs.emitted(6L, "pipeline-1", new Produced("doc-1", "serving-1", fragment, null, 1.0));
+
+        final RecordReviewPage draft = resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest(null, 99L, null, null));
+
+        assertThat(draft.getTranslations())
+                .containsExactly(new ReviewTranslation("draft-1", true, drafted),
+                        new ReviewTranslation("serving-1", false, null));
+        assertThat(draft.getBindingUuid()).isEqualTo("draft-1");
+        assertThat(draft.getStreams())
+                .containsExactly(new ReviewStream(1L, ReviewStreamRole.LEARNED_FROM),
+                        new ReviewStream(7L, ReviewStreamRole.WAITING));
+        assertThat(draft.getRefusal()).contains("Stream 99 isn't one this translation");
+
+        final RecordReviewPage inUse = resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest("serving-1", 99L, null, null));
+        assertThat(inUse.getStreams())
+                .describedAs("newest first")
+                .containsExactly(new ReviewStream(6L, ReviewStreamRole.TRANSLATED),
+                        new ReviewStream(5L, ReviewStreamRole.TRANSLATED));
+
+        assertThat(resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest("approved-meanwhile", null, null, null)).getRefusal())
+                .contains("has since been approved, replaced or removed");
+        Mockito.verifyNoInteractions(stageFactory);
+    }
+
     @Test
     void everyCallIsAuditedAsWhatItDoes() {
         ResourceAuditing.assertEveryCallIsAudited(SupervisorResource.class, SupervisorResourceImpl.class);
@@ -683,7 +805,7 @@ class TestSupervisorService {
                 () -> null,
                 securityContext::get,
                 () -> guidance,
-                () -> null,
+                () -> deferrals,
                 new LearnerAccess(securityContext::get, () -> deletedPipelines, () -> documents, () -> pipelines),
                 () -> deletedPipelines,
                 () -> learnerBindings,
@@ -693,7 +815,8 @@ class TestSupervisorService {
                 () -> new PipelineZones(documents),
                 () -> inputs,
                 () -> fragmentParts,
-                () -> streamHeld);
+                () -> streamHeld,
+                () -> outputs);
     }
 
     // A user with these permissions on these documents (matched by type and UUID), and none on any other

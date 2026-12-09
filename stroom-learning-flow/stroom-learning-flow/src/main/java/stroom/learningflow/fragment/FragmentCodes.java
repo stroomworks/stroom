@@ -17,6 +17,7 @@
 package stroom.learningflow.fragment;
 
 import stroom.docref.DocRef;
+import stroom.docstore.api.DocumentNotFoundException;
 import stroom.pipeline.PipelineStore;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.pipeline.shared.TextConverterDoc;
@@ -30,6 +31,7 @@ import stroom.util.json.JsonUtil;
 import jakarta.inject.Inject;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -82,6 +84,33 @@ public final class FragmentCodes {
             }
         });
         return new Codes(JsonUtil.writeValueAsString(data, false), code, versions);
+    }
+
+    /// Reads a fragment's own elements in the order they run, from `Source` along its links, each with the
+    /// code it runs with. A person reviewing a translation is shown what it makes of each record by
+    /// replaying this chain with the module's step runners, the same way the regression corpus judges a
+    /// record.
+    ///
+    /// @param fragment The fragment.
+    /// @return Its elements in the order they run; empty if the pipeline no longer exists or links nothing
+    ///         from its source.
+    public List<ChainElement> chain(final DocRef fragment) {
+        final PipelineDoc pipeline;
+        try {
+            pipeline = fragment == null
+                    ? null
+                    : pipelineStore.readDocument(fragment);
+        } catch (final DocumentNotFoundException e) {
+            // The store says a document has gone by throwing; another store may return null
+            return List.of();
+        }
+        if (pipeline == null || pipeline.getPipelineData() == null) {
+            return List.of();
+        }
+        final Map<String, String> code = read(fragment).code();
+        return FragmentParts.chain(pipeline.getPipelineData()).stream()
+                .map(element -> new ChainElement(element.getId(), element.getType(), code.get(element.getId())))
+                .toList();
     }
 
     /// Reads the stylesheets a fragment's elements run, for the check that a learned translation uses only
@@ -138,5 +167,19 @@ public final class FragmentCodes {
             code = Map.copyOf(code);
             versions = Map.copyOf(versions);
         }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// One element of a fragment's chain.
+    ///
+    /// @param id   The element's id in the fragment.
+    /// @param type The element type, e.g. `DSParser`.
+    /// @param code The code it runs with (its text converter or stylesheet); null for an element that runs
+    ///             none, such as a `SplitFilter`.
+    public record ChainElement(String id, String type, String code) {
+
     }
 }

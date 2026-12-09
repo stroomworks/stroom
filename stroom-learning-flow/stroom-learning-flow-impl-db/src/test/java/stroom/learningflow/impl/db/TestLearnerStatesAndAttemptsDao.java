@@ -18,6 +18,7 @@ package stroom.learningflow.impl.db;
 
 import stroom.docref.DocRef;
 import stroom.learningflow.learning.AskedWith;
+import stroom.learningflow.learning.FlaggedRecord;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Check;
@@ -88,6 +89,8 @@ class TestLearnerStatesAndAttemptsDao {
     private AttemptsDao attempts;
     @Inject
     private OutputsDao outputs;
+    @Inject
+    private FlaggedRecordsDao flaggedRecords;
 
     @BeforeEach
     void setUp() {
@@ -804,6 +807,8 @@ class TestLearnerStatesAndAttemptsDao {
                 doc, "F", "T", 1L, "node-1", PromotionMode.AUTOMATIC, now() + 60_000L), now()).orElseThrow();
         attempts.turn(finished, new Turn(1, "chain", 1, QuestionKind.CHAIN, "Chain: choose", "DSParser",
                 "local-model", StepOutcome.PASSED));
+        // A revision's marked records go with it, as its turns do
+        flaggedRecords.flag(finished, List.of(new FlaggedRecord(7, "<records/>", "<Events/>")));
         attempts.closed(finished, AttemptStatus.PROMOTED, "Promoted", "rule-1", 1.0, 0L);
         final long waiting = attempts.opened(new Attempt(
                 new Learner("pipeline-" + doc + "-waiting", "learningFlow"),
@@ -822,6 +827,7 @@ class TestLearnerStatesAndAttemptsDao {
 
         assertThat(pruned).isGreaterThanOrEqualTo(1);
         assertThat(attempts.byId(finished)).describedAs("the finished one is gone").isEmpty();
+        assertThat(flaggedRecords.of(finished)).describedAs("with its marked records").isEmpty();
         assertThat(attempts.byId(waiting)).describedAs("the one waiting for the model is not").isPresent();
         assertThat(attempts.byId(reviewing)).describedAs("nor the one waiting for a person").isPresent();
         assertThat(attempts.byId(learning)).describedAs("nor the one still learning").isPresent();

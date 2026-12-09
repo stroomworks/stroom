@@ -62,6 +62,7 @@ import stroom.learningflow.state.InMemoryAttempts;
 import stroom.learningflow.state.InMemoryDeferrals;
 import stroom.learningflow.state.InMemoryDeletedPipelines;
 import stroom.learningflow.state.InMemoryDocuments;
+import stroom.learningflow.state.InMemoryFlaggedRecords;
 import stroom.learningflow.state.InMemoryGuidance;
 import stroom.learningflow.state.InMemoryInputs;
 import stroom.learningflow.state.InMemoryLearnerBindings;
@@ -123,6 +124,7 @@ public final class Scenarios {
     public SpendBreaker breaker = new SpendBreaker(spend, 0L, 0);
     public final InMemoryLearnerStates states = new InMemoryLearnerStates();
     public final InMemoryGuidance guidance = new InMemoryGuidance();
+    public final InMemoryFlaggedRecords flaggedRecords = new InMemoryFlaggedRecords();
     public final InMemoryOutputs outputs = new InMemoryOutputs();
     public final InMemoryRegressionSet regressionSet = new InMemoryRegressionSet();
     public final InMemoryDeferrals deferrals = new InMemoryDeferrals();
@@ -236,6 +238,7 @@ public final class Scenarios {
                 // legitimately ask the model a hundred times.
                 breaker,
                 guidance,
+                flaggedRecords,
                 outputs,
                 regressionSet,
                 deferrals,

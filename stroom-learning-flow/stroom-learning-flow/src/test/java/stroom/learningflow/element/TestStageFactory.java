@@ -27,6 +27,7 @@ import stroom.learningflow.scoring.SchemaConformanceScorer;
 import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.Deferrals;
+import stroom.learningflow.stage.FlaggedRecords;
 import stroom.learningflow.stage.Guidance;
 import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearnerStates;
@@ -109,6 +110,7 @@ class TestStageFactory {
                 mock(LearnerStates.class),
                 mock(Spend.class),
                 mock(Guidance.class),
+                mock(FlaggedRecords.class),
                 mock(Outputs.class),
                 mock(RegressionSet.class),
                 mock(Deferrals.class),

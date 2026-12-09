@@ -26,6 +26,7 @@ import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.CorpusIndex;
 import stroom.learningflow.stage.Deferrals;
 import stroom.learningflow.stage.DeletedPipelines;
+import stroom.learningflow.stage.FlaggedRecords;
 import stroom.learningflow.stage.Guidance;
 import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearnerStates;
@@ -62,6 +63,7 @@ public class LearningFlowDaoModule extends AbstractModule {
 
         bind(Attempts.class).to(AttemptsDao.class);
         bind(Guidance.class).to(GuidanceDao.class);
+        bind(FlaggedRecords.class).to(FlaggedRecordsDao.class);
         bind(Spend.class).to(SpendDao.class);
         bind(Outputs.class).to(OutputsDao.class);
         bind(LearningPipelines.class).to(LearningPipelinesDao.class);

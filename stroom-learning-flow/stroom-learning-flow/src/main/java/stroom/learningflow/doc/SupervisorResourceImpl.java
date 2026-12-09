@@ -31,6 +31,9 @@ import stroom.learningflow.shared.LearnerCriteria;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.ReasonRequest;
 import stroom.learningflow.shared.RebuiltPrompt;
+import stroom.learningflow.shared.RecordReviewPage;
+import stroom.learningflow.shared.RecordReviewRequest;
+import stroom.learningflow.shared.ReviseRequest;
 import stroom.learningflow.shared.SupervisorAttempt;
 import stroom.learningflow.shared.SupervisorGuidance;
 import stroom.learningflow.shared.SupervisorLearner;
@@ -83,6 +86,22 @@ public class SupervisorResourceImpl implements SupervisorResource {
                                                  final String elementId,
                                                  final PageRequest pageRequest) {
         return serviceProvider.get().findWaiting(pipelineUuid, elementId, pageRequest);
+    }
+
+    @Override
+    @AutoLogged(OperationType.VIEW)
+    public RecordReviewPage reviewRecords(final String pipelineUuid,
+                                          final String elementId,
+                                          final RecordReviewRequest request) {
+        return serviceProvider.get().reviewRecords(pipelineUuid, elementId, request);
+    }
+
+    @Override
+    @AutoLogged(value = OperationType.PROCESS, verb = "Asking for a translation to be revised from reviewed records")
+    public ImproveOutcome revise(final String pipelineUuid,
+                                 final String elementId,
+                                 final ReviseRequest request) {
+        return serviceProvider.get().revise(pipelineUuid, elementId, request);
     }
 
     @Override

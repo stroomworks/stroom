@@ -22,6 +22,7 @@ import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.CorpusIndex;
 import stroom.learningflow.stage.Deferrals;
 import stroom.learningflow.stage.DeletedPipelines;
+import stroom.learningflow.stage.FlaggedRecords;
 import stroom.learningflow.stage.Guidance;
 import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearnerStates;
@@ -51,6 +52,7 @@ public class InMemoryStateModule extends AbstractModule {
         bind(LearnerBindings.class).to(InMemoryLearnerBindings.class);
         bind(InMemoryGuidance.class).in(Scopes.SINGLETON);
         bind(Guidance.class).to(InMemoryGuidance.class);
+        bind(FlaggedRecords.class).to(InMemoryFlaggedRecords.class).in(Scopes.SINGLETON);
         bind(InMemoryDeferrals.class).in(Scopes.SINGLETON);
         bind(Deferrals.class).to(InMemoryDeferrals.class);
         bind(Learners.class).to(InMemoryLearners.class).in(Scopes.SINGLETON);

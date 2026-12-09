@@ -40,6 +40,7 @@ import java.util.Set;
 
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt.LEARNING_FLOW_ATTEMPT;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding.LEARNING_FLOW_BINDING;
+import static stroom.learningflow.impl.db.jooq.tables.LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowGuidance.LEARNING_FLOW_GUIDANCE;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowLearnerState.LEARNING_FLOW_LEARNER_STATE;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowTurn.LEARNING_FLOW_TURN;
@@ -164,6 +165,12 @@ public class DeletedPipelinesDao implements DeletedPipelines, KeptLearning {
             }
             context.deleteFrom(LEARNING_FLOW_TURN)
                     .where(LEARNING_FLOW_TURN.FK_ATTEMPT_ID.in(DSL
+                            .select(LEARNING_FLOW_ATTEMPT.ID)
+                            .from(LEARNING_FLOW_ATTEMPT)
+                            .where(LEARNING_FLOW_ATTEMPT.PIPELINE_UUID.eq(pipelineUuid))))
+                    .execute();
+            context.deleteFrom(LEARNING_FLOW_FLAGGED_RECORD)
+                    .where(LEARNING_FLOW_FLAGGED_RECORD.FK_ATTEMPT_ID.in(DSL
                             .select(LEARNING_FLOW_ATTEMPT.ID)
                             .from(LEARNING_FLOW_ATTEMPT)
                             .where(LEARNING_FLOW_ATTEMPT.PIPELINE_UUID.eq(pipelineUuid))))
