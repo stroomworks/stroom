@@ -28,8 +28,10 @@ import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.ConstraintValue;
+import stroom.pathways.shared.pathway.DoubleRange;
 import stroom.pathways.shared.pathway.IntegerRange;
 import stroom.pathways.shared.pathway.IntegerSet;
+import stroom.pathways.shared.pathway.LongRange;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
@@ -234,6 +236,24 @@ class TestPathwayNarrowing {
         assertThat(occurrences(tempDir, "Ping"))
                 .as("holding it to one to three would have it start admitting a two it was never given")
                 .isEqualTo(new IntegerSet(Set.of(1, 3)));
+    }
+
+    @Test
+    void aConstraintEditedToAnotherKindIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping"), withChildren(1, "Ping", "Ping", "Ping")));
+
+        for (final ConstraintValue wider : List.of(new DoubleRange(0.0, 5.0), new LongRange(0L, 5L))) {
+            final Constraint before = child(tempDir, "Ping").getConstraints().get("occurrences");
+            assertThat(edited(tempDir, child(tempDir, "Ping").getUuid(), before,
+                    before.copy().value(wider).build())).isTrue();
+
+            narrow(tempDir, day(0));
+
+            assertThat(occurrences(tempDir, "Ping"))
+                    .as("the window saw whole numbers, which say nothing about a range of another kind")
+                    .isEqualTo(wider);
+        }
+        assertThat(mutations(tempDir)).noneMatch(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()));
     }
 
     @Test

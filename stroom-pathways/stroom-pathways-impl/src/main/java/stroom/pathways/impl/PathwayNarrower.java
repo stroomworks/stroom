@@ -589,9 +589,10 @@ public class PathwayNarrower {
     // What the model should hold instead, or null where the window gives no reason to change it.
     // Checked rather than assumed: what the window saw is summarised as it arrives and gives up where
     // it cannot summarise, so it can come back saying anything at all — and writing that in would
-    // leave the model admitting everything, which is the state this whole pass exists to undo.
+    // leave the model admitting everything, which is the state this whole pass exists to undo. Nor
+    // can values of another kind than the model holds be measured against it.
     private static ConstraintValue narrowedTo(final ConstraintValue held, final ConstraintValue seen) {
-        if (seen == null || held == null || Objects.equals(held, seen) || seen instanceof AnyTypeValue) {
+        if (!ObservedValues.sameKind(held, seen) || Objects.equals(held, seen) || seen instanceof AnyTypeValue) {
             return null;
         }
         if (held instanceof AnyTypeValue) {
