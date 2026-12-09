@@ -18644,17 +18644,6 @@
               "format" : "int32"
             }
           },
-          "failing" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "failingRecords" : {
-            "type" : "array",
-            "items" : {
-              "type" : "integer",
-              "format" : "int32"
-            }
-          },
           "score" : {
             "type" : "number",
             "format" : "double"
