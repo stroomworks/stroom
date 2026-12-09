@@ -106,6 +106,16 @@ public class TracesDocStoreImpl
     // ---------------------------------------------------------------------
 
     @Override
+    public DocRef copyDocument(final DocRef docRef,
+                               final String name,
+                               final boolean makeNameUnique,
+                               final Set<String> existingNames) {
+        checkDocumentPermission(docRef, DocumentPermission.VIEW);
+        checkPathwaysLink(null, getStore().readDocument(docRef));
+        return super.copyDocument(docRef, name, makeNameUnique, existingNames);
+    }
+
+    @Override
     public void deleteDocument(final DocRef docRef) {
         // 0. Refuse a caller who may not delete this document, before anything is read or removed.
         //    Step 1 rejects a null ref anyway, so requiring one here costs nothing and keeps the

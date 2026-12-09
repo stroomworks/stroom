@@ -174,6 +174,26 @@ class TestTracesDocStorePermissions {
     }
 
     @Test
+    void copyIsRefusedWhenLinkedWithoutEditOnPathways() {
+        allowEditOnTracesOnly();
+        when(store.readDocument(any())).thenReturn(linkedDoc(PATHWAYS_A));
+
+        assertThatThrownBy(() -> storeImpl.copyDocument(docRef(), "copy", true, Set.of()))
+                .isInstanceOf(PermissionException.class);
+        verify(store, never()).copyDocument(any(), any());
+    }
+
+    @Test
+    void copyOfAnUnlinkedStoreIsAllowedWithView() {
+        when(securityContext.hasDocumentPermission(any(), eq(DocumentPermission.VIEW))).thenReturn(true);
+        when(store.readDocument(any())).thenReturn(doc());
+
+        storeImpl.copyDocument(docRef(), "copy", true, Set.of());
+
+        verify(store).copyDocument(eq(UUID), any());
+    }
+
+    @Test
     void moveIsRefusedWithoutView() {
         when(securityContext.hasDocumentPermission(any(), any())).thenReturn(false);
 
