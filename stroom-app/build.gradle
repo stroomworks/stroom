@@ -373,6 +373,8 @@ clean {
 tasks.register('generateConfigFiles', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "stroom.dist.GenerateDistributionConfig"
+    // The zip config sets no home folder, and reading it back to check it needs one.
+    systemProperty 'stroom.home', 'build/stroom-home'
 }
 
 tasks.register('downloadStroomContentForDocker', JavaExec) {
