@@ -20,7 +20,6 @@ import stroom.docref.DocRef;
 import stroom.event.logging.api.DocumentEventLog;
 import stroom.event.logging.rs.api.AutoLogged;
 import stroom.event.logging.rs.api.AutoLogged.OperationType;
-import stroom.pathways.shared.AddPathway;
 import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
@@ -142,12 +141,6 @@ class PathwaysResourceImpl implements PathwaysResource {
     @Override
     public Map<String, Constraint> fetchConstraints(final FetchConstraintsRequest request) {
         return pathwaysServiceProvider.get().fetchConstraints(request);
-    }
-
-    @AutoLogged(OperationType.UNLOGGED)
-    @Override
-    public Boolean addPathway(final AddPathway addPathway) {
-        return pathwaysServiceProvider.get().addPathway(addPathway);
     }
 
     @AutoLogged(OperationType.MANUALLY_LOGGED)

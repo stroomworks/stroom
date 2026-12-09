@@ -106,14 +106,6 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     ChangeRowPage findChangeRows(
             @Parameter(description = "request", required = true) FindChangeRowsRequest request);
 
-    @POST
-    @Path("/addPathway")
-    @Operation(
-            summary = "Add pathway",
-            operationId = "addPathway")
-    Boolean addPathway(
-            @Parameter(description = "change", required = true) AddPathway addPathway);
-
     @DELETE
     @Path("/deletePathway")
     @Operation(

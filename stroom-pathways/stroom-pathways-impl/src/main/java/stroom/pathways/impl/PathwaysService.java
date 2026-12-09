@@ -20,7 +20,6 @@ import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.cluster.lock.api.ClusterLockService;
 import stroom.docref.DocRef;
 import stroom.docstore.api.DocumentNotFoundException;
-import stroom.pathways.shared.AddPathway;
 import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
@@ -186,10 +185,6 @@ public class PathwaysService {
     private Optional<PathwayAsAt> asAt(final FetchPathwayRequest request) {
         return shardedPathwayReader.fetchPathwayAsAt(doc(request.getPathwaysDocRef()), request.getName(),
                 request.getTimeRange(), request.getToSequence());
-    }
-
-    public Boolean addPathway(final AddPathway addPathway) {
-        throw new UnsupportedOperationException("Not implemented");
     }
 
     /**

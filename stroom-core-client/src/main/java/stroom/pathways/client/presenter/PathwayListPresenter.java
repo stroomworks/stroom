@@ -27,7 +27,6 @@ import stroom.dispatch.client.RestErrorHandler;
 import stroom.dispatch.client.RestFactory;
 import stroom.docref.DocRef;
 import stroom.entity.client.presenter.DocPresenter;
-import stroom.pathways.shared.AddPathway;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
@@ -36,7 +35,6 @@ import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
 import stroom.pathways.shared.otel.trace.NanoTime;
-import stroom.pathways.shared.pathway.Pathway;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.query.api.TimeRanges;
 import stroom.svg.client.SvgPresets;
@@ -76,7 +74,6 @@ public class PathwayListPresenter
     private final MyDataGrid<PathwaySummary> dataGrid;
     private final MultiSelectionModelImpl<PathwaySummary> selectionModel;
     private final PathwayTabManager pathwayTabManager;
-    private final ButtonView newButton;
     private final ButtonView editButton;
     private final ButtonView removeButton;
     private RestDataProvider<PathwaySummary, ResultPage<PathwaySummary>> dataProvider;
@@ -124,7 +121,6 @@ public class PathwayListPresenter
 
         this.pathwayTabManager = pathwayTabManager;
 
-        newButton = pagerView.addButton(SvgPresets.NEW_ITEM);
         editButton = pagerView.addButton(SvgPresets.EDIT);
         removeButton = pagerView.addButton(SvgPresets.DELETE);
 
@@ -148,13 +144,6 @@ public class PathwayListPresenter
                 enableButtons();
                 if (event.getSelectionType().isDoubleSelect()) {
                     onEdit();
-                }
-            }
-        }));
-        registerHandler(newButton.addClickHandler(event -> {
-            if (!readOnly) {
-                if (MouseUtil.isPrimary(event)) {
-                    onAdd();
                 }
             }
         }));
@@ -192,7 +181,6 @@ public class PathwayListPresenter
     }
 
     private void enableButtons() {
-        newButton.setEnabled(!readOnly);
         if (!readOnly) {
             final PathwaySummary selectedElement = selectionModel.getSelected();
             final boolean enabled = selectedElement != null;
@@ -204,11 +192,9 @@ public class PathwayListPresenter
         }
 
         if (readOnly) {
-            newButton.setTitle("New pathway disabled as read only");
             editButton.setTitle("Edit pathway disabled as read only");
             removeButton.setTitle("Remove pathway disabled as read only");
         } else {
-            newButton.setTitle("New Pathway");
             editButton.setTitle("Edit Pathway");
             removeButton.setTitle("Remove Pathway");
         }
@@ -317,26 +303,6 @@ public class PathwayListPresenter
                 name,
                 ColumnSizeConstants.DATE_COL);
 //        dataGrid.sort(column);
-    }
-
-    private void onAdd() {
-        // Made first and opened afterwards, rather than built in a dialog and made on OK. A tab has no
-        // OK, and a pathway that exists is the only thing a tab can be opened on.
-        final NanoTime now = NanoTime.ofMillis(System.currentTimeMillis());
-        final Pathway pathway = Pathway.builder().name("").createTime(now).build();
-        restFactory
-                .create(PATHWAYS_RESOURCE)
-                .method(res -> res.addPathway(new AddPathway(docRef, pathway)))
-                .onSuccess(response -> {
-                    refresh();
-                    pathwayTabManager.open(pathwaysDoc, pathway.getName(), readOnly, null, null, () -> {
-                        forget();
-                        refresh();
-                    });
-                })
-                .onFailure(new DefaultErrorHandler(this, null))
-                .taskMonitorFactory(pagerView)
-                .exec();
     }
 
     private void onEdit() {
