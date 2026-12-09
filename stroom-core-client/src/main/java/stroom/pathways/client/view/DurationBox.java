@@ -27,8 +27,6 @@ import com.google.gwt.user.client.ui.TextBox;
  */
 public class DurationBox extends Composite {
 
-    private static final String[] UNITS = {"s", "ms", "µs", "ns"};
-    private static final long[] NANOS = {1_000_000_000L, 1_000_000L, 1_000L, 1L};
     private static final String DEFAULT_UNIT = "ms";
 
     private final TextBox number = new TextBox();
@@ -37,7 +35,7 @@ public class DurationBox extends Composite {
     public DurationBox() {
         number.addStyleName("constraint-duration-number");
         unit.addStyleName("constraint-duration-unit");
-        for (final String name : UNITS) {
+        for (final String name : DurationText.UNITS) {
             unit.addItem(name);
         }
         unit.setValue(DEFAULT_UNIT);
@@ -53,20 +51,7 @@ public class DurationBox extends Composite {
      * been typed.
      */
     public Long getNanos() {
-        final String text = number.getText().trim();
-        if (text.isEmpty()) {
-            return null;
-        }
-        final double value;
-        try {
-            value = Double.parseDouble(text);
-        } catch (final NumberFormatException e) {
-            return null;
-        }
-        if (Double.isNaN(value) || Double.isInfinite(value) || value < 0) {
-            return null;
-        }
-        return Math.round(value * NANOS[indexOf(unit.getValue())]);
+        return DurationText.parse(number.getText(), unit.getValue());
     }
 
     /**
@@ -84,42 +69,13 @@ public class DurationBox extends Composite {
             number.setText("0");
             return;
         }
-        int index = NANOS.length - 1;
-        for (int i = 0; i < NANOS.length; i++) {
-            if (nanos >= NANOS[i]) {
-                index = i;
-                break;
-            }
-        }
-        number.setText(decimal(nanos, NANOS[index]));
-        unit.setValue(UNITS[index]);
-    }
-
-    // The whole units, then the remainder as decimal places with trailing zeros dropped.
-    private static String decimal(final long nanos, final long perUnit) {
-        final String whole = String.valueOf(nanos / perUnit);
-        final long remainder = nanos % perUnit;
-        if (remainder == 0) {
-            return whole;
-        }
-        String fraction = String.valueOf(perUnit + remainder).substring(1);
-        while (fraction.endsWith("0")) {
-            fraction = fraction.substring(0, fraction.length() - 1);
-        }
-        return whole + "." + fraction;
+        final String name = DurationText.unitOf(nanos);
+        number.setText(DurationText.format(nanos, name));
+        unit.setValue(name);
     }
 
     public void setEnabled(final boolean enabled) {
         number.setEnabled(enabled);
         unit.setEnabled(enabled);
-    }
-
-    private static int indexOf(final String name) {
-        for (int i = 0; i < UNITS.length; i++) {
-            if (UNITS[i].equals(name)) {
-                return i;
-            }
-        }
-        return NANOS.length - 1;
     }
 }

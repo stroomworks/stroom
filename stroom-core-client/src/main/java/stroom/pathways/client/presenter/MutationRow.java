@@ -19,10 +19,14 @@ package stroom.pathways.client.presenter;
 import stroom.pathways.shared.ChangeRow;
 import stroom.pathways.shared.ChangeSet;
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.AbstractRange;
+import stroom.pathways.shared.pathway.ConstraintValue;
 import stroom.pathways.shared.pathway.HistoryRow;
+import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.PathwayDifference;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.util.shared.Expander;
+import stroom.util.shared.NullSafe;
 import stroom.util.shared.TreeRow;
 
 import java.util.Objects;
@@ -123,6 +127,57 @@ class MutationRow implements TreeRow {
         return row == null && set.getLastSequence() != null
                 ? set.getLastSequence()
                 : NO_SEQUENCE;
+    }
+
+    // A trace carries one value, so it can only push out one end of a range. Showing the whole range
+    // reads as though the end that stayed put had moved as well. Where the constraint held a single
+    // value before, that value was itself the end that moved, so it is shown as it stands.
+    String valueText(final boolean after) {
+        if (row == null) {
+            return "";
+        }
+        final ConstraintValue value = after
+                ? row.getNewValue()
+                : row.getOldValue();
+        // Only a change says which end of a range it moved, so only a change shows that end on its
+        // own. A difference is two days compared and says what the whole bound was either side.
+        final PathwayMutation mutation = getMutation();
+        if (mutation == null) {
+            return NullSafe.toString(value);
+        }
+        return textOfChange(mutation, value, after);
+    }
+
+    // A change to the optional flag holds the same value either side, so the flag before or after is
+    // shown beside it.
+    private static String textOfChange(final PathwayMutation mutation,
+                                       final ConstraintValue value,
+                                       final boolean after) {
+        if (MutationType.CONSTRAINT_OPTIONAL_EDITED.equals(mutation.getType())) {
+            final boolean optional = after
+                    ? mutation.isOptional()
+                    : !mutation.isOptional();
+            return NullSafe.toString(value) + (optional
+                    ? ", optional"
+                    : ", required");
+        }
+        if (value instanceof AbstractRange) {
+            final AbstractRange<?> range = (AbstractRange<?>) value;
+            final Object end;
+            if (MutationType.CONSTRAINT_MIN_EXPANDED.equals(mutation.getType())) {
+                end = range.getMin();
+            } else if (MutationType.CONSTRAINT_MAX_EXPANDED.equals(mutation.getType())) {
+                end = range.getMax();
+            } else {
+                end = null;
+            }
+            if (end != null) {
+                return end.toString();
+            }
+        }
+        return value == null
+                ? ""
+                : value.toString();
     }
 
     @Override
