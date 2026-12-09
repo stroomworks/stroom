@@ -76,7 +76,7 @@ public class PathwaysSettingsViewImpl
         sharedFileStore.setWidget(sharedFileStoreWidget.asWidget());
         temporalOrderingTolerance.smallTimeMode();
         temporalOrderingTolerance.setValue(new SimpleDuration(0L, TimeUnit.NANOSECONDS));
-        // Counted in whole days whatever is typed, so the form offers nothing finer.
+        // The list offers only days and longer; a shorter unit already on the document is shown and kept.
         narrowingWindow.wholeDaysMode();
         narrowingWindow.setValue(DEFAULT_NARROWING_WINDOW);
     }
@@ -98,19 +98,7 @@ public class PathwaysSettingsViewImpl
 
     @Override
     public void setNarrowingWindow(final SimpleDuration narrowingWindow) {
-        this.narrowingWindow.setValue(inWholeDays(narrowingWindow));
-    }
-
-    // The picker offers whole days and more, and a window shorter than a day is held to a day when it
-    // is used. A document given something shorter by import or by the API therefore shows the day it
-    // will actually be held to, rather than a unit the picker cannot display.
-    private static SimpleDuration inWholeDays(final SimpleDuration window) {
-        if (window == null || window.getTimeUnit() == null) {
-            return DEFAULT_NARROWING_WINDOW;
-        }
-        return window.getTimeUnit().getPrimitiveValue() < TimeUnit.DAYS.getPrimitiveValue()
-                ? new SimpleDuration(1L, TimeUnit.DAYS)
-                : window;
+        this.narrowingWindow.setValue(narrowingWindow);
     }
 
     @Override
