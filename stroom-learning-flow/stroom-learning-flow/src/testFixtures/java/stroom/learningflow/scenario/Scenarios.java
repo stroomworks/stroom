@@ -45,6 +45,9 @@ import stroom.learningflow.scoring.UnseenValuesScorer;
 import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
+import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckSetting;
+import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.FlowExample;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.PromotionMode;
@@ -90,6 +93,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -168,6 +172,25 @@ public final class Scenarios {
     /// @return A reference to the schema document.
     public static DocRef eventLoggingSchemaRef() {
         return NODE.eventLoggingSchemaRef();
+    }
+
+    /// The model's review switched off, for a scenario that is not about the review but counts the questions
+    /// or turns of a session, which a review would add to.
+    public static final CheckSetting NO_REVIEW = CheckSetting.of(Check.MODEL_REVIEW, CheckState.OFF);
+
+    /// The given checks, with the model's review switched off ([#NO_REVIEW]).
+    ///
+    /// @param checks The checks.
+    /// @return The same checks, with the review off.
+    public static List<CheckSetting> withoutReview(final List<CheckSetting> checks) {
+        final List<CheckSetting> without = new ArrayList<>();
+        for (final CheckSetting setting : checks) {
+            if (setting.getCheck() != Check.MODEL_REVIEW) {
+                without.add(setting);
+            }
+        }
+        without.add(NO_REVIEW);
+        return without;
     }
 
     public static LearningFlowDoc.Builder document() {

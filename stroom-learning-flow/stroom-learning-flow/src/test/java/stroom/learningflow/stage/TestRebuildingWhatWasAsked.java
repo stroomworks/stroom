@@ -105,6 +105,7 @@ class TestRebuildingWhatWasAsked {
                 .learningMode(LearningMode.AUTOMATIC)
                 .allowedElements(List.of("DSParser", "XSLTFilter"))
                 .instructions(instructions)
+                .checks(List.of(Scenarios.NO_REVIEW))
                 .build();
     }
 }

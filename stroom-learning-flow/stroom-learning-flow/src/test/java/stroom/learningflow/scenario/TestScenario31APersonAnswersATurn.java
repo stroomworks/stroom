@@ -349,6 +349,7 @@ class TestScenario31APersonAnswersATurn {
                 .minRecordsToLearn(5)
                 .maxAttempts(1)
                 .checks(List.of(
+                        Scenarios.NO_REVIEW,
                         new CheckSetting(Check.COMPILE, CheckState.GATE, 1.0, null),
                         new CheckSetting(Check.COVERAGE, CheckState.ADVICE, 0.9, null),
                         new CheckSetting(Check.YIELD, CheckState.ADVICE, 0.5,

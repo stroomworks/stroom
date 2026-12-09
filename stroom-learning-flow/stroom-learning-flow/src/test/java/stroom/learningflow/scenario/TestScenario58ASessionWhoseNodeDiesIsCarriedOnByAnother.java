@@ -109,7 +109,12 @@ class TestScenario58ASessionWhoseNodeDiesIsCarriedOnByAnother {
     }
 
     private static LearningFlowDoc doc() {
-        return DemoDocument.configure(Scenarios.document()).uuid(DOC).name("door").heldOutFraction(0.0).build();
+        return DemoDocument.configure(Scenarios.document())
+                .checks(Scenarios.withoutReview(DemoDocument.checks()))
+                .uuid(DOC)
+                .name("door")
+                .heldOutFraction(0.0)
+                .build();
     }
 
     private static Input input(final long id) {

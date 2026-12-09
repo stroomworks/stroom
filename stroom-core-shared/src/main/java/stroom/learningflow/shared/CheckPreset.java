@@ -118,9 +118,15 @@ public enum CheckPreset implements HasDisplayValue {
             // judges what a translation does with values its sample did not hold, and a translation may
             // rightly generalise (a new HTTP status is still a failure if it is 400 or more)
             case MARKERS -> CheckSetting.of(check, CheckState.ADVICE);
-            // Off in every preset until it has been measured on real feeds: it costs a model call for every
-            // candidate that clears the gates, so a Learning Flow asks for it by turning it on
-            case MODEL_REVIEW -> CheckSetting.of(check, CheckState.OFF);
+            // Off under Lenient, advice under Standard and a gate under Strict, as measured on the LF18N
+            // translations: it failed every one graded poor and named most of their faults without a false
+            // blocking objection, for about a fifth of a session's tokens. It is not consistent about what
+            // blocks, so only Strict lets an objection open another round
+            case MODEL_REVIEW -> CheckSetting.of(check, switch (this) {
+                case LENIENT -> CheckState.OFF;
+                case STANDARD -> CheckState.ADVICE;
+                case STRICT -> CheckState.GATE;
+            });
             // A gate except under Lenient: it holds a mapping to what its own tables declare, so a
             // stylesheet that does something else with a value the sample did not hold is wrong by
             // definition. It measures nothing for a translation learned as XSLT

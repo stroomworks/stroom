@@ -185,6 +185,7 @@ class TestStepDetails {
                 // Checks are set explicitly, because a document with no scorers produces empty verdicts and
                 // this test is about what the pane shows of them.
                 .checks(List.of(
+                        Scenarios.NO_REVIEW,
                         new CheckSetting(Check.COMPILE, CheckState.GATE, 1.0, null),
                         CheckSetting.of(Check.COVERAGE, CheckState.OFF),
                         new CheckSetting(Check.YIELD, CheckState.ADVICE, 0.5,

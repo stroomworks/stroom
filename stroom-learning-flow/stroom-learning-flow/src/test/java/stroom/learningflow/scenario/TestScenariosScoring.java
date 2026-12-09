@@ -111,6 +111,7 @@ class TestScenariosScoring {
                 .allowedElements(List.of("DSParser", "XSLTFilter"))
                 .minRecordsToLearn(5)
                 .checks(List.of(
+                        Scenarios.NO_REVIEW,
                         new CheckSetting(Check.COMPILE, CheckState.GATE, 1.0, null),
                         new CheckSetting(Check.COVERAGE, CheckState.GATE, 0.9, null),
                         new CheckSetting(Check.YIELD, CheckState.ADVICE, 0.5,

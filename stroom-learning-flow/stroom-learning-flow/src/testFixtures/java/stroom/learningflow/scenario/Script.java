@@ -34,6 +34,9 @@ import java.util.function.Supplier;
 /// author has fixed the outcome in advance.
 public final class Script implements Advisor {
 
+    /// What the reviewer replies where the script expects no review: a pass, with nothing to say.
+    static final String QUIET_PASS = "{\"verdict\": \"pass\", \"summary\": \"\", \"objections\": []}";
+
     private final List<Line> lines = new ArrayList<>();
     private final List<Question> asked = new ArrayList<>();
     /// Tokens charged per question answered, for a scenario about a budget. Zero by default.
@@ -94,6 +97,13 @@ public final class Script implements Advisor {
             if (answer.isPresent()) {
                 return answer.get();
             }
+        }
+        // A Learning Flow has the model's review as advice unless it says otherwise, as under Standard, so a
+        // scenario that is not about the review is reviewed too. Where the script expects no review here, the
+        // reviewer passes the candidate and says nothing, which changes nothing a scenario checks
+        if (question instanceof Question.Review
+            && (next >= lines.size() || !lines.get(next).matcher().matches(question))) {
+            return QUIET_PASS;
         }
         if (next >= lines.size()) {
             throw new AssertionError("The conversation asked a question " + (next + 1)

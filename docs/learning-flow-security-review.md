@@ -831,8 +831,8 @@ Line numbers in the 23 November text still match, except `AiServiceImpl.java:413
 Not reviewed yet. For the next review, from Part 2 of
 [the stored advice plan](2026-12-09-learning-flow-stored-advice-plan.md):
 
-- **A new model call over stream text.** When the `MODEL_REVIEW` check is on (it is off in every preset),
-  each candidate that clears the gates is sent, with up to about six samples' worth of its records, its
+- **A new model call over stream text.** When the `MODEL_REVIEW` check is on (advice under Standard,
+  and so for a new Learning Flow; a gate under Strict; off under Lenient), each candidate that clears the gates is sent, with up to about six samples' worth of its records, its
   output and its translation, to the Learning Flow's model, in a conversation of its own. It is a recorded
   turn, under the session's budget and the spend breaker. The records, their output, the translation and
   the checks' findings (which quote records) are all marked as data (`<<<DATA` … `DATA>>>`), a marker

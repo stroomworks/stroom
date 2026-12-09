@@ -93,7 +93,8 @@ class TestScenario69AResumedSessionCarriesOnFromItsLastRound {
     private static Recorded parkInTheSecondRound(final Scenarios scenarios, final Input input) {
         // One token per question: the first round's four (chain, split, parser and transform) are within
         // it, and the second round's transform goes over it once answered
-        final LearningFlowDoc doc = DemoDocument.configure(Scenarios.document()).uuid(DOC).name("door")
+        final LearningFlowDoc doc = DemoDocument.configure(Scenarios.document())
+                .checks(Scenarios.withoutReview(DemoDocument.checks())).uuid(DOC).name("door")
                 .heldOutFraction(0.0)
                 .sampleSizeLimit(200)
                 .tokenBudget(4L)

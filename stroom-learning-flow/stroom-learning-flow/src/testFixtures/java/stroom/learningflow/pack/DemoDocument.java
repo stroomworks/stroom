@@ -78,8 +78,8 @@ public final class DemoDocument {
     /// Returns the checks the document uses for every format. Compile and schema conformance are gates,
     /// since a candidate that does not compile, or whose output is not valid events, is of no use.
     /// Extraction quality is a gate too, because the failure this feature exists to avoid is a translation
-    /// that validates while saying nothing useful. Yield, times and literals are advice only; coverage and
-    /// the business rules are off; the remaining checks are gates.
+    /// that validates while saying nothing useful. Yield, times, literals and the model's review are advice
+    /// only; coverage and the business rules are off; the remaining checks are gates.
     public static List<CheckSetting> checks() {
         return List.of(
                 new CheckSetting(Check.COMPILE, CheckState.GATE, 1.0, null),
@@ -96,7 +96,8 @@ public final class DemoDocument {
                 CheckSetting.of(Check.PERMITTED, CheckState.GATE),
                 CheckSetting.of(Check.PRESERVATION, CheckState.GATE),
                 CheckSetting.of(Check.FIDELITY, CheckState.GATE),
-                CheckSetting.of(Check.REGRESSION, CheckState.GATE));
+                CheckSetting.of(Check.REGRESSION, CheckState.GATE),
+                CheckSetting.of(Check.MODEL_REVIEW, CheckState.ADVICE));
     }
 
     /// Applies the demo settings to a builder that the caller has already given a UUID and a name.

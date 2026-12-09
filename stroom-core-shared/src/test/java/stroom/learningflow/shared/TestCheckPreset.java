@@ -66,12 +66,16 @@ class TestCheckPreset {
     }
 
     @Test
-    void theModelsReviewIsOffInEveryPresetUntilItHasBeenMeasured() {
-        for (final CheckPreset preset : CheckPreset.values()) {
-            assertThat(CheckSettings.of(preset.settings(), Check.MODEL_REVIEW).getState())
-                    .describedAs(preset.name())
-                    .isEqualTo(CheckState.OFF);
-        }
+    void theModelsReviewIsOffUnderLenientAdviceUnderStandardAndAGateUnderStrict() {
+        assertThat(CheckSettings.of(CheckPreset.LENIENT.settings(), Check.MODEL_REVIEW).getState())
+                .isEqualTo(CheckState.OFF);
+        assertThat(CheckSettings.of(CheckPreset.STANDARD.settings(), Check.MODEL_REVIEW).getState())
+                .isEqualTo(CheckState.ADVICE);
+        assertThat(CheckSettings.of(CheckPreset.STRICT.settings(), Check.MODEL_REVIEW).getState())
+                .isEqualTo(CheckState.GATE);
+        assertThat(CheckSettings.of(CheckSettings.defaults(), Check.MODEL_REVIEW).getState())
+                .describedAs("a new Learning Flow has Standard's")
+                .isEqualTo(CheckState.ADVICE);
     }
 
     @Test

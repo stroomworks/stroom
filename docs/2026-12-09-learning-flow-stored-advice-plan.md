@@ -305,7 +305,7 @@ Settled by the user on 9 December 2026:
 
 | # | Decided |
 |---|---|
-| MR1 | **Off in every preset until measured** (stage 7) |
+| MR1 | **Off in every preset until measured** (stage 7). Measured: now off under Lenient, advice under Standard, a gate under Strict |
 | MR2 | **The Learning Flow's own model, for now.** No separate review model is added |
 | MR3 | **2, set per Learning Flow.** A setting, *Most reviews a candidate may fail*, defaulting to 2 |
 | MR4 | **A draft that waits for a person**, not a park (see [A draft or a park](#a-draft-or-a-park)) |
@@ -377,7 +377,7 @@ Continues from Part 1's five stages. Each stage is left compiling and green.
 - `Check.MODEL_REVIEW("modelReview", "Reviewed by a second model", true, null, false)`: scored, no threshold
   (it passes or fails, like completeness), and not a record check, so serving never runs it.
   `isStepCheck()` is false for it, as for `REGRESSION`: no flow step names it, and `shortfall()` returns null.
-- `CheckPreset`: Off in every preset (MR1). `PlainWords`: its name and a description saying it sends the
+- `CheckPreset`: Off in every preset (MR1), until stage 7; now off, advice and a gate. `PlainWords`: its name and a description saying it sends the
   sample to the Learning Flow's model a second time.
 - `LearningFlowDoc` gains `maxReviewFailures`, an `int` defaulting to 2 (MR3), beside its other limits
   (`maxAttempts`, `tokenBudget`). The store accepts 0 to 5: 0 means a gate's first fail goes straight to a
@@ -510,9 +510,9 @@ Stage 7 is a measuring run, not code.
 
 ## Part 2 as built (9 December 2026)
 
-Part 1 is committed (`91f5de7eb3`). Part 2's stages 6a to 6e and 8 are built, uncommitted, on
-`ai_translations_server_mapping_language`. Stage 7, measuring it on the LF18N feeds, is not started: it needs
-the live models.
+Part 1 is committed (`91f5de7eb3`); Part 2's stages 6a to 6e and 8, with the fixes from a review of both
+parts, are committed (`307ef56d6d`), on `ai_translations_server_mapping_language`. Stage 7 is measured below
+("Stage 7 as measured").
 
 Where it differs from the plan above:
 
@@ -577,6 +577,70 @@ stories with the leak check for `App/Editors/PipelineAiTranslation` (`ChecksFoun
 `SetupMostReviewFailuresWhileNotAGate`). The demo content pack, the swagger files and the changelog are
 updated. Not run: the full build, `gwtCompile` beyond the workbench's own compile, the Docker images, and
 stage 7.
+
+## Stage 7 as measured (9 December 2026)
+
+**How.** Rather than learning the LF18N feeds again, the review was put to the 26 translations LF18N
+learned and graded, so that its objections can be checked against the faults found by hand; a new
+learning run would have written other translations, with other faults. `TestReviewMeasurement` (a live
+test, run only where the live harness's variables and `LEARNING_FLOW_REVIEW_PACK` are set) reads LF18N's
+review pack, builds each review question with the built-in templates and the built-in review system text,
+asks `claude-sonnet-5-5` once per translation, and reads the reply with `ReviewReply.read`. It writes a report
+and each question and reply to `build/live/review`.
+
+**How it differs from a review in a session.** The pack holds no sample as such, only the regression corpus:
+records chosen by kind, each held several times. Each distinct record is shown once, in stream order, within
+the review's size budget (six times the default 8 KiB sample limit). So some records a session would show
+are missing, as are records from beyond the sample, and no check's findings are shown. A first run that
+showed the corpus as it stands, repeats included, is discarded: its questions were up to 224,000 characters,
+about four times the budget, and one review objected to the repeats themselves.
+
+**Cost.** 380,132 tokens in and 38,600 out over 26 reviews: on average 14,600 in and 1,500 out, at most
+35,500 in. LF18N's learning cost about 71,000 tokens a session, so the review adds about a fifth. All 26
+replies could be read.
+
+**Verdicts against LF18N's grades.**
+
+| LF18N grade | Translations | Failed by the review |
+|---|---|---|
+| Poor | 4 (APACHE_ACCESS, AUDITD_AUSEARCH and NETFILTER Mapping; AUDITD_AUSEARCH XSLT) | 4 |
+| Acceptable | 6 | 3 (CSV_MULTILINE and NESTED_AUDIT Mapping; NETFILTER XSLT) |
+| Good | 16 | 2 (APACHE_ACCESS XSLT; NESTED_ENTRIES Mapping) |
+
+**The eight serious faults (LF18N section 2).**
+
+| Fault | Named? |
+|---|---|
+| 1. NETFILTER Mapping lost two records | No. The parser dropped them, so no review sees them; in a session the coverage finding would say so, which this measurement did not show |
+| 2. `remaining` drops fields | Yes, in all four translations: NETFILTER (embedded packet, blocking), APACHE_ACCESS (malformed request line, blocking; HTTP version), AUDITD_AUSEARCH (`(invalid user)`, `uid=unknown(…)`, blocking), AUDITD (`USER_START res`, not blocking) |
+| 3. AUDITD_AUSEARCH Mapping garbles arguments | Yes, blocking, with the cause (the positional selection) |
+| 4. Six logons for one login | Named in both AUDITD_AUSEARCH reviews ("may inflate logon counts"), but not as blocking. Mapping's "root logged on" for `sudo` was not named, though the loss of "dave acting as root" was |
+| 5. Guessed meanings of site codes | Yes, in both NETFILTER reviews: ICMP as `Connect` (Mapping), `FW-FWD-NEW` as `Permit` (XSLT, blocking) and `FW-IN-PING-LIMIT` defaulting to `Receive` |
+| 6. Outcomes left out | APACHE_ACCESS Mapping's refused `CONNECT` and 400, blocking: yes. AUDITD_AUSEARCH XSLT's `EINPROGRESS` written as a failed `View`: no |
+| 7. Invented source details | `Environment` as `Production`: named in every Mapping review that showed it, blocking in two and as a note in four. APACHE_ACCESS Mapping's invented device name: no |
+| 8. The sample cuts multi-line records | No; the records shown here were the corpus's, not the session's sample |
+
+**False alarms.** No blocking objection on a translation graded good said something untrue. The two good
+translations it failed were for `Environment` invented as `Production`. That is fault 7, which LF18N counted
+as a fault but not one that lowered a grade. In APACHE_ACCESS XSLT it is a fallback LF18N did not notice
+(`(stroom:meta('Environment')[. != ''], 'Production')[1]`). Its other objections on good translations
+were notes, as the question asks: a missing default in a code table, an unconfirmed interpretation, the year a
+syslog time is given.
+
+**Passing its own work.** The model reviewed is the one that learned (MR2). The faults it missed or did not
+block are the ones that need the learner's own judgement of meaning put in question: one login written as
+six logons, `sudo` as a root logon, a connect in progress as a failed view. It saw the first of these and
+called it "worth confirming". That is some sign of the reviewer sharing the learner's view, not yet enough to
+make a separate review model the next change.
+
+**What it means for MR1.** The review failed every translation graded poor and named most of the faults a
+careful developer found, at about a fifth of a session's tokens, without a false blocking objection. It is
+inconsistent about what blocks: invented `Environment` blocked in two reviews and was a note in four.
+That argues for MR1's planned states, as advice under *Standard* and a gate under *Strict*, where an
+objection opens another round rather than stopping anything outright. Lenient stays off. The presets now
+say so: off under *Lenient*, advice under *Standard* (and so for a new Learning Flow), a gate under
+*Strict*. The demo document has it as advice. Scenarios that count a session's questions or turns switch
+it off, and a scripted model passes a review it was not told to expect, quietly.
 
 # How the two parts fit
 

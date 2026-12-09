@@ -80,7 +80,8 @@ class TestScenario70AParserErrorOnTheHeldStreamReopensTheParser {
     @Test
     void aRecordTheParserCouldNotReadInFullSendsTheSessionBackToTheParser() {
         final Scenarios scenarios = new Scenarios();
-        final LearningFlowDoc doc = DemoDocument.configure(Scenarios.document()).uuid(DOC).name("door")
+        final LearningFlowDoc doc = DemoDocument.configure(Scenarios.document())
+                .checks(Scenarios.withoutReview(DemoDocument.checks())).uuid(DOC).name("door")
                 .heldOutFraction(0.0)
                 .sampleSizeLimit(200)
                 .build();

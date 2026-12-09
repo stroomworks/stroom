@@ -187,7 +187,8 @@ class TestScenario57TheSessionRunsTheHeldStreamInFull {
     /// Builds the demo document, with the sample the model is shown limited to the header and the first few
     /// logons.
     private static LearningFlowDoc doc() {
-        return DemoDocument.configure(Scenarios.document()).uuid(DOC).name("door")
+        return DemoDocument.configure(Scenarios.document())
+                .checks(Scenarios.withoutReview(DemoDocument.checks())).uuid(DOC).name("door")
                 .heldOutFraction(0.0)
                 .sampleSizeLimit(200)
                 .build();

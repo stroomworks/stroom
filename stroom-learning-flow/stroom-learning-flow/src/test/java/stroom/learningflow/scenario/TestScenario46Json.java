@@ -74,6 +74,7 @@ class TestScenario46Json {
                 .allowedElements(List.of("JSONParser", "XSLTFilter"))
                 .minRecordsToLearn(5)
                 .checks(List.of(
+                        Scenarios.NO_REVIEW,
                         new CheckSetting(Check.COMPILE, CheckState.GATE, 1.0, null),
                         CheckSetting.of(Check.COVERAGE, CheckState.OFF),
                         new CheckSetting(Check.YIELD, CheckState.GATE, 0.5,

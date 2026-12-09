@@ -243,7 +243,8 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
     /// Builds the demo document with a flow using the given transform step, and a sample holding the header
     /// and a few logons.
     private static LearningFlowDoc doc(final FlowStep transform) {
-        return DemoDocument.configure(Scenarios.document()).uuid(DOC).name("door")
+        return DemoDocument.configure(Scenarios.document())
+                .checks(Scenarios.withoutReview(DemoDocument.checks())).uuid(DOC).name("door")
                 .heldOutFraction(0.0)
                 .sampleSizeLimit(200)
                 .flow(new LearningFlow(List.of(

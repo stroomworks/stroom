@@ -71,6 +71,7 @@ class TestScenario01LearnsACsvFeed {
                 // The expected splitter reads the header line into a variable, which coverage counts as
                 // discarded, so the split scores 6/7 and the coverage threshold is set below that.
                 .checks(List.of(
+                        Scenarios.NO_REVIEW,
                         new CheckSetting(Check.COMPILE, CheckState.GATE, 1.0, null),
                         new CheckSetting(Check.COVERAGE, CheckState.ADVICE, 0.8, null),
                         new CheckSetting(Check.YIELD, CheckState.ADVICE, 0.5,
