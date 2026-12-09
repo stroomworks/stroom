@@ -26,6 +26,7 @@ import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.LearnedUnknown;
+import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.stage.Learning.Carried;
 
 import org.junit.jupiter.api.Test;
@@ -35,8 +36,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Tests what a later round, a relearning or an improvement starts its transform from, and where a later
-/// round of a run starts.
+/// Tests what a later round, a relearning or an improvement starts its transform from, where a later round
+/// of a run starts, and when a session's budget leaves no room for its review.
 class TestLearning {
 
     private static final String STYLESHEET = """
@@ -47,6 +48,34 @@ class TestLearning {
     /// A chain whose parser was configured at step 1 and transform at step 2.
     private static final Settled SETTLED = new Settled(List.of("DSParser", "XSLTFilter"), InputKind.TEXT, null,
             null, List.of(), List.of(), List.of(), 1, 2, false);
+
+    @Test
+    void aReviewIsNotAskedOnceTheSessionsTimeOrTokensAreSpent() {
+        // The review's own check: a scripted session cannot reach it, as the conversation checks the same
+        // budgets after its last answer and the scenario clock does not move while the candidate is judged
+        final LearningFlowDoc doc = LearningFlowDoc.builder()
+                .uuid("doc-1")
+                .name("door-access")
+                .attemptBudgetMs(1_000L)
+                .tokenBudget(100L)
+                .build();
+
+        assertThat(Learning.budgetSpent(doc, 1_000L, 100L, 0L, 0L))
+                .describedAs("all of it spent, and no more, still allows the review")
+                .isEmpty();
+        assertThat(Learning.budgetSpent(doc, 1_001L, 0L, 0L, 0L))
+                .contains("the session's time was spent before it could be asked");
+        assertThat(Learning.budgetSpent(doc, 0L, 101L, 0L, 0L))
+                .contains("the session's tokens were spent before it could be asked");
+        assertThat(Learning.budgetSpent(doc, 1_500L, 150L, 500L, 50L))
+                .describedAs("what a person granted is added to each")
+                .isEmpty();
+        assertThat(Learning.budgetSpent(doc.copy().tokenBudget(0L).build(), 0L, 1_000_000L, 0L, 0L))
+                .describedAs("a token budget of zero is no limit")
+                .isEmpty();
+        assertThat(Learning.budgetSpent(doc.copy().tokenBudget(null).build(), 0L, 1_000_000L, 0L, 0L))
+                .isEmpty();
+    }
 
     @Test
     void aStylesheetLearnedAsXsltIsCarriedAsItself() {

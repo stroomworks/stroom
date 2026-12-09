@@ -183,14 +183,23 @@ public final class Scenarios {
     /// @param checks The checks.
     /// @return The same checks, with the review off.
     public static List<CheckSetting> withoutReview(final List<CheckSetting> checks) {
-        final List<CheckSetting> without = new ArrayList<>();
+        return withReview(checks, CheckState.OFF);
+    }
+
+    /// The given checks, with the model's review in the given state.
+    ///
+    /// @param checks The checks.
+    /// @param state  The review's state.
+    /// @return The same checks, with the review in that state.
+    public static List<CheckSetting> withReview(final List<CheckSetting> checks, final CheckState state) {
+        final List<CheckSetting> with = new ArrayList<>();
         for (final CheckSetting setting : checks) {
             if (setting.getCheck() != Check.MODEL_REVIEW) {
-                without.add(setting);
+                with.add(setting);
             }
         }
-        without.add(NO_REVIEW);
-        return without;
+        with.add(CheckSetting.of(Check.MODEL_REVIEW, state));
+        return with;
     }
 
     public static LearningFlowDoc.Builder document() {

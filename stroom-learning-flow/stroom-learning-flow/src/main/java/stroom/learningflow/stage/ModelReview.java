@@ -75,6 +75,9 @@ import java.util.function.IntFunction;
 final class ModelReview {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(ModelReview.class);
+    /// How the answer of a review that was not asked begins, followed by why. A reply read from the model is
+    /// never taken for one: only a replayed turn is.
+    static final String NOT_ASKED = "Not asked: ";
 
     /// The most records outside the sample shown, one of each kind the sample did not hold.
     static final int MOST_BEYOND_SAMPLE = 10;
@@ -182,7 +185,9 @@ final class ModelReview {
 
     /// Asks the review and judges the candidate by it. Each asking is recorded as a turn of the session under
     /// the number of the review, and under no step, since the review is a check rather than a step. A reply
-    /// that cannot be read is asked again once.
+    /// that cannot be read is asked again once. A model that cannot be asked is recorded too, as a turn whose
+    /// answer says so ([#notAsked]), so that a resumed session replays the review as it went rather than
+    /// asking it, or reading the next recorded turn in its place.
     ///
     /// @param setting  The Learning Flow's setting of the check.
     /// @param question The review.
@@ -202,6 +207,7 @@ final class ModelReview {
         String problem = null;
         for (int turn = 1; turn <= TRIES; turn++) {
             recorder.heartbeat();
+            final boolean replaying = advisor.replaying();
             final String reply;
             try {
                 reply = advisor.ask(List.of(), asked, guidance);
@@ -219,7 +225,13 @@ final class ModelReview {
                 }
                 LOGGER.warn(() -> LogUtil.message("The review of candidate {} could not be asked: {}",
                         question.review(), e.getMessage()));
-                return couldNot(setting, "the model could not be asked: " + e.getMessage());
+                return notAsked(setting, asked, turn, "the model could not be asked: " + e.getMessage(), advisor,
+                        guidance, recorder);
+            }
+            if (replaying && reply != null && reply.startsWith(NOT_ASKED)) {
+                // Recorded again as it was, as a replayed reply is
+                return notAsked(setting, asked, turn, reply.substring(NOT_ASKED.length()), advisor, guidance,
+                        recorder);
             }
             final Read read = ReviewReply.read(reply, events);
             final Exchange exchange = new Exchange(asked, reply, null, question.review(), outcomeOf(read),
@@ -232,6 +244,30 @@ final class ModelReview {
             asked = question.again(List.of(new StoredError(Severity.ERROR, null, REVIEW, problem)));
         }
         return couldNot(setting, "its reply could not be read twice: " + problem);
+    }
+
+    /// Records a review that could not be asked as a turn of the session, refused, whose answer says why, and
+    /// returns the review that could not be done. Replayed, the turn's answer gives the same review back
+    /// rather than asking it.
+    ///
+    /// @param setting  The Learning Flow's setting of the check.
+    /// @param question The review that was not asked.
+    /// @param turn     The turn of the review it would have been, from 1.
+    /// @param why      Why it was not asked.
+    /// @param advisor  The session's advisor.
+    /// @param guidance The guidance people have left for the learner.
+    /// @param recorder Records the turn.
+    /// @return The review that could not be done.
+    static Reviewed notAsked(final CheckSetting setting,
+                             final Review question,
+                             final int turn,
+                             final String why,
+                             final Advisor advisor,
+                             final List<Given> guidance,
+                             final Sessions.Recorder recorder) {
+        recorder.turn(turn, new Exchange(question, NOT_ASKED + why, null, question.review(), StepOutcome.REFUSED,
+                null, advisor.carried(guidance)));
+        return couldNot(setting, why);
     }
 
     /// The review of a candidate that could not be done: the session's budget was spent before it could be

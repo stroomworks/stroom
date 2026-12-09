@@ -17,13 +17,21 @@
 package stroom.learningflow.scenario;
 
 import stroom.learningflow.extraction.ExtractionCorpus.Golden;
+import stroom.learningflow.learning.Advisor;
+import stroom.learningflow.learning.Exchange;
 import stroom.learningflow.learning.FlowExamples;
+import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.Question.Configuration;
+import stroom.learningflow.learning.Question.Review;
+import stroom.learningflow.learning.RecordedAdvisor;
 import stroom.learningflow.pack.DemoDocument;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
+import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.FlowExample;
 import stroom.learningflow.shared.LearningFlowDoc;
+import stroom.learningflow.shared.QuestionKind;
+import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.stage.Attempts.Recorded;
 import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.Decision.Bound;
@@ -33,6 +41,7 @@ import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Stage;
 import stroom.learningflow.stage.StageRun;
 
+import dev.langchain4j.exception.InternalServerException;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -126,6 +135,65 @@ class TestScenario57TheSessionRunsTheHeldStreamInFull {
         assertThat(sink.records()).isEqualTo(12);
         assertThat(sink.text()).contains("<Action>Logoff</Action>");
         assertThat(scenarios.deferrals.forDocument(DOC)).isEmpty();
+    }
+
+    /// A review that could not be asked is recorded as a turn, so that a session resumed after it replays it as
+    /// it went. Here the model can't be asked for the review, as advice, so the candidate is promoted; the full
+    /// pass then sends the session round again, and it stops at that round's transform. Resumed, the review is
+    /// replayed rather than asked, and the session carries on from where it stopped.
+    @Test
+    void aReviewThatCouldNotBeAskedIsReplayedWhenTheSessionResumes() {
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc().copy()
+                .checks(Scenarios.withReview(doc().getChecks(), CheckState.ADVICE))
+                .build();
+        scenarios.documents.put(doc);
+        scenarios.inputs.put(input(1L, STREAM));
+        task(scenarios, Script.of()).decide(doc, Scenarios.LEARNER, input(1L, STREAM));
+
+        final Script first = scenarios.script(CSV.configuration(), LOGON_ONLY)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY))
+                .expect(QuestionMatcher.review(1)).reply(() -> {
+                    throw new InternalServerException("the provider is down");
+                });
+        final Advisor stopsAtTheSecondRound = new Advisor() {
+            @Override
+            public String ask(final List<Exchange> transcript, final Question question) {
+                if (question instanceof final Configuration configuration
+                    && configuration.previousConfiguration() != null) {
+                    return RecordedAdvisor.awaiting().ask(transcript, question);
+                }
+                return first.ask(transcript, question);
+            }
+        };
+        scenarios.worker(stopsAtTheSecondRound).advance(10);
+        first.verifyExhausted();
+        final Recorded stopped = scenarios.attempts.forDocument(DOC, 10).get(0);
+        assertThat(stopped.status()).isEqualTo(AttemptStatus.AWAITING_MODEL);
+        assertThat(stopped.turns()).filteredOn(turn -> turn.kind() == QuestionKind.REVIEW)
+                .singleElement()
+                .satisfies(turn -> {
+                    assertThat(turn.outcome()).isEqualTo(StepOutcome.REFUSED);
+                    assertThat(turn.answer()).isEqualTo("Not asked: the model could not be asked: the provider is "
+                                                        + "down");
+                });
+
+        final Script resumed = scenarios.script(CSV.configuration(), TRANSLATES_BOTH)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("of the held stream fell short of the bar"))
+                .reply(Scenarios.fenced(TRANSLATES_BOTH))
+                .expect(QuestionMatcher.review(2)).reply("""
+                        {"verdict": "pass", "summary": "", "objections": []}""");
+        assertThat(scenarios.worker(resumed).advance(10)).isEqualTo(1);
+
+        resumed.verifyExhausted();
+        assertThat(resumed.asked()).filteredOn(Review.class::isInstance)
+                .describedAs("the first review is replayed, not asked again, and the next is the session's second")
+                .extracting(question -> ((Review) question).review())
+                .containsExactly(2);
+        assertThat(scenarios.attempts.forDocument(DOC, 10).get(0).status()).isEqualTo(AttemptStatus.PROMOTED);
     }
 
     /// A session out of candidates is parked and keeps its claim on the learner. Its stream stays deferred,

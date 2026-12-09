@@ -25,9 +25,12 @@ import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
+import stroom.learningflow.shared.QuestionKind;
+import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.YieldBasis;
 import stroom.learningflow.shared.YieldParameters;
 import stroom.learningflow.stage.Attempts.Recorded;
+import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.Decision.Kept;
 import stroom.learningflow.stage.Decision.Rebound;
 import stroom.learningflow.stage.Input;
@@ -63,6 +66,12 @@ class TestImproveABindingThatIsServing {
               <xsl:template match="records"><Events/></xsl:template>
             </xsl:stylesheet>""";
     private static final Golden CSV = Scenarios.corpus("001_csv_with_header");
+    private static final String REVIEW_PASSES = """
+            {"verdict": "pass", "summary": "Each logon is one Authenticate event.", "objections": []}""";
+    private static final String REVIEW_OBJECTS = """
+            {"verdict": "fail", "summary": "The outcome is invented.",
+             "objections": [{"record": 2, "event": 1, "category": "invented", "blocking": true,
+                             "text": "Success is written as true, but the record states no outcome."}]}""";
 
     @Test
     void aBetterCandidateReboundsTheBindingAndTheMessageIsCarriedIntoTheAsking() {
@@ -264,6 +273,37 @@ class TestImproveABindingThatIsServing {
     /// An improvement's questions show the corpus alone. There is no stream to take a feed and stream type
     /// from, and a learner is not tied to one feed, so no header is shown that might not hold for every
     /// stream the learner serves.
+    @Test
+    void anImprovementIsReviewedAndAnObjectionAsAGateOpensAnotherRound() {
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc().copy()
+                .checks(Scenarios.withReview(doc().getChecks(), CheckState.GATE))
+                .build();
+        scenarios.process(learn(scenarios), doc, stream()).learned();
+        final Binding bound = scenarios.learnerBindings.forLearner(Scenarios.LEARNER).get(0);
+
+        final Script improving = learn(scenarios)
+                .expect(QuestionMatcher.review(1)).reply(REVIEW_OBJECTS)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("Improving, round 2: a reviewing model objected to the candidate")
+                        .withFeedbackMentioning("Record 2, event 1 (invented), blocking"))
+                .reply(Scenarios.fenced(XSLT))
+                .expect(QuestionMatcher.review(2).withoutFeedback()).reply(REVIEW_PASSES);
+        final StageRun improved = scenarios.improved(document -> improving, doc, bound.getUuid(), null, "jo");
+
+        improving.verifyExhausted();
+        assertThat(improved.decision())
+                .describedAs("the second candidate cleared the review, so it takes over")
+                .isInstanceOf(Rebound.class);
+        final Recorded session = scenarios.attempts.forDocument("doc-1", 10).stream()
+                .filter(attempt -> attempt.attempt().isImprovement())
+                .findFirst()
+                .orElseThrow();
+        assertThat(session.turns().stream().filter(turn -> turn.kind() == QuestionKind.REVIEW))
+                .extracting(Turn::outcome)
+                .containsExactly(StepOutcome.REVIEW_FAILED, StepOutcome.PASSED);
+    }
+
     @Test
     void theQuestionsAreAboutTheCorpusAndNoFeed() {
         final Scenarios scenarios = new Scenarios();

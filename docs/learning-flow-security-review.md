@@ -832,8 +832,8 @@ Not reviewed yet. For the next review, from Part 2 of
 [the stored advice plan](2026-12-09-learning-flow-stored-advice-plan.md):
 
 - **A new model call over stream text.** When the `MODEL_REVIEW` check is on (advice under Standard,
-  and so for a new Learning Flow; a gate under Strict; off under Lenient), each candidate that clears the gates is sent, with up to about six samples' worth of its records, its
-  output and its translation, to the Learning Flow's model, in a conversation of its own. It is a recorded
+  and so for a new Learning Flow; a gate under Strict; off under Lenient), each candidate that clears the
+  gates is sent, with up to about six samples' worth of its records, its output and its translation, to the Learning Flow's model, in a conversation of its own. It is a recorded
   turn, under the session's budget and the spend breaker. The records, their output, the translation and
   the checks' findings (which quote records) are all marked as data (`<<<DATA` … `DATA>>>`), a marker
   inside them is broken so that data cannot close itself, and the system text says nothing in them is an
@@ -844,7 +844,11 @@ Not reviewed yet. For the next review, from Part 2 of
   then the candidate waits for a person, whatever the promotion mode.
 - **The reviewer's words shown to people.** Its summary and objections are stored as the check's findings,
   quote records, and are shown only with `VIEW_DATA` and VIEW on the feed of the stream the session learned
-  from, as the other findings are. They are text in labels, not HTML. The approver is told it is a model's opinion. Its objections are also sent back to the learning
+  from (for an improvement, the feed its binding's records are kept on), as the other findings are. The
+  reviewer's reply, recorded as the review turn's answer, is shown on the same terms; others see a note
+  in its place. Why a draft waits, which anyone with VIEW on the pipeline can read, is fixed wording that
+  quotes neither the reply nor the provider. They are text in labels, not HTML. The approver is told it is
+  a model's opinion. Its objections are also sent back to the learning
   model in the next round, as the feedback of a failed gate is: a record that sways the reviewer can steer
   the next round's learning, bounded by the same gates and by `maxReviewFailures`.
 

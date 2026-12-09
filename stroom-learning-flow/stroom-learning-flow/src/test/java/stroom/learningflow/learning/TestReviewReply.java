@@ -129,6 +129,39 @@ class TestReviewReply {
     }
 
     @Test
+    void aBlockingObjectionAfterTwentyCommentsIsKeptAndTheFailStands() {
+        // Twenty-two comments, then the one objection that blocks: the cap keeps it, in its place, so a fail
+        // is not read as a pass for want of room
+        final StringBuilder objections = new StringBuilder();
+        for (int i = 0; i < 22; i++) {
+            objections.append("{\"record\": 1, \"event\": 1, \"category\": \"other\", \"text\": \"c")
+                    .append(i).append("\"},");
+        }
+        objections.append("{\"record\": 2, \"event\": 1, \"category\": \"meaning\", \"blocking\": true, "
+                          + "\"text\": \"Denied is written as success.\"}");
+        final Read read = ReviewReply.read("{\"verdict\": \"fail\", \"objections\": [" + objections + "]}",
+                EVENTS);
+
+        assertThat(read.reply().fails()).isTrue();
+        assertThat(read.reply().objections()).hasSize(ReviewReply.MOST_OBJECTIONS);
+        assertThat(read.reply().objections().getLast().text()).isEqualTo("Denied is written as success.");
+        assertThat(read.reply().objections().getFirst().text()).isEqualTo("c0");
+        assertThat(read.reply().dropped()).isEqualTo(3);
+    }
+
+    @Test
+    void aCutNeverSplitsACharacter() {
+        // An emoji is two chars; one that would be cut in half by the limit is left out whole
+        final String text = "a".repeat(ReviewReply.LONGEST - 2) + Character.toString(0x1F600).repeat(10);
+        final Read read = ReviewReply.read("{\"verdict\": \"pass\", \"summary\": \"" + text + "\"}", EVENTS);
+
+        final String summary = read.reply().summary();
+        assertThat(summary).endsWith("…");
+        assertThat(Character.isHighSurrogate(summary.charAt(summary.length() - 2))).isFalse();
+        assertThat(summary.length()).isLessThanOrEqualTo(ReviewReply.LONGEST);
+    }
+
+    @Test
     void aReplyThatCannotBeReadSaysWhy() {
         assertThat(ReviewReply.read("It looks fine to me.", EVENTS).problem())
                 .isEqualTo("The reply holds no JSON object. Reply with one JSON object and nothing else.");

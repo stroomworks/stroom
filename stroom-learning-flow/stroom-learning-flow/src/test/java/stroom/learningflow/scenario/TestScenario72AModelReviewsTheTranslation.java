@@ -75,6 +75,12 @@ class TestScenario72AModelReviewsTheTranslation {
              "objections": [{"record": 1, "event": 1, "category": "invented", "blocking": true,
                              "text": "Success is written as true, but the record states no outcome."}]}""";
 
+    /// A stylesheet that does not compile.
+    private static final String BROKEN = """
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+              <xsl:template match="/"><xsl:value-of select="(("/></xsl:template>
+            </xsl:stylesheet>""";
+
     private static LearningFlowDoc document(final CheckState review) {
         return Scenarios.document()
                 .uuid(DOC)
@@ -326,9 +332,11 @@ class TestScenario72AModelReviewsTheTranslation {
         script.verifyExhausted();
         assertThat(learned.decision()).isInstanceOf(Drafted.class);
         assertThat(((Drafted) learned.decision()).reason())
-                .isEqualTo("the reviewing model could not review it, as its reply could not be read twice: The "
-                           + "reply holds no JSON object. Reply with one JSON object and nothing else.");
+                .describedAs("the same words whatever the cause, which can quote the reply")
+                .isEqualTo("the reviewing model could not review it; read why in what the checks found before you "
+                           + "approve it");
         final Recorded session = session(scenarios, AttemptStatus.AWAITING_REVIEW);
+        assertThat(session.decision()).doesNotContain("JSON");
         assertThat(session.turns().stream().filter(turn -> turn.kind() == QuestionKind.REVIEW))
                 .extracting(Turn::outcome)
                 .containsExactly(StepOutcome.REFUSED, StepOutcome.REFUSED);
@@ -413,6 +421,134 @@ class TestScenario72AModelReviewsTheTranslation {
         resumed.verifyExhausted();
         assertThat(resumed.asked()).hasSize(1);
         assertThat(learned.decision()).isInstanceOf(Drafted.class);
+    }
+
+    @Test
+    void aRecordOfAKindTheSampleDidNotHoldIsShownBeyondIt() {
+        // Six logons make the sample; the seventh record, held out, is an alarm, of a kind the sample does not
+        // hold, so the reviewer is shown it too, with what the candidate made of it
+        final Scenarios scenarios = new Scenarios();
+        final Script script = learning(scenarios, FOUR_FIELDS_AND_ALARMS)
+                .expect(QuestionMatcher.review(1)).reply(PASSES);
+
+        scenarios.process(script, document(CheckState.ADVICE),
+                stream(1, lines(6) + "2020-06-17T08:06:00.000Z,ALARM,door 6 forced\n"));
+
+        script.verifyExhausted();
+        final Review asked = reviews(script).get(0);
+        assertThat(asked.records()).hasSize(7);
+        assertThat(asked.records().subList(0, 6))
+                .allSatisfy(shown -> assertThat(shown.inSample()).isTrue());
+        assertThat(asked.records().getLast()).satisfies(shown -> {
+            assertThat(shown.inSample()).isFalse();
+            assertThat(shown.number()).isEqualTo(7);
+            assertThat(shown.record()).contains("ALARM");
+        });
+    }
+
+    @Test
+    void aReviewWhoseReplyWasRefusedOnceIsAskedAgainWhenTheSessionResumes() {
+        // The first reply could not be read, and the session stopped at the review asked again with what was
+        // wrong. Resumed, the refused reply is replayed and the same retry is asked, not a fresh review
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = document(CheckState.GATE);
+        final Script first = learning(scenarios, FOUR_FIELDS)
+                .expect(QuestionMatcher.review(1).withoutFeedback()).reply("It looks fine to me.");
+        final Advisor stopsAtTheRetry = new Advisor() {
+            @Override
+            public String ask(final List<Exchange> transcript, final Question question) {
+                if (question instanceof final Review review && !review.feedback().isEmpty()) {
+                    return RecordedAdvisor.awaiting().ask(transcript, question);
+                }
+                return first.ask(transcript, question);
+            }
+        };
+        final Input input = stream(1, lines(7));
+        scenarios.process(stopsAtTheRetry, doc, input);
+        first.verifyExhausted();
+        final Recorded waiting = session(scenarios, AttemptStatus.AWAITING_MODEL);
+        assertThat(waiting.turns().stream().filter(turn -> turn.kind() == QuestionKind.REVIEW))
+                .extracting(Turn::outcome)
+                .containsExactly(StepOutcome.REFUSED, null);
+
+        final Script resumed = Script.of()
+                .expect(QuestionMatcher.review(1).withFeedbackMentioning("holds no JSON object")).reply(PASSES);
+        final StageRun learned = scenarios.stage(resumed).resume(doc, waiting.id(), input, resumed);
+
+        resumed.verifyExhausted();
+        assertThat(resumed.asked()).hasSize(1);
+        assertThat(learned.decision()).isInstanceOf(Drafted.class);
+        assertThat(((Drafted) learned.decision()).reason())
+                .describedAs("the retry was read, so nothing is left for a person but review mode's approval")
+                .isNull();
+        assertThat(reviewFound(scenarios, session(scenarios, AttemptStatus.AWAITING_REVIEW)).isMet()).isTrue();
+    }
+
+    @Test
+    void theReviewsRoundsAndTheUnseenRecordsRoundsShareTheSessionsMostRounds() {
+        // The first candidate marks the held-out logoff unexpected, so the second round is for a record the
+        // sample did not hold. Every review then objects, with reviews to spare: the session's ten rounds run
+        // out first, after nine reviews rather than ten, because the unseen records' round counted too
+        final Scenarios scenarios = new Scenarios();
+        final String marksOthersUnexpected = CsvLines.replacing(XSLT, "  <xsl:template match=\"record\">",
+                "  <xsl:template match=\"record[not(data[@name='what']/@value = 'logon')]\">\n"
+                + "    <Unexpected xmlns=\"learningflow:skips\" reason=\"not a logon\"/>\n"
+                + "  </xsl:template>\n\n  <xsl:template match=\"record\">");
+        Script script = scenarios.script(FOUR_FIELDS, XSLT)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(FOUR_FIELDS))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(marksOthersUnexpected))
+                .expect(QuestionMatcher.configuration("XSLTFilter").withFeedbackMentioning("Learning, round 2"))
+                .reply(Scenarios.fenced(XSLT))
+                .expect(QuestionMatcher.review(1)).reply(OBJECTS);
+        for (int review = 2; review <= 9; review++) {
+            script = againAfterObjection(script).expect(QuestionMatcher.review(review)).reply(OBJECTS);
+        }
+        final LearningFlowDoc manyReviews = document(CheckState.GATE).copy()
+                .promotionMode(PromotionMode.AUTOMATIC)
+                .maxReviewFailures(20)
+                .build();
+
+        final StageRun learned = scenarios.process(script, manyReviews,
+                stream(1, lines(6) + "2020-06-17T08:06:00.000Z,user6,office,logoff\n")).learned();
+
+        script.verifyExhausted();
+        assertThat(learned.decision()).isInstanceOf(Drafted.class);
+        assertThat(((Drafted) learned.decision()).reason())
+                .isEqualTo("the reviewing model still objected after 9 reviews; read its objections before you "
+                           + "approve it");
+    }
+
+    @Test
+    void aCandidateTheGateObjectedToIsNotKeptWhenTheNextRoundFindsNoneBetter() {
+        // The review is a gate to be cleared, not a step: where the round its objection opened finds no
+        // candidate, the session stops as any round without one does, and the candidate it objected to is not
+        // written as a draft in its place
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc oneTry = document(CheckState.GATE).copy()
+                .flow(FlowExamples.flow(FlowExample.DIRECT))
+                .promotionMode(PromotionMode.AUTOMATIC)
+                .maxAttempts(1)
+                .build();
+        final Script script = learning(scenarios, FOUR_FIELDS)
+                .expect(QuestionMatcher.review(1)).reply(OBJECTS)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("a reviewing model objected to the candidate"))
+                .reply(Scenarios.fenced(BROKEN))
+                .expect(QuestionMatcher.admission("XSLTFilter")).reply(Scenarios.fenced(BROKEN));
+
+        final StageRun learned = scenarios.process(script, oneTry, stream(1, lines(7))).learned();
+
+        script.verifyExhausted();
+        assertThat(learned.decision()).isNotInstanceOf(Drafted.class).isNotInstanceOf(Promoted.class);
+        assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER))
+                .describedAs("nothing was bound, the objected candidate included")
+                .isEmpty();
+        assertThat(scenarios.attempts.forDocument(DOC, 10)).singleElement()
+                .satisfies(attempt -> assertThat(attempt.turns().stream()
+                        .filter(turn -> turn.kind() == QuestionKind.REVIEW))
+                        .extracting(Turn::outcome)
+                        .containsExactly(StepOutcome.REVIEW_FAILED));
     }
 
     @Test

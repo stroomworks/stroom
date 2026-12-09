@@ -404,10 +404,11 @@ class TestScenariosScoring {
     @Test
     void scenario7ACandidateThatPassesAGateOnTheSampleButFailsItOverTheStreamIsParkedForAPerson() {
         // Yield is a gate at 0.9. The model learns from the first five records; the sixth is held out. A
-        // transform that drops only the sixth yields fully on the sample and five in six over the stream.
+        // transform that drops only the sixth yields fully on the sample and five in six over the stream. The
+        // model's review is a gate too, and is never asked, since the candidate never clears the other gates
         final Scenarios scenarios = new Scenarios();
         final LearningFlowDoc doc = doc().copy()
-                .checks(doc().getChecks().stream()
+                .checks(Scenarios.withReview(doc().getChecks(), CheckState.GATE).stream()
                         .map(setting -> setting.getCheck() == Check.YIELD
                                 ? new CheckSetting(Check.YIELD, CheckState.GATE, 0.9,
                                         new YieldParameters(1.0, YieldBasis.RECORDS))
@@ -428,6 +429,8 @@ class TestScenariosScoring {
 
         script.verifyExhausted();
         assertThat(script.scripted()).hasSize(3);
+        assertThat(script.asked()).describedAs("no review of a candidate that failed a gate")
+                .noneMatch(Question.Review.class::isInstance);
         // The candidate failed only on a record the model was not shown, which is not a feed nothing can serve,
         // so the worker parks the session for a person rather than giving the learner up for good
         assertThat(run.decision()).isInstanceOf(Parked.class);

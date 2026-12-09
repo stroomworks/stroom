@@ -26,7 +26,10 @@ import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
 import stroom.learningflow.shared.PromotionMode;
+import stroom.learningflow.shared.QuestionKind;
+import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.stage.Attempts.Recorded;
+import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Stage;
 import stroom.util.shared.StoredError;
@@ -59,6 +62,12 @@ class TestReviseATranslationFromItsRecords {
                           <xsl:when test="data[@name='what']/@value = 'failed'">Logon</xsl:when>
                           <xsl:otherwise>Logoff</xsl:otherwise>""");
     private static final String NOTE = "A failed logon is a logon that failed, not a logoff.";
+    private static final String REVIEW_PASSES = """
+            {"verdict": "pass", "summary": "Each logon is one Authenticate event.", "objections": []}""";
+    private static final String REVIEW_OBJECTS = """
+            {"verdict": "fail", "summary": "The outcome is invented.",
+             "objections": [{"record": 2, "event": 1, "category": "invented", "blocking": true,
+                             "text": "Success is written as true, but the record states no outcome."}]}""";
 
     @Test
     void aRevisionOfADraftReplacesItOnceACandidateTranslatesTheMarkedRecordDifferently() {
@@ -136,6 +145,42 @@ class TestReviseATranslationFromItsRecords {
                 .describedAs("the note is guidance for the learner")
                 .extracting(given -> given.message())
                 .containsExactly(NOTE);
+    }
+
+    @Test
+    void aRevisionIsReviewedAndAnObjectionAsAGateOpensAnotherRound() {
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc(PromotionMode.REVIEW).copy()
+                .checks(Scenarios.withReview(doc(PromotionMode.REVIEW).getChecks(), CheckState.GATE))
+                .build();
+        final Binding draft = learn(scenarios, doc);
+
+        final Script revising = scenarios.script(CSV.configuration(), XSLT)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(FIXED))
+                .expect(QuestionMatcher.review(1)).reply(REVIEW_OBJECTS)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("Revising, round 2: a reviewing model objected to the candidate")
+                        .withFeedbackMentioning("Record 2, event 1 (invented), blocking"))
+                .reply(Scenarios.fenced(FIXED))
+                .expect(QuestionMatcher.review(2).withoutFeedback()).reply(REVIEW_PASSES);
+        scenarios.stage(revising, scenarios.learnerBindings)
+                .revise(doc, draft, reviewedStream(scenarios), List.of(FAILED_RECORD), NOTE, "jo");
+        assertThat(scenarios.worker(revising).advance(10)).isEqualTo(1);
+
+        revising.verifyExhausted();
+        assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER))
+                .describedAs("the revision that cleared the review replaced the draft")
+                .singleElement()
+                .satisfies(binding -> assertThat(binding.getUuid()).isNotEqualTo(draft.getUuid()));
+        final Recorded session = scenarios.attempts.forDocument("doc-1", 10).stream()
+                .filter(attempt -> attempt.attempt().isRevision())
+                .findFirst()
+                .orElseThrow();
+        assertThat(session.turns().stream().filter(turn -> turn.kind() == QuestionKind.REVIEW))
+                .extracting(Turn::outcome)
+                .containsExactly(StepOutcome.REVIEW_FAILED, StepOutcome.PASSED);
     }
 
     @Test

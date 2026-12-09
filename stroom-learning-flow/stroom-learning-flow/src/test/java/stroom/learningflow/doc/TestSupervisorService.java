@@ -58,6 +58,7 @@ import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.SupervisorGuidance;
 import stroom.learningflow.shared.SupervisorLearner;
 import stroom.learningflow.shared.SupervisorResource;
+import stroom.learningflow.shared.SupervisorTurn;
 import stroom.learningflow.shared.TimeZoneSource;
 import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.Guidance;
@@ -67,6 +68,8 @@ import stroom.learningflow.stage.Learner;
 import stroom.learningflow.stage.LearningPipelines;
 import stroom.learningflow.stage.Produced;
 import stroom.learningflow.stage.Promotion;
+import stroom.learningflow.stage.RegressionSet.Accepted;
+import stroom.learningflow.stage.RegressionSet.Kind;
 import stroom.learningflow.stage.SpendBreaker;
 import stroom.learningflow.stage.Stage;
 import stroom.learningflow.state.InMemoryAttempts;
@@ -75,6 +78,7 @@ import stroom.learningflow.state.InMemoryDeletedPipelines;
 import stroom.learningflow.state.InMemoryGuidance;
 import stroom.learningflow.state.InMemoryLearnerBindings;
 import stroom.learningflow.state.InMemoryOutputs;
+import stroom.learningflow.state.InMemoryRegressionSet;
 import stroom.learningflow.state.InMemorySpend;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.security.api.SecurityContext;
@@ -141,6 +145,7 @@ class TestSupervisorService {
     // The streams waiting on learners, and those each translation has translated
     private final InMemoryDeferrals deferrals = new InMemoryDeferrals();
     private final InMemoryOutputs outputs = new InMemoryOutputs();
+    private final InMemoryRegressionSet regressionSet = new InMemoryRegressionSet();
     // No target schema resolves unless a test sets one
     private TargetSchemas targetSchemas = TargetSchemas.none();
     private final SupervisorService resource = resource(MockSecurityContext::new);
@@ -576,8 +581,12 @@ class TestSupervisorService {
                 new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0),
                 new CheckFinding(Check.COMPLETENESS, CheckState.GATE, true, List.of("2 records skipped"), 0));
         attempts.judged(drafted, List.of(), said);
-        final long improved = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", "F", "T", null,
+        // An improvement learns from no stream, so it has no feed of its own: its binding's records are kept on
+        // the feed it is read under
+        final long improved = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", null, null, null,
                 "node-1", PromotionMode.REVIEW, Long.MAX_VALUE, null, "serving-1"), 0L).orElseThrow();
+        regressionSet.accept("doc-1", "serving-1", "F", "T", List.of(new Accepted("<records/>", "a,b", "", "",
+                "<Events/>", Kind.TRANSLATION, 1.0, null, 0L, null)), 10);
         attempts.closed(improved, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-2", 0.9, 0L);
         attempts.judged(improved, List.of(), said);
 
@@ -629,6 +638,57 @@ class TestSupervisorService {
         assertThat(resource(pipelineOnly).fetchFindings(drafted).getRefusal())
                 .isEqualTo(SupervisorService.FINDINGS_NEED_THE_FEED);
         assertThat(resource(pipelineAndFeed).fetchFindings(drafted)).isEqualTo(DraftFindings.asLearned(said));
+    }
+
+    /// An improvement has no feed of its own, so the feed it is read under is the one its binding's records
+    /// are kept on, and someone who may not view that feed is refused.
+    @Test
+    void anImprovementsFindingsAreShownOnlyToSomeoneWhoMayViewTheFeedItsRecordsAreKeptOn() {
+        final long improved = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", null, null, null,
+                "node-1", PromotionMode.REVIEW, Long.MAX_VALUE, null, "serving-1"), 0L).orElseThrow();
+        attempts.closed(improved, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-2", 0.9, 0L);
+        final List<CheckFinding> said = List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0));
+        attempts.judged(improved, List.of(), said);
+        regressionSet.accept("doc-1", "serving-1", "CORPUS", "T", List.of(new Accepted("<records/>", "a,b", "",
+                "", "<Events/>", Kind.TRANSLATION, 1.0, null, 0L, null)), 10);
+        final Supplier<SecurityContext> pipelineOnly = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW))));
+        final Supplier<SecurityContext> pipelineAndFeed = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW),
+                feed("CORPUS"), Set.of(DocumentPermission.VIEW))));
+
+        assertThat(resource(pipelineOnly).fetchFindings(improved).getRefusal())
+                .isEqualTo(SupervisorService.FINDINGS_NEED_THE_FEED);
+        assertThat(resource(pipelineAndFeed).fetchFindings(improved).getChecks()).isEqualTo(said);
+    }
+
+    /// The reviewing model's reply quotes the records, so a session's review turn shows it only to someone
+    /// who may read what the checks found. Every other turn's answer is shown as it was.
+    @Test
+    void aReviewsReplyIsShownOnlyToSomeoneWhoMayReadWhatTheChecksFound() {
+        final long reviewed = attemptWithATurn();
+        final String reply = "{\"verdict\": \"fail\", \"summary\": \"Record 2 holds password=hunter2\"}";
+        attempts.turn(reviewed, new Attempts.Turn(2, null, 1, QuestionKind.REVIEW,
+                "Review: candidate 1 of the session", reply, "model", StepOutcome.REVIEW_FAILED, null, List.of()));
+        final Supplier<SecurityContext> pipelineOnly = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW))));
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+        final Supplier<SecurityContext> pipelineAndFeed = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW),
+                feed("F"), Set.of(DocumentPermission.VIEW))));
+
+        assertThat(resource(pipelineOnly).fetchAttempt(reviewed).getTurns())
+                .extracting(SupervisorTurn::getAnswer)
+                .containsExactly("DSParser -> XSLTFilter", SupervisorService.REVIEW_ANSWER_WITHHELD);
+        assertThat(resource(() -> noData).fetchAttempt(reviewed).getTurns())
+                .extracting(SupervisorTurn::getAnswer)
+                .containsExactly("DSParser -> XSLTFilter", SupervisorService.REVIEW_ANSWER_WITHHELD);
+        assertThat(resource(pipelineAndFeed).fetchAttempt(reviewed).getTurns())
+                .extracting(SupervisorTurn::getAnswer)
+                .containsExactly("DSParser -> XSLTFilter", reply);
     }
 
     /// Judging again quotes the stream, so it is refused without permission to view data, as a session's
@@ -942,7 +1002,8 @@ class TestSupervisorService {
                 () -> inputs,
                 () -> fragmentParts,
                 () -> streamHeld,
-                () -> outputs);
+                () -> outputs,
+                () -> regressionSet);
     }
 
     // A user with these permissions on these documents (matched by type and UUID), and none on any other

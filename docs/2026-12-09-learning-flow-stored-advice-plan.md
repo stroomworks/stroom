@@ -1,6 +1,6 @@
 # Learning Flow: store what the checks said, review it with a model, and show it at approval
 
-*Written 9 December 2026 · branch `ai_translations_server_mapping_language` · a plan, nothing built yet*
+*Written 9 December 2026 · branch `ai_translations_server_mapping_language` · built: see [Part 1 as built](#part-1-as-built-9-december-2026), [Part 2 as built](#part-2-as-built-9-december-2026) and [Stage 7 as measured](#stage-7-as-measured-9-december-2026)*
 
 The plan has two parts, built in order:
 
@@ -392,8 +392,8 @@ Continues from Part 1's five stages. Each stage is left compiling and green.
   them), the events made of each (numbered as `CheckResult.failingRecords` numbers them, from 1), the
   translation's text, and the findings. Its `summary()` is "a review of candidate *n*", with no stream text,
   so a recorded turn names it and a replay checks it as any other question.
-- Its prompt is a template in `Templates`/`QuestionText`, rebuilt from the recorded template for someone with
-  `VIEW_DATA` like any other turn's (`SupervisorService.fetchPrompt`). It:
+- Its prompt is a template in `Templates`/`QuestionText`. (As built, a review turn's prompt cannot be
+  rebuilt: `fetchPrompt` rebuilds only a session's first walk, and says so.) It:
   - says what a careful Stroom content developer checks (LF18N section 1's list: every record accounted
     for, the right event and action, the right user, device and client, a correct time and outcome,
     nothing lost or invented, sensible handling of values the sample did not hold);
@@ -540,7 +540,10 @@ Where it differs from the plan above:
   A reply that can't be read is asked again once with what was wrong.
 - **The loops.** `learnAndBind` and `relearnUnderClaim` each run their own loop; `improveUnderClaim` and
   `reviseUnderClaim` share a new `reviewing(...)`. So a revision of a draft is reviewed too, which the plan
-  did not say. All four share the session's `MOST_ROUNDS` with the unseen-records rounds.
+  did not say. Within each, the review's rounds share `MOST_ROUNDS` with the unseen-records rounds; a
+  relearning after a promotion, in the same session, counts its rounds afresh. The reviews and the failed
+  reviews are counted for the whole session (on its `Recorder`), so a relearning's review goes on from the
+  first learning's number, and `maxReviewFailures` holds across both.
 - **What `maxReviewFailures` counts.** With N, N failed reviews each open another round, and the next
   failure sends the candidate to a person: "the reviewing model still objected after N+1 reviews; read its
   objections before you approve it". With 0 the first failure goes to a person. A review that can't be done
@@ -550,7 +553,9 @@ Where it differs from the plan above:
   session as any other turn's failure would.
 - **The budget before a review (MR8)** is checked as `Conversation` checks it, and is skipped while a turn
   is replayed. A scripted session can't reach it, as its clock is fixed and its token check is the same
-  condition the step before it passed, so it is covered by `TestModelReview` at unit level.
+  condition the conversation checked after its last answer, so the condition is `Learning.budgetSpent`,
+  tested in `TestLearning`. In practice it is time that runs out there, while the candidate is judged over
+  the whole stream.
 - **A fix on the way: a relearning's evidence.** A relearning stored, as its draft's evidence and findings,
   the verdicts of the translation in use that served the stream, not the candidate's. `StageRun` now carries
   `evidence`, set by `judging(...)` to the candidate's verdicts, and `Sessions.keepEvidence` keeps that.
@@ -564,7 +569,8 @@ Where it differs from the plan above:
   gates or advice it fell short of. A review turn shows in a run's history as "Review the translation".
 - **The setting.** "Most reviews a candidate may fail", 0 to 5, default 2, under the quality checks'
   Advanced options; it can be changed only while the review is a gate. The store refuses other values.
-- **The presets.** The review is off in Lenient, Standard and Strict (MR1).
+- **The presets.** The review was off in Lenient, Standard and Strict (MR1) until stage 7 measured it; it is
+  now off under Lenient, advice under Standard and a gate under Strict (`763684e0fa`).
 
 Checked: the Learning Flow module's tests (1,131 and the new `TestSupervisorService` test), with
 `TestModelReview`, `TestReviewReply`, the review in `TestQuestionText` and `TestScenario72AModelReviewsTheTranslation`
@@ -575,8 +581,46 @@ model's, a review replayed on resume, and a relearning reviewed); the shared mod
 stories with the leak check for `App/Editors/PipelineAiTranslation` (`ChecksFoundReviewed`,
 `ReviewStillObjected`) and `App/Editors/LearningFlowEditor` (`SetupMostReviewFailures`,
 `SetupMostReviewFailuresWhileNotAGate`). The demo content pack, the swagger files and the changelog are
-updated. Not run: the full build, `gwtCompile` beyond the workbench's own compile, the Docker images, and
-stage 7.
+updated. Not run: the full build, `gwtCompile` beyond the workbench's own compile, and the Docker images. Stage 7
+was measured later (below).
+
+Added after a review of Part 2 found them untested: an improvement and a revision reviewed, each objected
+to as a gate and passed in the next round (`TestImproveABindingThatIsServing`,
+`TestReviseATranslationFromItsRecords`); a session resumed between a reply that could not be read and its
+retry, which replays the first and asks only the retry; the session's most rounds shared by the unseen
+records' rounds and the review's, so that one unseen round leaves room for nine reviews rather than ten; and
+a gate's objection whose next round finds no candidate, where the session stops and the candidate objected
+to is not written (`TestScenario72AModelReviewsTheTranslation`).
+
+Fixed after a review of everything above (Parts 1 and 2, and stage 7):
+
+- **An improvement's findings were refused to everyone.** An improvement has no stream, so its session has
+  no feed, and the feed permission refused it. The feed it is read under is now the one its binding's records
+  are kept on (`RegressionSet.feedOf`).
+- **The reviewer's reply was readable as the review turn's answer** by anyone with VIEW on the pipeline. A
+  review turn's answer is now shown only to someone who may read what the checks found (`VIEW_DATA` and
+  VIEW on the feed); others see a note saying why.
+- **A review that could not be done left no turn**, so a session resumed after it (for example after the
+  held stream's full pass sent it round again) asked the review again, out of step with its record. A review
+  that is not asked, because the model could not be asked or the session's budget was spent, is now
+  recorded as a refused turn whose answer begins "Not asked: ", and a replay gives the same review back.
+- **Why a draft waits quoted the provider or the model's reply** when the review could not be done. It is
+  now the same words whatever the cause; the cause stays in what the review said, which is gated.
+- **The review count and the failure limit restarted** in a relearning that followed a promotion in the same
+  session. They are now counted for the whole session.
+- **Stale findings on screen.** The client's findings are keyed on the run's scores as well as its status,
+  so a run that moved on to another candidate between two refreshes is read again.
+- **A blocking objection could be lost to the cap** of 20, and the review then read as a pass. The blocking
+  objections now take the cap's places first. The reply's lines are cut without splitting a character.
+
+Tests added: the two permission fixes (`TestSupervisorService`), a review not asked and then replayed on
+resume (`TestScenario57`), a candidate failing another gate is never reviewed (`TestScenariosScoring`), a
+record of a new kind shown beyond the sample (`TestScenario72A`), a mapping shown as the mapping
+(`TestScenario66`), and the cap and the cut (`TestReviewReply`). Left as follow-ons: a review turn's prompt
+cannot be rebuilt; a review that was never asked shows as "not passed" in the score line; the spend count
+records one question per review whatever was asked; records the size budget left out are not counted for
+the reviewer or the approver; the retry's note quoting the reply sits outside the data markers; and the
+review may show as an extra step in a promoted run's step details.
 
 ## Stage 7 as measured (9 December 2026)
 

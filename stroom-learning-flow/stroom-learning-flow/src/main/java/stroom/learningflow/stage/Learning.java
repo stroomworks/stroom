@@ -125,6 +125,12 @@ public final class Learning {
     /// limited by its token and time budgets; this is a backstop for documents whose budgets are set very
     /// high.
     private static final int MOST_ROUNDS = 10;
+    /// Why a candidate waits for a person when the review, as a gate, could not be done. It is the same words
+    /// whatever the cause: why it could not be done can quote the provider or the model's reply, and the
+    /// decision is shown to anyone who may view the pipeline, so the cause is kept in what the review said,
+    /// which only someone who may view the data is shown.
+    static final String UNREAD = "the reviewing model could not review it; read why in what the checks found "
+                                 + "before you approve it";
     /// How many records that fell short of the bar a full pass keeps as evidence: enough to show the kinds
     /// that need learning, and few enough to put to a model.
     private static final int EVIDENCE = 5;
@@ -714,7 +720,6 @@ public final class Learning {
                                 final Recorder recorder) {
         Learned learned = first;
         int round = 1;
-        int failures = 0;
         while (true) {
             final Judged judged = Judging.asLearned(Judging.rerun(learned.chain(), input.data(),
                     boundary(learned)), scorecard);
@@ -722,19 +727,18 @@ public final class Learning {
             if (shortfall.isPresent()) {
                 return new Reviewing(learned, judged, shortfall.get(), null, learned.transcript());
             }
-            final Optional<Reviewed> reviewed = review(doc, learner, learned, judged, input, failures + 1,
-                    recorder);
+            final Optional<Reviewed> reviewed = review(doc, learner, learned, judged, input, recorder);
             if (reviewed.isEmpty()) {
                 return new Reviewing(learned, judged, null, null, learned.transcript());
             }
             final Judged candidate = judged.withReview(reviewed.get().judgement());
             if (reviewed.get().unread()) {
-                return new Reviewing(learned, candidate, null, unread(reviewed.get()), learned.transcript());
+                return new Reviewing(learned, candidate, null, UNREAD, learned.transcript());
             }
             if (!reviewed.get().objects()) {
                 return new Reviewing(learned, candidate, null, null, learned.transcript());
             }
-            failures++;
+            final int failures = ++recorder.reviewFailures;
             if (failures > doc.getMaxReviewFailures() || round >= MOST_ROUNDS) {
                 return new Reviewing(learned, candidate, null, stillObjected(failures), learned.transcript());
             }
@@ -890,7 +894,6 @@ public final class Learning {
         // person. Both reasons for a round share the most rounds a session may take.
         final List<String> heldInAll = new ArrayList<>();
         int round = 1;
-        int failures = 0;
         while (true) {
             final List<StoredError> opening = new ArrayList<>();
             final List<String> held;
@@ -911,20 +914,19 @@ public final class Learning {
                 opening.addAll(unseen.evidence());
                 held = unseen.held();
             } else {
-                final Optional<Reviewed> reviewed = review(doc, learner, learned, judged, input, failures + 1,
-                        recorder);
+                final Optional<Reviewed> reviewed = review(doc, learner, learned, judged, input, recorder);
                 if (reviewed.isEmpty()) {
                     break;
                 }
                 judged = judged.withReview(reviewed.get().judgement());
                 if (reviewed.get().unread()) {
                     return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll,
-                            unread(reviewed.get()));
+                            UNREAD);
                 }
                 if (!reviewed.get().objects()) {
                     break;
                 }
-                failures++;
+                final int failures = ++recorder.reviewFailures;
                 if (failures > doc.getMaxReviewFailures() || round >= MOST_ROUNDS) {
                     return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll,
                             stillObjected(failures));
@@ -954,34 +956,36 @@ public final class Learning {
     /// @param learned  The candidate.
     /// @param judged   How it was judged over the whole stream.
     /// @param input    The stream it was learned from.
-    /// @param review   Which review of the session this is, counting from 1.
-    /// @param recorder Records the session.
+    /// @param recorder Records the session, and counts its reviews: this is the next of them.
     /// @return What the review found; empty where the review is off.
     private Optional<Reviewed> review(final LearningFlowDoc doc,
                                       final Learner learner,
                                       final Learned learned,
                                       final Judged judged,
                                       final Input input,
-                                      final int review,
                                       final Recorder recorder) {
         final CheckSetting setting = doc.getCheck(Check.MODEL_REVIEW);
         if (!setting.isOn()) {
             return Optional.empty();
         }
+        final Question.Review question = ModelReview.question(doc, learned, judged, input, ++recorder.reviews);
+        final Advisor advisor = new HeartbeatingAdvisor(recorder.advisor(), recorder::heartbeat,
+                HeartbeatingAdvisor.intervalFor(lease));
+        final List<Guidance.Given> standing = guidance.standing(learner);
         // A replayed review was asked within the budget the first time, so it is replayed whatever has been
-        // spent since; otherwise a resumed session would not reach the turn it recorded
+        // spent since; otherwise a resumed session would not reach the turn it recorded. One not asked for
+        // want of budget is recorded as a turn, so that it is replayed as it went
         if (!recorder.advisor().replaying()) {
             final Optional<String> spent = budgetSpent(doc, recorder);
             if (spent.isPresent()) {
-                return Optional.of(ModelReview.couldNot(setting, spent.get()));
+                recorder.walkBegins();
+                return Optional.of(ModelReview.notAsked(setting, question, 1, spent.get(), advisor, standing,
+                        recorder));
             }
         }
-        final Advisor advisor = new HeartbeatingAdvisor(recorder.advisor(), recorder::heartbeat,
-                HeartbeatingAdvisor.intervalFor(lease));
         final long before = advisor.tokensUsed();
         try {
-            return Optional.of(ModelReview.ask(setting, ModelReview.question(doc, learned, judged, input, review),
-                    advisor, guidance.standing(learner), recorder));
+            return Optional.of(ModelReview.ask(setting, question, advisor, standing, recorder));
         } finally {
             spend.record(doc.getUuid(), Math.max(0L, advisor.tokensUsed() - before), 1, SPEND_WINDOW_MS);
         }
@@ -989,12 +993,34 @@ public final class Learning {
 
     /// Whether the session has spent its time or tokens, counted as [Conversation] counts them for a question.
     private Optional<String> budgetSpent(final LearningFlowDoc doc, final Recorder recorder) {
-        final long elapsed = clock.millis() - recorder.startedMs - recorder.advisor().millisWaited();
-        if (elapsed > doc.getAttemptBudgetMs() + recorder.grant.ms()) {
+        return budgetSpent(doc, clock.millis() - recorder.startedMs - recorder.advisor().millisWaited(),
+                recorder.spentSoFar(), recorder.grant.ms(), recorder.grant.tokens());
+    }
+
+    /// Whether a session has spent its time or tokens before its review is asked, counted as [Conversation]
+    /// counts them for a question.
+    ///
+    /// Time is what this catches in practice: the conversation checks both after the last answer, and the
+    /// candidate is then judged over the whole stream before the review, which takes time but spends no
+    /// tokens.
+    ///
+    /// @param doc           The Learning Flow document, with the session's time and token budgets.
+    /// @param elapsedMs     How long the session has run, less the time spent waiting on the provider.
+    /// @param spentTokens   The tokens the session has spent.
+    /// @param grantedMs     More time a person has given the session.
+    /// @param grantedTokens More tokens a person has given the session.
+    /// @return Why the review cannot be asked; empty where it can.
+    static Optional<String> budgetSpent(final LearningFlowDoc doc,
+                                        final long elapsedMs,
+                                        final long spentTokens,
+                                        final long grantedMs,
+                                        final long grantedTokens) {
+        if (elapsedMs > doc.getAttemptBudgetMs() + grantedMs) {
             return Optional.of("the session's time was spent before it could be asked");
         }
+        // A token budget of zero means unlimited, as it does for the conversation
         final Long tokens = doc.getTokenBudget();
-        if (tokens != null && tokens > 0L && recorder.spentSoFar() > tokens + recorder.grant.tokens()) {
+        if (tokens != null && tokens > 0L && spentTokens > tokens + grantedTokens) {
             return Optional.of("the session's tokens were spent before it could be asked");
         }
         return Optional.empty();
@@ -1009,14 +1035,6 @@ public final class Learning {
         return "the reviewing model still objected after " + failures + (failures == 1
                 ? " review"
                 : " reviews") + "; read its objections before you approve it";
-    }
-
-    /// Why a candidate waits for a person when the review, as a gate, could not be done.
-    ///
-    /// @param reviewed The review.
-    /// @return The reason.
-    static String unread(final Reviewed reviewed) {
-        return "the reviewing model could not review it, as " + reviewed.couldNot();
     }
 
     /// Ends a first learning whose walk stopped without a candidate.
@@ -1318,7 +1336,6 @@ public final class Learning {
         Judged candidate = overStream(learned, input, scorecard);
         Shortfall shortfall = shortfallOf(doc, learned, input, candidate, corpus);
         int round = 1;
-        int failures = 0;
         String waits = null;
         while (true) {
             final List<StoredError> next = new ArrayList<>();
@@ -1336,20 +1353,19 @@ public final class Learning {
                 next.addAll(shortfall.evidence());
                 held = shortfall.held();
             } else {
-                final Optional<Reviewed> reviewed = review(doc, learner, learned, candidate, input, failures + 1,
-                        recorder);
+                final Optional<Reviewed> reviewed = review(doc, learner, learned, candidate, input, recorder);
                 if (reviewed.isEmpty()) {
                     break;
                 }
                 candidate = candidate.withReview(reviewed.get().judgement());
                 if (reviewed.get().unread()) {
-                    waits = unread(reviewed.get());
+                    waits = UNREAD;
                     break;
                 }
                 if (!reviewed.get().objects()) {
                     break;
                 }
-                failures++;
+                final int failures = ++recorder.reviewFailures;
                 if (failures > doc.getMaxReviewFailures() || round >= MOST_ROUNDS) {
                     waits = stillObjected(failures);
                     break;

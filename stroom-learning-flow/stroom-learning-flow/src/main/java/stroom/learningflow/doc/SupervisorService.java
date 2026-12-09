@@ -43,6 +43,7 @@ import stroom.learningflow.shared.LearnerCriteria;
 import stroom.learningflow.shared.LearnerRef;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
+import stroom.learningflow.shared.QuestionKind;
 import stroom.learningflow.shared.ReasonRequest;
 import stroom.learningflow.shared.RebuiltPrompt;
 import stroom.learningflow.shared.RecordReviewPage;
@@ -73,6 +74,7 @@ import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearningPipelines;
 import stroom.learningflow.stage.Outputs;
 import stroom.learningflow.stage.Rebuilt;
+import stroom.learningflow.stage.RegressionSet;
 import stroom.learningflow.stage.Replayable;
 import stroom.learningflow.stage.SpendBreaker;
 import stroom.learningflow.stage.Stage;
@@ -138,6 +140,11 @@ public class SupervisorService {
     static final String FINDINGS_NEED_THE_FEED =
             "What the checks found quotes the stream's own text, so it is shown only to someone who may view the "
             + "feed it came from.";
+    /// What a review turn's answer is shown as to someone who may not read what the checks found: the
+    /// reviewer's reply quotes the records, as the checks' findings do.
+    static final String REVIEW_ANSWER_WITHHELD =
+            "The reviewing model's reply quotes the stream's own text, so it is shown only to someone who may "
+            + "view data and the feed it came from.";
 
     private final Provider<Attempts> attemptsProvider;
     private final Provider<LearningFlowStore> storeProvider;
@@ -158,6 +165,7 @@ public class SupervisorService {
     private final Provider<FragmentParts> fragmentPartsProvider;
     private final Provider<PipelineStreamHeld> streamHeldProvider;
     private final Provider<Outputs> outputsProvider;
+    private final Provider<RegressionSet> regressionSetProvider;
 
     @Inject
     public SupervisorService(final Provider<Attempts> attemptsProvider,
@@ -177,7 +185,8 @@ public class SupervisorService {
                              final Provider<Inputs> inputsProvider,
                              final Provider<FragmentParts> fragmentPartsProvider,
                              final Provider<PipelineStreamHeld> streamHeldProvider,
-                             final Provider<Outputs> outputsProvider) {
+                             final Provider<Outputs> outputsProvider,
+                             final Provider<RegressionSet> regressionSetProvider) {
         this.attemptsProvider = attemptsProvider;
         this.storeProvider = storeProvider;
         this.stageFactoryProvider = stageFactoryProvider;
@@ -196,6 +205,7 @@ public class SupervisorService {
         this.fragmentPartsProvider = fragmentPartsProvider;
         this.streamHeldProvider = streamHeldProvider;
         this.outputsProvider = outputsProvider;
+        this.regressionSetProvider = regressionSetProvider;
     }
 
     // --------------------------------------------------------------------------------
@@ -514,7 +524,7 @@ public class SupervisorService {
         if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
             return DraftFindings.refused(FINDINGS_NEED_VIEW_DATA);
         }
-        if (!mayViewFeed(attempt.attempt().feed())) {
+        if (!mayViewFeed(feedOf(attempt))) {
             return DraftFindings.refused(FINDINGS_NEED_THE_FEED);
         }
         return attemptsProvider.get().findingsOf(attempt.id())
@@ -1143,6 +1153,23 @@ public class SupervisorService {
 
     // Whether the user may view a feed's streams, as the stream store asks before it shows one: VIEW on the
     // feed of that name. A feed that no longer exists, or a session that names none, is not viewable
+    /// The feed a session's records came from: its stream's, or for an improvement, which learns from no
+    /// stream, the feed its binding's records are kept on.
+    private String feedOf(final Recorded attempt) {
+        final String feed = attempt.attempt().feed();
+        if (!NullSafe.isBlankString(feed) || !attempt.attempt().isImprovement()) {
+            return feed;
+        }
+        return regressionSetProvider.get().feedOf(attempt.attempt().improving()).orElse(null);
+    }
+
+    /// Whether the user may read what was said about a session's records: by the checks, or by the reviewing
+    /// model.
+    private boolean mayReadWhatWasSaid(final Recorded attempt) {
+        return securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)
+               && mayViewFeed(feedOf(attempt));
+    }
+
     private boolean mayViewFeed(final String feed) {
         if (NullSafe.isBlankString(feed)) {
             return false;
@@ -1336,8 +1363,15 @@ public class SupervisorService {
     }
 
     private SupervisorAttempt detail(final Recorded attempt) {
+        // A review's reply quotes the records, so it is shown only to someone who may read what the checks
+        // found. Every other answer is a configuration or a choice
+        final boolean anyReview = attempt.turns().stream()
+                .anyMatch(turn -> turn.kind() == QuestionKind.REVIEW && turn.answer() != null);
+        final boolean mayReadReview = anyReview && mayReadWhatWasSaid(attempt);
         return attempt(attempt, attempt.turns().stream()
-                        .map(SupervisorService::turn)
+                        .map(turn -> turn.kind() != QuestionKind.REVIEW || turn.answer() == null || mayReadReview
+                                ? turn(turn)
+                                : withheld(turn))
                         .toList(),
                 deletedPipelinesProvider.get().isDeleted(attempt.attempt().learner().pipelineUuid()));
     }
@@ -1375,6 +1409,11 @@ public class SupervisorService {
     private static SupervisorTurn turn(final Turn turn) {
         return new SupervisorTurn(turn.number(), turn.stepId(), turn.candidate(), turn.kind(),
                 turn.question(), turn.answer(), turn.answeredBy(), turn.outcome(), turn.score());
+    }
+
+    private static SupervisorTurn withheld(final Turn turn) {
+        return new SupervisorTurn(turn.number(), turn.stepId(), turn.candidate(), turn.kind(),
+                turn.question(), REVIEW_ANSWER_WITHHELD, turn.answeredBy(), turn.outcome(), turn.score());
     }
 
 

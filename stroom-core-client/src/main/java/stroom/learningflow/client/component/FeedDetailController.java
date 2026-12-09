@@ -441,12 +441,15 @@ public class FeedDetailController extends Controller {
         }
     }
 
-    // Which run the findings are for, as it stood: its id and its status, since a run that moves on, such as
-    // a parked run that resumes and is drafted, has its findings replaced
+    // Which run the findings are for, as it stood: its id, its status and its scores, since a run that moves
+    // on, such as a parked run that resumes and is drafted, has its findings replaced
     private static String findingsKey(final SupervisorAttempt run) {
+        // The scores are written with the findings, in one transaction, so a run that has moved on to another
+        // candidate between two refreshes, keeping its status, has other scores. Its update time is not used:
+        // it moves with every heartbeat of a running session
         return run == null
                 ? null
-                : run.getId() + "/" + run.getStatus();
+                : run.getId() + "/" + run.getStatus() + "/" + Objects.hashCode(run.getEvidence());
     }
 
     // Offers What the checks found for the shown run's translation, folded and empty for a run not shown

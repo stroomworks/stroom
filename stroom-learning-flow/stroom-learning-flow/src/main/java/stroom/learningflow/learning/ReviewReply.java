@@ -21,6 +21,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -94,18 +96,20 @@ public record ReviewReply(boolean verdictFail, String summary, List<Objection> o
         if (objectionsNode != null && !objectionsNode.isNull() && !objectionsNode.isArray()) {
             return Read.problem("The reply's \"objections\" must be a list, empty where there are none.");
         }
-        final List<Objection> kept = new ArrayList<>();
+        final List<Objection> valid = new ArrayList<>();
         int dropped = 0;
         if (objectionsNode != null && objectionsNode.isArray()) {
             for (final JsonNode node : objectionsNode) {
                 final Objection objection = objection(node, events);
-                if (objection == null || kept.size() >= MOST_OBJECTIONS) {
+                if (objection == null) {
                     dropped++;
                 } else {
-                    kept.add(objection);
+                    valid.add(objection);
                 }
             }
         }
+        final List<Objection> kept = capped(valid);
+        dropped += valid.size() - kept.size();
         return new Read(new ReviewReply("fail".equals(said), cut(text(root.get("summary"))), kept, dropped),
                 null);
     }
@@ -163,11 +167,39 @@ public record ReviewReply(boolean verdictFail, String summary, List<Objection> o
     }
 
     // Collapsed onto one line and cut to the longest kept
+    /// At most [#MOST_OBJECTIONS] of the objections, in the order they were given. The blocking ones are
+    /// kept first, so that a fail never reads as a pass because its blocking objections came after many
+    /// comments.
+    private static List<Objection> capped(final List<Objection> objections) {
+        if (objections.size() <= MOST_OBJECTIONS) {
+            return objections;
+        }
+        final Set<Objection> chosen = Collections.newSetFromMap(new IdentityHashMap<>());
+        objections.stream()
+                .filter(Objection::blocking)
+                .limit(MOST_OBJECTIONS)
+                .forEach(chosen::add);
+        objections.stream()
+                .filter(objection -> !objection.blocking())
+                .limit(MOST_OBJECTIONS - chosen.size())
+                .forEach(chosen::add);
+        return objections.stream()
+                .filter(chosen::contains)
+                .toList();
+    }
+
     private static String cut(final String text) {
         final String line = text.strip().replaceAll("\\s+", " ");
-        return line.length() <= LONGEST
-                ? line
-                : line.substring(0, LONGEST - CUT.length()) + CUT;
+        if (line.length() <= LONGEST) {
+            return line;
+        }
+        int end = LONGEST - CUT.length();
+        // A character outside the Basic Multilingual Plane, such as an emoji, is two chars: it is kept whole
+        // or left out, never cut in half
+        if (Character.isHighSurrogate(line.charAt(end - 1))) {
+            end--;
+        }
+        return line.substring(0, end) + CUT;
     }
 
 

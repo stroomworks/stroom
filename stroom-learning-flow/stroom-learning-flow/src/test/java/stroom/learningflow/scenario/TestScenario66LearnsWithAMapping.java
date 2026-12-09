@@ -21,6 +21,7 @@ import stroom.learningflow.learning.FlowExamples;
 import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.QuestionText;
 import stroom.learningflow.learning.Sample;
+import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.FlowExample;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
@@ -101,6 +102,33 @@ class TestScenario66LearnsWithAMapping {
         assertThat(events(run.output())).hasSize(30);
         assertThat(run.output()).contains("<Action>Logon</Action>").contains("<Action>Logoff</Action>")
                 .doesNotContain("Skipped");
+    }
+
+    /// The reviewing model is shown the mapping as it was written, not the stylesheet it compiled to, and is
+    /// told what it is reading.
+    @Test
+    void scenario66TheReviewIsShownTheMapping() {
+        final Scenarios scenarios = new Scenarios();
+        final Script script = scenarios.script(SIX, XSLT)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(SIX))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(MAPPING))
+                .expect(QuestionMatcher.review(1)).reply("""
+                        {"verdict": "pass", "summary": "", "objections": []}""");
+        final LearningFlowDoc doc = doc().copy()
+                .checks(Scenarios.withReview(doc().getChecks(), CheckState.ADVICE))
+                .build();
+
+        scenarios.process(script, doc, new Input(1, "MAINFRAME-SIGNON", "Raw Events", Map.of(), LOG));
+
+        script.verifyExhausted();
+        assertThat(script.asked()).filteredOn(Question.Review.class::isInstance)
+                .singleElement()
+                .satisfies(question -> {
+                    final Question.Review review = (Question.Review) question;
+                    assertThat(review.language()).isEqualTo("a mapping, which Stroom compiles into a stylesheet");
+                    assertThat(review.translation()).contains("\"tables\"").doesNotContain("xsl:stylesheet");
+                });
     }
 
     /// Under "agree the events first", the targets are agreed before the transform is asked for, and the

@@ -485,6 +485,11 @@ public final class Sessions {
         /// sample to start from; null until one has. A run that resumes a session replays its walks in the
         /// order they were first walked, so it settles the same before each round.
         Settled settled;
+        /// How many reviews the session has asked, and how many of them objected, across every round of it: a
+        /// first learning and each relearning that follows it under the same session. A resumed session
+        /// counts them again as it replays its turns.
+        int reviews;
+        int reviewFailures;
 
         Recorder(final LearningFlowDoc doc,
                          final Advisor advisor,
