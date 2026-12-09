@@ -16,9 +16,11 @@
 
 package stroom.learningflow.learning;
 
+import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.Guidance.Given;
 
 import java.util.List;
+import java.util.Optional;
 
 /// Puts one question to the model and returns its reply. [Conversation] asks every question of a learning
 /// session through this interface, passing the exchanges before it so the model sees the session's history.
@@ -90,5 +92,14 @@ public interface Advisor {
     /// @return True while answers are being replayed from the record.
     default boolean replaying() {
         return false;
+    }
+
+    /// The recorded turn the last answer was replayed from, so that a caller can tell how it was recorded,
+    /// such as a turn recorded as not asked from a reply that reads like one. Empty where the last answer was
+    /// not replayed, as for every advisor but one replaying a resumed attempt.
+    ///
+    /// @return The turn; empty where the last answer was put to the model, or nothing has been asked yet.
+    default Optional<Turn> lastReplayed() {
+        return Optional.empty();
     }
 }

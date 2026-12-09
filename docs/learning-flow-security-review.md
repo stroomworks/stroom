@@ -844,9 +844,10 @@ Not reviewed yet. For the next review, from Part 2 of
   then the candidate waits for a person, whatever the promotion mode.
 - **The reviewer's words shown to people.** Its summary and objections are stored as the check's findings,
   quote records, and are shown only with `VIEW_DATA` and VIEW on the feed of the stream the session learned
-  from (for an improvement, the feed its binding's records are kept on), as the other findings are. The
+  from (for an improvement, every feed its binding's records are kept on), as the other findings are. The
   reviewer's reply, recorded as the review turn's answer, is shown on the same terms; others see a note
-  in its place. Why a draft waits, which anyone with VIEW on the pipeline can read, is fixed wording that
+  in its place. A review turn's answer cannot be changed by hand, so neither the note nor a person's own
+  verdict can be saved in place of the reviewer's. Why a draft waits, which anyone with VIEW on the pipeline can read, is fixed wording that
   quotes neither the reply nor the provider. They are text in labels, not HTML. The approver is told it is
   a model's opinion. Its objections are also sent back to the learning
   model in the next round, as the feedback of a failed gate is: a record that sways the reviewer can steer

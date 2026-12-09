@@ -38,6 +38,7 @@ import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.RecordBoundary;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.TurnScore;
+import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.Guidance.Given;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
@@ -75,9 +76,12 @@ import java.util.function.IntFunction;
 final class ModelReview {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(ModelReview.class);
-    /// How the answer of a review that was not asked begins, followed by why. A reply read from the model is
-    /// never taken for one: only a replayed turn is.
+    /// How the answer of a review that was not asked begins, followed by why. Such a turn is recorded as
+    /// refused and as answered by [#NOT_ASKED_BY], so that a reply from the model that happens to begin the
+    /// same way, or a person's answer, is never taken for one.
     static final String NOT_ASKED = "Not asked: ";
+    /// Who a review that was not asked is recorded as answered by: Stroom, since nothing was put to the model.
+    static final String NOT_ASKED_BY = "Stroom";
 
     /// The most records outside the sample shown, one of each kind the sample did not hold.
     static final int MOST_BEYOND_SAMPLE = 10;
@@ -228,7 +232,7 @@ final class ModelReview {
                 return notAsked(setting, asked, turn, "the model could not be asked: " + e.getMessage(), advisor,
                         guidance, recorder);
             }
-            if (replaying && reply != null && reply.startsWith(NOT_ASKED)) {
+            if (replaying && recordedAsNotAsked(advisor.lastReplayed())) {
                 // Recorded again as it was, as a replayed reply is
                 return notAsked(setting, asked, turn, reply.substring(NOT_ASKED.length()), advisor, guidance,
                         recorder);
@@ -266,8 +270,21 @@ final class ModelReview {
                              final List<Given> guidance,
                              final Sessions.Recorder recorder) {
         recorder.turn(turn, new Exchange(question, NOT_ASKED + why, null, question.review(), StepOutcome.REFUSED,
-                null, advisor.carried(guidance)));
+                null, advisor.carried(guidance)), NOT_ASKED_BY);
         return couldNot(setting, why);
+    }
+
+    /// Whether a replayed turn was recorded as a review that was not asked: refused, answered by Stroom, and
+    /// saying why. A refused reply the model wrote, or an answer a person gave, is not one, however it reads.
+    ///
+    /// @param replayed The turn replayed, if one was.
+    /// @return True where it was recorded as not asked.
+    static boolean recordedAsNotAsked(final Optional<Turn> replayed) {
+        return replayed
+                .filter(turn -> turn.outcome() == StepOutcome.REFUSED)
+                .filter(turn -> NOT_ASKED_BY.equals(turn.answeredBy()))
+                .filter(turn -> turn.answer() != null && turn.answer().startsWith(NOT_ASKED))
+                .isPresent();
     }
 
     /// The review of a candidate that could not be done: the session's budget was spent before it could be
@@ -286,27 +303,42 @@ final class ModelReview {
     }
 
     /// What a review that was read said, as the check's judgement: a pass, unless the reply failed the
-    /// candidate with a blocking objection that was kept. The summary is kept as information, each blocking
-    /// objection as an error and each other as a warning, with a note of any objection left out.
+    /// candidate with a blocking objection that was kept. Each blocking objection is kept as an error, first,
+    /// then the summary as information and each other objection as a warning, with a note of any objection
+    /// left out and why.
     ///
     /// @param setting The Learning Flow's setting of the check.
     /// @param reply   The reply, as it was read.
     /// @return The review.
     static Reviewed reviewed(final CheckSetting setting, final ReviewReply reply) {
+        // The blocking objections come first, before even the summary: the approver is shown at most
+        // Findings.MOST_FINDINGS lines, and these are the ones that held the candidate back. There are never
+        // more of them than that, since a reply keeps at most ReviewReply.MOST_OBJECTIONS
         final List<StoredError> said = new ArrayList<>();
+        for (final Objection objection : reply.blocking()) {
+            said.add(new StoredError(Severity.ERROR, null, REVIEW, objection.line()));
+        }
         if (!reply.summary().isEmpty()) {
             said.add(new StoredError(Severity.INFO, null, REVIEW, reply.summary()));
         }
         for (final Objection objection : reply.objections()) {
-            said.add(new StoredError(objection.blocking()
-                    ? Severity.ERROR
-                    : Severity.WARNING, null, REVIEW, objection.line()));
+            if (!objection.blocking()) {
+                said.add(new StoredError(Severity.WARNING, null, REVIEW, objection.line()));
+            }
         }
-        if (reply.dropped() > 0) {
-            said.add(new StoredError(Severity.WARNING, null, REVIEW, reply.dropped() + (reply.dropped() == 1
+        final int unusable = reply.dropped() - reply.beyondCap();
+        if (unusable > 0) {
+            said.add(new StoredError(Severity.WARNING, null, REVIEW, unusable + (unusable == 1
                     ? " objection was"
                     : " objections were") + " left out: it named a record or an event that was not shown, "
                     + "had no category, or said nothing."));
+        }
+        if (reply.beyondCap() > 0) {
+            said.add(new StoredError(Severity.WARNING, null, REVIEW, reply.beyondCap() + " more "
+                    + (reply.beyondCap() == 1
+                    ? "objection was"
+                    : "objections were") + " left out, as at most " + ReviewReply.MOST_OBJECTIONS
+                    + " are kept."));
         }
         return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, reply.fails()
                 ? 0.0

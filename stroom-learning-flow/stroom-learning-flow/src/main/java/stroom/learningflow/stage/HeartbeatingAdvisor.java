@@ -19,11 +19,13 @@ package stroom.learningflow.stage;
 import stroom.learningflow.learning.Advisor;
 import stroom.learningflow.learning.Exchange;
 import stroom.learningflow.learning.Question;
+import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.Guidance.Given;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -106,6 +108,11 @@ public final class HeartbeatingAdvisor implements Advisor {
     @Override
     public boolean replaying() {
         return delegate.replaying();
+    }
+
+    @Override
+    public Optional<Turn> lastReplayed() {
+        return delegate.lastReplayed();
     }
 
 

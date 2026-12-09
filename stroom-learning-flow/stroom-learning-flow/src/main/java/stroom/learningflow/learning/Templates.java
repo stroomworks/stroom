@@ -241,6 +241,7 @@ public final class Templates {
                 meaning, lost, invented, outcome, grouping or other. It is blocking only where an event says \
                 something false or loses what the record says; a matter of style is not blocking. Its text \
                 says what is wrong in at most 300 characters.
+                - Give at most 20 objections, the blocking ones first; any more are left out.
                 - Give no objections where you have none.""");
         BUILT_IN.put(Template.SPLIT_RULES, """
             The root element is <dataSplitter xmlns="data-splitter:3" \

@@ -29,6 +29,7 @@ import stroom.learningflow.learning.TargetSchemas;
 import stroom.learningflow.scoring.Judgement;
 import stroom.learningflow.scoring.Score;
 import stroom.learningflow.scoring.Verdict;
+import stroom.learningflow.shared.AmendTurnRequest;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
@@ -661,6 +662,50 @@ class TestSupervisorService {
         assertThat(resource(pipelineOnly).fetchFindings(improved).getRefusal())
                 .isEqualTo(SupervisorService.FINDINGS_NEED_THE_FEED);
         assertThat(resource(pipelineAndFeed).fetchFindings(improved).getChecks()).isEqualTo(said);
+    }
+
+    /// An improvement's records can come from more than one feed, since a pipeline may serve several, so its
+    /// findings are shown only to someone who may view every one of them.
+    @Test
+    void anImprovementsFindingsNeedEveryFeedItsRecordsCameFrom() {
+        final long improved = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", null, null, null,
+                "node-1", PromotionMode.REVIEW, Long.MAX_VALUE, null, "serving-1"), 0L).orElseThrow();
+        attempts.closed(improved, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-2", 0.9, 0L);
+        final List<CheckFinding> said = List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0));
+        attempts.judged(improved, List.of(), said);
+        regressionSet.accept("doc-1", "serving-1", "EAST", "T", List.of(new Accepted("<records/>", "a,b", "", "",
+                "<Events/>", Kind.TRANSLATION, 1.0, null, 0L, null)), 10);
+        regressionSet.accept("doc-1", "serving-1", "WEST", "T", List.of(new Accepted("<records/>", "c,d", "", "",
+                "<Events/>", Kind.TRANSLATION, 1.0, null, 0L, null)), 10);
+        final Supplier<SecurityContext> newestOnly = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW),
+                feed("WEST"), Set.of(DocumentPermission.VIEW))));
+        final Supplier<SecurityContext> both = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW),
+                feed("EAST"), Set.of(DocumentPermission.VIEW),
+                feed("WEST"), Set.of(DocumentPermission.VIEW))));
+
+        assertThat(resource(newestOnly).fetchFindings(improved).getRefusal())
+                .describedAs("the newest records' feed alone is not enough")
+                .isEqualTo(SupervisorService.FINDINGS_NEED_THE_FEED);
+        assertThat(resource(both).fetchFindings(improved).getChecks()).isEqualTo(said);
+    }
+
+    /// A review's answer is the reviewing model's, so it is not changed by hand: a person who could change it
+    /// could pass a candidate the reviewer failed.
+    @Test
+    void aReviewsAnswerIsNotChangedByHand() {
+        final long reviewed = attemptWithATurn();
+        attempts.turn(reviewed, new Attempts.Turn(2, null, 1, QuestionKind.REVIEW,
+                "Review: candidate 1 of the session", "{\"verdict\": \"fail\"}", "model",
+                StepOutcome.REVIEW_FAILED, null, List.of()));
+        final AmendTurnRequest passIt = new AmendTurnRequest("{\"verdict\": \"pass\"}");
+
+        assertThatThrownBy(() -> resource.amendTurn(reviewed, 2, passIt))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(SupervisorService.REVIEW_NOT_AMENDED);
+        Mockito.verifyNoInteractions(stageFactory);
     }
 
     /// The reviewing model's reply quotes the records, so a session's review turn shows it only to someone

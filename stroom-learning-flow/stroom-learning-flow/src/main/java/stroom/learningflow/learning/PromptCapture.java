@@ -86,6 +86,11 @@ public final class PromptCapture implements Advisor {
     }
 
     @Override
+    public Optional<Turn> lastReplayed() {
+        return replay.lastReplayed();
+    }
+
+    @Override
     public List<Long> carried(final List<Given> offered) {
         return replay.carried(offered);
     }

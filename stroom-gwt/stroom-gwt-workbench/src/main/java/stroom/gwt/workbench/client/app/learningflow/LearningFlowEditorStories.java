@@ -367,7 +367,7 @@ public final class LearningFlowEditorStories {
                             .toBeInTheDocument();
                     play.expect(map.getByRole("button", "Step 1: Choose the elements")).toBeInTheDocument();
                     play.expect(map.getByRole("button", "Step 2: Write the parser")).toBeInTheDocument();
-                    play.expect(map.getByRole("button", "Quality checks: Own checks · 10 gates, 4 advice checks"))
+                    play.expect(map.getByRole("button", "Quality checks: Own checks · 10 gates, 5 advice checks"))
                             .toBeInTheDocument();
                     play.expect(map.getByRole("button",
                             "Approving new translations: Used once it passes")).toBeInTheDocument();

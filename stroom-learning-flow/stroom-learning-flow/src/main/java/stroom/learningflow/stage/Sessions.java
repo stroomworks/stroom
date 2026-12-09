@@ -485,10 +485,11 @@ public final class Sessions {
         /// sample to start from; null until one has. A run that resumes a session replays its walks in the
         /// order they were first walked, so it settles the same before each round.
         Settled settled;
-        /// How many reviews the session has asked, and how many of them objected, across every round of it: a
-        /// first learning and each relearning that follows it under the same session. A resumed session
-        /// counts them again as it replays its turns.
+        /// How many reviews the session has asked, across every round of it: a first learning and each
+        /// relearning that follows it under the same session. A resumed session counts them again as it
+        /// replays its turns.
         int reviews;
+        /// How many of the session's reviews objected, counted as [#reviews] is.
         int reviewFailures;
 
         Recorder(final LearningFlowDoc doc,
@@ -543,6 +544,12 @@ public final class Sessions {
         }
 
         void turn(final int number, final Exchange exchange) {
+            turn(number, exchange, answeredBy);
+        }
+
+        /// Records a turn as answered by someone other than the model the document names, such as Stroom for
+        /// a review it did not ask. A turn a person answered keeps their name.
+        void turn(final int number, final Exchange exchange, final String by) {
             final int numbered = numbered(number);
             // Renewed as the turn completes as well as before it is asked, so that a live session is never
             // mistaken for a dead one, however long the model took.
@@ -550,7 +557,7 @@ public final class Sessions {
             Bookkeeping.record(LOGGER, () -> attempts.turn(attemptId, new Attempts.Turn(numbered, exchange.step(),
                     exchange.candidate(), Question.kindOf(exchange.question()),
                     asked(numbered, exchange),
-                    exchange.reply(), answeredBefore.getOrDefault(numbered, answeredBy),
+                    exchange.reply(), answeredBefore.getOrDefault(numbered, by),
                     exchange.outcome(), exchange.score(), exchange.carried())));
         }
 

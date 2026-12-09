@@ -236,9 +236,12 @@ class TestScenario72AModelReviewsTheTranslation {
         final Recorded session = session(scenarios, AttemptStatus.PROMOTED);
         final CheckFinding review = reviewFound(scenarios, session);
         assertThat(review.isMet()).isFalse();
-        assertThat(review.getFindings()).containsExactly("The outcome is invented.",
-                "Record 1, event 1 (invented), blocking: Success is written as true, but the record states no "
-                + "outcome.");
+        assertThat(review.getFindings())
+                .describedAs("what held the candidate back first, then the summary")
+                .containsExactly(
+                        "Record 1, event 1 (invented), blocking: Success is written as true, but the record states "
+                        + "no outcome.",
+                        "The outcome is invented.");
     }
 
     @Test
@@ -577,7 +580,7 @@ class TestScenario72AModelReviewsTheTranslation {
                 .orElseThrow();
         final CheckFinding review = reviewFound(scenarios, session);
         assertThat(review.isMet()).isFalse();
-        assertThat(review.getFindings()).first().asString().isEqualTo("The outcome is invented.");
+        assertThat(review.getFindings()).contains("The outcome is invented.");
         assertThat(session.review().evidence())
                 .describedAs("how the draft was judged, not the translation in use that served the stream")
                 .allSatisfy(result -> assertThat(result.getFailing()).isZero());

@@ -35,6 +35,7 @@ import stroom.learningflow.shared.FlowWords;
 import stroom.learningflow.shared.GuidanceRequest;
 import stroom.learningflow.shared.ImproveRequest;
 import stroom.learningflow.shared.LearningFlowDoc;
+import stroom.learningflow.shared.QuestionKind;
 import stroom.learningflow.shared.ReasonRequest;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.SuggestionAction;
@@ -542,7 +543,8 @@ public class FeedDetailController extends Controller {
                         : Tone.WARNING;
             }
             rows.add(new Row(turn.getNumber(), step, who, result, tone,
-                    NullSafe.get(turn.getScore(), PlainWords::score), turn.getQuestion(), turn.getAnswer()));
+                    NullSafe.get(turn.getScore(), PlainWords::score), turn.getQuestion(), turn.getAnswer(),
+                    turn.getKind() != QuestionKind.REVIEW));
         }
         return rows;
     }

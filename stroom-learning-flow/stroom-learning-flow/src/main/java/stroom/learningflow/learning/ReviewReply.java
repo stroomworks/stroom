@@ -35,7 +35,7 @@ import java.util.Set;
 /// of that record's events or event 0, the record as a whole. One that points elsewhere, has a category not
 /// in [#CATEGORIES] or says nothing is dropped and counted, since an objection that cannot be found in what
 /// was shown cannot be checked by the person reading it. What the model wrote is cut to [#LONGEST]
-/// characters an item, and at most [#MOST_OBJECTIONS] objections are kept.
+/// characters an item, and at most [#MOST_OBJECTIONS] objections are kept, the blocking ones first.
 ///
 /// The candidate fails only where the model said so *and* at least one blocking objection was kept: a fail
 /// with nothing left to block it is a pass with comments.
@@ -43,8 +43,13 @@ import java.util.Set;
 /// @param verdictFail Whether the model's verdict was "fail".
 /// @param summary     What it said to the person approving the candidate; empty where it said nothing.
 /// @param objections  The objections kept, in the order it gave them.
-/// @param dropped     How many objections were dropped.
-public record ReviewReply(boolean verdictFail, String summary, List<Objection> objections, int dropped) {
+/// @param dropped     How many objections were dropped, for either reason.
+/// @param beyondCap   How many of those were dropped only because [#MOST_OBJECTIONS] were already kept.
+public record ReviewReply(boolean verdictFail,
+                          String summary,
+                          List<Objection> objections,
+                          int dropped,
+                          int beyondCap) {
 
     /// The categories an objection may have.
     public static final Set<String> CATEGORIES = Set.of("meaning", "lost", "invented", "outcome", "grouping",
@@ -109,9 +114,9 @@ public record ReviewReply(boolean verdictFail, String summary, List<Objection> o
             }
         }
         final List<Objection> kept = capped(valid);
-        dropped += valid.size() - kept.size();
-        return new Read(new ReviewReply("fail".equals(said), cut(text(root.get("summary"))), kept, dropped),
-                null);
+        final int beyondCap = valid.size() - kept.size();
+        return new Read(new ReviewReply("fail".equals(said), cut(text(root.get("summary"))), kept,
+                dropped + beyondCap, beyondCap), null);
     }
 
     /// @return Whether the candidate fails the review: the model said so, and at least one of its blocking
@@ -166,7 +171,6 @@ public record ReviewReply(boolean verdictFail, String summary, List<Objection> o
                 : node.asText();
     }
 
-    // Collapsed onto one line and cut to the longest kept
     /// At most [#MOST_OBJECTIONS] of the objections, in the order they were given. The blocking ones are
     /// kept first, so that a fail never reads as a pass because its blocking objections came after many
     /// comments.
@@ -188,6 +192,7 @@ public record ReviewReply(boolean verdictFail, String summary, List<Objection> o
                 .toList();
     }
 
+    // Collapsed onto one line and cut to the longest kept
     private static String cut(final String text) {
         final String line = text.strip().replaceAll("\\s+", " ");
         if (line.length() <= LONGEST) {

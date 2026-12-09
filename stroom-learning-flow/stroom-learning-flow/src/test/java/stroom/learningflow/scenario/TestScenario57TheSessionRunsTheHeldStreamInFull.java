@@ -178,6 +178,7 @@ class TestScenario57TheSessionRunsTheHeldStreamInFull {
                     assertThat(turn.outcome()).isEqualTo(StepOutcome.REFUSED);
                     assertThat(turn.answer()).isEqualTo("Not asked: the model could not be asked: the provider is "
                                                         + "down");
+                    assertThat(turn.answeredBy()).describedAs("nothing was put to the model").isEqualTo("Stroom");
                 });
 
         final Script resumed = scenarios.script(CSV.configuration(), TRANSLATES_BOTH)
@@ -194,6 +195,52 @@ class TestScenario57TheSessionRunsTheHeldStreamInFull {
                 .extracting(question -> ((Review) question).review())
                 .containsExactly(2);
         assertThat(scenarios.attempts.forDocument(DOC, 10).get(0).status()).isEqualTo(AttemptStatus.PROMOTED);
+    }
+
+    /// The reviews a candidate may fail are counted for the whole session, a relearning after a promotion
+    /// included. Here one may fail: the first learning's first review objects and its second passes, so the
+    /// candidate is promoted; the full pass sends the session round again, and the relearning's first review,
+    /// the session's third, objects. That is the session's second failure, so the candidate waits for a person
+    /// rather than going round again.
+    @Test
+    void theReviewsACandidateMayFailAreCountedForTheWholeSession() {
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc().copy()
+                .checks(Scenarios.withReview(doc().getChecks(), CheckState.GATE))
+                .maxReviewFailures(1)
+                .build();
+        scenarios.documents.put(doc);
+        scenarios.inputs.put(input(1L, STREAM));
+        task(scenarios, Script.of()).decide(doc, Scenarios.LEARNER, input(1L, STREAM));
+        final String objects = """
+                {"verdict": "fail", "summary": "",
+                 "objections": [{"record": 1, "event": 0, "category": "meaning", "blocking": true,
+                                 "text": "The user is written as the device."}]}""";
+
+        final Script script = scenarios.script(CSV.configuration(), LOGON_ONLY)
+                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
+                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY))
+                .expect(QuestionMatcher.review(1)).reply(objects)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("a reviewing model objected to the candidate"))
+                .reply(Scenarios.fenced(LOGON_ONLY))
+                .expect(QuestionMatcher.review(2)).reply("""
+                        {"verdict": "pass", "summary": "", "objections": []}""")
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("of the held stream fell short of the bar"))
+                .reply(Scenarios.fenced(TRANSLATES_BOTH))
+                .expect(QuestionMatcher.review(3)).reply(objects);
+        scenarios.worker(script).advance(10);
+
+        script.verifyExhausted();
+        final Recorded session = scenarios.attempts.forDocument(DOC, 10).get(0);
+        assertThat(session.decision())
+                .contains("the reviewing model still objected after 2 reviews; read its objections before you "
+                          + "approve it");
+        assertThat(session.turns()).filteredOn(turn -> turn.kind() == QuestionKind.REVIEW)
+                .extracting(Turn::outcome)
+                .containsExactly(StepOutcome.REVIEW_FAILED, StepOutcome.PASSED, StepOutcome.REVIEW_FAILED);
     }
 
     /// A session out of candidates is parked and keeps its claim on the learner. Its stream stays deferred,

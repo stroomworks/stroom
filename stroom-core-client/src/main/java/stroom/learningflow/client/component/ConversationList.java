@@ -137,7 +137,10 @@ public class ConversationList extends Component {
         } else {
             body.add(text(row.answer, "conversation-list__answer"));
         }
-        if (answerable) {
+        if (answerable && !row.answerable) {
+            body.add(text("The reviewing model's answer is not changed by hand. Change the answer before it to "
+                          + "have the candidate reviewed again.", "conversation-list__note"));
+        } else if (answerable) {
             final Button answer = new Button(row.answer == null
                     ? "Answer this myself"
                     : "Change this answer and run again from here");
@@ -224,15 +227,18 @@ public class ConversationList extends Component {
         private final String score;
         private final String question;
         private final String answer;
+        private final boolean answerable;
 
-        /// @param number   The question's position in the run, from 1.
-        /// @param step     The step that asked it.
-        /// @param who      Who answered, e.g. "AI" or a person's name, or "Nobody yet".
-        /// @param result   How the answer was judged.
-        /// @param tone     Whether the judgement is good, a warning or neutral, which sets its colour.
-        /// @param score    The score that decided it, as a sentence, or null for none.
-        /// @param question What was asked.
-        /// @param answer   The answer, or null where none has been given.
+        /// @param number     The question's position in the run, from 1.
+        /// @param step       The step that asked it.
+        /// @param who        Who answered, e.g. "AI" or a person's name, or "Nobody yet".
+        /// @param result     How the answer was judged.
+        /// @param tone       Whether the judgement is good, a warning or neutral, which sets its colour.
+        /// @param score      The score that decided it, as a sentence, or null for none.
+        /// @param question   What was asked.
+        /// @param answer     The answer, or null where none has been given.
+        /// @param answerable Whether a person may give or change its answer: not a review's, which is the
+        ///                   reviewing model's.
         public Row(final int number,
                    final String step,
                    final String who,
@@ -240,7 +246,8 @@ public class ConversationList extends Component {
                    final Tone tone,
                    final String score,
                    final String question,
-                   final String answer) {
+                   final String answer,
+                   final boolean answerable) {
             this.number = number;
             this.step = step;
             this.who = who;
@@ -249,6 +256,7 @@ public class ConversationList extends Component {
             this.score = score;
             this.question = question;
             this.answer = answer;
+            this.answerable = answerable;
         }
     }
 }

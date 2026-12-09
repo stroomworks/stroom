@@ -100,6 +100,7 @@ public final class RecordedAdvisor implements Advisor {
 
     /// @return The recorded turn the last question was answered from; empty where it was passed to the
     ///         next advisor, or nothing has been asked yet.
+    @Override
     public Optional<Turn> lastReplayed() {
         return Optional.ofNullable(replayed);
     }

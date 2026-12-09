@@ -25,6 +25,9 @@ import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
+import stroom.learningflow.shared.QuestionKind;
+import stroom.learningflow.shared.StepOutcome;
+import stroom.learningflow.stage.Attempts.Turn;
 import stroom.learningflow.stage.ModelReview.Reviewed;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
@@ -35,7 +38,9 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.IntFunction;
 
@@ -48,6 +53,11 @@ class TestModelReview {
     private static final CheckSetting ADVICE = CheckSetting.of(Check.MODEL_REVIEW, CheckState.ADVICE);
     private static final Objection BLOCKS = new Objection(3, 1, "outcome", true, "No outcome is written.");
     private static final Objection NOTES = new Objection(4, 0, "other", false, "Check the device name.");
+
+    private static Turn turn(final String answer, final String by, final StepOutcome outcome) {
+        return new Turn(3, null, 1, QuestionKind.REVIEW, "Review: candidate 1 of the session", answer, by, outcome,
+                null, List.of());
+    }
 
     @Test
     void aRecordOutsideTheSampleIsShownOnlyWhereItFitsTheBudget() {
@@ -93,7 +103,7 @@ class TestModelReview {
     @Test
     void aPassIsOneGatePassedWithWhatItSaidForTheApprover() {
         final Reviewed reviewed = ModelReview.reviewed(GATE,
-                new ReviewReply(false, "Reads well.", List.of(NOTES), 0));
+                new ReviewReply(false, "Reads well.", List.of(NOTES), 0, 0));
 
         final Judgement judgement = reviewed.judgement();
         assertThat(judgement.score().value()).isEqualTo(1.0);
@@ -111,7 +121,7 @@ class TestModelReview {
     @Test
     void aFailWithABlockingObjectionFailsTheGateAndOpensTheNextRound() {
         final Reviewed reviewed = ModelReview.reviewed(GATE,
-                new ReviewReply(true, "", List.of(BLOCKS, NOTES), 2));
+                new ReviewReply(true, "", List.of(BLOCKS, NOTES), 2, 0));
 
         assertThat(reviewed.judgement().score().value()).isZero();
         assertThat(reviewed.judgement().failedGate()).isTrue();
@@ -131,8 +141,55 @@ class TestModelReview {
     }
 
     @Test
+    void theBlockingObjectionsComeFirstSoTheApproverIsShownEveryOne() {
+        // Twenty objections kept and a summary make twenty-one lines, one more than the approver is shown;
+        // the one blocking objection, given last, is still among those shown, and the note says why the rest
+        // were left out
+        final List<Objection> objections = new ArrayList<>();
+        for (int i = 1; i < ReviewReply.MOST_OBJECTIONS; i++) {
+            objections.add(new Objection(1, 1, "other", false, "Comment " + i + "."));
+        }
+        objections.add(BLOCKS);
+        final Reviewed reviewed = ModelReview.reviewed(GATE,
+                new ReviewReply(true, "The outcome is missing.", objections, 6, 5));
+
+        final List<String> said = reviewed.judgement().score().diagnostics().stream()
+                .map(StoredError::getMessage)
+                .toList();
+        assertThat(said.get(0)).isEqualTo("Record 3, event 1 (outcome), blocking: No outcome is written.");
+        assertThat(said.get(1)).isEqualTo("The outcome is missing.");
+        assertThat(Findings.of(List.of(Verdict.of(List.of(reviewed.judgement())))))
+                .singleElement()
+                .satisfies(finding -> assertThat(finding.getFindings()).first().asString()
+                        .contains("blocking"));
+        assertThat(said).contains(
+                "1 objection was left out: it named a record or an event that was not shown, had no category, or "
+                + "said nothing.",
+                "5 more objections were left out, as at most 20 are kept.");
+    }
+
+    @Test
+    void onlyATurnRecordedAsNotAskedIsReplayedAsOne() {
+        final String why = ModelReview.NOT_ASKED + "the model could not be asked: timed out";
+
+        assertThat(ModelReview.recordedAsNotAsked(Optional.of(turn(why, ModelReview.NOT_ASKED_BY,
+                StepOutcome.REFUSED)))).isTrue();
+        assertThat(ModelReview.recordedAsNotAsked(Optional.of(turn(why + " {\"verdict\": \"pass\"}", "model",
+                StepOutcome.PASSED))))
+                .describedAs("a reply the model wrote that begins the same way")
+                .isFalse();
+        assertThat(ModelReview.recordedAsNotAsked(Optional.of(turn(why, "model", StepOutcome.REFUSED))))
+                .describedAs("a reply the model wrote that could not be read")
+                .isFalse();
+        assertThat(ModelReview.recordedAsNotAsked(Optional.of(turn(why, "jo", StepOutcome.REFUSED))))
+                .describedAs("a person's answer")
+                .isFalse();
+        assertThat(ModelReview.recordedAsNotAsked(Optional.empty())).describedAs("nothing replayed").isFalse();
+    }
+
+    @Test
     void asAdviceAFailSendsNothingBack() {
-        final Reviewed reviewed = ModelReview.reviewed(ADVICE, new ReviewReply(true, "", List.of(BLOCKS), 0));
+        final Reviewed reviewed = ModelReview.reviewed(ADVICE, new ReviewReply(true, "", List.of(BLOCKS), 0, 0));
 
         assertThat(reviewed.judgement().metThreshold()).isFalse();
         assertThat(reviewed.judgement().failedGate()).isFalse();
@@ -161,7 +218,7 @@ class TestModelReview {
     void theReviewIsAddedToTheVerdictsWithoutChangingTheScoreOrTheRecordsThatFellShort() {
         final Judged judged = new Judged("<Events/>", List.of(Verdict.of(List.of())), 0.75, 7, null, List.of(),
                 Set.of(2));
-        final Reviewed reviewed = ModelReview.reviewed(GATE, new ReviewReply(true, "", List.of(BLOCKS), 0));
+        final Reviewed reviewed = ModelReview.reviewed(GATE, new ReviewReply(true, "", List.of(BLOCKS), 0, 0));
 
         final Judged withReview = judged.withReview(reviewed.judgement());
 

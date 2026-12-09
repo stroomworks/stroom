@@ -536,7 +536,8 @@ Where it differs from the plan above:
   configuration). The checks' advice is `Findings.of(verdicts)`, without the review itself.
 - **Its reply.** `ReviewReply.read` takes the first JSON object in the reply. An objection is dropped, and
   counted, if it names a record not shown, an event outside it, an unknown category, or says nothing. A
-  "fail" with no blocking objection kept is a pass. At most 20 objections of 300 characters each are kept.
+  "fail" with no blocking objection kept is a pass. At most 20 objections of 300 characters each are kept,
+  the blocking ones first, and the model is told so.
   A reply that can't be read is asked again once with what was wrong.
 - **The loops.** `learnAndBind` and `relearnUnderClaim` each run their own loop; `improveUnderClaim` and
   `reviseUnderClaim` share a new `reviewing(...)`. So a revision of a draft is reviewed too, which the plan
@@ -621,6 +622,33 @@ cannot be rebuilt; a review that was never asked shows as "not passed" in the sc
 records one question per review whatever was asked; records the size budget left out are not counted for
 the reviewer or the approver; the retry's note quoting the reply sits outside the data markers; and the
 review may show as an extra step in a promoted run's step details.
+
+Fixed after a second review of everything above:
+
+- **The approver could miss a blocking objection.** The approver is shown at most 20 lines of what each
+  check said, and the review gave its summary and every comment before them. Its blocking objections now
+  come first.
+- **A reply could be taken for a review that was not asked.** Replay took any review answer beginning
+  "Not asked: " for one, so a model, or a person changing the answer, could write one. A review that is not
+  asked is now recorded as answered by Stroom, and only a refused turn answered by Stroom with those words
+  is replayed as one. The conversation shows Stroom, not the AI, as having answered it.
+- **An improvement's findings needed only its newest records' feed.** A binding's records can come from
+  more than one feed; all of them must now be viewable (`RegressionSet.feedsOf`).
+- **A review turn's answer could be changed by hand**, which would have let a person pass a candidate the
+  reviewer failed, or save the note shown in place of the reply as the reply. The server refuses it and the
+  conversation does not offer it.
+- **The note of objections left out gave the wrong reason** for those beyond the cap. The two are now noted
+  apart.
+
+Tests added: the blocking objection shown before twenty others (`TestModelReview`), only a turn recorded
+as not asked replayed as one (`TestModelReview`, `TestScenario57`), the failure limit counted across a
+relearning in the same session (`TestScenario57`), an improvement with records from two feeds, and a
+review turn's answer refused (`TestSupervisorService`). The budget running out is tested through
+`Learning.budgetSpent` (`TestLearning`): a script cannot reach it, since the session's tokens are checked
+after each answer. Left as follow-ons: a review that was not asked cannot be asked again from its own turn;
+the client's findings key misses a new candidate whose scores are the same; changing the most reviews a
+candidate may fail while a session is parked changes what its replay does; a not-asked turn's guidance id
+can be stale; and "with N comments" counts the summary.
 
 ## Stage 7 as measured (9 December 2026)
 

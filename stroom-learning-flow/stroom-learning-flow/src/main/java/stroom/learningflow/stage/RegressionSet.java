@@ -18,6 +18,7 @@ package stroom.learningflow.stage;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /// Storage for the regression corpus: for each binding, the records it was accepted on, each with the output
 /// it was accepted with. A new candidate must do no worse than this before it can replace the binding.
@@ -58,6 +59,15 @@ public interface RegressionSet {
     /// @param bindingUuid The binding's UUID.
     /// @return The feed, or empty where the binding holds no records.
     Optional<String> feedOf(String bindingUuid);
+
+    /// Gets every feed a binding's records are kept on, as read by the user asking. A binding's records can
+    /// come from more than one feed, since a learner is a pipeline that may serve several, so a person must
+    /// be able to view all of them to read what was said about the records. Empty where the binding holds no
+    /// records, or where a stream holding some of them cannot be read, which refuses rather than guesses.
+    ///
+    /// @param bindingUuid The binding's UUID.
+    /// @return The feeds; empty where there are none or one cannot be read.
+    Optional<Set<String>> feedsOf(String bindingUuid);
 
     /// Discards the records of a binding that will never serve, such as a rejected draft or a retracted
     /// binding.

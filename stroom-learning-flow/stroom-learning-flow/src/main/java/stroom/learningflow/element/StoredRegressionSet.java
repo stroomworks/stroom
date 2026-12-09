@@ -42,10 +42,12 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /// The node's storage for the regression corpus: the records a binding was accepted on, each with the
 /// output it was accepted with. The entries of each promotion are written as one stream on the **source
@@ -133,6 +135,25 @@ public class StoredRegressionSet implements RegressionSet {
         }
         return Optional.ofNullable(metaService.getMeta(rows.getLast().metaId(), true))
                 .map(Meta::getFeedName);
+    }
+
+    /// Gets the feeds of the streams that hold the binding's entries. A stream is read as the user asking,
+    /// so one they may not view, like one that has gone, is not read, and then no feeds are returned.
+    @Override
+    public Optional<Set<String>> feedsOf(final String bindingUuid) {
+        final List<Row> rows = index.rows(bindingUuid);
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        final Set<String> feeds = new LinkedHashSet<>();
+        for (final long metaId : rows.stream().mapToLong(Row::metaId).distinct().toArray()) {
+            final Meta meta = metaService.getMeta(metaId, true);
+            if (meta == null || meta.getFeedName() == null) {
+                return Optional.empty();
+            }
+            feeds.add(meta.getFeedName());
+        }
+        return Optional.of(Set.copyOf(feeds));
     }
 
     @Override

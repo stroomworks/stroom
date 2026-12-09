@@ -140,6 +140,9 @@ public class SupervisorService {
     static final String FINDINGS_NEED_THE_FEED =
             "What the checks found quotes the stream's own text, so it is shown only to someone who may view the "
             + "feed it came from.";
+    /// Why a review turn's answer is not changed by hand.
+    static final String REVIEW_NOT_AMENDED = "The reviewing model's answer is not changed by hand. Change the "
+                                             + "answer before it to have the candidate reviewed again.";
     /// What a review turn's answer is shown as to someone who may not read what the checks found: the
     /// reviewer's reply quotes the records, as the checks' findings do.
     static final String REVIEW_ANSWER_WITHHELD =
@@ -524,7 +527,7 @@ public class SupervisorService {
         if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
             return DraftFindings.refused(FINDINGS_NEED_VIEW_DATA);
         }
-        if (!mayViewFeed(feedOf(attempt))) {
+        if (!mayViewFeedsOf(attempt)) {
             return DraftFindings.refused(FINDINGS_NEED_THE_FEED);
         }
         return attemptsProvider.get().findingsOf(attempt.id())
@@ -708,6 +711,12 @@ public class SupervisorService {
             throw new IllegalArgumentException("No answer was given for turn " + number);
         }
         final Recorded attempt = stillUnder(live(change(id)));
+        // The reviewing model's reply is its own: a person who could change it could pass a candidate the
+        // reviewer failed, and one who may not read it would be shown only a note to save in its place
+        if (attempt.turns().stream()
+                .anyMatch(turn -> turn.number() == number && turn.kind() == QuestionKind.REVIEW)) {
+            throw new IllegalArgumentException(REVIEW_NOT_AMENDED);
+        }
         final String answeredBy = securityContextProvider.get().getUserIdentityForAudit();
         stageFactoryProvider.get().supervisorActions().amend(documentOf(attempt), id, number, request.getAnswer(),
                 answeredBy);
@@ -1151,25 +1160,28 @@ public class SupervisorService {
         return attempt;
     }
 
-    // Whether the user may view a feed's streams, as the stream store asks before it shows one: VIEW on the
-    // feed of that name. A feed that no longer exists, or a session that names none, is not viewable
-    /// The feed a session's records came from: its stream's, or for an improvement, which learns from no
-    /// stream, the feed its binding's records are kept on.
-    private String feedOf(final Recorded attempt) {
+    /// Whether the user may view every feed a session's records came from: its stream's, or for an
+    /// improvement, which learns from no stream, every feed its binding's records are kept on.
+    private boolean mayViewFeedsOf(final Recorded attempt) {
         final String feed = attempt.attempt().feed();
         if (!NullSafe.isBlankString(feed) || !attempt.attempt().isImprovement()) {
-            return feed;
+            return mayViewFeed(feed);
         }
-        return regressionSetProvider.get().feedOf(attempt.attempt().improving()).orElse(null);
+        return regressionSetProvider.get().feedsOf(attempt.attempt().improving())
+                .filter(feeds -> !feeds.isEmpty())
+                .map(feeds -> feeds.stream().allMatch(this::mayViewFeed))
+                .orElse(false);
     }
 
     /// Whether the user may read what was said about a session's records: by the checks, or by the reviewing
     /// model.
     private boolean mayReadWhatWasSaid(final Recorded attempt) {
         return securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)
-               && mayViewFeed(feedOf(attempt));
+               && mayViewFeedsOf(attempt);
     }
 
+    // Whether the user may view a feed's streams, as the stream store asks before it shows one: VIEW on the
+    // feed of that name. A feed that no longer exists, or a session that names none, is not viewable
     private boolean mayViewFeed(final String feed) {
         if (NullSafe.isBlankString(feed)) {
             return false;
