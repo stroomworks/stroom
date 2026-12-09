@@ -111,6 +111,25 @@ class TestFeedProgress {
     }
 
     @Test
+    void aReviewIsNoStepOfTheStrip() {
+        // The review is a check that must be cleared, not a step: its turns are recorded under no step, and the
+        // strip keeps the flow's own steps rather than taking the run for one of a flow since changed
+        final FeedProgress progress = FeedProgress.of(DIRECT, run(AttemptStatus.AWAITING_REVIEW, List.of(
+                turn(1, "chain", QuestionKind.CHAIN, StepOutcome.PASSED),
+                turn(2, "parser", QuestionKind.CONFIGURE, StepOutcome.PASSED),
+                turn(3, "transform", QuestionKind.CONFIGURE, StepOutcome.PASSED),
+                turn(4, null, QuestionKind.REVIEW, StepOutcome.REVIEW_FAILED),
+                turn(5, "transform", QuestionKind.CONFIGURE, StepOutcome.PASSED),
+                turn(6, null, QuestionKind.REVIEW, StepOutcome.PASSED))));
+        assertThat(progress.getItems()).containsExactly(
+                new Item("Choose the elements", State.DONE, 1, false),
+                new Item("Write the parser", State.DONE, 1, false),
+                new Item("Write the transform", State.DONE, 2, false),
+                new Item("Done", State.DONE, 0, true));
+        assertThat(progress.getNote()).isNull();
+    }
+
+    @Test
     void aRunThatHasAskedNothingIsAtNoStep() {
         final FeedProgress progress = FeedProgress.of(DIRECT, run(AttemptStatus.PARKED, List.of()));
         assertThat(progress.getItems()).extracting(Item::getState)

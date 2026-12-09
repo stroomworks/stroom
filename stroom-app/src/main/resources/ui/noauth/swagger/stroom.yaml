@@ -13135,6 +13135,7 @@ components:
           - PRESERVATION
           - FIDELITY
           - REGRESSION
+          - MODEL_REVIEW
         findings:
           type: array
           items:
@@ -13172,6 +13173,7 @@ components:
           - PRESERVATION
           - FIDELITY
           - REGRESSION
+          - MODEL_REVIEW
         failing:
           type: integer
           format: int32
@@ -13217,6 +13219,7 @@ components:
           - PRESERVATION
           - FIDELITY
           - REGRESSION
+          - MODEL_REVIEW
         parameters:
           $ref: "#/components/schemas/ScorerParameters"
         state:
@@ -17362,6 +17365,7 @@ components:
           - TARGET
           - CONFIGURE
           - ADMIT
+          - REVIEW
         kinds:
           type: integer
           format: int32
@@ -18801,6 +18805,9 @@ components:
         maxDeferralAgeMs:
           type: integer
           format: int64
+        maxReviewFailures:
+          type: integer
+          format: int32
         minRecordsToLearn:
           type: integer
           format: int32
@@ -23941,6 +23948,7 @@ components:
           - PRESERVATION
           - FIDELITY
           - REGRESSION
+          - MODEL_REVIEW
         gate:
           type: boolean
         met:
@@ -24579,6 +24587,7 @@ components:
           - TARGET
           - CONFIGURE
           - ADMIT
+          - REVIEW
         number:
           type: integer
           format: int32
@@ -24603,6 +24612,7 @@ components:
           - PERMITTED_SHORT
           - PRESERVATION_SHORT
           - FIDELITY_SHORT
+          - REVIEW_FAILED
         question:
           type: string
         score:
@@ -25600,6 +25610,7 @@ components:
           - PERMITTED_SHORT
           - PRESERVATION_SHORT
           - FIDELITY_SHORT
+          - REVIEW_FAILED
     TurnScore:
       type: object
       properties:
@@ -25622,6 +25633,7 @@ components:
           - PRESERVATION
           - FIDELITY
           - REGRESSION
+          - MODEL_REVIEW
         score:
           type: number
           format: double

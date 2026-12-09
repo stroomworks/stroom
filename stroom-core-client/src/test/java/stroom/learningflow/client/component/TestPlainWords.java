@@ -86,6 +86,7 @@ class TestPlainWords {
         expected.put(Check.PRESERVATION, "Keeps what the targets need");
         expected.put(Check.FIDELITY, "Matches the agreed targets");
         expected.put(Check.REGRESSION, "No worse on records it was accepted on");
+        expected.put(Check.MODEL_REVIEW, "Reviewed by a second model");
         assertThat(expected).containsOnlyKeys(Check.values());
         for (final Check check : Check.values()) {
             assertThat(PlainWords.checkName(check))

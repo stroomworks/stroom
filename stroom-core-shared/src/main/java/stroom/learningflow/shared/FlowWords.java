@@ -44,6 +44,8 @@ public final class FlowWords {
                 return "Agree the target events";
             case ADMIT:
                 return "Fallback: marked Unknowns";
+            case REVIEW:
+                return "Review the translation";
             default:
                 if (role == ConfigureRole.PARSER) {
                     return "Write the parser";
@@ -129,6 +131,8 @@ public final class FlowWords {
                 return "the records lose what the targets need";
             case FIDELITY_SHORT:
                 return "the events don't match the agreed targets";
+            case REVIEW_FAILED:
+                return "the reviewing model objects to the translation";
             default:
                 return outcome.getDisplayValue();
         }

@@ -128,7 +128,8 @@ public final class LearnFlow {
     }
 
     /// The built-in texts that may be loaded into a text: its own built-in first, then any other whose
-    /// variables are all allowed in it.
+    /// variables are all allowed in it. The review's texts tell a model it is reviewing a translation it did
+    /// not write, so they are offered only for the review's own texts, and the learner's never for them.
     ///
     /// @param slot The text being loaded into.
     /// @return The built-in texts it may be loaded from.
@@ -137,11 +138,17 @@ public final class LearnFlow {
         final List<Template> fits = new ArrayList<>();
         fits.add(slot);
         for (final Template other : Template.values()) {
-            if (other != slot && allowed.containsAll(Arrays.asList(other.getVariables()))) {
+            if (other != slot
+                && reviews(other) == reviews(slot)
+                && allowed.containsAll(Arrays.asList(other.getVariables()))) {
                 fits.add(other);
             }
         }
         return fits;
+    }
+
+    private static boolean reviews(final Template template) {
+        return template == Template.REVIEW_SYSTEM || template == Template.REVIEW;
     }
 
     /// @param template A question text.

@@ -63,6 +63,9 @@ public sealed interface Decision {
     record Drafted(Binding binding, double score, String reason) implements Decision {
 
         /// A draft that waits only because the document uses review promotion mode.
+        ///
+        /// @param binding The draft binding.
+        /// @param score   The candidate's score.
         public Drafted(final Binding binding, final double score) {
             this(binding, score, null);
         }

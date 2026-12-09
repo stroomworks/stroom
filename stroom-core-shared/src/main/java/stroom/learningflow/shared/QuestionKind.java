@@ -18,8 +18,9 @@ package stroom.learningflow.shared;
 
 import stroom.docref.HasDisplayValue;
 
-/// The kinds of question a learning flow's steps can ask. Each kind has its own expected reply format and its
-/// own way of judging a reply, both in server code, so adding a kind means writing new code.
+/// The kinds of question a learning session asks: those a learning flow's steps can ask, and the review of
+/// a finished candidate, which no step asks. Each kind has its own expected reply format and its own way of
+/// judging a reply, both in server code, so adding a kind means writing new code.
 public enum QuestionKind implements HasDisplayValue {
     /// Which elements make up the chain, in order: element type names joined by `->`, checked against the
     /// document's allowed elements.
@@ -37,7 +38,11 @@ public enum QuestionKind implements HasDisplayValue {
     /// [LearnedUnknown] marker. It is the only step that may ask for that output, and it is reached only by a
     /// transition from another step or by a person sending a parked session to it, never by the step above
     /// it passing.
-    ADMIT("Admit");
+    ADMIT("Admit"),
+    /// A model's review of a candidate that has cleared every other gate: whether it passes, with comments for
+    /// the person approving it, or fails, with objections for another round. It is asked by the session when
+    /// the review check is on, never by a step, so a flow may not hold a step of this kind.
+    REVIEW("Review");
 
     private final String displayValue;
 

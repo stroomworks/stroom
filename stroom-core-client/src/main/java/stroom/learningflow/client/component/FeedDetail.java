@@ -337,11 +337,23 @@ public class FeedDetail extends Component {
         this.judgeAgain.setVisible(wanted && judgeAgain);
     }
 
-    /// Folds *What the checks found* and empties it, for another run's translation.
+    /// Folds *What the checks found* and empties it, for another run's translation, or for the same run since
+    /// it has moved on.
     public void resetFindings() {
         findings.setOpen(false);
         findingsNote.setText("");
         findingsList.clear();
+        setJudgedAgainShown(false);
+    }
+
+    /// Says which the link under *What the checks found* offers: to judge the translation again by today's
+    /// checks, or, once it has been, to go back to what they said when it was learned.
+    ///
+    /// @param judgedAgain Whether what is shown, or being worked out, is the translation judged again.
+    public void setJudgedAgainShown(final boolean judgedAgain) {
+        judgeAgain.setText(judgedAgain
+                ? DraftReview.AS_LEARNED
+                : DraftReview.JUDGE_AGAIN);
     }
 
     /// Unfolds *What the checks found*, as when a person does. Its controller asks for what they said itself,
@@ -365,8 +377,10 @@ public class FeedDetail extends Component {
     /// Shows what each check said about the translation, what fell short first, or why it can't be shown:
     /// what they said when it was learned, or what they found when it was judged again just now.
     ///
-    /// @param found What the checks found, or why it can't be shown.
-    public void setFindings(final DraftFindings found) {
+    /// @param found         What the checks found, or why it can't be shown.
+    /// @param asLearnedNote What to say above what the checks said when the run judged it, e.g.
+    ///                      [DraftReview#AS_LEARNED_NOTE].
+    public void setFindings(final DraftFindings found, final String asLearnedNote) {
         findingsList.clear();
         if (found.getRefusal() != null) {
             findingsNote.setText(found.getRefusal());
@@ -377,12 +391,18 @@ public class FeedDetail extends Component {
                 ? DraftReview.NOTHING_FOUND
                 : found.isJudgedAgain()
                         ? DraftReview.FINDINGS_NOTE
-                        : DraftReview.AS_LEARNED_NOTE);
+                        : asLearnedNote);
         for (final CheckFinding finding : ordered) {
             final FlowPanel check = new FlowPanel();
             final Label heading = new Label(DraftReview.findingHeading(finding));
             heading.setStyleName("feed-detail__finding-heading");
             check.add(heading);
+            final String note = DraftReview.findingNote(finding);
+            if (note != null) {
+                final Label noted = new Label(note);
+                noted.setStyleName("feed-detail__note");
+                check.add(noted);
+            }
             final AriaPanel said = new AriaPanel();
             said.setRole("list");
             said.setAriaLabel(PlainWords.checkName(finding.getCheck()));

@@ -253,6 +253,23 @@ class TestLearningFlowStoreImpl {
     }
 
     @Test
+    void saveRefusesAMostReviewFailuresOutsideZeroToFive() {
+        final DocRef docRef = store.createDocument("syslog-ai");
+        assertThat(store.readDocument(docRef).getMaxReviewFailures()).isEqualTo(2);
+        for (final int refused : new int[]{-1, 6}) {
+            assertThatThrownBy(() -> store.writeDocument(store.readDocument(docRef).copy()
+                    .maxReviewFailures(refused)
+                    .build()))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("The most reviews a candidate may fail must be from 0 to 5.");
+        }
+        for (final int held : new int[]{0, 5}) {
+            store.writeDocument(store.readDocument(docRef).copy().maxReviewFailures(held).build());
+            assertThat(store.readDocument(docRef).getMaxReviewFailures()).isEqualTo(held);
+        }
+    }
+
+    @Test
     void remapDependenciesRewritesTheStoredDoc() {
         // Shows the function is reached through StoreImpl.remapDependencies, which is what import calls,
         // and not only that it works when called directly.

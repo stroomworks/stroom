@@ -22,8 +22,9 @@ import stroom.docref.HasDisplayValue;
 /// document (see [CheckSetting]), and each check that judges a step produces its own `<check>-short` outcome
 /// when a candidate falls short of it. Most are measured by a scorer. `WHOLENESS`, `PRESERVATION` and
 /// `FIDELITY` are judged by the learning conversation itself, and `REGRESSION` (the regression corpus) when a
-/// relearning or an improvement is promoted over an existing binding. `COMPILE` is always a gate. Adding a check
-/// means writing new code.
+/// relearning or an improvement is promoted over an existing binding. `MODEL_REVIEW` is judged by the session
+/// too, by a model reading a candidate that has cleared every other gate. `COMPILE` is always a gate. Adding a
+/// check means writing new code.
 public enum Check implements HasDisplayValue {
     COMPILE("compile", "Compile", true, 1.0, false),
     COVERAGE("coverage", "Input coverage", true, 0.9, false),
@@ -40,7 +41,11 @@ public enum Check implements HasDisplayValue {
     PERMITTED("permitted", "Uses only what it may", true, null, false),
     PRESERVATION("preservation", "Preservation", false, null, false),
     FIDELITY("fidelity", "Fidelity", false, null, false),
-    REGRESSION("regression", "Regression corpus", false, null, false);
+    REGRESSION("regression", "Regression corpus", false, null, false),
+    /// A model reads the records beside the events a candidate made of them, once the candidate has cleared
+    /// every other gate, and passes or fails it. It only passes or fails, and it judges a candidate, never a
+    /// served record.
+    MODEL_REVIEW("review", "Reviewed by a second model", false, null, false);
 
     private final String displayValue;
     /// The check's name as a message or a list shows it, e.g. "Input coverage".
@@ -74,7 +79,8 @@ public enum Check implements HasDisplayValue {
 
     /// @return Whether a scorer measures this check, so that it may take parameters and a scorer must be
     ///         installed for it. The rest (whole records, keeping what the targets need, matching the
-    ///         agreed targets, the regression corpus) are judged by the conversation or by promotion.
+    ///         agreed targets, the regression corpus, the model's review) are judged by the conversation or
+    ///         by the session.
     public boolean isScored() {
         return scored;
     }
@@ -97,20 +103,21 @@ public enum Check implements HasDisplayValue {
     }
 
     /// @return Whether this check judges a step of a flow, and so has an outcome a step's rule (transition)
-    ///         can name. The compile check has its own outcome, `compile-failed`, and the regression corpus
-    ///         judges promotion, not a step.
+    ///         can name. The compile check has its own outcome, `compile-failed`; the regression corpus
+    ///         judges promotion, and the model's review a whole candidate, not a step.
     public boolean isStepCheck() {
-        return this != COMPILE && this != REGRESSION;
+        return this != COMPILE && this != REGRESSION && this != MODEL_REVIEW;
     }
 
     /// The outcome a candidate has when this check falls short: the compile gate's is `COMPILE_FAILED`.
     ///
-    /// @return The outcome, or null for the regression corpus, which judges promotion, not a step.
+    /// @return The outcome, or null for the regression corpus and the model's review, which judge promotion
+    ///         and a whole candidate, not a step.
     public StepOutcome shortfall() {
         if (this == COMPILE) {
             return StepOutcome.COMPILE_FAILED;
         }
-        if (this == REGRESSION) {
+        if (this == REGRESSION || this == MODEL_REVIEW) {
             return null;
         }
         return StepOutcome.valueOf(name() + "_SHORT");

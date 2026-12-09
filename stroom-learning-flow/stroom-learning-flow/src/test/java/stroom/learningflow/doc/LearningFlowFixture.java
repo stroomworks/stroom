@@ -65,7 +65,8 @@ final class LearningFlowFixture {
             CheckSetting.of(Check.PERMITTED, CheckState.GATE),
             CheckSetting.of(Check.PRESERVATION, CheckState.GATE),
             CheckSetting.of(Check.FIDELITY, CheckState.GATE),
-            CheckSetting.of(Check.REGRESSION, CheckState.GATE));
+            CheckSetting.of(Check.REGRESSION, CheckState.GATE),
+            CheckSetting.of(Check.MODEL_REVIEW, CheckState.ADVICE));
 
     private LearningFlowFixture() {
     }

@@ -66,6 +66,15 @@ class TestCheckPreset {
     }
 
     @Test
+    void theModelsReviewIsOffInEveryPresetUntilItHasBeenMeasured() {
+        for (final CheckPreset preset : CheckPreset.values()) {
+            assertThat(CheckSettings.of(preset.settings(), Check.MODEL_REVIEW).getState())
+                    .describedAs(preset.name())
+                    .isEqualTo(CheckState.OFF);
+        }
+    }
+
+    @Test
     void everyPresetKeepsToTheRules() {
         for (final CheckPreset preset : CheckPreset.values()) {
             assertThat(CheckSettings.problems(preset.settings())).isEmpty();

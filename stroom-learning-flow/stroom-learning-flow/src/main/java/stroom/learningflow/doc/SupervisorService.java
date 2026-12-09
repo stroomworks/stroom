@@ -18,6 +18,7 @@ package stroom.learningflow.doc;
 
 import stroom.docref.DocRef;
 import stroom.docstore.api.DocFinder;
+import stroom.feed.shared.FeedDoc;
 import stroom.learningflow.element.PipelineStreamHeld;
 import stroom.learningflow.element.PipelineZones;
 import stroom.learningflow.element.ResolvedZone;
@@ -30,6 +31,8 @@ import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.BacklogStream;
 import stroom.learningflow.shared.Binding;
+import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.DraftFindings;
 import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.GrantRequest;
@@ -131,6 +134,10 @@ public class SupervisorService {
     /// Why a person who may not view data is not shown what the checks found.
     static final String FINDINGS_NEED_VIEW_DATA =
             "What the checks found quotes the stream's own text, so it is shown only to someone who may view data.";
+    /// Why a person who may not view the feed the session learned from is not shown what the checks found.
+    static final String FINDINGS_NEED_THE_FEED =
+            "What the checks found quotes the stream's own text, so it is shown only to someone who may view the "
+            + "feed it came from.";
 
     private final Provider<Attempts> attemptsProvider;
     private final Provider<LearningFlowStore> storeProvider;
@@ -496,8 +503,9 @@ public class SupervisorService {
     /// fell short of. Advice never stops a translation being put to use, so this is where it is said. What
     /// the checks said is kept with the session when it is judged, so it is what the decision to write the
     /// translation rested on, including for a translation improved from the records it was accepted on, or
-    /// learned from a stream since deleted. Requires VIEW on its pipeline, and permission to view data, since
-    /// the findings quote the stream.
+    /// learned from a stream since deleted. Requires VIEW on its pipeline, permission to view data, and VIEW
+    /// on the feed of the stream it learned from, since the findings quote the stream: the same a person
+    /// needs to read the stream itself, which is what judging again ([#fetchFindingsJudgedAgain]) does.
     ///
     /// @param id The session's id.
     /// @return What each check said, or why it can't be shown.
@@ -505,6 +513,9 @@ public class SupervisorService {
         final Recorded attempt = read(id);
         if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
             return DraftFindings.refused(FINDINGS_NEED_VIEW_DATA);
+        }
+        if (!mayViewFeed(attempt.attempt().feed())) {
+            return DraftFindings.refused(FINDINGS_NEED_THE_FEED);
         }
         return attemptsProvider.get().findingsOf(attempt.id())
                 .map(DraftFindings::asLearned)
@@ -518,7 +529,8 @@ public class SupervisorService {
     /// Requires VIEW on its pipeline, and permission to view data, since the findings quote the stream.
     ///
     /// The findings are worked out again rather than stored, for the same reason as a session's prompts
-    /// ([#fetchPrompt]). Nothing is recorded.
+    /// ([#fetchPrompt]). Nothing is recorded. The model's review, if the session had one, is not asked
+    /// again: what it said then is kept beside them.
     ///
     /// @param id The session's id.
     /// @return What each check found, or why it can't be shown.
@@ -550,7 +562,13 @@ public class SupervisorService {
             streamHeldProvider.get().hold(inputId, attempt.attempt().learner());
             return stageFactoryProvider.get().create().rejudge(doc, binding.get(), input.get());
         });
-        return DraftFindings.judgedAgain(Findings.of(verdicts));
+        // A model's review is not a check that can be run again: asked again it may say something else. So
+        // the review the decision rested on is kept beside what today's checks find, as it was stored.
+        final List<CheckFinding> found = new ArrayList<>(Findings.of(verdicts));
+        attemptsProvider.get().findingsOf(attempt.id()).orElse(List.of()).stream()
+                .filter(finding -> finding.getCheck() == Check.MODEL_REVIEW)
+                .forEach(found::add);
+        return DraftFindings.judgedAgain(found);
     }
 
     // --------------------------------------------------------------------------------
@@ -1121,6 +1139,17 @@ public class SupervisorService {
                                             + "Learning Flow the pipeline names now");
         }
         return attempt;
+    }
+
+    // Whether the user may view a feed's streams, as the stream store asks before it shows one: VIEW on the
+    // feed of that name. A feed that no longer exists, or a session that names none, is not viewable
+    private boolean mayViewFeed(final String feed) {
+        if (NullSafe.isBlankString(feed)) {
+            return false;
+        }
+        final SecurityContext securityContext = securityContextProvider.get();
+        return docFinderProvider.get().findByName(FeedDoc.TYPE, feed).stream()
+                .anyMatch(docRef -> securityContext.hasDocumentPermission(docRef, DocumentPermission.VIEW));
     }
 
     /// Gets a session the user may view. A session they may not see and one that does not exist give the

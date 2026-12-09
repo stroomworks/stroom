@@ -278,10 +278,10 @@ public final class Sessions {
     // and on which events. What the checks said is kept beside the scores, apart from them, so that the
     // person approving the translation reads what was said about it when it was judged
     private void keepEvidence(final long attemptId, final StageRun run) {
-        if (!NullSafe.isEmptyCollection(run.verdicts())) {
-            final List<CheckFinding> findings = Findings.of(run.verdicts());
-            Bookkeeping.record(LOGGER, () -> attempts.evidence(attemptId, evidence(run.verdicts(), findings)));
-            Bookkeeping.record(LOGGER, () -> attempts.findings(attemptId, findings));
+        if (!NullSafe.isEmptyCollection(run.evidence())) {
+            final List<CheckFinding> findings = Findings.of(run.evidence());
+            Bookkeeping.record(LOGGER, () -> attempts.judged(attemptId, evidence(run.evidence(), findings),
+                    findings));
         }
     }
 

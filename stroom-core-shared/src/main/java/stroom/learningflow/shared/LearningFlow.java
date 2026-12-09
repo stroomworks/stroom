@@ -146,6 +146,10 @@ public class LearningFlow {
             if (count == 0 && kind == QuestionKind.CONFIGURE) {
                 problems.add(new FlowProblem(null, "The flow needs a step that writes the translation"));
             }
+            if (count > 0 && kind == QuestionKind.REVIEW) {
+                problems.add(new FlowProblem(null, "The review of a translation is not a step of the flow: it is "
+                                                   + "a check, turned on under the quality checks"));
+            }
         }
         final Map<String, FlowStep> ids = new HashMap<>();
         for (int i = 0; i < steps.size(); i++) {
@@ -188,6 +192,12 @@ public class LearningFlow {
                                                 + "chosen"));
             }
             for (final Transition transition : step.getTransitions()) {
+                if (transition.getOn() == StepOutcome.REVIEW_FAILED) {
+                    // Only the session's review of a finished translation has this outcome, never a step
+                    problems.add(new FlowProblem(i, FlowWords.capitalise(FlowWords.step(steps, i))
+                                                    + " has a rule for when " + FlowWords.condition(
+                            StepOutcome.REVIEW_FAILED) + ", which no step can find"));
+                }
                 if (transition.exits() || Transition.END.equals(transition.getGoTo())) {
                     continue;
                 }

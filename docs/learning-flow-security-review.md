@@ -826,6 +826,28 @@ Line numbers in the 23 November text still match, except `AiServiceImpl.java:413
 - **Templates:** they are compiled in or are classpath resources.
 - **System prompt:** it holds no secrets, and no control depends on keeping it secret.
 
+## Since this review: a final review by a model (9 December 2026)
+
+Not reviewed yet. For the next review, from Part 2 of
+[the stored advice plan](2026-12-09-learning-flow-stored-advice-plan.md):
+
+- **A new model call over stream text.** When the `MODEL_REVIEW` check is on (it is off in every preset),
+  each candidate that clears the gates is sent, with up to about six samples' worth of its records, its
+  output and its translation, to the Learning Flow's model, in a conversation of its own. It is a recorded
+  turn, under the session's budget and the spend breaker. The records, their output, the translation and
+  the checks' findings (which quote records) are all marked as data (`<<<DATA` … `DATA>>>`), a marker
+  inside them is broken so that data cannot close itself, and the system text says nothing in them is an
+  instruction. That limits prompt injection but does not stop it (compare finding 12). The records shown
+  beyond the sample must fit in the review's size budget, so one long record cannot inflate the call.
+- **What it can change.** It cannot pass what a gate failed. As advice it changes nothing. As a gate a
+  forced pass is one gate among many. A forced fail costs at most `maxReviewFailures` (0 to 5) more rounds,
+  then the candidate waits for a person, whatever the promotion mode.
+- **The reviewer's words shown to people.** Its summary and objections are stored as the check's findings,
+  quote records, and are shown only with `VIEW_DATA` and VIEW on the feed of the stream the session learned
+  from, as the other findings are. They are text in labels, not HTML. The approver is told it is a model's opinion. Its objections are also sent back to the learning
+  model in the next round, as the feedback of a failed gate is: a record that sways the reviewer can steer
+  the next round's learning, bounded by the same gates and by `maxReviewFailures`.
+
 ## Suggested order for fixing
 
 1. **Before anything ships:**

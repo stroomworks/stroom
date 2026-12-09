@@ -88,6 +88,12 @@ public final class LearningFlowEditorStories {
     // A new document with its own words for the system text, one of the texts every step shares
     private static final String OWN_SYSTEM_TEXT = LearningFlowFixtures.NEW_DOC.replace("\"flow\": {\"steps\": [",
             "\"flow\": {\"templates\": {\"SYSTEM\": \"Our own system text.\"}, \"steps\": [");
+    // [#LearningFlowFixtures.DOC] with a reviewing model as a gate, which may send a candidate back three times
+    private static final String REVIEW_GATED = LearningFlowFixtures.DOC.replace("\"checks\": [",
+            "\"maxReviewFailures\": 3, \"checks\": [{\"check\": \"MODEL_REVIEW\", \"state\": \"GATE\"}, ");
+    // The same, but with the review as advice, so the most it may fail counts for nothing
+    private static final String REVIEW_ADVICE = REVIEW_GATED.replace("\"MODEL_REVIEW\", \"state\": \"GATE\"",
+            "\"MODEL_REVIEW\", \"state\": \"ADVICE\"");
     private static final String FEED_FILTER = "Which pipelines to show";
     private static final String FEEDS_FILTERED = "Pipelines are being filtered; click to change or clear";
 
@@ -706,6 +712,27 @@ public final class LearningFlowEditorStories {
                     play.expect(play.getByLabelText("Records before a translation is trusted")).toBeVisible();
                     openStop(play, "Quality checks:");
                     play.expect(play.findByRole("grid", "Quality checks")).toBeVisible();
+                    DocEditors.expectNoProblems(play);
+                })
+                // How many reviews a candidate may fail is a quality setting that counts only while the review by
+                // a second model is a gate; otherwise it is shown but can't be changed.
+                .story("SetupMostReviewFailures", context -> render(context, false, REVIEW_GATED))
+                .withPlay(play -> {
+                    openStop(play, "Quality checks:");
+                    play.expect(play.findByRole("button", "Advanced options"))
+                            .toHaveAttribute("aria-expanded", "true");
+                    final Query most = play.getByLabelText("Most reviews a candidate may fail");
+                    play.expect(most).toBeEnabled();
+                    play.expect(most).toHaveValue("3");
+                    DocEditors.expectNoProblems(play);
+                })
+                .story("SetupMostReviewFailuresWhileNotAGate",
+                        context -> render(context, false, REVIEW_ADVICE))
+                .withPlay(play -> {
+                    openStop(play, "Quality checks:");
+                    play.expect(play.findByRole("button", "Advanced options"))
+                            .toHaveAttribute("aria-expanded", "true");
+                    play.expect(play.getByLabelText("Most reviews a candidate may fail")).toBeDisabled();
                     DocEditors.expectNoProblems(play);
                 })
                 // The question text every step shares, under Learning steps' Advanced options rather than with any

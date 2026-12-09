@@ -18,6 +18,7 @@ package stroom.learningflow.doc;
 
 import stroom.docref.DocRef;
 import stroom.docstore.api.DocFinder;
+import stroom.feed.shared.FeedDoc;
 import stroom.learningflow.element.LearnerDocuments;
 import stroom.learningflow.element.PipelineStreamHeld;
 import stroom.learningflow.element.PipelineZones;
@@ -25,11 +26,15 @@ import stroom.learningflow.element.StageFactory;
 import stroom.learningflow.fragment.FragmentParts;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.learning.TargetSchemas;
+import stroom.learningflow.scoring.Judgement;
+import stroom.learningflow.scoring.Score;
+import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckFinding;
+import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.DraftFindings;
 import stroom.learningflow.shared.DraftSummary;
@@ -63,6 +68,7 @@ import stroom.learningflow.stage.LearningPipelines;
 import stroom.learningflow.stage.Produced;
 import stroom.learningflow.stage.Promotion;
 import stroom.learningflow.stage.SpendBreaker;
+import stroom.learningflow.stage.Stage;
 import stroom.learningflow.state.InMemoryAttempts;
 import stroom.learningflow.state.InMemoryDeferrals;
 import stroom.learningflow.state.InMemoryDeletedPipelines;
@@ -75,7 +81,10 @@ import stroom.security.api.SecurityContext;
 import stroom.security.mock.MockSecurityContext;
 import stroom.security.shared.AppPermission;
 import stroom.security.shared.DocumentPermission;
+import stroom.util.pipeline.scope.PipelineScopeRunnable;
 import stroom.util.shared.PermissionException;
+import stroom.util.shared.Severity;
+import stroom.util.shared.StoredError;
 import stroom.xmlschema.shared.XmlSchemaDoc;
 
 import org.assertj.core.groups.Tuple;
@@ -125,6 +134,8 @@ class TestSupervisorService {
     private final InMemoryAttempts attempts = new InMemoryAttempts();
     // Describes learned fragments; a test says what a fragment is made of when it needs one
     private final FragmentParts fragmentParts = Mockito.mock(FragmentParts.class);
+    // Runs what it is given, as the pipeline scope a draft is judged again in
+    private final PipelineScopeRunnable pipelineScope = pipelineScope();
     // Holds the stream a draft is judged over; nothing is held unless a draft is judged
     private final PipelineStreamHeld streamHeld = Mockito.mock(PipelineStreamHeld.class);
     // The streams waiting on learners, and those each translation has translated
@@ -564,11 +575,11 @@ class TestSupervisorService {
         final List<CheckFinding> said = List.of(
                 new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0),
                 new CheckFinding(Check.COMPLETENESS, CheckState.GATE, true, List.of("2 records skipped"), 0));
-        attempts.findings(drafted, said);
+        attempts.judged(drafted, List.of(), said);
         final long improved = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", "F", "T", null,
                 "node-1", PromotionMode.REVIEW, Long.MAX_VALUE, null, "serving-1"), 0L).orElseThrow();
         attempts.closed(improved, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-2", 0.9, 0L);
-        attempts.findings(improved, said);
+        attempts.judged(improved, List.of(), said);
 
         assertThat(resource.fetchFindings(drafted)).isEqualTo(DraftFindings.asLearned(said));
         assertThat(resource.fetchFindings(improved).getChecks())
@@ -584,7 +595,7 @@ class TestSupervisorService {
     void whatTheChecksSaidIsRefusedWithTheReason() {
         final long drafted = attemptWithATurn();
         attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
-        attempts.findings(drafted, List.of(
+        attempts.judged(drafted, List.of(), List.of(
                 new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0)));
         final long none = attemptWithATurn();
         attempts.closed(none, AttemptStatus.ABANDONED, "Gave up", null, null, 0L);
@@ -598,6 +609,26 @@ class TestSupervisorService {
         assertThatThrownBy(() -> resource(grants(Map.of())).fetchFindings(drafted))
                 .describedAs("not to a stranger")
                 .isInstanceOf(PermissionException.class);
+    }
+
+    /// What the checks said quotes the stream, so it needs what reading the stream needs: VIEW on its feed,
+    /// besides VIEW on the pipeline and permission to view data.
+    @Test
+    void whatTheChecksSaidIsShownOnlyToSomeoneWhoMayViewTheFeed() {
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final List<CheckFinding> said = List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0));
+        attempts.judged(drafted, List.of(), said);
+        final Supplier<SecurityContext> pipelineOnly = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW))));
+        final Supplier<SecurityContext> pipelineAndFeed = withViewData(grants(Map.of(
+                pipeline(OURS), Set.of(DocumentPermission.VIEW),
+                feed("F"), Set.of(DocumentPermission.VIEW))));
+
+        assertThat(resource(pipelineOnly).fetchFindings(drafted).getRefusal())
+                .isEqualTo(SupervisorService.FINDINGS_NEED_THE_FEED);
+        assertThat(resource(pipelineAndFeed).fetchFindings(drafted)).isEqualTo(DraftFindings.asLearned(said));
     }
 
     /// Judging again quotes the stream, so it is refused without permission to view data, as a session's
@@ -629,6 +660,41 @@ class TestSupervisorService {
                 .describedAs("not to a stranger")
                 .isInstanceOf(PermissionException.class);
         Mockito.verifyNoInteractions(streamHeld);
+    }
+
+    /// A model's review is not asked again when a draft is judged again: what it said when the draft was
+    /// learned is kept beside what today's checks find.
+    @Test
+    void judgingAgainKeepsTheStoredReviewBesideTodaysChecks() {
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2"))
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final CheckFinding reviewed = new CheckFinding(Check.MODEL_REVIEW, CheckState.ADVICE, true,
+                List.of("Reads well."), 0);
+        attempts.judged(drafted, List.of(), List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0),
+                reviewed));
+        Mockito.when(inputs.byId(1L)).thenReturn(Optional.of(new Input(1L, "F", "T", Map.of(), "text", null)));
+        Mockito.when(store.readDocument(new DocRef(LearningFlowDoc.TYPE, "doc-1")))
+                .thenReturn(LearningFlowDoc.builder().uuid("doc-1").build());
+        final Stage stage = Mockito.mock(Stage.class);
+        Mockito.when(stageFactory.create()).thenReturn(stage);
+        // Today the times advice is met and says nothing
+        Mockito.when(stage.rejudge(Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(List.of(Verdict.of(
+                List.of(new Judgement(CheckSetting.of(Check.TIMES, CheckState.ADVICE),
+                        new Score(Check.TIMES, 1.0, List.of(new StoredError(Severity.INFO, null, null,
+                                "All times are plausible.")), Set.of()))))));
+
+        final DraftFindings found = resource.fetchFindingsJudgedAgain(drafted);
+
+        assertThat(found.isJudgedAgain()).isTrue();
+        assertThat(found.getChecks()).extracting(CheckFinding::getCheck)
+                .containsExactly(Check.TIMES, Check.MODEL_REVIEW);
+        assertThat(found.getChecks().get(1)).isEqualTo(reviewed);
     }
 
     /// Judging again is offered for the translation a run put to use as well as for a draft. It is judged
@@ -817,6 +883,13 @@ class TestSupervisorService {
     }
 
     // Opens an attempt for our learner, on stream 1, with one answered turn
+    private static PipelineScopeRunnable pipelineScope() {
+        final PipelineScopeRunnable scope = Mockito.mock(PipelineScopeRunnable.class);
+        Mockito.when(scope.scopeResult(Mockito.any())).thenAnswer(invocation ->
+                invocation.<Supplier<?>>getArgument(0).get());
+        return scope;
+    }
+
     private long attemptWithATurn() {
         final long id = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", "F", "T", 1L, "node-1",
                 PromotionMode.AUTOMATIC, Long.MAX_VALUE), 0L).orElseThrow();
@@ -847,12 +920,15 @@ class TestSupervisorService {
         Mockito.when(pipelines.documentOf(learner(GONE))).thenReturn(Optional.of("doc-1"));
         final DocFinder docFinder = Mockito.mock(DocFinder.class);
         Mockito.when(docFinder.decorate(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
+        // Every feed a session names exists, as a document of its own name
+        Mockito.when(docFinder.findByName(Mockito.eq(FeedDoc.TYPE), Mockito.anyString())).thenAnswer(invocation ->
+                List.of(feed(invocation.getArgument(1))));
         Mockito.when(stageFactory.breaker()).thenAnswer(invocation -> new SpendBreaker(spend, 0L, 0));
         return new SupervisorService(
                 () -> attemptsUsed,
                 () -> store,
                 () -> stageFactory,
-                () -> null,
+                () -> pipelineScope,
                 securityContext::get,
                 () -> guidance,
                 () -> deferrals,
@@ -884,11 +960,22 @@ class TestSupervisorService {
         return () -> context;
     }
 
+    // The same user, who may also view data
+    private static Supplier<SecurityContext> withViewData(final Supplier<SecurityContext> user) {
+        final SecurityContext context = user.get();
+        Mockito.when(context.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(true);
+        return () -> context;
+    }
+
     // Matches a collection holding exactly these, in any order
     private static ArgumentMatcher<Collection<String>> sameAs(final Set<String> expected) {
         return actual -> actual != null
                          && actual.size() == expected.size()
                          && Set.copyOf(actual).equals(expected);
+    }
+
+    private static DocRef feed(final String name) {
+        return new DocRef(FeedDoc.TYPE, "feed-" + name, name);
     }
 
     private static DocRef pipeline(final LearnerRef ref) {

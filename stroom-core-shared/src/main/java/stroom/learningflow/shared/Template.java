@@ -38,6 +38,15 @@ public enum Template implements HasDisplayValue {
             "input", "split", "targets", "previous", "feedback"),
     ADMISSION("Admission question", "headers", "elementType", "documentType", "rules", "input", "split",
             "targets", "previous", "feedback", "marker", "admitted"),
+    /// What the model reviewing a finished translation is told it is doing, in place of the system text, so
+    /// that it reads the translation fresh rather than as the one who wrote it. `instructions` is the
+    /// document's own instructions, as in the system text.
+    REVIEW_SYSTEM("Review system text", "instructions"),
+    /// The review of a finished translation: the records beside the events made of each (`records`), the
+    /// translation as it was written (`translation`, in `language`), what the checks said of it
+    /// (`findings`), what was wrong with the last reply (`feedback`), and the element one record becomes
+    /// (`targetRecord`).
+    REVIEW("Review question", "records", "language", "translation", "findings", "feedback", "targetRecord"),
     SPLIT_RULES("Split rules"),
     EXTRACTION_RULES("Extraction rules"),
     /// The target schema is a setting on the Learning Flow document, so its namespace, `xsi:schemaLocation`,

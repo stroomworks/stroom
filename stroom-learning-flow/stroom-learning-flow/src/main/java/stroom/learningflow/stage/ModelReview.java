@@ -1,0 +1,374 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.stage;
+
+import stroom.learningflow.learning.Advisor;
+import stroom.learningflow.learning.Exchange;
+import stroom.learningflow.learning.LearnedStep;
+import stroom.learningflow.learning.Outcome.Learned;
+import stroom.learningflow.learning.Question.Review;
+import stroom.learningflow.learning.Question.Shown;
+import stroom.learningflow.learning.RecordedAdvisor.AwaitingAnswer;
+import stroom.learningflow.learning.RecordedAdvisor.ReplayDiverged;
+import stroom.learningflow.learning.ReviewReply;
+import stroom.learningflow.learning.ReviewReply.Objection;
+import stroom.learningflow.learning.ReviewReply.Read;
+import stroom.learningflow.learning.TargetChecks;
+import stroom.learningflow.mapping.EmbeddedMapping;
+import stroom.learningflow.scoring.Judgement;
+import stroom.learningflow.scoring.OutputRecords;
+import stroom.learningflow.scoring.Score;
+import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckSetting;
+import stroom.learningflow.shared.LearningFlowDoc;
+import stroom.learningflow.shared.RecordBoundary;
+import stroom.learningflow.shared.StepOutcome;
+import stroom.learningflow.shared.TurnScore;
+import stroom.learningflow.stage.Guidance.Given;
+import stroom.util.logging.LambdaLogger;
+import stroom.util.logging.LambdaLoggerFactory;
+import stroom.util.logging.LogUtil;
+import stroom.util.shared.ElementId;
+import stroom.util.shared.Severity;
+import stroom.util.shared.StoredError;
+
+import dev.langchain4j.exception.LangChain4jException;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.IntFunction;
+
+/// A model's review of a candidate that has cleared every other gate (the `MODEL_REVIEW` check): it reads
+/// the records beside the events the candidate made of them, with the translation and what the checks said,
+/// and passes or fails the candidate.
+///
+/// The question is built from the candidate ([#question]) and asked in a conversation of its own, so that
+/// the reviewer reads none of the learning that wrote the candidate. It is asked through the session's own
+/// advisor and recorded as a turn, so that a resumed session replays the review rather than asking again,
+/// and its tokens count against the session's budget. A reply that cannot be read is asked again once with
+/// what was wrong; after that, as after a model that cannot be asked, the review could not be done.
+///
+/// What it found becomes a [Judgement] of the check, so that from then on it is one check among the rest:
+/// its pass or fail is kept with the session's evidence, and what it said is among the findings the person
+/// approving the candidate reads.
+final class ModelReview {
+
+    private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(ModelReview.class);
+
+    /// The most records outside the sample shown, one of each kind the sample did not hold.
+    static final int MOST_BEYOND_SAMPLE = 10;
+    /// The most characters of the translation shown.
+    static final int LONGEST_TRANSLATION = 40_000;
+    /// How many times the sample's size the records and events shown may take together.
+    static final int SAMPLES_SHOWN = 6;
+
+    private static final ElementId REVIEW = new ElementId("Review");
+    private static final int TRIES = 2;
+
+    private ModelReview() {
+    }
+
+    /// Builds the review of a candidate: every record of the sample it was learned from that fits, then up to
+    /// [#MOST_BEYOND_SAMPLE] records of the stream outside the sample, one of each kind the sample did not
+    /// hold, each with what the candidate made of it; the translation as it was written; and what the checks
+    /// said, as the person approving it will read it.
+    ///
+    /// @param doc     The Learning Flow document.
+    /// @param learned The candidate.
+    /// @param judged  How it was judged over the whole stream.
+    /// @param input   The stream it was learned from.
+    /// @param review  Which review of the session this is, counting from 1.
+    /// @return The question.
+    static Review question(final LearningFlowDoc doc,
+                           final Learned learned,
+                           final Judged judged,
+                           final Input input,
+                           final int review) {
+        final RecordBoundary boundary = Learning.boundary(learned);
+        final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
+        final int sample = Corpus.records(learned.chain(), boundary,
+                LearningPrefix.learningPrefix(input.data(), doc)).size();
+        final List<String> cut = Corpus.records(learned.chain(), boundary, input.data());
+        // Where only the stream's start is in memory its last record may be cut short there, and is not shown
+        final List<String> records = input.complete() || cut.isEmpty()
+                ? cut
+                : cut.subList(0, cut.size() - 1);
+        final List<Shown> shown = chosen(records, sample, (long) SAMPLES_SHOWN * doc.getSampleSizeLimit(),
+                i -> shown(transforms, boundary, records.get(i), i + 1, i < sample));
+        final String written = transforms.isEmpty()
+                ? learned.chain().isEmpty()
+                        ? ""
+                        : learned.chain().get(0).configuration()
+                : transforms.get(transforms.size() - 1).configuration();
+        final Optional<String> mapping = written == null || EmbeddedMapping.editedByHand(written)
+                ? Optional.empty()
+                : EmbeddedMapping.json(written);
+        final String translation = mapping.orElse(written == null
+                ? ""
+                : written);
+        return new Review(review, shown, mapping.isPresent()
+                ? "a mapping, which Stroom compiles into a stylesheet"
+                : transforms.isEmpty()
+                        ? "a parser's configuration"
+                        : "an XSLT stylesheet",
+                translation.length() <= LONGEST_TRANSLATION
+                        ? translation
+                        : translation.substring(0, LONGEST_TRANSLATION) + "\n(cut after " + LONGEST_TRANSLATION
+                          + " of " + translation.length() + " characters)",
+                Findings.of(judged.verdicts()), List.of());
+    }
+
+    /// Chooses the records a review shows: every record of the sample while the budget lasts, and at least
+    /// one; then up to [#MOST_BEYOND_SAMPLE] records outside the sample, one of each kind the sample did not
+    /// hold, each only where it and what was made of it fit in what is left of the budget, so that one long
+    /// record of a new kind cannot make the review as long as it likes.
+    ///
+    /// @param records The stream's records, in order, the sample's first.
+    /// @param sample  How many of them the sample holds.
+    /// @param budget  The most characters the records and what was made of them may take together.
+    /// @param show    Shows the record at an index, with what the candidate made of it.
+    /// @return The records shown.
+    static List<Shown> chosen(final List<String> records,
+                              final int sample,
+                              final long budget,
+                              final IntFunction<Shown> show) {
+        final List<Shown> shown = new ArrayList<>();
+        final Set<String> kinds = new HashSet<>();
+        long used = 0;
+        for (int i = 0; i < Math.min(sample, records.size()); i++) {
+            kinds.add(TargetChecks.kindOf(records.get(i)));
+            if (used < budget || shown.isEmpty()) {
+                final Shown one = show.apply(i);
+                used += size(one);
+                shown.add(one);
+            }
+        }
+        int beyond = 0;
+        for (int i = sample; i < records.size() && beyond < MOST_BEYOND_SAMPLE && used < budget; i++) {
+            final String record = records.get(i);
+            // A record too long to fit is not run through the candidate at all
+            if (record.length() < budget - used && kinds.add(TargetChecks.kindOf(record))) {
+                final Shown one = show.apply(i);
+                if (used + size(one) <= budget) {
+                    used += size(one);
+                    shown.add(one);
+                    beyond++;
+                }
+            }
+        }
+        return shown;
+    }
+
+    /// Asks the review and judges the candidate by it. Each asking is recorded as a turn of the session under
+    /// the number of the review, and under no step, since the review is a check rather than a step. A reply
+    /// that cannot be read is asked again once.
+    ///
+    /// @param setting  The Learning Flow's setting of the check.
+    /// @param question The review.
+    /// @param advisor  The session's advisor, which renews its claim while the model is asked.
+    /// @param guidance The guidance people have left for the learner.
+    /// @param recorder Records the turns.
+    /// @return What the review found.
+    static Reviewed ask(final CheckSetting setting,
+                        final Review question,
+                        final Advisor advisor,
+                        final List<Given> guidance,
+                        final Sessions.Recorder recorder) {
+        final Map<Integer, Integer> events = new LinkedHashMap<>();
+        question.records().forEach(shown -> events.put(shown.number(), shown.events()));
+        recorder.walkBegins();
+        Review asked = question;
+        String problem = null;
+        for (int turn = 1; turn <= TRIES; turn++) {
+            recorder.heartbeat();
+            final String reply;
+            try {
+                reply = advisor.ask(List.of(), asked, guidance);
+            } catch (final AwaitingAnswer awaiting) {
+                // The session stops here, as it does at any question nothing present can answer
+                throw new AwaitingAnswer(asked, null, question.review(), turn);
+            } catch (final ReplayDiverged diverged) {
+                throw diverged;
+            } catch (final RuntimeException e) {
+                // A model that cannot be asked does not throw away a candidate that cleared every other gate.
+                // Anything else, such as the job being stopped or a fault in building the question, ends the
+                // session as it would at any other turn
+                if (Thread.currentThread().isInterrupted() || !fromModel(e)) {
+                    throw e;
+                }
+                LOGGER.warn(() -> LogUtil.message("The review of candidate {} could not be asked: {}",
+                        question.review(), e.getMessage()));
+                return couldNot(setting, "the model could not be asked: " + e.getMessage());
+            }
+            final Read read = ReviewReply.read(reply, events);
+            final Exchange exchange = new Exchange(asked, reply, null, question.review(), outcomeOf(read),
+                    scoreOf(read, setting), advisor.carried(guidance));
+            recorder.turn(turn, exchange);
+            if (read.reply() != null) {
+                return reviewed(setting, read.reply());
+            }
+            problem = read.problem();
+            asked = question.again(List.of(new StoredError(Severity.ERROR, null, REVIEW, problem)));
+        }
+        return couldNot(setting, "its reply could not be read twice: " + problem);
+    }
+
+    /// The review of a candidate that could not be done: the session's budget was spent before it could be
+    /// asked, the model could not be asked, or its reply could not be read. As advice it says so; as a gate
+    /// it fails, and the session sends the candidate to a person rather than putting it to use unread.
+    ///
+    /// @param setting The Learning Flow's setting of the check.
+    /// @param why     Why it could not be done.
+    /// @return The review.
+    static Reviewed couldNot(final CheckSetting setting, final String why) {
+        final String said = "The review could not be done: " + why + ".";
+        return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, 0.0, List.of(
+                new StoredError(setting.isGate()
+                        ? Severity.ERROR
+                        : Severity.WARNING, null, REVIEW, said)))), null, why);
+    }
+
+    /// What a review that was read said, as the check's judgement: a pass, unless the reply failed the
+    /// candidate with a blocking objection that was kept. The summary is kept as information, each blocking
+    /// objection as an error and each other as a warning, with a note of any objection left out.
+    ///
+    /// @param setting The Learning Flow's setting of the check.
+    /// @param reply   The reply, as it was read.
+    /// @return The review.
+    static Reviewed reviewed(final CheckSetting setting, final ReviewReply reply) {
+        final List<StoredError> said = new ArrayList<>();
+        if (!reply.summary().isEmpty()) {
+            said.add(new StoredError(Severity.INFO, null, REVIEW, reply.summary()));
+        }
+        for (final Objection objection : reply.objections()) {
+            said.add(new StoredError(objection.blocking()
+                    ? Severity.ERROR
+                    : Severity.WARNING, null, REVIEW, objection.line()));
+        }
+        if (reply.dropped() > 0) {
+            said.add(new StoredError(Severity.WARNING, null, REVIEW, reply.dropped() + (reply.dropped() == 1
+                    ? " objection was"
+                    : " objections were") + " left out: it named a record or an event that was not shown, "
+                    + "had no category, or said nothing."));
+        }
+        return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, reply.fails()
+                ? 0.0
+                : 1.0, said)), reply, null);
+    }
+
+    /// Whether a failure came from the model or the way to it, rather than from Stroom: a langchain4j failure,
+    /// such as a refusal, a time-out or an error from the provider, or a failure to reach it. The causes are
+    /// searched, since a client wraps what it throws.
+    ///
+    /// @param failure What was thrown.
+    /// @return True if it came from the model.
+    static boolean fromModel(final Throwable failure) {
+        Throwable cause = failure;
+        while (cause != null) {
+            if (cause instanceof LangChain4jException || cause instanceof IOException
+                || cause instanceof UncheckedIOException) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                return false;
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    private static Shown shown(final List<LearnedStep> transforms,
+                               final RecordBoundary boundary,
+                               final String record,
+                               final int number,
+                               final boolean inSample) {
+        final String output = Corpus.outputFor(transforms, record, boundary);
+        final int events = OutputRecords.parse(output).map(parsed -> parsed.records().size()).orElse(0);
+        return new Shown(number, record, output, events, inSample);
+    }
+
+    private static long size(final Shown shown) {
+        return shown.record().length() + (shown.output() == null
+                ? 0
+                : shown.output().length());
+    }
+
+    private static StepOutcome outcomeOf(final Read read) {
+        if (read.reply() == null) {
+            return StepOutcome.REFUSED;
+        }
+        return read.reply().fails()
+                ? StepOutcome.REVIEW_FAILED
+                : StepOutcome.PASSED;
+    }
+
+    private static TurnScore scoreOf(final Read read, final CheckSetting setting) {
+        if (read.reply() == null) {
+            return null;
+        }
+        return new TurnScore(Check.MODEL_REVIEW, read.reply().fails()
+                ? 0.0
+                : 1.0, setting.getPassingValue());
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// What a review found.
+    ///
+    /// @param judgement The check's judgement of the candidate.
+    /// @param reply     The model's reply, where it could be read; otherwise null.
+    /// @param couldNot  Why the review could not be done, where it could not; otherwise null.
+    record Reviewed(Judgement judgement, ReviewReply reply, String couldNot) {
+
+        /// @return Whether the review is a gate and the candidate failed it, with a blocking objection kept.
+        boolean objects() {
+            return judgement.setting().isGate() && reply != null && reply.fails();
+        }
+
+        /// @return Whether the review is a gate and could not be done.
+        boolean unread() {
+            return judgement.setting().isGate() && couldNot != null;
+        }
+
+        /// What the next round opens with, after a gate failed it: the reviewer's blocking objections.
+        ///
+        /// @param learning What the session is doing, e.g. "Learning" or "Relearning".
+        /// @param round    The number of the next round.
+        /// @return The opening.
+        List<StoredError> opening(final String learning, final int round) {
+            final List<StoredError> opening = new ArrayList<>();
+            opening.add(new StoredError(Severity.ERROR, null, REVIEW, learning + ", round " + round + ": a "
+                    + "reviewing model objected to the candidate. Its objections follow; correct what they say is "
+                    + "wrong, and keep what is right"));
+            for (final Objection objection : reply == null
+                    ? List.<Objection>of()
+                    : reply.blocking()) {
+                opening.add(new StoredError(Severity.ERROR, null, REVIEW, objection.line()));
+            }
+            return opening;
+        }
+    }
+}

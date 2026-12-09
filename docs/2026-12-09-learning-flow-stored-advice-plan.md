@@ -210,6 +210,26 @@ three of them new: `ChecksFoundJudgedAgain`, `ChecksFoundNoted`, and `ChecksFoun
 swagger files are regenerated. Not run: the full build, `gwtCompile` beyond the workbench's own compile,
 and the Docker images.
 
+Fixed after a review of Part 1 (9 December 2026):
+
+- **A relearning's findings** were the serving translation's, not the candidate's (fixed with Part 2: see
+  "A fix on the way" there).
+- **The feed's permission.** The stored findings needed VIEW on the pipeline and permission to view data,
+  but not VIEW on the stream's feed, which reading the stream itself needs (`MetaServiceImpl.getMeta`), and
+  so judging again. `fetchFindings` now also needs VIEW on the feed the session learned from, found by name.
+- **Findings read again when a run moves on.** The client kept a run's findings for as long as the same run
+  was shown, so a parked run that resumed and was drafted showed the parked candidate's. They are now read
+  again when the run's status changes. After *Judge it again*, the same link offers "Show what the checks
+  said when it was learned".
+- **Whose judgement.** A run that wrote no translation, such as one that parked and later kept the
+  translation in use, shows its stored findings as "about the last candidate this run judged", not "when
+  this translation was learned".
+- **One write.** The scores and what the checks said are written together in one transaction
+  (`Attempts.judged`), so the scores never say the checks said something that was not kept.
+- **Minor.** A finding cut at 400 characters no longer splits a character that is two chars in Java, and two
+  javadoc slips are fixed. Left as they are: the client still reads why a draft waits from the decision
+  line, and judging again is still a `GET`.
+
 # Part 2. A final review by a model
 
 ## The aim
@@ -241,7 +261,7 @@ budget were not handled. This design answers each:
 | The objection then | The answer here |
 |---|---|
 | Warnings are everywhere, so a turn on any advice runs on nearly every candidate | The review fails only on objections the model marks as blocking, each tied to a record and an event that exist. Advice alone never sends a candidate back |
-| "Keep the better" picks the wrong candidate | Nothing is compared. A candidate the review fails is learned again from, carried as other rounds carry it. When reviews run out, the last candidate that cleared the gates goes to a person |
+| "Keep the better" picks the wrong candidate | Nothing is compared. A candidate the review fails is learned again from, carried as other rounds carry it. When reviews run out, the last candidate that cleared the gates goes to a person. The review is a gate that must be cleared, so a candidate it failed has not cleared the gates: a later round that ends without one ends as any session whose candidate falls short, and the candidate the review failed is not brought back |
 | Parking leads nowhere | Running out of reviews never parks: it writes a draft that waits for a person, with the objections and the reason |
 | Replay and budget | The review is a recorded turn, replayed on resume like any other, and its tokens count against the session's budget and the spend breaker |
 
@@ -256,7 +276,7 @@ added to the candidate's verdicts, so from then on Part 1 handles it with no spe
 |---|---|---|
 | Passed or failed | `CheckResult` in `learning_flow_attempt.evidence`, a line in **How it was judged** | Existing evidence |
 | How many things it said | `CheckResult.said` | Part 1, stage 1 |
-| The approver's comments and the objections | Its `CheckFinding` in `learning_flow_attempt.findings`, shown first in **Before you approve** | Part 1, stages 1 to 3 |
+| The approver's comments and the objections | Its `CheckFinding` in the findings table (`learning_flow_attempt_findings`), shown first in **Before you approve** | Part 1, stages 1 to 3 |
 | Who may read them | `VIEW_DATA`, since they quote records | Part 1, stage 2 |
 | Why a draft waits, when reviews run out | `Decision.Drafted.reason` | Part 1, stage 1 |
 | Deleting them | `AttemptsDao.prune`, with the row | Existing |
@@ -488,12 +508,82 @@ Stage 7 is a measuring run, not code.
 - **Stream text at rest**, as Part 1: the objections quote records, are stored with the session's findings,
   and are shown only with `VIEW_DATA`.
 
+## Part 2 as built (9 December 2026)
+
+Part 1 is committed (`91f5de7eb3`). Part 2's stages 6a to 6e and 8 are built, uncommitted, on
+`ai_translations_server_mapping_language`. Stage 7, measuring it on the LF18N feeds, is not started: it needs
+the live models.
+
+Where it differs from the plan above:
+
+- **An unscored check.** `Check.MODEL_REVIEW` (its word is `review`, "Reviewed by a second model") passes or
+  fails, so it has no threshold, is not a step check (`isStepCheck`, `shortfall()` null) and is never run
+  by `Scorecard`. It is judged in `ModelReview` and added to the candidate's verdicts by
+  `Judged.withReview`, which keeps the score and the records that fell short as they were. On screen its
+  line says "passed" or "not passed" rather than a percentage.
+- **Not a step, and refused as one.** The review is a gate that must be cleared, not a step.
+  `QuestionKind.REVIEW` and `StepOutcome.REVIEW_FAILED` exist for the recorded turn, which is recorded under
+  no step id, so the run's progress strip shows only the flow's steps; `LearningFlow.check()` refuses a
+  flow with a `REVIEW` step or a rule on `REVIEW_FAILED`. Its two templates, `REVIEW_SYSTEM` and `REVIEW`
+  (templates `VERSION` 25), are not offered for editing in the steps' UI, and `LearnFlow.suitable` never
+  offers them to load into the learner's texts, nor the learner's into theirs.
+- **What the reviewer is shown.** The records of the sample, within six times the sample size limit and at
+  least one, then up to ten records beyond the sample, one for each new kind of record (`TargetChecks.kindOf`),
+  each only where it and its events fit in what is left of that budget. Each record and its events, the
+  translation and what the checks said are inside `<<<DATA` and `DATA>>>` lines, and a marker inside any of
+  them is broken with a space (`QuestionText.data`), so data cannot close itself. The translation is the mapping, where
+  one is embedded and not edited by hand, otherwise the transform's stylesheet (or the parser's
+  configuration). The checks' advice is `Findings.of(verdicts)`, without the review itself.
+- **Its reply.** `ReviewReply.read` takes the first JSON object in the reply. An objection is dropped, and
+  counted, if it names a record not shown, an event outside it, an unknown category, or says nothing. A
+  "fail" with no blocking objection kept is a pass. At most 20 objections of 300 characters each are kept.
+  A reply that can't be read is asked again once with what was wrong.
+- **The loops.** `learnAndBind` and `relearnUnderClaim` each run their own loop; `improveUnderClaim` and
+  `reviseUnderClaim` share a new `reviewing(...)`. So a revision of a draft is reviewed too, which the plan
+  did not say. All four share the session's `MOST_ROUNDS` with the unseen-records rounds.
+- **What `maxReviewFailures` counts.** With N, N failed reviews each open another round, and the next
+  failure sends the candidate to a person: "the reviewing model still objected after N+1 reviews; read its
+  objections before you approve it". With 0 the first failure goes to a person. A review that can't be done
+  (the model could not be asked, or its reply could not be read twice) sends it to a person as a gate, with
+  the reason, and only warns as advice. "Could not be asked" means a failure from the model or the way to
+  it (a langchain4j exception or an I/O failure among the causes); anything else, or a stopped job, ends the
+  session as any other turn's failure would.
+- **The budget before a review (MR8)** is checked as `Conversation` checks it, and is skipped while a turn
+  is replayed. A scripted session can't reach it, as its clock is fixed and its token check is the same
+  condition the step before it passed, so it is covered by `TestModelReview` at unit level.
+- **A fix on the way: a relearning's evidence.** A relearning stored, as its draft's evidence and findings,
+  the verdicts of the translation in use that served the stream, not the candidate's. `StageRun` now carries
+  `evidence`, set by `judging(...)` to the candidate's verdicts, and `Sessions.keepEvidence` keeps that.
+- **Judging again** (SA4) runs today's checks and adds the stored `MODEL_REVIEW` finding after them, as it
+  was; the model is not asked again.
+- **On screen.** What the reviewing model said comes first in *What the checks found*, headed "What the
+  reviewing model said: it passed the translation, as advice" (or "objected to … as a gate"), with the note
+  that it is a model's opinion, not a check of the data. The fold opens by itself wherever the review said
+  something. The question before approving ends "The reviewing model passed it, with 2 comments." or "The
+  reviewing model did not pass it: read what it said first.", and the review is not named again among the
+  gates or advice it fell short of. A review turn shows in a run's history as "Review the translation".
+- **The setting.** "Most reviews a candidate may fail", 0 to 5, default 2, under the quality checks'
+  Advanced options; it can be changed only while the review is a gate. The store refuses other values.
+- **The presets.** The review is off in Lenient, Standard and Strict (MR1).
+
+Checked: the Learning Flow module's tests (1,131 and the new `TestSupervisorService` test), with
+`TestModelReview`, `TestReviewReply`, the review in `TestQuestionText` and `TestScenario72AModelReviewsTheTranslation`
+(ten scripted sessions: advice passing with comments, advice failing, a gate failing then passing, reviews
+used up to a draft, none to fail, a reply that can't be read, the model not asked, a fault that is not the
+model's, a review replayed on resume, and a relearning reviewed); the shared module's `TestLearningFlow`, `TestCheckPreset` and
+`TestLearningFlowDoc`; the client's Learning Flow tests; checkstyle on every changed module; and the workbench
+stories with the leak check for `App/Editors/PipelineAiTranslation` (`ChecksFoundReviewed`,
+`ReviewStillObjected`) and `App/Editors/LearningFlowEditor` (`SetupMostReviewFailures`,
+`SetupMostReviewFailuresWhileNotAGate`). The demo content pack, the swagger files and the changelog are
+updated. Not run: the full build, `gwtCompile` beyond the workbench's own compile, the Docker images, and
+stage 7.
+
 # How the two parts fit
 
 | Part 2 needs | Part 1 provides |
 |---|---|
 | The checks' advice, as the reviewer reads it | `Findings.of(verdicts)`, the same list that is stored and shown, cut by the same per-line cap |
-| Somewhere to keep the review's words | The `findings` column, as the `MODEL_REVIEW` check's `CheckFinding` |
+| Somewhere to keep the review's words | The findings table, as the `MODEL_REVIEW` check's `CheckFinding` |
 | A count the approver sees without `VIEW_DATA` | `CheckResult.said` |
 | A reason a draft waits | `Decision.Drafted.reason` |
 | A place on screen, and its permission | **Before you approve**, its ordering and its `VIEW_DATA` refusal |

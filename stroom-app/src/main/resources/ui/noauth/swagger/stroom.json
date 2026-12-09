@@ -18633,7 +18633,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION", "MODEL_REVIEW" ]
           },
           "findings" : {
             "type" : "array",
@@ -18659,7 +18659,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION", "MODEL_REVIEW" ]
           },
           "failing" : {
             "type" : "integer",
@@ -18695,7 +18695,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION", "MODEL_REVIEW" ]
           },
           "parameters" : {
             "$ref" : "#/components/schemas/ScorerParameters"
@@ -23890,7 +23890,7 @@
           },
           "kind" : {
             "type" : "string",
-            "enum" : [ "CHAIN", "SPLIT", "TARGET", "CONFIGURE", "ADMIT" ]
+            "enum" : [ "CHAIN", "SPLIT", "TARGET", "CONFIGURE", "ADMIT", "REVIEW" ]
           },
           "kinds" : {
             "type" : "integer",
@@ -25755,6 +25755,10 @@
           "maxDeferralAgeMs" : {
             "type" : "integer",
             "format" : "int64"
+          },
+          "maxReviewFailures" : {
+            "type" : "integer",
+            "format" : "int32"
           },
           "minRecordsToLearn" : {
             "type" : "integer",
@@ -32285,7 +32289,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION", "MODEL_REVIEW" ]
           },
           "gate" : {
             "type" : "boolean"
@@ -33066,7 +33070,7 @@
           },
           "kind" : {
             "type" : "string",
-            "enum" : [ "CHAIN", "SPLIT", "TARGET", "CONFIGURE", "ADMIT" ]
+            "enum" : [ "CHAIN", "SPLIT", "TARGET", "CONFIGURE", "ADMIT", "REVIEW" ]
           },
           "number" : {
             "type" : "integer",
@@ -33074,7 +33078,7 @@
           },
           "outcome" : {
             "type" : "string",
-            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "UNSEEN_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT" ]
+            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "UNSEEN_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT", "REVIEW_FAILED" ]
           },
           "question" : {
             "type" : "string"
@@ -34362,7 +34366,7 @@
           },
           "on" : {
             "type" : "string",
-            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "UNSEEN_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT" ]
+            "enum" : [ "PASSED", "REFUSED", "COMPILE_FAILED", "RUN_FAILED", "COVERAGE_SHORT", "COMPLETENESS_SHORT", "YIELD_SHORT", "WHOLENESS_SHORT", "CONFORMANCE_SHORT", "QUALITY_SHORT", "RULES_SHORT", "TIMES_SHORT", "LITERALS_SHORT", "MARKERS_SHORT", "UNSEEN_SHORT", "PERMITTED_SHORT", "PRESERVATION_SHORT", "FIDELITY_SHORT", "REVIEW_FAILED" ]
           }
         }
       },
@@ -34371,7 +34375,7 @@
         "properties" : {
           "check" : {
             "type" : "string",
-            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+            "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION", "MODEL_REVIEW" ]
           },
           "score" : {
             "type" : "number",

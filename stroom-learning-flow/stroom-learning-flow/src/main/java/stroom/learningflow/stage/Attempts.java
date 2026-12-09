@@ -172,22 +172,18 @@ public interface Attempts {
     /// @param reviewedBy Who approved or rejected the draft.
     void decided(String docUuid, String bindingUuid, AttemptStatus status, String decision, String reviewedBy);
 
-    /// Records how the candidate a session learned scored on each check that ran: for a person deciding
-    /// whether to approve it, and for one finding out why a session that stopped, given up or parked, did
-    /// so. Only numbers are kept, because what a check said about a record may quote the stream's data.
+    /// Records how the candidate a session learned was judged: for a person deciding whether to approve it,
+    /// and for one finding out why a session that stopped, given up or parked, did so. Both are written
+    /// together or not at all, since the scores say how much the checks said and the person is then told
+    /// to read it. A later judgement of the same session replaces both.
     ///
     /// @param attemptId The session's id.
-    /// @param evidence  One result per check.
-    void evidence(long attemptId, List<CheckResult> evidence);
-
-    /// Records what each check said about the candidate a session learned, when it was judged, for the person
-    /// deciding whether to approve it. It is kept apart from the session's other records because it can quote
-    /// the stream's records, so it is read only by [#findingsOf], for someone who may view data, and deleted
-    /// with the session. A later judgement of the same session replaces it.
-    ///
-    /// @param attemptId The session's id.
-    /// @param findings  One finding per check that ran.
-    void findings(long attemptId, List<CheckFinding> findings);
+    /// @param evidence  How it scored on each check that ran. Only numbers are kept here, because what a
+    ///                  check said about a record may quote the stream's data.
+    /// @param findings  What each check said, one finding per check that ran. It is kept apart from the
+    ///                  session's other records because it can quote the stream's records, so it is read only
+    ///                  by [#findingsOf], for someone who may view data, and deleted with the session.
+    void judged(long attemptId, List<CheckResult> evidence, List<CheckFinding> findings);
 
     /// Reads what each check said about the candidate a session learned, when it was judged.
     ///

@@ -72,7 +72,7 @@ public final class PromptCapture implements Advisor {
             final List<Given> carried = standing.stream()
                     .filter(given -> ids.contains(given.id()))
                     .collect(Collectors.toList());
-            prompts.put(answered.number(), words.system() + Guidance.asSaid(carried) + "\n\n" + rendered);
+            prompts.put(answered.number(), words.system(question) + Guidance.asSaid(carried) + "\n\n" + rendered);
             if (carried.size() < ids.size()) {
                 withdrawn.put(answered.number(), ids.size() - carried.size());
             }

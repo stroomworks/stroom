@@ -103,6 +103,30 @@ class TestLearningFlow {
         assertThat(Check.ofShortfall(StepOutcome.PASSED)).isNull();
     }
 
+    @Test
+    void theReviewIsACheckNotAStep() {
+        final LearningFlow withAReviewStep = flowOf(List.of(
+                FlowStep.of(QuestionKind.CHAIN),
+                FlowStep.of(QuestionKind.REVIEW),
+                FlowStep.of(QuestionKind.CONFIGURE)));
+        assertThat(withAReviewStep.problems())
+                .contains("The review of a translation is not a step of the flow: it is a check, turned on under "
+                          + "the quality checks");
+
+        final LearningFlow onAReviewFailing = flowOf(List.of(
+                FlowStep.of(QuestionKind.CHAIN),
+                new FlowStep(null, QuestionKind.CONFIGURE, null, null, null, null,
+                        List.of(new Transition(StepOutcome.REVIEW_FAILED, Transition.END)))));
+        assertThat(onAReviewFailing.problems()).singleElement().asString()
+                .endsWith("has a rule for when the reviewing model objects to the translation, which no step can "
+                          + "find");
+
+        assertThat(Check.MODEL_REVIEW.isStepCheck()).isFalse();
+        assertThat(Check.MODEL_REVIEW.shortfall()).isNull();
+        assertThat(Check.ofShortfall(StepOutcome.REVIEW_FAILED)).isNull();
+        assertThat(Check.MODEL_REVIEW.hasThreshold()).describedAs("it passes or fails").isFalse();
+    }
+
     // A flow whose second step has a rule firing on the conformance check falling short
     private static LearningFlow ruleOnConformanceShort() {
         return flowOf(List.of(

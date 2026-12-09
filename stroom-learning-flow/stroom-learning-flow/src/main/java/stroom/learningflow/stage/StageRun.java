@@ -47,6 +47,9 @@ import java.util.List;
 ///                    of its own, so that a candidate's errors are fed back to the model rather than shown
 ///                    to the operator; but errors from the run that is actually served must be reported,
 ///                    and these are they. Empty if nothing ran or nothing is served.
+/// @param evidence    How the session's candidate was judged, kept with the session for the person deciding
+///                    on it: the same as `verdicts`, except where the stream was served by another
+///                    translation than the candidate, as a relearning's is by the translation in use.
 public record StageRun(LearningFlowDoc doc,
                        Decision decision,
                        Learner learner,
@@ -55,7 +58,41 @@ public record StageRun(LearningFlowDoc doc,
                        List<Verdict> verdicts,
                        List<Exchange> transcript,
                        EventList events,
-                       List<StoredError> diagnostics) {
+                       List<StoredError> diagnostics,
+                       List<Verdict> evidence) {
+
+    /// A run whose evidence is the verdicts on what it served.
+    ///
+    /// @param doc         The document the stage ran under.
+    /// @param decision    What was decided.
+    /// @param learner     The learner the stream was processed for.
+    /// @param produced    The binding and snapshot that produced the output; null when there is no output.
+    /// @param output      What the fragment produced over the whole stream; null where nothing was.
+    /// @param verdicts    The scorecard's verdicts on the fragment over the whole stream.
+    /// @param transcript  Every exchange with the model, oldest first.
+    /// @param events      The output as events, or null.
+    /// @param diagnostics What the fragment's elements reported while producing the output.
+    public StageRun(final LearningFlowDoc doc,
+                    final Decision decision,
+                    final Learner learner,
+                    final Produced produced,
+                    final String output,
+                    final List<Verdict> verdicts,
+                    final List<Exchange> transcript,
+                    final EventList events,
+                    final List<StoredError> diagnostics) {
+        this(doc, decision, learner, produced, output, verdicts, transcript, events, diagnostics, verdicts);
+    }
+
+    /// This run, with how the session's candidate was judged kept as its evidence, where the stream was served
+    /// by another translation.
+    ///
+    /// @param candidate The verdicts on the candidate.
+    /// @return The run.
+    StageRun judging(final List<Verdict> candidate) {
+        return new StageRun(doc, decision, learner, produced, output, verdicts, transcript, events, diagnostics,
+                candidate);
+    }
 
     /// Creates a run that was refused before anything was decided; the stream gets a sentinel (an error)
     /// with the reason.

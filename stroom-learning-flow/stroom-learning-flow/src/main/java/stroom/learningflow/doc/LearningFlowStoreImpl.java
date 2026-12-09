@@ -126,7 +126,8 @@ public class LearningFlowStoreImpl
     /// Validates a document before it is saved, including on import, so that a fault is reported with a
     /// clear message at save time rather than found when the first stream arrives. The flow must be one
     /// that can be run, and the check settings must be valid (the compile and permitted checks must be
-    /// gates, and every threshold must be between 0 and 1). Moving to automatic promotion needs an extra
+    /// gates, and every threshold must be between 0 and 1), and the most reviews a candidate may fail must be
+    /// from 0 to 5. Moving to automatic promotion needs an extra
     /// permission (see [#refuseUnpermittedAutomatic]). The document is stamped with the version of the
     /// built-in question text it was saved against.
     @Override
@@ -140,6 +141,11 @@ public class LearningFlowStoreImpl
         final List<String> checkProblems = CheckSettings.problems(document.getChecks());
         if (!checkProblems.isEmpty()) {
             throw new IllegalArgumentException("The checks cannot be held: " + String.join(" ", checkProblems));
+        }
+        if (document.getMaxReviewFailures() < 0
+            || document.getMaxReviewFailures() > LearningFlowDoc.MOST_REVIEW_FAILURES) {
+            throw new IllegalArgumentException("The most reviews a candidate may fail must be from 0 to "
+                                               + LearningFlowDoc.MOST_REVIEW_FAILURES + ".");
         }
         refuseUnpermittedAutomatic(document);
         return super.writeDocument(document.copy()

@@ -80,6 +80,17 @@ class TestLearnFlow {
     }
 
     @Test
+    void theReviewsTextsAreOfferedOnlyForTheReview() {
+        // The review's system text uses only a variable the learner's system text has, but it tells the model
+        // it is reviewing a translation it did not write
+        assertThat(LearnFlow.suitable(Template.SYSTEM)).doesNotContain(Template.REVIEW_SYSTEM, Template.REVIEW);
+        assertThat(LearnFlow.suitable(Template.CONFIGURATION))
+                .doesNotContain(Template.REVIEW_SYSTEM, Template.REVIEW);
+        assertThat(LearnFlow.suitable(Template.REVIEW_SYSTEM))
+                .containsExactly(Template.REVIEW_SYSTEM);
+    }
+
+    @Test
     void variablesTitle() {
         assertThat(LearnFlow.variablesTitle(Template.SPLIT_RULES)).isEqualTo("Variables: none");
         assertThat(LearnFlow.variablesTitle(Template.SYSTEM))

@@ -143,6 +143,12 @@
                             <v:ValueSpinner ui:field="heldOutFraction" addStyleNames="value-spinner--narrow"
                                             minValue="0" maxValue="100"/>
                         </form:FormGroup>
+                        <form:FormGroup identity="learningFlowMaxReviewFailures"
+                                        label="Most reviews a candidate may fail"
+                                        helpText="While the review by a second model is a gate, how many times it may send a session back for another round. After that the translation waits for a person, with what the model objected to. Set the review to Gate to change this.">
+                            <v:ValueSpinner ui:field="maxReviewFailures" addStyleNames="value-spinner--narrow"
+                                            minValue="0" maxValue="5"/>
+                        </form:FormGroup>
                     </g:FlowPanel>
                 </s:Disclosure>
             </c:AriaPanel>

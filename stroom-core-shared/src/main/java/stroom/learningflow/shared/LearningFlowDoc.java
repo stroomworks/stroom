@@ -75,6 +75,7 @@ import java.util.Objects;
         "heldOutFraction",
         "minRecordsToLearn",
         "regressionCap",
+        "maxReviewFailures",
         "checks",
 })
 @JsonInclude(Include.NON_NULL)
@@ -112,6 +113,9 @@ public class LearningFlowDoc extends AbstractDoc {
     static final double DEFAULT_HELD_OUT_FRACTION = 0.2;
     static final int DEFAULT_MIN_RECORDS_TO_LEARN = 10;
     static final int DEFAULT_REGRESSION_CAP = 100;
+    static final int DEFAULT_MAX_REVIEW_FAILURES = 2;
+    /// The most reviews a Learning Flow may let fail one candidate before a person decides.
+    public static final int MOST_REVIEW_FAILURES = 5;
 
     @JsonProperty
     private final String description;
@@ -187,6 +191,12 @@ public class LearningFlowDoc extends AbstractDoc {
     /// The most previously accepted records kept per binding in its regression corpus.
     @JsonProperty
     private final int regressionCap;
+    /// How many times the model's review, as a gate, may fail a session's candidates and send it round
+    /// again. Once they are used up, the last candidate becomes a draft for a person, with the review's
+    /// objections. Zero sends the first fail straight to a person. It does nothing unless the review is a
+    /// gate, since advice never sends a candidate back.
+    @JsonProperty
+    private final int maxReviewFailures;
     /// Every check, each Off, Advice or Gate, with any check not named at its default; a new document has
     /// the defaults.
     @JsonProperty
@@ -220,6 +230,7 @@ public class LearningFlowDoc extends AbstractDoc {
             @JsonProperty("heldOutFraction") final Double heldOutFraction,
             @JsonProperty("minRecordsToLearn") final Integer minRecordsToLearn,
             @JsonProperty("regressionCap") final Integer regressionCap,
+            @JsonProperty("maxReviewFailures") final Integer maxReviewFailures,
             @JsonProperty("checks") final List<CheckSetting> checks) {
         super(TYPE, uuid, name, version, createTimeMs, updateTimeMs, createUser, updateUser);
         this.description = description;
@@ -243,6 +254,7 @@ public class LearningFlowDoc extends AbstractDoc {
         this.heldOutFraction = Objects.requireNonNullElse(heldOutFraction, DEFAULT_HELD_OUT_FRACTION);
         this.minRecordsToLearn = Objects.requireNonNullElse(minRecordsToLearn, DEFAULT_MIN_RECORDS_TO_LEARN);
         this.regressionCap = Objects.requireNonNullElse(regressionCap, DEFAULT_REGRESSION_CAP);
+        this.maxReviewFailures = Objects.requireNonNullElse(maxReviewFailures, DEFAULT_MAX_REVIEW_FAILURES);
         this.checks = CheckSettings.complete(checks);
     }
 
@@ -350,6 +362,12 @@ public class LearningFlowDoc extends AbstractDoc {
         return regressionCap;
     }
 
+    /// @return How many times the model's review, as a gate, may fail a session's candidates before the
+    ///         last becomes a draft for a person.
+    public int getMaxReviewFailures() {
+        return maxReviewFailures;
+    }
+
     /// @return One setting for every check, in the order of [Check].
     public List<CheckSetting> getChecks() {
         return checks;
@@ -380,6 +398,7 @@ public class LearningFlowDoc extends AbstractDoc {
                Double.compare(heldOutFraction, that.heldOutFraction) == 0 &&
                minRecordsToLearn == that.minRecordsToLearn &&
                regressionCap == that.regressionCap &&
+               maxReviewFailures == that.maxReviewFailures &&
                Objects.equals(description, that.description) &&
                learningMode == that.learningMode &&
                Objects.equals(flow, that.flow) &&
@@ -417,6 +436,7 @@ public class LearningFlowDoc extends AbstractDoc {
                 heldOutFraction,
                 minRecordsToLearn,
                 regressionCap,
+                maxReviewFailures,
                 checks);
     }
 
@@ -440,6 +460,7 @@ public class LearningFlowDoc extends AbstractDoc {
                ", heldOutFraction=" + heldOutFraction +
                ", minRecordsToLearn=" + minRecordsToLearn +
                ", regressionCap=" + regressionCap +
+               ", maxReviewFailures=" + maxReviewFailures +
                ", checks=" + checks +
                '}';
     }
@@ -477,6 +498,7 @@ public class LearningFlowDoc extends AbstractDoc {
         private double heldOutFraction = DEFAULT_HELD_OUT_FRACTION;
         private int minRecordsToLearn = DEFAULT_MIN_RECORDS_TO_LEARN;
         private int regressionCap = DEFAULT_REGRESSION_CAP;
+        private int maxReviewFailures = DEFAULT_MAX_REVIEW_FAILURES;
         private List<CheckSetting> checks;
 
         private Builder() {
@@ -503,6 +525,7 @@ public class LearningFlowDoc extends AbstractDoc {
             this.heldOutFraction = doc.heldOutFraction;
             this.minRecordsToLearn = doc.minRecordsToLearn;
             this.regressionCap = doc.regressionCap;
+            this.maxReviewFailures = doc.maxReviewFailures;
             this.checks = doc.checks;
         }
 
@@ -624,6 +647,14 @@ public class LearningFlowDoc extends AbstractDoc {
             return self();
         }
 
+        /// @param maxReviewFailures How many times the model's review, as a gate, may fail a session's
+        ///                          candidates before the last becomes a draft for a person.
+        /// @return This builder.
+        public Builder maxReviewFailures(final int maxReviewFailures) {
+            this.maxReviewFailures = maxReviewFailures;
+            return self();
+        }
+
         /// @param checks The document's checks; any not named have their defaults.
         /// @return This builder.
         public Builder checks(final List<CheckSetting> checks) {
@@ -664,6 +695,7 @@ public class LearningFlowDoc extends AbstractDoc {
                     heldOutFraction,
                     minRecordsToLearn,
                     regressionCap,
+                    maxReviewFailures,
                     checks);
         }
     }

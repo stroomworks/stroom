@@ -41,7 +41,10 @@ public enum StepOutcome implements HasDisplayValue {
     UNSEEN_SHORT("unseen-short"),
     PERMITTED_SHORT("permitted-short"),
     PRESERVATION_SHORT("preservation-short"),
-    FIDELITY_SHORT("fidelity-short");
+    FIDELITY_SHORT("fidelity-short"),
+    /// A model's review of a finished candidate objected to it. Only the session's review turn has it: no
+    /// step raises it, so no step's rule can name it.
+    REVIEW_FAILED("review-failed");
 
     private final String displayValue;
 

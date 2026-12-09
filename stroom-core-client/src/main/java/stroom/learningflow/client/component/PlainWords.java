@@ -64,6 +64,8 @@ public final class PlainWords {
                 return "agreeing the target events";
             case ADMIT:
                 return "writing the fallback";
+            case REVIEW:
+                return "reviewing the translation";
             default:
                 if (role == ConfigureRole.PARSER) {
                     return "writing the parser";
@@ -120,6 +122,8 @@ public final class PlainWords {
                 return "Lost what the targets need";
             case FIDELITY_SHORT:
                 return "Doesn't match the agreed targets";
+            case REVIEW_FAILED:
+                return "The reviewing model objected";
             default:
                 return outcome.getDisplayValue();
         }
@@ -166,6 +170,8 @@ public final class PlainWords {
                 return "Uses only what it may";
             case REGRESSION:
                 return "No worse on records it was accepted on";
+            case MODEL_REVIEW:
+                return "Reviewed by a second model";
             default:
                 return check.getName();
         }
@@ -211,6 +217,8 @@ public final class PlainWords {
                 return "Matching the agreed targets";
             case REGRESSION:
                 return "The regression corpus";
+            case MODEL_REVIEW:
+                return "The model's review";
             case MARKERS:
                 return "Handling values the sample did not hold";
             case UNSEEN:

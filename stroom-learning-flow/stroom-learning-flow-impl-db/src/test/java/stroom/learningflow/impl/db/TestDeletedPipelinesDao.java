@@ -161,7 +161,7 @@ class TestDeletedPipelinesDao {
         attempts.turn(attemptId, new Turn(1, "chain", 1, QuestionKind.CHAIN, "Which chain?", "DSParser",
                 "model", null, List.of()));
         flaggedRecords.flag(attemptId, List.of(new FlaggedRecord(7, "<records/>", "<Events/>")));
-        attempts.findings(attemptId, List.of(
+        attempts.judged(attemptId, List.of(), List.of(
                 new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 7 is dated 1970"), 0)));
         attempts.closed(attemptId, AttemptStatus.PROMOTED, "Promoted.", bindingUuid, 0.95, 10L);
         outputs.emitted(7L, learner.pipelineUuid(), new Produced(DOC, bindingUuid, fragment, null, 0.95));

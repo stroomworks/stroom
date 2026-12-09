@@ -19,6 +19,7 @@ package stroom.learningflow.scenario;
 import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.Question.Chain;
 import stroom.learningflow.learning.Question.Configuration;
+import stroom.learningflow.learning.Question.Review;
 import stroom.learningflow.learning.Question.Split;
 import stroom.learningflow.learning.Question.TargetFor;
 import stroom.util.shared.StoredError;
@@ -49,6 +50,15 @@ public final class QuestionMatcher {
 
     public static QuestionMatcher target() {
         return new QuestionMatcher("target question", q -> q instanceof TargetFor);
+    }
+
+    /// Matches a model's review of a finished candidate.
+    ///
+    /// @param review Which review of the session it is, counting from 1.
+    /// @return The matcher.
+    public static QuestionMatcher review(final int review) {
+        return new QuestionMatcher("review " + review,
+                q -> q instanceof final Review r && r.review() == review);
     }
 
     public QuestionMatcher forRecord(final String record) {
@@ -122,6 +132,7 @@ public final class QuestionMatcher {
             case Split s -> s.sample().headers();
             case TargetFor t -> t.sample().headers();
             case Configuration c -> c.sample().headers();
+            case Review ignored -> java.util.Map.of();
         };
     }
 }

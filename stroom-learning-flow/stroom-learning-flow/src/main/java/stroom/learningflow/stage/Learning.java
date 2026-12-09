@@ -53,6 +53,7 @@ import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.LearnedUnknown;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
@@ -66,6 +67,7 @@ import stroom.learningflow.stage.Decision.Kept;
 import stroom.learningflow.stage.Decision.Parked;
 import stroom.learningflow.stage.Decision.Promoted;
 import stroom.learningflow.stage.Decision.Rebound;
+import stroom.learningflow.stage.ModelReview.Reviewed;
 import stroom.learningflow.stage.RegressionSet.Accepted;
 import stroom.learningflow.stage.Sessions.Recorder;
 import stroom.learningflow.transformation.AiXsltAllowList;
@@ -92,6 +94,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import javax.xml.parsers.ParserConfigurationException;
 
@@ -501,13 +504,6 @@ public final class Learning {
         if (outcome instanceof final Abandoned abandoned) {
             return kept(doc, learner, incumbent, "No candidate: " + abandoned.reason(), outcome.transcript());
         }
-        final Learned learned = (Learned) outcome;
-        final Judged candidate = Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)),
-                scorecard);
-        if (!candidate.clearsGates()) {
-            return kept(doc, learner, incumbent, "Candidate failed " + candidate.failedGates(),
-                    learned.transcript());
-        }
         // Every accepted record is checked, because an improvement has no stream to be better on, so the
         // records the binding was accepted on are all the evidence there is. They are only checked if the
         // regression check is a gate, and against the same bar a served record is held to.
@@ -515,19 +511,13 @@ public final class Learning {
                 ? accepted
                 : List.of();
         final Scorecard bar = judging.recordBar(doc);
-        for (int i = 0; i < held.size(); i++) {
-            final Accepted record = held.get(i);
-            final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
-            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, record.record(), boundary(learned)),
-                    bar);
-            final Optional<String> shortfall = Corpus.shortfall(record, onRecord.verdicts(),
-                    Corpus.outputFor(transforms, record.record(), boundary(learned)));
-            if (shortfall.isPresent()) {
-                return kept(doc, learner, incumbent, "Candidate " + shortfall.get() + " — "
-                                                   + Corpus.name(i + 1, held.size(), record),
-                        learned.transcript());
-            }
+        final Reviewing reviewing = reviewing(doc, learner, input, scorecard, (Learned) outcome,
+                (learned, candidate) -> shortOf(learned, candidate, held, bar), List.of(), "Improving", recorder);
+        if (reviewing.kept() != null) {
+            return kept(doc, learner, incumbent, reviewing.kept(), reviewing.transcript());
         }
+        final Learned learned = reviewing.learned();
+        final Judged candidate = reviewing.candidate();
         // The corpus was the stream, so the records the model was shown of it were learned for again. Each
         // goes into the corpus with what the candidate now makes of it, and the cap drops the oldest.
         final List<Accepted> entries = Corpus.entries(learned.chain(), boundary(learned),
@@ -543,10 +533,10 @@ public final class Learning {
         final Binding draft = promotion.writeDraft(doc, learner, fragment, candidate.score(), boundary(learned));
         regressionSet.accept(doc.getUuid(), draft.getUuid(), corpusFeed, null, entries,
                 doc.getRegressionCap());
-        if (!approvesItself(doc)) {
+        if (reviewing.waits() != null || !approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, candidate.score()), learner, null, candidate.output(),
-                    candidate.verdicts(), learned.transcript(), null, List.of());
+            return new StageRun(doc, new Drafted(draft, candidate.score(), reviewing.waits()), learner, null,
+                    candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
         }
         final Binding rebound = promotion.promote(doc, learner, draft);
         return new StageRun(doc, new Rebound(incumbent, rebound, candidate.score()), learner,
@@ -639,13 +629,6 @@ public final class Learning {
         if (outcome instanceof final Abandoned abandoned) {
             return kept(doc, learner, revised, "No candidate: " + abandoned.reason(), outcome.transcript());
         }
-        final Learned learned = (Learned) outcome;
-        final Judged candidate = Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)),
-                scorecard);
-        if (!candidate.clearsGates()) {
-            return kept(doc, learner, revised, "Candidate failed " + candidate.failedGates(),
-                    learned.transcript());
-        }
         // Held to the records the revised translation was accepted on, and to those of the translation in
         // use where a draft is revised, as a relearning is: a revision must not break what already worked.
         final List<Accepted> corpus = new ArrayList<>();
@@ -656,19 +639,13 @@ public final class Learning {
                     .ifPresent(serving -> corpus.addAll(regressionSet.accepted(serving.getUuid())));
         }
         final Scorecard bar = judging.recordBar(doc);
-        final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
-        for (int i = 0; i < corpus.size(); i++) {
-            final Accepted accepted = corpus.get(i);
-            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, accepted.record(),
-                    boundary(learned)), bar);
-            final Optional<String> shortfall = Corpus.shortfall(accepted, onRecord.verdicts(),
-                    Corpus.outputFor(transforms, accepted.record(), boundary(learned)));
-            if (shortfall.isPresent()) {
-                return kept(doc, learner, revised, "Candidate " + shortfall.get() + " — "
-                                                  + Corpus.name(i + 1, corpus.size(), accepted),
-                        learned.transcript());
-            }
+        final Reviewing reviewing = reviewing(doc, learner, input, scorecard, (Learned) outcome,
+                (learned, candidate) -> shortOf(learned, candidate, corpus, bar), flagged, "Revising", recorder);
+        if (reviewing.kept() != null) {
+            return kept(doc, learner, revised, reviewing.kept(), reviewing.transcript());
         }
+        final Learned learned = reviewing.learned();
+        final Judged candidate = reviewing.candidate();
         final Optional<String> awaiting = states.draftAwaiting(learner);
         if (revised.isDraft()
                 ? !awaiting.filter(revised.getUuid()::equals).isPresent()
@@ -691,23 +668,115 @@ public final class Learning {
             regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), entries,
                     doc.getRegressionCap());
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, candidate.score()), learner, null, candidate.output(),
-                    candidate.verdicts(), learned.transcript(), null, List.of());
+            return new StageRun(doc, new Drafted(draft, candidate.score(), reviewing.waits()), learner, null,
+                    candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
         }
         // A translation in use is revised as it is improved: it goes on serving until the draft is approved.
         states.reset(learner);
         final Binding draft = promotion.writeDraft(doc, learner, fragment, candidate.score(), boundary(learned));
         regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), entries,
                 doc.getRegressionCap());
-        if (!approvesItself(doc)) {
+        if (reviewing.waits() != null || !approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, candidate.score()), learner, null, candidate.output(),
-                    candidate.verdicts(), learned.transcript(), null, List.of());
+            return new StageRun(doc, new Drafted(draft, candidate.score(), reviewing.waits()), learner, null,
+                    candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
         }
         final Binding rebound = promotion.promote(doc, learner, draft);
         return new StageRun(doc, new Rebound(revised, rebound, candidate.score()), learner,
                 new Produced(doc.getUuid(), rebound.getUuid(), fragment, boundary(learned), candidate.score()),
                 candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
+    }
+
+    /// Judges an improvement's or a revision's candidate over its stream and holds it to its corpus, then,
+    /// where it clears both, has a model review it, where the Learning Flow has the review on. Where the
+    /// review is a gate and objects, the candidate is learned again with the objections, and the new one is
+    /// judged, held and reviewed in turn, until the Learning Flow's most reviews a candidate may fail are
+    /// used up, when the last waits for a person.
+    ///
+    /// @param doc       The Learning Flow document.
+    /// @param learner   The learner.
+    /// @param input     The stream, or the corpus as a stream.
+    /// @param scorecard The checks.
+    /// @param first     The session's first candidate.
+    /// @param shortOf   Why a candidate falls short of its stream or corpus, if it does.
+    /// @param flagged   The records a person marked as translated wrongly, for a revision; otherwise empty.
+    /// @param learning  What the session is doing, for the next round's opening, e.g. "Improving".
+    /// @param recorder  Records the session.
+    /// @return The candidate to write, or why the translation in use is kept.
+    private Reviewing reviewing(final LearningFlowDoc doc,
+                                final Learner learner,
+                                final Input input,
+                                final Scorecard scorecard,
+                                final Learned first,
+                                final BiFunction<Learned, Judged, Optional<String>> shortOf,
+                                final List<FlaggedRecord> flagged,
+                                final String learning,
+                                final Recorder recorder) {
+        Learned learned = first;
+        int round = 1;
+        int failures = 0;
+        while (true) {
+            final Judged judged = Judging.asLearned(Judging.rerun(learned.chain(), input.data(),
+                    boundary(learned)), scorecard);
+            final Optional<String> shortfall = shortOf.apply(learned, judged);
+            if (shortfall.isPresent()) {
+                return new Reviewing(learned, judged, shortfall.get(), null, learned.transcript());
+            }
+            final Optional<Reviewed> reviewed = review(doc, learner, learned, judged, input, failures + 1,
+                    recorder);
+            if (reviewed.isEmpty()) {
+                return new Reviewing(learned, judged, null, null, learned.transcript());
+            }
+            final Judged candidate = judged.withReview(reviewed.get().judgement());
+            if (reviewed.get().unread()) {
+                return new Reviewing(learned, candidate, null, unread(reviewed.get()), learned.transcript());
+            }
+            if (!reviewed.get().objects()) {
+                return new Reviewing(learned, candidate, null, null, learned.transcript());
+            }
+            failures++;
+            if (failures > doc.getMaxReviewFailures() || round >= MOST_ROUNDS) {
+                return new Reviewing(learned, candidate, null, stillObjected(failures), learned.transcript());
+            }
+            round++;
+            final Outcome again = learn(doc, learner, input, scorecard, reviewed.get().opening(learning, round),
+                    List.of(), carriedFrom(learned), startingFrom(learned.settled(), candidate), flagged, recorder);
+            if (again instanceof final Abandoned abandoned) {
+                return new Reviewing(learned, candidate, "No candidate: " + abandoned.reason(), null,
+                        again.transcript());
+            }
+            learned = (Learned) again;
+        }
+    }
+
+    /// Why a candidate falls short of its stream or of the records it is held to: a gate it failed over the
+    /// stream, or a record of the corpus it does worse on than the translation that was accepted on it.
+    ///
+    /// @param learned   The candidate.
+    /// @param candidate How it was judged over the stream.
+    /// @param corpus    The records it is held to.
+    /// @param bar       The bar a served record is held to.
+    /// @return Why it falls short; empty where it does not.
+    private static Optional<String> shortOf(final Learned learned,
+                                            final Judged candidate,
+                                            final List<Accepted> corpus,
+                                            final Scorecard bar) {
+        if (!candidate.clearsGates()) {
+            return Optional.of("Candidate failed " + candidate.failedGates());
+        }
+        final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
+        for (int i = 0; i < corpus.size(); i++) {
+            final Accepted accepted = corpus.get(i);
+            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, accepted.record(),
+                    boundary(learned)), bar);
+            final Optional<String> shortfall = Corpus.shortfall(accepted, onRecord.verdicts(),
+                    Corpus.outputFor(transforms, accepted.record(), boundary(learned)));
+            if (shortfall.isPresent()) {
+                return Optional.of("Candidate " + shortfall.get() + " — " + Corpus.name(i + 1, corpus.size(),
+                        accepted));
+            }
+        }
+        return Optional.empty();
     }
 
     /// The feedback a revision opens with: what is being revised and why, then each record the person
@@ -814,20 +883,57 @@ public final class Learning {
         // a person to raise the sample size. A mapping is carried into the next round, so that what it
         // learned is kept and added to. A candidate that falls short only of measures of the whole stream
         // (yield, coverage), with no record of its own to show, parks as before.
+        //
+        // A candidate that clears every gate is then reviewed by a model, where the Learning Flow has the
+        // review on. Where the review is a gate and objects, the next round opens with its objections, until
+        // the Learning Flow's most reviews a candidate may fail are used up; the candidate then waits for a
+        // person. Both reasons for a round share the most rounds a session may take.
         final List<String> heldInAll = new ArrayList<>();
-        for (int round = 2; !judged.clearsGates() && round <= MOST_ROUNDS; round++) {
-            final Unseen unseen = unseen(doc, learned, input);
-            if (unseen.held().isEmpty()) {
-                break;
-            }
-            heldInAll.addAll(unseen.held());
+        int round = 1;
+        int failures = 0;
+        while (true) {
             final List<StoredError> opening = new ArrayList<>();
-            opening.add(new StoredError(Severity.ERROR, null, STAGE, "Learning, round " + round + ": the "
-                    + "candidate passed on the sample but failed " + judged.failedGates() + " over the whole "
-                    + "stream, on records the sample did not hold. They follow; learn for them as well as for "
-                    + "the sample"));
-            opening.addAll(unseen.evidence());
-            final Outcome next = learn(doc, learner, input, scorecard, opening, unseen.held(), carriedFrom(learned),
+            final List<String> held;
+            if (!judged.clearsGates()) {
+                if (round >= MOST_ROUNDS) {
+                    break;
+                }
+                final Unseen unseen = unseen(doc, learned, input);
+                if (unseen.held().isEmpty()) {
+                    break;
+                }
+                round++;
+                heldInAll.addAll(unseen.held());
+                opening.add(new StoredError(Severity.ERROR, null, STAGE, "Learning, round " + round + ": the "
+                        + "candidate passed on the sample but failed " + judged.failedGates() + " over the whole "
+                        + "stream, on records the sample did not hold. They follow; learn for them as well as for "
+                        + "the sample"));
+                opening.addAll(unseen.evidence());
+                held = unseen.held();
+            } else {
+                final Optional<Reviewed> reviewed = review(doc, learner, learned, judged, input, failures + 1,
+                        recorder);
+                if (reviewed.isEmpty()) {
+                    break;
+                }
+                judged = judged.withReview(reviewed.get().judgement());
+                if (reviewed.get().unread()) {
+                    return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll,
+                            unread(reviewed.get()));
+                }
+                if (!reviewed.get().objects()) {
+                    break;
+                }
+                failures++;
+                if (failures > doc.getMaxReviewFailures() || round >= MOST_ROUNDS) {
+                    return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll,
+                            stillObjected(failures));
+                }
+                round++;
+                opening.addAll(reviewed.get().opening("Learning", round));
+                held = List.copyOf(heldInAll);
+            }
+            final Outcome next = learn(doc, learner, input, scorecard, opening, held, carriedFrom(learned),
                     startingFrom(learned.settled(), judged), recorder);
             if (next instanceof final Abandoned abandoned) {
                 return stoppedLearning(doc, learner, abandoned, recorder);
@@ -835,7 +941,82 @@ public final class Learning {
             learned = (Learned) next;
             judged = overStream(learned, input, scorecard);
         }
-        return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll);
+        return bindLearned(doc, learner, input, recorder, learned, judged, heldInAll, null);
+    }
+
+    /// Asks a model to review a candidate that has cleared every other gate, where the Learning Flow has the
+    /// review on. The review is a turn of the session, so its tokens count against the session's budget and
+    /// the document's spend, and a resumed session replays it rather than asking again. A session whose
+    /// budget is spent before the review is asked does not ask it: the review could not be done.
+    ///
+    /// @param doc      The Learning Flow document.
+    /// @param learner  The learner.
+    /// @param learned  The candidate.
+    /// @param judged   How it was judged over the whole stream.
+    /// @param input    The stream it was learned from.
+    /// @param review   Which review of the session this is, counting from 1.
+    /// @param recorder Records the session.
+    /// @return What the review found; empty where the review is off.
+    private Optional<Reviewed> review(final LearningFlowDoc doc,
+                                      final Learner learner,
+                                      final Learned learned,
+                                      final Judged judged,
+                                      final Input input,
+                                      final int review,
+                                      final Recorder recorder) {
+        final CheckSetting setting = doc.getCheck(Check.MODEL_REVIEW);
+        if (!setting.isOn()) {
+            return Optional.empty();
+        }
+        // A replayed review was asked within the budget the first time, so it is replayed whatever has been
+        // spent since; otherwise a resumed session would not reach the turn it recorded
+        if (!recorder.advisor().replaying()) {
+            final Optional<String> spent = budgetSpent(doc, recorder);
+            if (spent.isPresent()) {
+                return Optional.of(ModelReview.couldNot(setting, spent.get()));
+            }
+        }
+        final Advisor advisor = new HeartbeatingAdvisor(recorder.advisor(), recorder::heartbeat,
+                HeartbeatingAdvisor.intervalFor(lease));
+        final long before = advisor.tokensUsed();
+        try {
+            return Optional.of(ModelReview.ask(setting, ModelReview.question(doc, learned, judged, input, review),
+                    advisor, guidance.standing(learner), recorder));
+        } finally {
+            spend.record(doc.getUuid(), Math.max(0L, advisor.tokensUsed() - before), 1, SPEND_WINDOW_MS);
+        }
+    }
+
+    /// Whether the session has spent its time or tokens, counted as [Conversation] counts them for a question.
+    private Optional<String> budgetSpent(final LearningFlowDoc doc, final Recorder recorder) {
+        final long elapsed = clock.millis() - recorder.startedMs - recorder.advisor().millisWaited();
+        if (elapsed > doc.getAttemptBudgetMs() + recorder.grant.ms()) {
+            return Optional.of("the session's time was spent before it could be asked");
+        }
+        final Long tokens = doc.getTokenBudget();
+        if (tokens != null && tokens > 0L && recorder.spentSoFar() > tokens + recorder.grant.tokens()) {
+            return Optional.of("the session's tokens were spent before it could be asked");
+        }
+        return Optional.empty();
+    }
+
+    /// Why a candidate waits for a person when the review, as a gate, still objects to it and the Learning
+    /// Flow's most reviews a candidate may fail are used up.
+    ///
+    /// @param failures How many reviews failed the session's candidates.
+    /// @return The reason.
+    static String stillObjected(final int failures) {
+        return "the reviewing model still objected after " + failures + (failures == 1
+                ? " review"
+                : " reviews") + "; read its objections before you approve it";
+    }
+
+    /// Why a candidate waits for a person when the review, as a gate, could not be done.
+    ///
+    /// @param reviewed The review.
+    /// @return The reason.
+    static String unread(final Reviewed reviewed) {
+        return "the reviewing model could not review it, as " + reviewed.couldNot();
     }
 
     /// Ends a first learning whose walk stopped without a candidate.
@@ -1035,14 +1216,17 @@ public final class Learning {
     }
 
     /// Binds a first learning's candidate, or parks or gives up where it still falls short over the stream.
+    /// A candidate the model's review, as a gate, still objects to or could not review has cleared every
+    /// other gate, and is written as a draft that waits for a person, with the reason.
     private StageRun bindLearned(final LearningFlowDoc doc,
                                  final Learner learner,
                                  final Input input,
                                  final Recorder recorder,
                                  final Learned learned,
                                  final Judged judged,
-                                 final List<String> held) {
-        if (!judged.clearsGates()) {
+                                 final List<String> held,
+                                 final String waits) {
+        if (waits == null && !judged.clearsGates()) {
             if (recorder.worker()) {
                 // The candidate passed on the sample, so it fell short on records of the stream the model was
                 // not shown. That is not a feed nothing can serve, so the session parks for a person, as an
@@ -1069,7 +1253,7 @@ public final class Learning {
                 judged.score(), recorder.attemptId(), clock.millis(),
                 Math.max(0, doc.getRegressionCap() - entries.size())));
         return bind(doc, learner, input, fragment, judged, entries, learned.transcript(),
-                boundary(learned));
+                boundary(learned), waits);
     }
 
     StageRun relearnUnderClaim(final LearningFlowDoc doc,
@@ -1127,18 +1311,54 @@ public final class Learning {
         // the serving translation being kept at once. A kept translation that no longer reads the feed is
         // marked again by the next stream, and each relearning ended where the last had: in LF18N four
         // relearnings of a drifted firewall log each missed the same two rule prefixes beyond the sample.
+        //
+        // A candidate that clears both is then reviewed by a model, where the Learning Flow has the review on,
+        // and goes round again with the review's objections as a first learning's does.
         final List<String> heldInAll = new ArrayList<>();
         Judged candidate = overStream(learned, input, scorecard);
         Shortfall shortfall = shortfallOf(doc, learned, input, candidate, corpus);
-        for (int round = 2; shortfall != null && !shortfall.held().isEmpty() && round <= MOST_ROUNDS; round++) {
-            if (!shortfall.ofCorpus()) {
-                heldInAll.addAll(shortfall.held());
-            }
+        int round = 1;
+        int failures = 0;
+        String waits = null;
+        while (true) {
             final List<StoredError> next = new ArrayList<>();
-            next.add(new StoredError(Severity.ERROR, null, STAGE, "Relearning, round " + round + ": "
-                                                                  + shortfall.why()));
-            next.addAll(shortfall.evidence());
-            final Outcome again = learn(doc, learner, input, scorecard, next, shortfall.held(), carriedFrom(learned),
+            final List<String> held;
+            if (shortfall != null) {
+                if (shortfall.held().isEmpty() || round >= MOST_ROUNDS) {
+                    break;
+                }
+                round++;
+                if (!shortfall.ofCorpus()) {
+                    heldInAll.addAll(shortfall.held());
+                }
+                next.add(new StoredError(Severity.ERROR, null, STAGE, "Relearning, round " + round + ": "
+                                                                      + shortfall.why()));
+                next.addAll(shortfall.evidence());
+                held = shortfall.held();
+            } else {
+                final Optional<Reviewed> reviewed = review(doc, learner, learned, candidate, input, failures + 1,
+                        recorder);
+                if (reviewed.isEmpty()) {
+                    break;
+                }
+                candidate = candidate.withReview(reviewed.get().judgement());
+                if (reviewed.get().unread()) {
+                    waits = unread(reviewed.get());
+                    break;
+                }
+                if (!reviewed.get().objects()) {
+                    break;
+                }
+                failures++;
+                if (failures > doc.getMaxReviewFailures() || round >= MOST_ROUNDS) {
+                    waits = stillObjected(failures);
+                    break;
+                }
+                round++;
+                next.addAll(reviewed.get().opening("Relearning", round));
+                held = List.copyOf(heldInAll);
+            }
+            final Outcome again = learn(doc, learner, input, scorecard, next, held, carriedFrom(learned),
                     startingFrom(learned.settled(), candidate), recorder);
             if (again instanceof final Abandoned abandoned) {
                 if (recorder.worker()) {
@@ -1195,10 +1415,12 @@ public final class Learning {
         final Binding draft = promotion.writeDraft(doc, learner, fragment, candidate.score(), boundary(learned));
         regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), learnedFor,
                 doc.getRegressionCap());
-        if (!approvesItself(doc)) {
+        // The stream is served by the translation in use, so its output is recorded against that one; what is
+        // kept with the session, for the person deciding on the draft, is how the draft was judged
+        if (waits != null || !approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return emit(doc, new Drafted(draft, candidate.score()), learner, input,
-                    incumbent, served, learned.transcript());
+            return emit(doc, new Drafted(draft, candidate.score(), waits), learner, input,
+                    incumbent, served, learned.transcript()).judging(candidate.verdicts());
         }
         // Promoting resets the learner's state again, now that the new transform is in force. A stream that
         // fell short of the serving binding while the session ran will have marked the learner after the
@@ -1207,7 +1429,7 @@ public final class Learning {
         // learner (see `Stage.session`). [Promotion#promote] resets the learner and wakes its pipeline.
         final Binding rebound = promotion.promote(doc, learner, draft);
         return emit(doc, new Rebound(incumbent, rebound, candidate.score()), learner,
-                input, incumbent, served, learned.transcript());
+                input, incumbent, served, learned.transcript()).judging(candidate.verdicts());
     }
 
     /// Binds a fragment from a first learning that passed the gates. The fragment's stylesheets are checked
@@ -1224,7 +1446,8 @@ public final class Learning {
                           final Judged judged,
                           final List<Accepted> entries,
                           final List<Exchange> transcript,
-                          final RecordBoundary boundary) {
+                          final RecordBoundary boundary,
+                          final String waits) {
         // What a learned stylesheet may use is checked again here, on the fragment as written, not only by
         // the permitted check when the candidate was judged. There is no enforcement when the stylesheet
         // runs, so this is the last check before a first learning's binding is written. (The relearning
@@ -1248,11 +1471,13 @@ public final class Learning {
         // A first result learned from too few records is never approved by the system, even on an
         // automatic Learning Flow, because there is no meaningful held-out judgement behind it; it waits for
         // a person, as results do in review mode. The minimum record count only applies to a first
-        // learning, which is why the relearning paths don't check it.
-        if (!approvesItself(doc) || judged.records() < doc.getMinRecordsToLearn()) {
+        // learning, which is why the relearning paths don't check it. One the model's review still objects
+        // to, or could not review, waits for a person too, with why.
+        if (waits != null || !approvesItself(doc) || judged.records() < doc.getMinRecordsToLearn()) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, judged.score(), waitsFor(doc, judged)), learner, null,
-                    null, judged.verdicts(), transcript, null, List.of());
+            return new StageRun(doc, new Drafted(draft, judged.score(), waits == null
+                    ? waitsFor(doc, judged)
+                    : waits), learner, null, null, judged.verdicts(), transcript, null, List.of());
         }
         final Binding promoted = promotion.promote(doc, learner, draft);
         return emit(doc, new Promoted(promoted, judged.score()), learner, input, promoted, judged, transcript);
@@ -1612,6 +1837,22 @@ public final class Learning {
 
     // --------------------------------------------------------------------------------
 
+
+    /// What reviewing an improvement's or a revision's candidates came to.
+    ///
+    /// @param learned    The last candidate.
+    /// @param candidate  How it was judged, with its review where it had one.
+    /// @param kept       Why the translation in use is kept instead, where it is; otherwise null.
+    /// @param waits      Why the candidate waits for a person whatever the promotion mode, where the review
+    ///                   still objects to it or could not review it; otherwise null.
+    /// @param transcript The session's exchanges with the model.
+    private record Reviewing(Learned learned,
+                             Judged candidate,
+                             String kept,
+                             String waits,
+                             List<Exchange> transcript) {
+
+    }
 
     /// The records of a stream a learned chain falls short on, and the evidence the next round opens with.
     ///

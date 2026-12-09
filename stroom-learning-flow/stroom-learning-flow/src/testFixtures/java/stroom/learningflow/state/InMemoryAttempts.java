@@ -225,13 +225,11 @@ public final class InMemoryAttempts implements Attempts {
     }
 
     @Override
-    public synchronized void evidence(final long attemptId, final List<CheckResult> evidence) {
+    public synchronized void judged(final long attemptId,
+                                    final List<CheckResult> evidence,
+                                    final List<CheckFinding> findings) {
         final Review was = reviews.getOrDefault(attemptId, Review.NONE);
         reviews.put(attemptId, new Review(evidence, was.reviewedBy(), was.reviewedTimeMs()));
-    }
-
-    @Override
-    public synchronized void findings(final long attemptId, final List<CheckFinding> findings) {
         if (attempts.containsKey(attemptId)) {
             this.findings.put(attemptId, List.copyOf(findings));
         }

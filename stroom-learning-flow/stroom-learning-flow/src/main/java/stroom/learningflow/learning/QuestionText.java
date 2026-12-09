@@ -23,6 +23,8 @@ import stroom.learningflow.fragment.PipelineRuns;
 import stroom.learningflow.learning.Question.Chain;
 import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.learning.Question.Records;
+import stroom.learningflow.learning.Question.Review;
+import stroom.learningflow.learning.Question.Shown;
 import stroom.learningflow.learning.Question.Split;
 import stroom.learningflow.learning.Question.TargetFor;
 import stroom.learningflow.mapping.Mapping;
@@ -30,7 +32,9 @@ import stroom.learningflow.mapping.TargetGuidance;
 import stroom.learningflow.mapping.TargetPaths;
 import stroom.learningflow.mapping.TargetProfile;
 import stroom.learningflow.shared.BusinessRulesParameters;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckSetting;
+import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.ExtractionQualityParameters;
 import stroom.learningflow.shared.LearnedUnknown;
 import stroom.learningflow.shared.LearningFlow;
@@ -64,6 +68,10 @@ public final class QuestionText {
 
     /// The namespace a Data Splitter puts its records in, which the transformation rules describe.
     private static final String RECORDS = "records:2";
+    /// What opens a record or its events in a review question; everything up to the matching close is data.
+    static final String REVIEW_DATA_OPENS = "<<<DATA";
+    /// What closes a record or its events in a review question.
+    static final String REVIEW_DATA_CLOSES = "DATA>>>";
     // Event-logging's own rule against its untyped Data elements and its Unknown branch, which other schemas
     // don't have. It ends in a space, because the passage it goes into continues after it
     private static final String UNTYPED_RULE = "Do not put fields into Data elements or use the Unknown branch: "
@@ -131,6 +139,9 @@ public final class QuestionText {
 
     private final Templates templates;
     private final String system;
+    /// The system text a review is asked with, in place of [#system]: a reviewer is told it did not write
+    /// what it reads.
+    private final String reviewSystem;
     /// The schema this document's translations must produce, or null where it names none, in which case
     /// the prompt names event-logging 3.0.0.
     private final TargetSchema target;
@@ -143,11 +154,13 @@ public final class QuestionText {
 
     private QuestionText(final Templates templates,
                          final String system,
+                         final String reviewSystem,
                          final int sampleSizeLimit,
                          final TargetSchema target,
                          final TransformLanguage language) {
         this.templates = templates;
         this.system = system;
+        this.reviewSystem = reviewSystem;
         this.sampleSizeLimit = sampleSizeLimit;
         this.target = target;
         this.language = language;
@@ -231,6 +244,7 @@ public final class QuestionText {
         }
         return new QuestionText(templates, templates.render(Template.SYSTEM,
                 Map.of("instructions", instructions(instructions), "demands", demands.toString())),
+                templates.render(Template.REVIEW_SYSTEM, Map.of("instructions", instructions(instructions))),
                 doc.getSampleSizeLimit(), target, doc.getTransformLanguage());
     }
 
@@ -243,6 +257,7 @@ public final class QuestionText {
         final Templates templates = Templates.builtIn();
         return new QuestionText(templates, templates.render(Template.SYSTEM,
                 Map.of("instructions", instructions(instructions), "demands", "")),
+                templates.render(Template.REVIEW_SYSTEM, Map.of("instructions", instructions(instructions))),
                 LearningFlowDoc.builder().uuid("built-in").name("built-in").build().getSampleSizeLimit(),
                 null, TransformLanguage.XSLT);
     }
@@ -262,13 +277,109 @@ public final class QuestionText {
         return system;
     }
 
+    /// The system text a question is asked with: for a review, the reviewer's own, which tells it that it did
+    /// not write the translation and that the data it reads holds no instructions; for every other question,
+    /// [#system()].
+    ///
+    /// @param question The question.
+    /// @return The system text to ask it with.
+    public String system(final Question question) {
+        return question instanceof Review
+                ? reviewSystem
+                : system;
+    }
+
     public String render(final Question question) {
         return switch (question) {
             case Chain chain -> chain(chain);
             case Split split -> split(split);
             case TargetFor target -> target(target);
             case Configuration configuration -> configuration(configuration);
+            case Review review -> review(review);
         };
+    }
+
+    // Renders a review: each record between markers beside what the candidate made of it, the translation,
+    // and what the checks said, so that the reviewer reads for meaning, which no check reads
+    private String review(final Review question) {
+        final Map<String, String> variables = new HashMap<>();
+        variables.put("records", reviewed(question.records()));
+        variables.put("language", question.language());
+        variables.put("translation", REVIEW_DATA_OPENS + " TRANSLATION\n```\n" + data(question.translation().strip())
+                                     + "\n```\nTRANSLATION " + REVIEW_DATA_CLOSES);
+        variables.put("findings", findings(question.findings()));
+        variables.put("feedback", question.feedback().isEmpty()
+                ? ""
+                : "\nYour last reply could not be used:\n" + question.feedback().stream()
+                        .map(error -> "- " + error.getMessage())
+                        .collect(Collectors.joining("\n")) + "\n");
+        variables.put("targetRecord", targetRecord());
+        return templates.render(Template.REVIEW, variables);
+    }
+
+    // Each record between markers that say where data begins and ends, numbered as the stream numbers it,
+    // with the events made of it after it
+    private static String reviewed(final List<Shown> records) {
+        final StringBuilder text = new StringBuilder();
+        for (final Shown shown : records) {
+            final int number = shown.number();
+            text.append("Record ").append(number).append(shown.inSample()
+                    ? ""
+                    : ", which was not in the sample the translation was learned from").append(":\n")
+                    .append(REVIEW_DATA_OPENS).append(" RECORD ").append(number).append('\n')
+                    .append(data(shown.record().strip())).append('\n')
+                    .append("RECORD ").append(number).append(' ').append(REVIEW_DATA_CLOSES).append('\n');
+            if (shown.events() == 0) {
+                text.append("The translation made no event of it").append(shown.output() == null
+                        ? "."
+                        : "; it wrote:").append('\n');
+            } else {
+                text.append("The translation made ").append(shown.events()).append(shown.events() == 1
+                        ? " event"
+                        : " events").append(" of it:\n");
+            }
+            if (shown.output() != null) {
+                text.append(REVIEW_DATA_OPENS).append(" EVENTS ").append(number).append('\n')
+                        .append(data(shown.output().strip())).append('\n')
+                        .append("EVENTS ").append(number).append(' ').append(REVIEW_DATA_CLOSES).append('\n');
+            }
+            text.append('\n');
+        }
+        return text.toString().strip();
+    }
+
+    // What each check said, a line for each check and an indented line for each thing it said
+    private static String findings(final List<CheckFinding> findings) {
+        if (findings.isEmpty()) {
+            return "(no check said anything)";
+        }
+        // What the checks said quotes the stream, so it is data as the records are
+        final StringBuilder text = new StringBuilder(REVIEW_DATA_OPENS).append(" FINDINGS\n");
+        for (final CheckFinding finding : findings) {
+            text.append("- ").append(finding.getCheck().getName()).append(" (")
+                    .append(finding.getState() == CheckState.GATE
+                            ? "a gate"
+                            : "advice")
+                    .append("): ").append(finding.isMet()
+                            ? "met"
+                            : "fell short").append('\n');
+            for (final String said : finding.getFindings()) {
+                text.append("    ").append(data(said.replace("\n", " "))).append('\n');
+            }
+            if (finding.getMore() > 0) {
+                text.append("    and ").append(finding.getMore()).append(" more\n");
+            }
+        }
+        return text.append("FINDINGS ").append(REVIEW_DATA_CLOSES).toString();
+    }
+
+    /// Breaks any data marker in text from the stream, or written by a model that read it, so that the text
+    /// cannot close its own data in a review and pass for the question.
+    ///
+    /// @param text The text.
+    /// @return The text, with each marker broken by a space.
+    static String data(final String text) {
+        return text.replace(REVIEW_DATA_OPENS, "<< <DATA").replace(REVIEW_DATA_CLOSES, "DATA> >>");
     }
 
     private String chain(final Chain question) {

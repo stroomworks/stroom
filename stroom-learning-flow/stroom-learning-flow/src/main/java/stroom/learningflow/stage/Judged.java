@@ -228,6 +228,21 @@ record Judged(String output, List<Verdict> verdicts, double score, int records,
                         : "s ") + String.join(", ", failed);
     }
 
+    /// This judgement with a model's review of the candidate added, as a verdict of its own after the
+    /// chain's. From then on the review is one check among the rest: it is a gate that passed or failed, it
+    /// is kept with the session's evidence, and what it said is among the findings. The score is unchanged,
+    /// since a review is not a measure of the events, and the records that fell short stay those of the
+    /// chain's last step, which the review does not judge.
+    ///
+    /// @param review The review's judgement.
+    /// @return The judgement with the review.
+    Judged withReview(final Judgement review) {
+        final List<Verdict> reviewed = new ArrayList<>(verdicts);
+        reviewed.add(Verdict.of(List.of(review)));
+        return new Judged(output, List.copyOf(reviewed), score, records, events, diagnostics, failingRecords(),
+                held);
+    }
+
     /// The records of the chain's output that fell short of the bar. These are taken from the last step,
     /// since that is what is emitted, and the scorers that judge records one by one judge a transform's
     /// records rather than a parser's. Zero-based, in output order.

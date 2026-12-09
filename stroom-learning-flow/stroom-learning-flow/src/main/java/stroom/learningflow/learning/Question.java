@@ -16,6 +16,7 @@
 
 package stroom.learningflow.learning;
 
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.QuestionKind;
 import stroom.util.shared.StoredError;
 
@@ -51,6 +52,7 @@ public sealed interface Question {
             case Configuration configuration -> configuration.admitting()
                     ? QuestionKind.ADMIT
                     : QuestionKind.CONFIGURE;
+            case Review ignored -> QuestionKind.REVIEW;
         };
     }
 
@@ -86,6 +88,7 @@ public sealed interface Question {
             case TargetFor target -> "what record " + target.kind() + " of " + target.total() + " becomes";
             case Configuration configuration -> configuration.elementType() + " "
                                                 + configuration.documentType();
+            case Review review -> "candidate " + review.review() + " of the session";
         };
         return kindOf(this).getDisplayValue() + ": " + about;
     }
@@ -215,5 +218,50 @@ public sealed interface Question {
             targets = List.copyOf(targets);
             otherKinds = List.copyOf(otherKinds);
         }
+    }
+
+    /// Asks a model to review a candidate that has cleared every other gate: to read each record beside the
+    /// events the candidate made of it, and pass the candidate, with comments for the person approving it,
+    /// or fail it, with objections that tie each fault to a record and an event. It is asked in a
+    /// conversation of its own, so that the reviewer reads none of the learning that wrote the candidate.
+    ///
+    /// What it identifies itself by is which candidate of the session it reviews, never the stream's text, so
+    /// that a recorded turn names it and a replay checks it as any other question.
+    ///
+    /// @param review      Which review of the session this is, counting from 1.
+    /// @param records     The records shown, in stream order, each with what the candidate made of it.
+    /// @param language    What the translation is written as, e.g. "a mapping".
+    /// @param translation The translation as it was written: the mapping, or the stylesheet.
+    /// @param findings    What the checks said of the candidate, as the person approving it will read it.
+    /// @param feedback    What was wrong with the last reply to this review, if it could not be read.
+    record Review(int review,
+                  List<Shown> records,
+                  String language,
+                  String translation,
+                  List<CheckFinding> findings,
+                  List<StoredError> feedback) implements Question {
+
+        public Review {
+            records = List.copyOf(records);
+            findings = List.copyOf(findings);
+            feedback = List.copyOf(feedback);
+        }
+
+        /// @param reply What was wrong with the reply to this review.
+        /// @return This review, asked again with what was wrong.
+        public Review again(final List<StoredError> reply) {
+            return new Review(review, records, language, translation, findings, reply);
+        }
+    }
+
+    /// One record a reviewer is shown, beside what the candidate made of it.
+    ///
+    /// @param number   Where the record sits in the stream, counting from 1.
+    /// @param record   The record as the parser cut it.
+    /// @param output   What the candidate wrote for it; null for nothing.
+    /// @param events   How many events that is, numbered from 1 in the order they were written.
+    /// @param inSample Whether the record was in the sample the candidate was learned from.
+    record Shown(int number, String record, String output, int events, boolean inSample) {
+
     }
 }

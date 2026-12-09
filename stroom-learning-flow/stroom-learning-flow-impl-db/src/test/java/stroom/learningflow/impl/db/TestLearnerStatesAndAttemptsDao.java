@@ -365,7 +365,7 @@ class TestLearnerStatesAndAttemptsDao {
                 new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0));
 
         attempts.closed(id, AttemptStatus.AWAITING_REVIEW, "Awaiting review", "rule-r", 0.75, 100L);
-        attempts.evidence(id, evidence);
+        attempts.judged(id, evidence, List.of());
         attempts.decided(DOC, "rule-r", AttemptStatus.PROMOTED, "Approved", "jo");
 
         final Review review = attempts.byId(id).orElseThrow().review();
@@ -387,10 +387,15 @@ class TestLearnerStatesAndAttemptsDao {
         final List<CheckFinding> later = List.of(
                 new CheckFinding(Check.COMPLETENESS, CheckState.GATE, true, List.of(), 0));
 
-        attempts.findings(id, first);
+        final List<CheckResult> scored = List.of(new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0));
+        attempts.judged(id, scored, first);
         assertThat(attempts.findingsOf(id)).contains(first);
-        attempts.findings(id, later);
+        assertThat(attempts.byId(id).orElseThrow().review().evidence())
+                .describedAs("the scores are written with what the checks said")
+                .isEqualTo(scored);
+        attempts.judged(id, List.of(), later);
         assertThat(attempts.findingsOf(id)).describedAs("a resumed session judged again").contains(later);
+        assertThat(attempts.byId(id).orElseThrow().review().evidence()).isEmpty();
         attempts.closed(id, AttemptStatus.ABANDONED, "done with", null, null, 0L);
     }
 
@@ -831,7 +836,7 @@ class TestLearnerStatesAndAttemptsDao {
         // A revision's marked records go with it, as its turns do
         flaggedRecords.flag(finished, List.of(new FlaggedRecord(7, "<records/>", "<Events/>")));
         // So does what the checks said about its candidate
-        attempts.findings(finished, List.of(
+        attempts.judged(finished, List.of(), List.of(
                 new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 4 is dated 1970"), 0)));
         attempts.closed(finished, AttemptStatus.PROMOTED, "Promoted", "rule-1", 1.0, 0L);
         final long waiting = attempts.opened(new Attempt(

@@ -139,6 +139,8 @@ public class SetupTab extends Component {
     @UiField
     ValueSpinner heldOutFraction;
     @UiField
+    ValueSpinner maxReviewFailures;
+    @UiField
     RadioGroup<PromotionMode> promotionMode;
     @UiField
     RadioGroup<TransformLanguage> transformLanguage;
@@ -231,6 +233,7 @@ public class SetupTab extends Component {
         sampleSizeLimit.setOnChange(value -> onChange.run());
         preset.setOnChange(value -> onPreset.accept(value));
         heldOutFraction.setOnChange(value -> onChange.run());
+        maxReviewFailures.setOnChange(value -> onChange.run());
         promotionMode.setOnChange(value -> onChange.run());
         transformLanguage.setOnChange(value -> onChange.run());
         minRecordsToLearn.setOnChange(value -> onChange.run());
@@ -484,6 +487,24 @@ public class SetupTab extends Component {
         heldOutFraction.setValue(ScoreValues.toPercent(fraction));
     }
 
+    /// @return How many times the model's review, as a gate, may fail a session's candidates.
+    public int getMaxReviewFailures() {
+        return maxReviewFailures.getIntValue();
+    }
+
+    /// @param failures How many times the model's review, as a gate, may fail a session's candidates.
+    public void setMaxReviewFailures(final int failures) {
+        maxReviewFailures.setValue(failures);
+    }
+
+    /// Enables the most reviews a candidate may fail only while the review is a gate, the only state in
+    /// which it does anything.
+    ///
+    /// @param gated Whether the model's review is a gate.
+    public void setReviewGated(final boolean gated) {
+        maxReviewFailures.setEnabled(gated);
+    }
+
     /// @return What the AI writes for the transform.
     public TransformLanguage getTransformLanguage() {
         return transformLanguage.getValue();
@@ -636,6 +657,7 @@ public class SetupTab extends Component {
         sampleSizeLimit.setReadOnly(readOnly);
         preset.setEnabled(!readOnly);
         heldOutFraction.setReadOnly(readOnly);
+        maxReviewFailures.setReadOnly(readOnly);
         promotionMode.setEnabled(!readOnly);
         transformLanguage.setEnabled(!readOnly);
         minRecordsToLearn.setReadOnly(readOnly);

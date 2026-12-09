@@ -87,7 +87,7 @@ final class LearningFlowFixtures {
     static final String NEW_DOC = """
             {"type": "LearningFlow", "uuid": "ss-1", "name": "Firewall logs",
               "promotionMode": "AUTOMATIC", "heldOutFraction": 0.2,
-              "minRecordsToLearn": 10, "regressionCap": 100, "relearnThreshold": 0.8,
+              "minRecordsToLearn": 10, "regressionCap": 100, "relearnThreshold": 0.8, "maxReviewFailures": 2,
               "learningMode": "DISABLED", "maxAttempts": 5,
               "attemptBudgetMs": 60000, "sampleSizeLimit": 8192, "maxDeferralAgeMs": 86400000,
               "flow": {"steps": [
@@ -340,6 +340,43 @@ final class LearningFlowFixtures {
             "null")
             .replace("\"turns\": ", "\"score\": 1.0, \"bindingUuid\": \"b-7\", " + EVIDENCE_NOTED
                                     + "\"turns\": ");
+
+    // How the firewall's draft was judged when the reviewing model, a gate, still objected after its last
+    // review, so the draft waits for a person on a Learning Flow that approves its own.
+    private static final String EVIDENCE_OBJECTED = """
+            "evidence": [
+              {"check": "COMPILE", "state": "GATE", "score": 1.0, "threshold": 1.0},
+              {"check": "CONFORMANCE", "state": "GATE", "score": 1.0, "threshold": 1.0},
+              {"check": "MODEL_REVIEW", "state": "GATE", "score": 0.0, "threshold": 1.0, "said": 2}], \
+            """;
+
+    /// The firewall's run with a draft the reviewing model still objected to after its last review.
+    static final String AWAITING_REVIEW_OBJECTED = firewallRun("Awaiting review", "Awaiting review, scored 1.0: "
+            + "the reviewing model still objected after 3 reviews; read its objections before you approve it",
+            "null")
+            .replace("\"turns\": ", "\"score\": 1.0, \"bindingUuid\": \"b-7\", " + EVIDENCE_OBJECTED
+                                    + "\"turns\": ");
+
+    /// What the checks said about the firewall's draft when a reviewing model, given as advice, passed it with
+    /// a comment; the times advice fell short as in [#FINDINGS].
+    static final String FINDINGS_REVIEWED = """
+            {"checks": [
+              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
+              {"check": "TIMES", "state": "ADVICE", "met": false,
+                "findings": ["Record 3's EventTime/TimeCreated is 2025-01-04T09:12:00Z, a year before the \
+            stream was received."], "more": 41},
+              {"check": "MODEL_REVIEW", "state": "ADVICE", "met": true,
+                "findings": ["Each connection is one Network event with its source and destination.",
+                  "Record 4, event 1 (other): The rule name is written as the device; check that is wanted."],
+                "more": 0}]}""";
+
+    /// What the checks said about the draft the reviewing model still objected to.
+    static final String FINDINGS_OBJECTED = """
+            {"checks": [
+              {"check": "MODEL_REVIEW", "state": "GATE", "met": false,
+                "findings": ["Denied connections are written as successes.",
+                  "Record 2, event 1 (outcome), blocking: The action is DENY, but the outcome says success."],
+                "more": 0}]}""";
 
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft`: what the firewall's draft is made of, a
     /// fragment for raw text that starts with its parser, so it can be stepped through.

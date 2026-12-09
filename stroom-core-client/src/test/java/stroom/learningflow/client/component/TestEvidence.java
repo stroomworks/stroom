@@ -129,6 +129,32 @@ class TestEvidence {
     }
 
     @Test
+    void theApproveQuestionSaysWhatTheReviewingModelMadeOfIt() {
+        final CheckResult compiles = new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0);
+        final CheckResult passed = new CheckResult(Check.MODEL_REVIEW, CheckState.GATE, 1.0, 1.0, null, null, 2);
+        final CheckResult passedSilently = new CheckResult(Check.MODEL_REVIEW, CheckState.ADVICE, 1.0, 1.0);
+        final CheckResult notPassed = new CheckResult(Check.MODEL_REVIEW, CheckState.GATE, 0.0, 1.0, null, null,
+                3);
+
+        assertThat(Evidence.approveQuestion(List.of(compiles, passed))).isEqualTo(
+                "Approve this translation? The reviewing model passed it, with 2 comments. It is put to use for "
+                + "this feed, and every stream that waited for it is tried again.");
+        assertThat(Evidence.approveQuestion(List.of(passedSilently))).isEqualTo(
+                "Approve this translation? The reviewing model passed it. It is put to use for this feed, and "
+                + "every stream that waited for it is tried again.");
+        assertThat(Evidence.approveQuestion(List.of(compiles, notPassed)))
+                .describedAs("named once, in its own words, and not again among the gates it fell short of")
+                .isEqualTo("Approve this translation? The reviewing model did not pass it: read what it said "
+                           + "first. It is put to use for this feed, and every stream that waited for it is tried "
+                           + "again.");
+        assertThat(Evidence.fellShort(List.of(compiles, notPassed))).isTrue();
+        assertThat(Evidence.lines(List.of(passed, notPassed, passedSilently))).containsExactly(
+                "Reviewed by a second model: passed, a gate, with 2 comments",
+                "Reviewed by a second model: not passed, a gate it fell short of, with 3 comments",
+                "Reviewed by a second model: passed, as advice");
+    }
+
+    @Test
     void aTranslationFellShortWhereAnyCheckWasNotMet() {
         assertThat(Evidence.fellShort(List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0),
                 new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0)))).isTrue();

@@ -445,6 +445,8 @@ public final class Conversation {
             case TARGET -> target(step, walk);
             case CONFIGURE -> configure(step, walk, false);
             case ADMIT -> admit(step, walk);
+            // A flow holding a review step is refused when it is saved
+            case REVIEW -> throw new IllegalStateException("A review is not a step of the flow");
         };
     }
 

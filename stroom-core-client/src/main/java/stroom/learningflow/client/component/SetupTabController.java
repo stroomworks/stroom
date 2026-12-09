@@ -20,7 +20,9 @@ import stroom.alert.client.event.ConfirmEvent;
 import stroom.dispatch.client.RestFactory;
 import stroom.docref.DocRef;
 import stroom.explorer.client.component.DocSelectionController;
+import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckPreset;
+import stroom.learningflow.shared.CheckSettings;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningFlowResource;
 import stroom.learningflow.shared.LearningMode;
@@ -136,6 +138,7 @@ public class SetupTabController extends Controller {
             showPreset();
             // A step's card warns when a rule is triggered by a check that is off, so pass on the new checks
             approach.setChecks(checkList.write());
+            showReviewGated();
             changed();
         });
         // The approach's controller marks the document as changed itself. A change may select another step.
@@ -182,6 +185,8 @@ public class SetupTabController extends Controller {
         checkList.read(doc.getChecks());
         showPreset();
         view.setHeldOutFraction(doc.getHeldOutFraction());
+        view.setMaxReviewFailures(doc.getMaxReviewFailures());
+        showReviewGated();
 
         view.setPromotionMode(doc.getPromotionMode());
         view.setTransformLanguage(doc.getTransformLanguage());
@@ -210,6 +215,7 @@ public class SetupTabController extends Controller {
                 .sampleSizeLimit(view.getSampleSizeLimit())
                 .checks(checkList.write())
                 .heldOutFraction(view.getHeldOutFraction())
+                .maxReviewFailures(view.getMaxReviewFailures())
                 .promotionMode(view.getPromotionMode())
                 .transformLanguage(view.getTransformLanguage())
                 .minRecordsToLearn(view.getMinRecordsToLearn())
@@ -266,7 +272,13 @@ public class SetupTabController extends Controller {
         checkList.read(preset.settings());
         approach.setChecks(preset.settings());
         showPreset();
+        showReviewGated();
         changed();
+    }
+
+    // The most reviews a candidate may fail does something only while the model's review is a gate
+    private void showReviewGated() {
+        view.setReviewGated(CheckSettings.of(checkList.write(), Check.MODEL_REVIEW).isGate());
     }
 
     // Applies a preset the user chose. If the current checks match a preset, it is applied at once; otherwise

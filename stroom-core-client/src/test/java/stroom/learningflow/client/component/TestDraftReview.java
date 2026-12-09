@@ -81,6 +81,18 @@ class TestDraftReview {
         assertThat(DraftReview.judgingAgainWanted(null)).isFalse();
     }
 
+    /// What the checks said is about the translation a run wrote, or, for a run that wrote none, such as one
+    /// that parked and then kept the translation in use, about the last candidate it judged.
+    @Test
+    void storedFindingsSayWhoseJudgementTheyAre() {
+        assertThat(DraftReview.asLearnedNote(judged(AttemptStatus.AWAITING_REVIEW, "b-1", 1L)))
+                .isEqualTo(DraftReview.AS_LEARNED_NOTE);
+        assertThat(DraftReview.asLearnedNote(judged(AttemptStatus.ABANDONED, null, 1L)))
+                .isEqualTo(DraftReview.LAST_JUDGED_NOTE);
+        assertThat(DraftReview.asLearnedNote(judged(AttemptStatus.PARKED, null, 1L)))
+                .isEqualTo(DraftReview.LAST_JUDGED_NOTE);
+    }
+
     /// The hint says what to open the findings for: what fell short, or else what passed with a note.
     @Test
     void theHintSaysWhatToOpenTheFindingsFor() {
@@ -113,6 +125,17 @@ class TestDraftReview {
         assertThat(DraftReview.opensItself(judged(new CheckResult(Check.TIMES, CheckState.ADVICE, 1.0, 1.0))))
                 .isFalse();
         assertThat(DraftReview.opensItself(null)).isFalse();
+    }
+
+    /// What a reviewing model said is read first, so the findings open for it even where it is a gate.
+    @Test
+    void theFindingsOpenThemselvesWhereTheReviewingModelSaidSomething() {
+        assertThat(DraftReview.opensItself(judged(
+                new CheckResult(Check.MODEL_REVIEW, CheckState.GATE, 0.0, 1.0, null, null, 2)))).isTrue();
+        assertThat(DraftReview.opensItself(judged(
+                new CheckResult(Check.MODEL_REVIEW, CheckState.GATE, 1.0, 1.0, null, null, 1)))).isTrue();
+        assertThat(DraftReview.opensItself(judged(new CheckResult(Check.MODEL_REVIEW, CheckState.GATE, 1.0, 1.0))))
+                .isFalse();
     }
 
     /// A draft says why it waits for a person where its Learning Flow would have approved it; one in review
@@ -185,6 +208,22 @@ class TestDraftReview {
                 .isEqualTo("Valid against the target schema: a gate it fell short of");
         assertThat(DraftReview.findingHeading(finding(Check.CONFORMANCE, CheckState.GATE, true)))
                 .isEqualTo("Valid against the target schema: a gate it passed");
+    }
+
+    @Test
+    void whatTheReviewingModelSaidComesFirstAndIsMarkedAsAModelsOpinion() {
+        final CheckFinding schema = finding(Check.CONFORMANCE, CheckState.GATE, false, "Event 2 is not valid.");
+        final CheckFinding review = finding(Check.MODEL_REVIEW, CheckState.ADVICE, true, "Reads well.");
+        final CheckFinding silentReview = finding(Check.MODEL_REVIEW, CheckState.GATE, true);
+
+        assertThat(DraftReview.ordered(List.of(schema, review))).containsExactly(review, schema);
+        assertThat(DraftReview.ordered(List.of(schema, silentReview))).containsExactly(schema);
+        assertThat(DraftReview.findingHeading(review))
+                .isEqualTo("What the reviewing model said: it passed the translation, as advice");
+        assertThat(DraftReview.findingHeading(finding(Check.MODEL_REVIEW, CheckState.GATE, false, "No.")))
+                .isEqualTo("What the reviewing model said: it objected to the translation, as a gate");
+        assertThat(DraftReview.findingNote(review)).isEqualTo(DraftReview.MODEL_OPINION);
+        assertThat(DraftReview.findingNote(schema)).isNull();
     }
 
     @Test

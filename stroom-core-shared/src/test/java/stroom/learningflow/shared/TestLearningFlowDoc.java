@@ -336,7 +336,7 @@ class TestLearningFlowDoc {
         // must be applied there rather than only in the builder.
         final LearningFlowDoc doc = new LearningFlowDoc(
                 "uuid", "name", "1", null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
         assertThat(doc.getLearningMode()).isEqualTo(LearningMode.DISABLED);
         assertThat(doc.getTransformLanguage())
@@ -364,6 +364,9 @@ class TestLearningFlowDoc {
         assertThat(doc.getHeldOutFraction()).isEqualTo(0.2);
         assertThat(doc.getMinRecordsToLearn()).isEqualTo(10);
         assertThat(doc.getRegressionCap()).isEqualTo(100);
+        assertThat(doc.getMaxReviewFailures())
+                .describedAs("two reviews may send a session round again before a person decides (MR3)")
+                .isEqualTo(2);
         assertThat(doc.getSpendTokensPerHour())
                 .describedAs("no ceiling of its own: the cluster's applies (A24)").isNull();
         assertThat(doc.getSpendCallsPerHour()).isNull();
@@ -377,7 +380,7 @@ class TestLearningFlowDoc {
         final LearningFlowDoc created = new LearningFlowDoc(
                 "uuid", "name", null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
 
         assertThat(built).isEqualTo(created);
     }

@@ -17,9 +17,11 @@
 package stroom.learningflow.client.component;
 
 import stroom.learningflow.shared.AttemptStatus;
+import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.SupervisorAttempt;
+import stroom.util.shared.NullSafe;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -66,8 +68,17 @@ public final class Evidence {
     /// @return The question, e.g. "Approve this translation? It fell short of 1 piece of advice: Event times
     ///         are plausible. It is put to use for this feed, ..."
     public static String approveQuestion(final List<CheckResult> results) {
-        final List<String> gates = shortOf(results, true);
-        final List<String> advice = shortOf(results, false);
+        final List<CheckResult> checks = new ArrayList<>();
+        CheckResult review = null;
+        for (final CheckResult result : NullSafe.list(results)) {
+            if (result.getCheck() == Check.MODEL_REVIEW) {
+                review = result;
+            } else {
+                checks.add(result);
+            }
+        }
+        final List<String> gates = shortOf(checks, true);
+        final List<String> advice = shortOf(checks, false);
         final StringBuilder question = new StringBuilder("Approve this translation?");
         if (!gates.isEmpty()) {
             question.append(" It fell short of ").append(count(gates.size(), "gate", "gates")).append(": ")
@@ -80,15 +91,34 @@ public final class Evidence {
                     .append(count(advice.size(), "piece of advice", "pieces of advice")).append(": ")
                     .append(String.join(", ", advice)).append('.');
         }
-        final List<String> noted = noted(results);
+        final List<String> noted = noted(checks);
         if (!noted.isEmpty()) {
             question.append(' ').append(names(noted)).append(noted.size() == 1
                     ? " passed with a note."
                     : " passed with notes.");
         }
+        if (review != null) {
+            question.append(' ').append(reviewed(review));
+        }
         return question.append(" It is put to use for this feed, and every stream that waited for it is tried ")
                 .append("again.")
                 .toString();
+    }
+
+    /// Says what the reviewing model made of a translation, e.g. "The reviewing model passed it, with 2
+    /// comments.".
+    ///
+    /// @param review The translation's result on the model's review.
+    /// @return The sentence.
+    static String reviewed(final CheckResult review) {
+        final int said = review.getSaid();
+        final String comments = said == 0
+                ? ""
+                : ", with " + count(said, "comment", "comments");
+        return review.isMet()
+                ? "The reviewing model passed it" + comments + "."
+                // Not "objected": a review that could not be done did not pass it either
+                : "The reviewing model did not pass it: read what it said first.";
     }
 
     /// Whether a translation fell short of any check, gate or advice.
@@ -172,6 +202,10 @@ public final class Evidence {
     }
 
     private static String line(final CheckResult result) {
+        if (result.getCheck() == Check.MODEL_REVIEW) {
+            // It passes or fails, so a percentage would say nothing more
+            return reviewLine(result);
+        }
         final String scored = PlainWords.checkName(result.getCheck()) + ": "
                               + PlainWords.percent(result.getScore());
         final String noted = result.isMet() && result.hasSaid()
@@ -187,6 +221,21 @@ public final class Evidence {
                 ? ", advice it met"
                 : ", advice it fell short of, which asks for " + PlainWords.percent(result.getThreshold()))
                + noted + failingEvents(result);
+    }
+
+    private static String reviewLine(final CheckResult result) {
+        final String name = PlainWords.checkName(result.getCheck());
+        final String noted = result.hasSaid()
+                ? ", with " + count(result.getSaid(), "comment", "comments")
+                : "";
+        if (result.getState() == CheckState.GATE) {
+            return name + (result.isMet()
+                    ? ": passed, a gate"
+                    : ": not passed, a gate it fell short of") + noted;
+        }
+        return name + (result.isMet()
+                ? ": passed, as advice"
+                : ": not passed, advice it fell short of") + noted;
     }
 
     /// Says which events fell short of a check, by where they were in the translation's output, so that a

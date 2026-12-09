@@ -55,7 +55,8 @@ public final class AdvancedSettings {
             changed.add(SetupSection.APPROACH);
         }
         if (CheckPreset.of(doc.getChecks()) == null
-            || !samePercent(doc.getHeldOutFraction(), NEW.getHeldOutFraction())) {
+            || !samePercent(doc.getHeldOutFraction(), NEW.getHeldOutFraction())
+            || doc.getMaxReviewFailures() != NEW.getMaxReviewFailures()) {
             changed.add(SetupSection.QUALITY);
         }
         if (doc.getMinRecordsToLearn() != NEW.getMinRecordsToLearn() || fallbackTurnedOff(doc)) {

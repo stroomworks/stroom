@@ -442,25 +442,22 @@ public class AttemptsDao implements Attempts {
     }
 
     @Override
-    public void evidence(final long attemptId, final List<CheckResult> evidence) {
-        JooqUtil.context(connProvider, context -> context
-                .update(LEARNING_FLOW_ATTEMPT)
-                .set(LEARNING_FLOW_ATTEMPT.EVIDENCE, JsonUtil.writeValueAsString(evidence, false))
-                .set(LEARNING_FLOW_ATTEMPT.VERSION, LEARNING_FLOW_ATTEMPT.VERSION.plus(1))
-                .where(LEARNING_FLOW_ATTEMPT.ID.eq(attemptId))
-                .execute());
-    }
-
-    @Override
-    public void findings(final long attemptId, final List<CheckFinding> findings) {
-        final String json = JsonUtil.writeValueAsString(findings, false);
-        JooqUtil.context(connProvider, context -> context
-                .insertInto(LEARNING_FLOW_ATTEMPT_FINDINGS)
-                .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID, attemptId)
-                .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS, json)
-                .onDuplicateKeyUpdate()
-                .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS, json)
-                .execute());
+    public void judged(final long attemptId, final List<CheckResult> evidence, final List<CheckFinding> findings) {
+        final String evidenceJson = JsonUtil.writeValueAsString(evidence, false);
+        final String findingsJson = JsonUtil.writeValueAsString(findings, false);
+        JooqUtil.transaction(connProvider, context -> {
+            context.update(LEARNING_FLOW_ATTEMPT)
+                    .set(LEARNING_FLOW_ATTEMPT.EVIDENCE, evidenceJson)
+                    .set(LEARNING_FLOW_ATTEMPT.VERSION, LEARNING_FLOW_ATTEMPT.VERSION.plus(1))
+                    .where(LEARNING_FLOW_ATTEMPT.ID.eq(attemptId))
+                    .execute();
+            context.insertInto(LEARNING_FLOW_ATTEMPT_FINDINGS)
+                    .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID, attemptId)
+                    .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS, findingsJson)
+                    .onDuplicateKeyUpdate()
+                    .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS, findingsJson)
+                    .execute();
+        });
     }
 
     @Override

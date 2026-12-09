@@ -102,7 +102,7 @@ public final class ModelAdvisor implements Advisor {
     @Override
     public String ask(final List<Exchange> transcript, final Question question, final List<Given> guidance) {
         final List<ChatMessage> messages = new ArrayList<>();
-        messages.add(SystemMessage.from(words.system() + Guidance.asSaid(guidance)));
+        messages.add(SystemMessage.from(words.system(question) + Guidance.asSaid(guidance)));
         for (final Exchange exchange : transcript) {
             messages.add(UserMessage.from(words.render(exchange.question())));
             messages.add(AiMessage.from(exchange.reply()));

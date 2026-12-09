@@ -118,6 +118,9 @@ public enum CheckPreset implements HasDisplayValue {
             // judges what a translation does with values its sample did not hold, and a translation may
             // rightly generalise (a new HTTP status is still a failure if it is 400 or more)
             case MARKERS -> CheckSetting.of(check, CheckState.ADVICE);
+            // Off in every preset until it has been measured on real feeds: it costs a model call for every
+            // candidate that clears the gates, so a Learning Flow asks for it by turning it on
+            case MODEL_REVIEW -> CheckSetting.of(check, CheckState.OFF);
             // A gate except under Lenient: it holds a mapping to what its own tables declare, so a
             // stylesheet that does something else with a value the sample did not hold is wrong by
             // definition. It measures nothing for a translation learned as XSLT

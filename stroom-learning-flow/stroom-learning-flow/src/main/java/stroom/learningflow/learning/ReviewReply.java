@@ -1,0 +1,214 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.learningflow.learning;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/// A model's reply to a [Question.Review], read: whether it passed the candidate, what it said to the person
+/// approving it, and its objections.
+///
+/// An objection is kept only if it points at something the model was shown: a record shown, and either one
+/// of that record's events or event 0, the record as a whole. One that points elsewhere, has a category not
+/// in [#CATEGORIES] or says nothing is dropped and counted, since an objection that cannot be found in what
+/// was shown cannot be checked by the person reading it. What the model wrote is cut to [#LONGEST]
+/// characters an item, and at most [#MOST_OBJECTIONS] objections are kept.
+///
+/// The candidate fails only where the model said so *and* at least one blocking objection was kept: a fail
+/// with nothing left to block it is a pass with comments.
+///
+/// @param verdictFail Whether the model's verdict was "fail".
+/// @param summary     What it said to the person approving the candidate; empty where it said nothing.
+/// @param objections  The objections kept, in the order it gave them.
+/// @param dropped     How many objections were dropped.
+public record ReviewReply(boolean verdictFail, String summary, List<Objection> objections, int dropped) {
+
+    /// The categories an objection may have.
+    public static final Set<String> CATEGORIES = Set.of("meaning", "lost", "invented", "outcome", "grouping",
+            "other");
+    /// The most characters kept of the summary or of an objection's text.
+    public static final int LONGEST = 300;
+    /// The most objections kept.
+    public static final int MOST_OBJECTIONS = 20;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String CUT = "…";
+
+    public ReviewReply {
+        objections = List.copyOf(objections);
+    }
+
+    /// Reads a reply.
+    ///
+    /// @param reply  The reply, verbatim; it may be fenced or have words around the object.
+    /// @param events How many events each record shown became, by its number in the stream.
+    /// @return The reply read, or why it could not be.
+    public static Read read(final String reply, final Map<Integer, Integer> events) {
+        final String text = reply == null
+                ? ""
+                : reply;
+        final int open = text.indexOf('{');
+        final int close = text.lastIndexOf('}');
+        if (open < 0 || close < open) {
+            return Read.problem("The reply holds no JSON object. Reply with one JSON object and nothing else.");
+        }
+        final JsonNode root;
+        try {
+            root = MAPPER.readTree(text.substring(open, close + 1));
+        } catch (final JsonProcessingException e) {
+            return Read.problem("The reply is not valid JSON: " + e.getOriginalMessage()
+                                + ". Reply with one JSON object and nothing else.");
+        }
+        if (root == null || !root.isObject()) {
+            return Read.problem("The reply is not a JSON object. Reply with one JSON object and nothing else.");
+        }
+        final JsonNode verdict = root.get("verdict");
+        final String said = verdict == null || !verdict.isTextual()
+                ? ""
+                : verdict.asText().strip().toLowerCase(Locale.ROOT);
+        if (!"pass".equals(said) && !"fail".equals(said)) {
+            return Read.problem("The reply's \"verdict\" must be \"pass\" or \"fail\".");
+        }
+        final JsonNode objectionsNode = root.get("objections");
+        if (objectionsNode != null && !objectionsNode.isNull() && !objectionsNode.isArray()) {
+            return Read.problem("The reply's \"objections\" must be a list, empty where there are none.");
+        }
+        final List<Objection> kept = new ArrayList<>();
+        int dropped = 0;
+        if (objectionsNode != null && objectionsNode.isArray()) {
+            for (final JsonNode node : objectionsNode) {
+                final Objection objection = objection(node, events);
+                if (objection == null || kept.size() >= MOST_OBJECTIONS) {
+                    dropped++;
+                } else {
+                    kept.add(objection);
+                }
+            }
+        }
+        return new Read(new ReviewReply("fail".equals(said), cut(text(root.get("summary"))), kept, dropped),
+                null);
+    }
+
+    /// @return Whether the candidate fails the review: the model said so, and at least one of its blocking
+    ///         objections was kept.
+    public boolean fails() {
+        return verdictFail && objections.stream().anyMatch(Objection::blocking);
+    }
+
+    /// @return The blocking objections kept.
+    public List<Objection> blocking() {
+        return objections.stream().filter(Objection::blocking).toList();
+    }
+
+    // An objection, or null where it points at nothing shown, has an unknown category or says nothing
+    private static Objection objection(final JsonNode node, final Map<Integer, Integer> events) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        final JsonNode record = node.get("record");
+        final JsonNode event = node.get("event");
+        if (record == null || !record.canConvertToInt() || !record.isIntegralNumber()) {
+            return null;
+        }
+        final Integer made = events.get(record.asInt());
+        if (made == null) {
+            return null;
+        }
+        final int eventNumber = event == null || event.isNull()
+                ? 0
+                : event.isIntegralNumber()
+                        ? event.asInt()
+                        : -1;
+        if (eventNumber < 0 || eventNumber > made) {
+            return null;
+        }
+        final String category = text(node.get("category")).strip().toLowerCase(Locale.ROOT);
+        if (!CATEGORIES.contains(category)) {
+            return null;
+        }
+        final String said = cut(text(node.get("text")));
+        if (said.isEmpty()) {
+            return null;
+        }
+        final JsonNode blocking = node.get("blocking");
+        return new Objection(record.asInt(), eventNumber, category, blocking != null && blocking.asBoolean(),
+                said);
+    }
+
+    private static String text(final JsonNode node) {
+        return node == null || !node.isTextual()
+                ? ""
+                : node.asText();
+    }
+
+    // Collapsed onto one line and cut to the longest kept
+    private static String cut(final String text) {
+        final String line = text.strip().replaceAll("\\s+", " ");
+        return line.length() <= LONGEST
+                ? line
+                : line.substring(0, LONGEST - CUT.length()) + CUT;
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// One objection the model made and that was kept.
+    ///
+    /// @param record   The record it is about, numbered as the stream numbers it.
+    /// @param event    The event of that record it is about, from 1; 0 for the record as a whole.
+    /// @param category What kind of fault it is, one of [#CATEGORIES].
+    /// @param blocking Whether the model said it should stop the translation being used.
+    /// @param text     What the model said is wrong.
+    public record Objection(int record, int event, String category, boolean blocking, String text) {
+
+        /// @return The objection as one line, e.g. "Record 3, event 1 (meaning), blocking: …".
+        public String line() {
+            return "Record " + record + (event == 0
+                    ? ""
+                    : ", event " + event) + " (" + category + ")" + (blocking
+                    ? ", blocking"
+                    : "") + ": " + text;
+        }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A reply read, or why it could not be.
+    ///
+    /// @param reply   The reply, where it could be read; otherwise null.
+    /// @param problem What was wrong with it, where it could not be; otherwise null.
+    public record Read(ReviewReply reply, String problem) {
+
+        /// A reply that could not be read.
+        ///
+        /// @param problem What was wrong with it, as the model is told when it is asked again.
+        /// @return The reading.
+        static Read problem(final String problem) {
+            return new Read(null, problem);
+        }
+    }
+}

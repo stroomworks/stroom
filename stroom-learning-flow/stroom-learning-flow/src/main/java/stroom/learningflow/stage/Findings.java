@@ -96,9 +96,16 @@ public final class Findings {
 
     // Cuts a finding to the most characters listed
     private static String cut(final String finding) {
-        return finding.length() <= LONGEST
-                ? finding
-                : finding.substring(0, LONGEST - CUT.length()) + CUT;
+        if (finding.length() <= LONGEST) {
+            return finding;
+        }
+        int end = LONGEST - CUT.length();
+        // A character outside the Basic Multilingual Plane, such as an emoji, is two chars: it is kept whole
+        // or left out, never cut in half
+        if (Character.isHighSurrogate(finding.charAt(end - 1))) {
+            end--;
+        }
+        return finding.substring(0, end) + CUT;
     }
 
 

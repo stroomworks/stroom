@@ -106,6 +106,19 @@ class TestFindings {
         assertThat(Findings.said(literals)).isEqualTo(3);
     }
 
+    /// A character that is two chars in Java, such as an emoji, is never cut in half where a finding is cut.
+    @Test
+    void aCutNeverSplitsACharacter() {
+        final int end = Findings.LONGEST - Findings.CUT.length();
+        final String finding = "x".repeat(end - 1) + Character.toString(0x1F600) + "y".repeat(10);
+
+        final String cut = Findings.of(List.of(Verdict.of(List.of(judged(LITERALS, 0.5, finding)))))
+                .get(0).getFindings().get(0);
+
+        assertThat(cut).isEqualTo("x".repeat(end - 1) + Findings.CUT);
+        assertThat(Character.isHighSurrogate(cut.charAt(cut.length() - 2))).isFalse();
+    }
+
     /// What a check said is counted whether it is listed or not.
     @Test
     void whatACheckSaidIsCountedListedOrNot() {

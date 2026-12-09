@@ -18,6 +18,7 @@ package stroom.learningflow.client.component;
 
 import stroom.docref.DocRef;
 import stroom.learningflow.shared.AttemptStatus;
+import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.CheckState;
@@ -45,8 +46,15 @@ public final class DraftReview {
     public static final String READING = "Reading what the checks said…";
     /// Said above what the checks said when the translation was learned.
     public static final String AS_LEARNED_NOTE = "What the checks said when this translation was learned.";
+    /// Said above what the checks said, for a run that wrote no translation, such as one that parked, gave up
+    /// or kept the translation in use: what they said is about the last candidate it judged.
+    public static final String LAST_JUDGED_NOTE = "What the checks said about the last candidate this run "
+                                                  + "judged. It wrote no translation.";
     /// The link that judges the translation again, by today's checks.
     public static final String JUDGE_AGAIN = "Judge it again with today's checks";
+    /// The same link once it has been judged again, which goes back to what the checks said when it was
+    /// learned.
+    public static final String AS_LEARNED = "Show what the checks said when it was learned";
     /// Said while the draft is being judged again.
     public static final String JUDGING = "Judging it again over the stream it learned from…";
     /// Said above what the checks found when it was judged again, since it was worked out just now rather than
@@ -62,19 +70,31 @@ public final class DraftReview {
     /// What the line saying a run is awaiting review starts with, as the server words it
     /// (`Sessions.reason`), before its score and any reason it waits.
     static final String AWAITING_REVIEW = "Awaiting review, scored ";
+    /// What heads what the reviewing model said, among what the checks found.
+    public static final String REVIEW_HEADING = "What the reviewing model said";
+    /// What is said above what the reviewing model said, so that it is weighed as what it is.
+    public static final String MODEL_OPINION = "This is a model's opinion of what the events mean, read from the "
+                                               + "records it was shown. It is not a check of the data: weigh it "
+                                               + "beside the scores.";
 
     private DraftReview() {
         // Static utility
     }
 
     /// The checks that had something to say, in the order a person deciding should read them: what fell
-    /// short first (gates, then advice), then what passed but still said something, advice before gates,
-    /// since advice is said nowhere else, such as records declared skipped.
+    /// short first (gates, then advice), then what passed but still said something, such as records
+    /// declared skipped, advice before gates, since advice is said nowhere else.
     ///
     /// @param findings What each check found, or null for none.
     /// @return Those with something to say, in reading order.
     public static List<CheckFinding> ordered(final List<CheckFinding> findings) {
         final List<CheckFinding> ordered = new ArrayList<>();
+        // What the reviewing model said comes first, as the one reading of what the translation means
+        for (final CheckFinding finding : NullSafe.list(findings)) {
+            if (finding.getCheck() == Check.MODEL_REVIEW && !finding.getFindings().isEmpty()) {
+                ordered.add(finding);
+            }
+        }
         addWhere(ordered, findings, false, CheckState.GATE);
         addWhere(ordered, findings, false, CheckState.ADVICE);
         addWhere(ordered, findings, true, CheckState.ADVICE);
@@ -102,7 +122,8 @@ public final class DraftReview {
     }
 
     /// Whether *What the checks found* opens by itself when a run is shown: where advice fell short or said
-    /// something, since advice never stops a translation being put to use and is said nowhere else.
+    /// something, since advice never stops a translation being put to use and is said nowhere else, and
+    /// wherever a reviewing model said something, since what it said is read first.
     ///
     /// @param run The run shown, or null.
     /// @return Whether to open it.
@@ -111,6 +132,9 @@ public final class DraftReview {
             return false;
         }
         for (final CheckResult result : run.getEvidence()) {
+            if (result.getCheck() == Check.MODEL_REVIEW && result.hasSaid()) {
+                return true;
+            }
             if (result.getState() == CheckState.ADVICE && (!result.isMet() || result.hasSaid())) {
                 return true;
             }
@@ -141,6 +165,13 @@ public final class DraftReview {
     /// @param finding What the check found.
     /// @return The heading.
     public static String findingHeading(final CheckFinding finding) {
+        if (finding.getCheck() == Check.MODEL_REVIEW) {
+            return REVIEW_HEADING + (finding.isMet()
+                    ? ": it passed the translation"
+                    : ": it objected to the translation") + (finding.getState() == CheckState.GATE
+                    ? ", as a gate"
+                    : ", as advice");
+        }
         final String name = PlainWords.checkName(finding.getCheck());
         if (finding.getState() == CheckState.GATE) {
             return name + (finding.isMet()
@@ -162,12 +193,24 @@ public final class DraftReview {
                 : "And " + more + " more.";
     }
 
+    /// Says what a check's findings are, above them, where they need saying: that what the reviewing model
+    /// said is a model's opinion, not a measure of the data.
+    ///
+    /// @param finding What one check found.
+    /// @return The note, or null for a check whose findings need none.
+    public static String findingNote(final CheckFinding finding) {
+        return finding.getCheck() == Check.MODEL_REVIEW
+                ? MODEL_OPINION
+                : null;
+    }
+
     private static void addWhere(final List<CheckFinding> ordered,
                                  final List<CheckFinding> findings,
                                  final boolean met,
                                  final CheckState state) {
         for (final CheckFinding finding : NullSafe.list(findings)) {
-            if (!finding.getFindings().isEmpty() && finding.isMet() == met && finding.getState() == state) {
+            if (!finding.getFindings().isEmpty() && finding.isMet() == met && finding.getState() == state
+                && finding.getCheck() != Check.MODEL_REVIEW) {
                 ordered.add(finding);
             }
         }
@@ -181,6 +224,17 @@ public final class DraftReview {
     /// @return Whether to offer *What the checks found*.
     public static boolean findingsWanted(final SupervisorAttempt run) {
         return run != null && !NullSafe.isEmptyCollection(run.getEvidence());
+    }
+
+    /// Says whose judgement the stored findings of a run are: the translation it wrote, or, where it wrote
+    /// none, the last candidate it judged.
+    ///
+    /// @param run The run shown, or null.
+    /// @return [#AS_LEARNED_NOTE] or [#LAST_JUDGED_NOTE].
+    public static String asLearnedNote(final SupervisorAttempt run) {
+        return run != null && run.getBindingUuid() != null
+                ? AS_LEARNED_NOTE
+                : LAST_JUDGED_NOTE;
     }
 
     /// Whether a run's translation can be judged again by today's checks: its draft while that waits for
