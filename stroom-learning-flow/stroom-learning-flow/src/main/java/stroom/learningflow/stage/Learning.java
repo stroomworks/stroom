@@ -27,6 +27,7 @@ import stroom.learningflow.learning.Advisor;
 import stroom.learningflow.learning.AskedWith;
 import stroom.learningflow.learning.Conversation;
 import stroom.learningflow.learning.Exchange;
+import stroom.learningflow.learning.FlaggedRecord;
 import stroom.learningflow.learning.LearnedStep;
 import stroom.learningflow.learning.Outcome;
 import stroom.learningflow.learning.Outcome.Abandoned;
@@ -86,6 +87,7 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -133,6 +135,7 @@ public final class Learning {
     private final Spend spend;
     private final SpendBreaker breaker;
     private final Guidance guidance;
+    private final FlaggedRecords flaggedRecords;
     private final Outputs outputs;
     private final RegressionSet regressionSet;
     private final Wake wake;
@@ -156,6 +159,7 @@ public final class Learning {
     /// @param spend The cluster-wide count of what each document has spent on its model.
     /// @param breaker The spend breaker.
     /// @param guidance The guidance people have left for each learner.
+    /// @param flaggedRecords The records people marked as translated wrongly when asking for a revision.
     /// @param outputs What each binding produced from each stream.
     /// @param regressionSet The corpus records each binding was accepted on.
     /// @param wake Wakes a learner's pipeline.
@@ -178,6 +182,7 @@ public final class Learning {
              final Spend spend,
              final SpendBreaker breaker,
              final Guidance guidance,
+             final FlaggedRecords flaggedRecords,
              final Outputs outputs,
              final RegressionSet regressionSet,
              final Wake wake,
@@ -200,6 +205,7 @@ public final class Learning {
         this.spend = spend;
         this.breaker = breaker;
         this.guidance = guidance;
+        this.flaggedRecords = flaggedRecords;
         this.outputs = outputs;
         this.regressionSet = regressionSet;
         this.wake = wake;
@@ -248,7 +254,12 @@ public final class Learning {
         // whatever the session was learning is not wanted now, so it is closed rather than resumed into a
         // binding nobody asked for.
         final Optional<Binding> matched = promotion.bindingFor(learner);
-        final Optional<String> stop = whyNotToCarryOn(doc, learner, matched);
+        // A revision of a draft is what the draft awaiting review is waiting for, so that draft is no reason
+        // to stop it.
+        final Optional<Binding> blocking = recorded.attempt().isRevision()
+                ? matched.filter(binding -> !binding.getUuid().equals(recorded.attempt().improving()))
+                : matched;
+        final Optional<String> stop = whyNotToCarryOn(doc, learner, blocking);
         if (stop.isPresent()) {
             Bookkeeping.record(LOGGER, () -> attempts.closed(attemptId, AttemptStatus.ABANDONED, stop.get(), null,
                     null, 0L));
@@ -267,6 +278,23 @@ public final class Learning {
                 .filter(turn -> turn.answer() != null)
                 .collect(Collectors.toMap(Attempts.Turn::number, Attempts.Turn::question,
                         (first, second) -> first));
+        // A revision, like an improvement, records the binding it revises; its records are kept with it.
+        if (recorded.attempt().isRevision()) {
+            final Optional<Binding> revised = learnerBindings.byUuid(recorded.attempt().improving())
+                    .map(LearnerBindings.Held::binding);
+            if (revised.isEmpty()) {
+                final String gone = "The translation this was revising has been approved, replaced or removed "
+                                    + "since it was asked for";
+                Bookkeeping.record(LOGGER, () -> attempts.closed(attemptId, AttemptStatus.ABANDONED, gone, null,
+                        null, 0L));
+                return StageRun.refused(doc, learner, gone);
+            }
+            final List<FlaggedRecord> flagged = flaggedRecords.of(attemptId);
+            return sessions.carrying(doc, learner, input, attemptId, recorded.tokensSpent(), recorded.grant(),
+                    recorded.exhaustNext(), answeredBefore, askedBefore, replay, true,
+                    reason -> StageRun.refused(doc, learner, reason),
+                    recorder -> reviseUnderClaim(doc, learner, revised.get(), input, scorecard, flagged, recorder));
+        }
         // An improvement cannot be recognised from the bindings: its learner is served, as a relearning's
         // is, but a person asked for it, and it opens with "it is not failing: make it better" rather than
         // with what a stream fell short on. So the session records that it is an improvement, and is
@@ -525,6 +553,213 @@ public final class Learning {
                 new Produced(doc.getUuid(), rebound.getUuid(), fragment, boundary(learned),
                         candidate.score()),
                 candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
+    }
+
+    /// Asks for a translation to be **revised**, at the request of a person who reviewed what it wrote for
+    /// a stream record by record, and marked some records as translated wrongly, said what is wrong in a
+    /// note, or both.
+    ///
+    /// It is an improvement made over a stream rather than over the corpus: the model is shown the stream as
+    /// a first learning would be, and is told which records the person marked and what the translation wrote
+    /// for each. Every candidate for the transform must clear the checks on those records **and** write
+    /// something other than what the person marked, since what they marked as wrong already cleared every
+    /// check. The note is recorded as guidance for the learner, as an improvement's message is, so it is
+    /// included in every question and kept for later learning.
+    ///
+    /// A translation in use is revised as it is improved: the revision is written as a draft beside it, and
+    /// takes over only once approved. A draft awaiting review is kept until its revision is written, which
+    /// then replaces it and awaits review in its place; if no revision passes, the draft stays as it was.
+    ///
+    /// The session is only opened here and left waiting at its first question; the worker asks the model.
+    ///
+    /// @param doc         The document.
+    /// @param bindingUuid The translation to revise: the draft awaiting review, or the translation in use.
+    /// @param input       The stream the person reviewed.
+    /// @param flagged     The records they marked as translated wrongly; may be empty if there is a note.
+    /// @param note        What they want changed, in their words; may be blank if records are marked.
+    /// @param by          Who asked, recorded with the guidance and the session.
+    /// @return The result of the request; a sentinel if the session could not be opened.
+    public StageRun revise(final LearningFlowDoc doc,
+                           final String bindingUuid,
+                           final Input input,
+                           final List<FlaggedRecord> flagged,
+                           final String note,
+                           final String by) {
+        final LearnerBindings.Held held = promotion.held(doc, bindingUuid);
+        final Binding revised = held.binding();
+        final Learner learner = held.learner();
+        if (revised.getPipeline() == null) {
+            throw new IllegalArgumentException("Binding " + bindingUuid + " binds nothing, so there is nothing to "
+                                               + "revise");
+        }
+        if (doc.getLearningMode() == LearningMode.DISABLED) {
+            throw new IllegalStateException("Learning Flow is disabled for this document");
+        }
+        if (flagged.isEmpty() && NullSafe.isBlankString(note)) {
+            throw new IllegalArgumentException("Mark at least one record, or say what to change, before asking "
+                                               + "for a revision");
+        }
+        final Optional<String> awaiting = states.draftAwaiting(learner);
+        if (revised.isDraft()) {
+            if (!awaiting.filter(bindingUuid::equals).isPresent()) {
+                throw new IllegalStateException("Draft binding " + bindingUuid + " is not awaiting review, so it "
+                                                + "cannot be revised");
+            }
+        } else if (awaiting.isPresent()) {
+            // Only one draft per learner: the revision would be a second.
+            throw new IllegalStateException("Draft binding " + awaiting.get() + " is already awaiting review "
+                                            + "for this learner; decide it, or revise it, instead");
+        }
+        if (!NullSafe.isBlankString(note)) {
+            guidance.given(learner, doc.getUuid(), note, by);
+        }
+        final Scorecard scorecard = Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null));
+        // The session records the stream and the binding it revises, and its records are kept with it, so
+        // that the worker resuming it on any node learns from the same stream and holds every candidate to
+        // the same records.
+        return sessions.recording(doc, learner, input, RecordedAdvisor.awaiting(), bindingUuid, true,
+                reason -> StageRun.refused(doc, learner,
+                        "Binding " + bindingUuid + " is not being revised: " + reason),
+                recorder -> {
+                    flaggedRecords.flag(recorder.attemptId(), flagged);
+                    return reviseUnderClaim(doc, learner, revised, input, scorecard, flagged, recorder);
+                });
+    }
+
+    /// Runs the revision itself, under the session's claim on the learner.
+    private StageRun reviseUnderClaim(final LearningFlowDoc doc,
+                                      final Learner learner,
+                                      final Binding revised,
+                                      final Input input,
+                                      final Scorecard scorecard,
+                                      final List<FlaggedRecord> flagged,
+                                      final Recorder recorder) {
+        final Outcome outcome = learn(doc, learner, input, scorecard, revisionOpening(revised, flagged),
+                List.of(), carriedFrom(revised), null, flagged, recorder);
+        if (outcome instanceof final Abandoned abandoned) {
+            return kept(doc, learner, revised, "No candidate: " + abandoned.reason(), outcome.transcript());
+        }
+        final Learned learned = (Learned) outcome;
+        final Judged candidate = Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)),
+                scorecard);
+        if (!candidate.clearsGates()) {
+            return kept(doc, learner, revised, "Candidate failed " + candidate.failedGates(),
+                    learned.transcript());
+        }
+        // Held to the records the revised translation was accepted on, and to those of the translation in
+        // use where a draft is revised, as a relearning is: a revision must not break what already worked.
+        final List<Accepted> corpus = new ArrayList<>();
+        if (doc.getCheck(Check.REGRESSION).isGate()) {
+            corpus.addAll(regressionSet.accepted(revised.getUuid()));
+            promotion.bindingFor(learner)
+                    .filter(serving -> !serving.isDraft() && !serving.getUuid().equals(revised.getUuid()))
+                    .ifPresent(serving -> corpus.addAll(regressionSet.accepted(serving.getUuid())));
+        }
+        final Scorecard bar = judging.recordBar(doc);
+        final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
+        for (int i = 0; i < corpus.size(); i++) {
+            final Accepted accepted = corpus.get(i);
+            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, accepted.record(),
+                    boundary(learned)), bar);
+            final Optional<String> shortfall = Corpus.shortfall(accepted, onRecord.verdicts(),
+                    Corpus.outputFor(transforms, accepted.record(), boundary(learned)));
+            if (shortfall.isPresent()) {
+                return kept(doc, learner, revised, "Candidate " + shortfall.get() + " — "
+                                                  + Corpus.name(i + 1, corpus.size(), accepted),
+                        learned.transcript());
+            }
+        }
+        final Optional<String> awaiting = states.draftAwaiting(learner);
+        if (revised.isDraft()
+                ? !awaiting.filter(revised.getUuid()::equals).isPresent()
+                : awaiting.isPresent()) {
+            // A person approved, rejected or replaced the draft while the session ran, or another draft has
+            // come to await review: either way, what this would replace is no longer what was revised.
+            return kept(doc, learner, revised, "What this was revising changed while it ran: "
+                                               + awaiting.map(uuid -> "draft binding " + uuid + " now awaits "
+                                                                      + "review")
+                                                       .orElse("the draft no longer awaits review"),
+                    learned.transcript());
+        }
+        final List<Accepted> entries = revisionEntries(doc, input, learned, candidate, flagged, recorder);
+        final DocRef fragment = write(learner, learned);
+        if (revised.isDraft()) {
+            // The draft is kept until now, and replaced only by a revision that passed; a person reviews the
+            // revision, as they were about to review the draft.
+            final Binding draft = promotion.replaceDraft(doc, learner, revised.getUuid(), fragment,
+                    candidate.score(), boundary(learned));
+            regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), entries,
+                    doc.getRegressionCap());
+            states.awaitReview(learner, doc.getUuid(), draft.getUuid());
+            return new StageRun(doc, new Drafted(draft, candidate.score()), learner, null, candidate.output(),
+                    candidate.verdicts(), learned.transcript(), null, List.of());
+        }
+        // A translation in use is revised as it is improved: it goes on serving until the draft is approved.
+        states.reset(learner);
+        final Binding draft = promotion.writeDraft(doc, learner, fragment, candidate.score(), boundary(learned));
+        regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), entries,
+                doc.getRegressionCap());
+        if (!approvesItself(doc)) {
+            states.awaitReview(learner, doc.getUuid(), draft.getUuid());
+            return new StageRun(doc, new Drafted(draft, candidate.score()), learner, null, candidate.output(),
+                    candidate.verdicts(), learned.transcript(), null, List.of());
+        }
+        final Binding rebound = promotion.promote(doc, learner, draft);
+        return new StageRun(doc, new Rebound(revised, rebound, candidate.score()), learner,
+                new Produced(doc.getUuid(), rebound.getUuid(), fragment, boundary(learned), candidate.score()),
+                candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
+    }
+
+    /// The feedback a revision opens with: what is being revised and why, then each record the person
+    /// marked, as the parser cut it, with what the translation wrote for it.
+    private static List<StoredError> revisionOpening(final Binding revised, final List<FlaggedRecord> flagged) {
+        final List<StoredError> opening = new ArrayList<>();
+        final String what = revised.isDraft()
+                ? "the draft translation " + revised.getPipeline().getName() + ", which is awaiting review"
+                : "the translation " + revised.getPipeline().getName() + ", which is in use";
+        opening.add(new StoredError(Severity.ERROR, null, STAGE, flagged.isEmpty()
+                ? "Revising " + what + ". A person reviewed what it wrote for this stream; their note says "
+                  + "what to change."
+                : "Revising " + what + ". A person reviewed what it wrote for this stream and marked "
+                  + flagged.size() + (flagged.size() == 1
+                        ? " record"
+                        : " records")
+                  + " as translated wrongly. Every candidate must translate each of them differently, as "
+                  + "their note says, and go on translating every other record correctly."));
+        for (final FlaggedRecord record : flagged) {
+            opening.add(new StoredError(Severity.ERROR, null, STAGE,
+                    "Record " + record.number() + " was marked as translated wrongly. The record, as the parser "
+                    + "cut it:\n" + record.record() + "\nWhat the translation wrote for it:\n"
+                    + (record.output() == null
+                            ? "(nothing)"
+                            : record.output())));
+        }
+        return opening;
+    }
+
+    /// The corpus records a revision is accepted on: every record of the sample the model was shown, as for
+    /// a first learning, and each record the person marked, which may lie beyond the sample. Each is kept
+    /// with what the revision makes of it.
+    private List<Accepted> revisionEntries(final LearningFlowDoc doc,
+                                           final Input input,
+                                           final Learned learned,
+                                           final Judged candidate,
+                                           final List<FlaggedRecord> flagged,
+                                           final Recorder recorder) {
+        final Map<String, Accepted> byRecord = new LinkedHashMap<>();
+        Corpus.entries(learned.chain(), boundary(learned), LearningPrefix.learningPrefix(input.data(), doc),
+                        null, learned.targets(), candidate.score(), recorder.attemptId(), clock.millis(),
+                        doc.getRegressionCap())
+                .forEach(entry -> byRecord.putIfAbsent(entry.record(), entry));
+        final Set<Integer> marked = flagged.stream()
+                .map(record -> record.number() - 1)
+                .collect(Collectors.toSet());
+        if (!marked.isEmpty()) {
+            Corpus.entries(learned.chain(), boundary(learned), input.data(), marked, learned.targets(),
+                            candidate.score(), recorder.attemptId(), clock.millis(), doc.getRegressionCap())
+                    .forEach(entry -> byRecord.putIfAbsent(entry.record(), entry));
+        }
+        return List.copyOf(byRecord.values());
     }
 
     /// Keeps the serving binding, and records why it was not replaced rather than hiding it.
@@ -1024,6 +1259,19 @@ public final class Learning {
                           final Carried carried,
                           final Settled from,
                           final Recorder recorder) {
+        return learn(doc, learner, input, scorecard, opening, held, carried, from, List.of(), recorder);
+    }
+
+    private Outcome learn(final LearningFlowDoc doc,
+                          final Learner learner,
+                          final Input input,
+                          final Scorecard scorecard,
+                          final List<StoredError> opening,
+                          final List<String> held,
+                          final Carried carried,
+                          final Settled from,
+                          final List<FlaggedRecord> flagged,
+                          final Recorder recorder) {
         // The claim is kept alive while a question is with the model as well as between questions,
         // otherwise one call longer than the lease would let another node take over the session mid-call.
         final Advisor advisor = new HeartbeatingAdvisor(recorder.advisor(), recorder::heartbeat,
@@ -1046,6 +1294,9 @@ public final class Learning {
                 .continuing(carried.stylesheet())
                 // Where an earlier round of this run settled the chain over the same sample, start there
                 .startingFrom(from)
+                // The records a person marked as translated wrongly, for a revision: every candidate for the
+                // transform must translate each of them, and differently from what the person marked.
+                .flaggedBy(flagged)
                 // The guidance left for this learner, read afresh before every question, so that guidance
                 // given while the session was parked is included by the turn that resumes it.
                 .guidedBy(() -> guidance.standing(learner));

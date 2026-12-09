@@ -243,8 +243,8 @@ public interface Attempts {
     /// @param askedWith     The question templates and texts the session used, so that a resumed session
     ///                      continues with the same wording and a person with *View Data* can be shown the
     ///                      prompt as it was sent.
-    /// @param improving     The UUID of the binding being improved, for an improvement session; otherwise
-    ///                      null.
+    /// @param improving     The UUID of the binding being improved or revised, for an improvement or a
+    ///                      revision; otherwise null.
     record Attempt(Learner learner,
                    String docUuid,
                    String feed,
@@ -293,7 +293,17 @@ public interface Attempts {
         ///
         /// @return True if it is improving a binding.
         public boolean isImprovement() {
-            return improving != null;
+            return improving != null && inputId == null;
+        }
+
+        /// Whether this session is a revision a person asked for from the Review tab: it revises a binding,
+        /// as an improvement does, but learns from the stream the person reviewed, so the worker reads its
+        /// sample from the stream store, and holds every candidate to the records the person marked as
+        /// translated wrongly (see [FlaggedRecords]).
+        ///
+        /// @return True if it is revising a binding over a stream.
+        public boolean isRevision() {
+            return improving != null && inputId != null;
         }
 
         /// Creates a session whose question wording was not recorded: one opened before the wording was

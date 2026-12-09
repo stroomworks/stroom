@@ -84,9 +84,12 @@ public class FragmentParts {
                 steppable);
     }
 
-    // The fragment's elements after its source, in the order they run. A link to an element the fragment does
-    // not define, or a loop, ends the chain where it is found.
-    private static List<PipelineElement> chain(final PipelineData data) {
+    /// The fragment's elements after its source, in the order they run. A link to an element the fragment does
+    /// not define, or a loop, ends the chain where it is found.
+    ///
+    /// @param data The fragment's own pipeline data.
+    /// @return Its elements in the order they run; empty if nothing is linked from its source.
+    static List<PipelineElement> chain(final PipelineData data) {
         final Map<String, PipelineElement> elements = new HashMap<>();
         for (final PipelineElement element : data.getAddedElements()) {
             elements.put(element.getId(), element);

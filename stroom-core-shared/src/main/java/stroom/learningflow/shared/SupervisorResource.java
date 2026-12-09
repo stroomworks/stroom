@@ -103,6 +103,44 @@ public interface SupervisorResource extends RestResource, DirectRestService {
                                           @PathParam("elementId") String elementId,
                                           @Parameter(description = "page", required = true) PageRequest pageRequest);
 
+    /// Shows a page of a stream's records, each beside what one of the learner's translations made of it,
+    /// and which of the Learning Flow's record checks it fell short of. The translation is replayed over the
+    /// start of the stream that is held in memory; nothing is recorded. Only someone with permission to view
+    /// data may see it, since it quotes the stream.
+    ///
+    /// @param pipelineUuid The learner's pipeline.
+    /// @param elementId    Its Smart Pipeline element.
+    /// @param request      Which translation, stream, records and page.
+    /// @return The page, with the translations and streams that may be chosen instead; or why nothing can be
+    ///         shown.
+    @POST
+    @Path("/pipelines/{pipelineUuid}/elements/{elementId}/records")
+    @Operation(
+            summary = "Show a stream's records beside what a learner's translation made of each",
+            operationId = "reviewLearningFlowLearnerRecords")
+    RecordReviewPage reviewRecords(@PathParam("pipelineUuid") String pipelineUuid,
+                                   @PathParam("elementId") String elementId,
+                                   @Parameter(description = "request", required = true)
+                                   RecordReviewRequest request);
+
+    /// Asks for a learner's translation to be revised from a review of its records: the records a person
+    /// marked as translated wrongly, a note, or both. Requires EDIT on the pipeline and permission to view
+    /// data. The records are named by number and taken from the stream on the server.
+    ///
+    /// @param pipelineUuid The learner's pipeline.
+    /// @param elementId    Its Smart Pipeline element.
+    /// @param request      The translation and stream reviewed, the records marked and the note.
+    /// @return What came of it, in words.
+    @POST
+    @Path("/pipelines/{pipelineUuid}/elements/{elementId}/revise")
+    @Operation(
+            summary = "Ask for a learner's translation to be revised from records a person marked as wrong",
+            operationId = "reviseLearningFlowLearner")
+    ImproveOutcome revise(@PathParam("pipelineUuid") String pipelineUuid,
+                          @PathParam("elementId") String elementId,
+                          @Parameter(description = "request", required = true)
+                          ReviseRequest request);
+
     /// @param pipelineUuid The learner's pipeline.
     /// @param elementId    Its Smart Pipeline element.
     /// @param request      Why, optionally.

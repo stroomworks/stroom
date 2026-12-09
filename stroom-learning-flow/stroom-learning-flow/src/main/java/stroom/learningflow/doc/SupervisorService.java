@@ -42,6 +42,13 @@ import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
 import stroom.learningflow.shared.ReasonRequest;
 import stroom.learningflow.shared.RebuiltPrompt;
+import stroom.learningflow.shared.RecordReviewPage;
+import stroom.learningflow.shared.RecordReviewRequest;
+import stroom.learningflow.shared.ReviewStream;
+import stroom.learningflow.shared.ReviewStreamRole;
+import stroom.learningflow.shared.ReviewTranslation;
+import stroom.learningflow.shared.ReviewedRecord;
+import stroom.learningflow.shared.ReviseRequest;
 import stroom.learningflow.shared.SupervisorAttempt;
 import stroom.learningflow.shared.SupervisorGuidance;
 import stroom.learningflow.shared.SupervisorLearner;
@@ -61,8 +68,11 @@ import stroom.learningflow.stage.Inputs;
 import stroom.learningflow.stage.Learner;
 import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearningPipelines;
+import stroom.learningflow.stage.Outputs;
 import stroom.learningflow.stage.Rebuilt;
+import stroom.learningflow.stage.Replayable;
 import stroom.learningflow.stage.SpendBreaker;
+import stroom.learningflow.stage.Stage;
 import stroom.security.api.SecurityContext;
 import stroom.security.shared.AppPermission;
 import stroom.security.shared.DocumentPermission;
@@ -114,6 +124,10 @@ public class SupervisorService {
     private static final int PAGE_LIMIT = 1000;
     /// The number of rows a page holds if the request does not say.
     private static final int PAGE_LENGTH = 100;
+    /// How many of a learner's latest sessions are searched for the one that learned a translation.
+    private static final int LATEST_SESSIONS = 50;
+    /// How many streams besides the one it learned from a translation may be reviewed over.
+    private static final int LATEST_STREAMS = 10;
 
     private final Provider<Attempts> attemptsProvider;
     private final Provider<LearningFlowStore> storeProvider;
@@ -133,6 +147,7 @@ public class SupervisorService {
     private final Provider<Inputs> inputsProvider;
     private final Provider<FragmentParts> fragmentPartsProvider;
     private final Provider<PipelineStreamHeld> streamHeldProvider;
+    private final Provider<Outputs> outputsProvider;
 
     @Inject
     public SupervisorService(final Provider<Attempts> attemptsProvider,
@@ -151,7 +166,8 @@ public class SupervisorService {
                              final Provider<PipelineZones> pipelineZonesProvider,
                              final Provider<Inputs> inputsProvider,
                              final Provider<FragmentParts> fragmentPartsProvider,
-                             final Provider<PipelineStreamHeld> streamHeldProvider) {
+                             final Provider<PipelineStreamHeld> streamHeldProvider,
+                             final Provider<Outputs> outputsProvider) {
         this.attemptsProvider = attemptsProvider;
         this.storeProvider = storeProvider;
         this.stageFactoryProvider = stageFactoryProvider;
@@ -169,6 +185,7 @@ public class SupervisorService {
         this.inputsProvider = inputsProvider;
         this.fragmentPartsProvider = fragmentPartsProvider;
         this.streamHeldProvider = streamHeldProvider;
+        this.outputsProvider = outputsProvider;
     }
 
     // --------------------------------------------------------------------------------
@@ -411,6 +428,10 @@ public class SupervisorService {
             return RebuiltPrompt.refused("The prompt carries the stream's own text, so it is shown only to "
                                          + "someone who may view data.");
         }
+        if (attempt.attempt().isRevision()) {
+            return RebuiltPrompt.refused("This run revised a translation from records a person marked, which "
+                                         + "its prompts were built around, so its prompt can't be rebuilt.");
+        }
         if (attempt.attempt().isImprovement() || attempt.attempt().inputId() == null) {
             return RebuiltPrompt.refused("This run improved a translation from the records it was accepted "
                                          + "on rather than from a stream, so its prompt can't be rebuilt.");
@@ -510,7 +531,121 @@ public class SupervisorService {
         return new DraftFindings(Findings.of(verdicts), null);
     }
 
-    /// Records a person's answer in place of the model's for one turn, and leaves the session for the
+    // --------------------------------------------------------------------------------
+    // Reviewing records
+
+    /// Shows a page of a stream's records, each beside what one of the learner's translations made of it, so
+    /// that a person can read whether each event says what its record says. The translation is replayed
+    /// record by record over the start of the stream that is held in memory, and each record's output is
+    /// judged by the Learning Flow's record checks. Nothing is recorded.
+    ///
+    /// The translation is the learner's draft awaiting review, or its translation in use; the stream is one
+    /// the translation learned from, one waiting for a draft, or one a translation in use has translated
+    /// lately. Only those are offered, and no other may be asked for. Requires VIEW on the learner's pipeline,
+    /// and permission to view data, since the records quote the stream.
+    ///
+    /// @param pipelineUuid The learner's pipeline.
+    /// @param elementId    Its Smart Pipeline element.
+    /// @param request      Which translation, stream, records and page; null for the defaults.
+    /// @return The page, with the translations and streams that may be chosen instead; or why nothing can be
+    ///         shown.
+    public RecordReviewPage reviewRecords(final String pipelineUuid,
+                                          final String elementId,
+                                          final RecordReviewRequest request) {
+        final Learner learner = readable(learner(pipelineUuid, elementId));
+        final RecordReviewRequest asked = request == null
+                ? new RecordReviewRequest(null, null, null, null)
+                : request;
+        if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
+            return RecordReviewPage.refused(List.of(), null, List.of(), null,
+                    "A translation's records quote the stream's own text, so they are shown only to someone who "
+                    + "may view data.");
+        }
+        final Reviewing reviewing = reviewing(learner, asked.getBindingUuid(), asked.getStreamId());
+        if (reviewing.refusal() != null) {
+            return reviewing.refused(reviewing.refusal());
+        }
+        final Optional<Input> input = inputsProvider.get().byId(reviewing.streamId());
+        if (input.isEmpty()) {
+            return reviewing.refused("Stream " + reviewing.streamId() + " has been deleted, or can't be read.");
+        }
+        final Stage.Review review = review(learner, reviewing, input.get());
+        if (review.refusal() != null) {
+            return reviewing.refused(review.refusal());
+        }
+        final List<ReviewedRecord> admitted = review.records().stream()
+                .filter(asked.getFilter()::admits)
+                .toList();
+        final PageRequest page = pageOf(asked.getPageRequest());
+        final int offset = (int) Math.min(offsetOf(page), admitted.size());
+        final int end = Math.min(admitted.size(), offset + pageLength(page));
+        return new RecordReviewPage(reviewing.translations(), reviewing.translation().getBindingUuid(),
+                reviewing.streams(), reviewing.streamId(), admitted.subList(offset, end), offset, admitted.size(),
+                review.records().size(), review.complete(), null);
+    }
+
+    /// Asks for a translation to be revised by a person reviewing it on the Review tab: they marked records
+    /// of a stream as translated wrongly, said what is wrong in a note, or both.
+    ///
+    /// Requires EDIT on the pipeline, as improving does, because it spends a model's tokens and may rebind
+    /// the learner; and *View Data*, because the records are the stream's own text, and they are put to the
+    /// model. The request carries only the records' numbers: the stream is replayed under the same
+    /// translation as the Review tab showed it, and the records are taken from that.
+    ///
+    /// The translation and the stream must be named, and must still be ones the Review tab would offer, so
+    /// that a person is never asking about a translation that has changed since they looked.
+    ///
+    /// As with an improvement, the request opens a session and leaves it waiting at its first question for
+    /// the worker, so the result says only whether it was asked.
+    ///
+    /// @param pipelineUuid The learner's pipeline.
+    /// @param elementId    The learner's element in that pipeline.
+    /// @param request      The translation, the stream, the records marked and the note.
+    /// @return What came of the request, in words.
+    public ImproveOutcome revise(final String pipelineUuid, final String elementId, final ReviseRequest request) {
+        final Learner learner = changeable(learner(pipelineUuid, elementId));
+        if (request == null || request.getBindingUuid() == null || request.getStreamId() == null) {
+            throw new IllegalArgumentException("A revision names the translation and the stream that were "
+                                               + "reviewed");
+        }
+        if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
+            throw new PermissionException(securityContextProvider.get().getUserRef(),
+                    "A revision puts the stream's own records to the AI, so it needs permission to view data");
+        }
+        final List<Integer> numbers = NullSafe.list(request.getRecordNumbers());
+        if (numbers.size() > ReviseRequest.MOST_RECORDS) {
+            throw new IllegalArgumentException("Mark at most " + ReviseRequest.MOST_RECORDS + " records for one "
+                                               + "revision");
+        }
+        if (numbers.isEmpty() && NullSafe.isBlankString(request.getNote())) {
+            throw new IllegalArgumentException("Mark at least one record, or say what to change, before asking "
+                                               + "for a revision");
+        }
+        final Reviewing reviewing = reviewing(learner, request.getBindingUuid(), request.getStreamId());
+        if (reviewing.refusal() != null) {
+            return new ImproveOutcome(reviewing.refusal());
+        }
+        final long streamId = reviewing.streamId();
+        final Optional<Input> input = inputsProvider.get().byId(streamId);
+        if (input.isEmpty()) {
+            return new ImproveOutcome("Stream " + streamId + " has been deleted, or can't be read.");
+        }
+        final String by = securityContextProvider.get().getUserIdentityForAudit();
+        final LearningFlowDoc doc = document(runningDocument(learner));
+        final Binding binding = reviewing.reviewable().binding();
+        final Decision decision = pipelineScopeProvider.get().scopeResult(() -> {
+            streamHeldProvider.get().hold(streamId, learner);
+            return stageFactoryProvider.get().create().revise(doc, binding, input.get(), numbers,
+                    request.getNote(), by).decision();
+        });
+        if (decision instanceof final Sentinel refused) {
+            return new ImproveOutcome(refused.reason());
+        }
+        return new ImproveOutcome("Asked. The AI is working on it; what it comes to will show on the Learning "
+                                  + "Status tab.");
+    }
+
+        /// Records a person's answer in place of the model's for one turn, and leaves the session for the
     /// learning job to resume. Requires EDIT on its pipeline, and the pipeline must still run under the
     /// session's document.
     ///
@@ -999,6 +1134,122 @@ public class SupervisorService {
         return attempt.bindingUuid();
     }
 
+    // --------------------------------------------------------------------------------
+    // Reviewing records: what may be reviewed
+
+    /// Works out what a review of a learner's records is of: the translations it may choose between, the one
+    /// asked for (or the draft, or the translation in use), the streams it may be reviewed over, and the one
+    /// asked for (or the first offered).
+    private Reviewing reviewing(final Learner learner, final String bindingUuid, final Long streamId) {
+        final List<Reviewable> reviewable = reviewable(learner);
+        final List<ReviewTranslation> translations = reviewable.stream()
+                .map(Reviewable::translation)
+                .toList();
+        if (reviewable.isEmpty()) {
+            return Reviewing.refusal(translations, "This element has no translation to review yet: it has "
+                                                   + "nothing in use and no draft awaiting review.");
+        }
+        final Optional<Reviewable> chosen = bindingUuid == null
+                ? Optional.of(reviewable.get(0))
+                : reviewable.stream()
+                        .filter(candidate -> bindingUuid.equals(candidate.translation().getBindingUuid()))
+                        .findFirst();
+        if (chosen.isEmpty()) {
+            return Reviewing.refusal(translations, "The translation you were looking at has since been "
+                                                   + "approved, replaced or removed. Look again.");
+        }
+        final List<ReviewStream> streams = streamsOf(learner, chosen.get());
+        if (streams.isEmpty()) {
+            return new Reviewing(translations, chosen.get(), streams, null, "There is no stream to review this "
+                                                                           + "translation over: the stream it "
+                                                                           + "learned from has gone and it "
+                                                                           + "hasn't translated any since.");
+        }
+        final Long shown = streamId == null
+                ? Long.valueOf(streams.get(0).getStreamId())
+                : streamId;
+        if (streams.stream().noneMatch(stream -> stream.getStreamId() == shown)) {
+            return new Reviewing(translations, chosen.get(), streams, null, "Stream " + shown + " isn't one this "
+                                                                            + "translation learned from, waits "
+                                                                            + "for or has translated lately.");
+        }
+        return new Reviewing(translations, chosen.get(), streams, shown, null);
+    }
+
+    /// The learner's translations that may be reviewed, the draft awaiting review first, each with the
+    /// session that learned it where that can be found among its latest sessions.
+    private List<Reviewable> reviewable(final Learner learner) {
+        final List<Binding> bindings = learnerBindingsProvider.get().forLearner(learner);
+        final List<Recorded> latest = attemptsProvider.get()
+                .found(AttemptCriteria.forLearner(new PageRequest(0, LATEST_SESSIONS), ref(learner)),
+                        learnersDocuments(ref(learner)))
+                .attempts();
+        final List<Reviewable> reviewable = new ArrayList<>();
+        bindings.stream()
+                .filter(Binding::isDraft)
+                .forEach(binding -> reviewable.add(reviewable(binding, latest)));
+        bindings.stream()
+                .filter(binding -> !binding.isDraft() && binding.getPipeline() != null)
+                .forEach(binding -> reviewable.add(reviewable(binding, latest)));
+        return List.copyOf(reviewable);
+    }
+
+    // A translation with the newest of the sessions given that wrote it, or put it to use
+    private Reviewable reviewable(final Binding binding, final List<Recorded> latest) {
+        final Recorded learnedBy = latest.stream()
+                .filter(attempt -> translationOf(attempt)
+                        .map(Binding::getUuid)
+                        .filter(binding.getUuid()::equals)
+                        .isPresent())
+                .findFirst()
+                .orElse(null);
+        return new Reviewable(new ReviewTranslation(binding.getUuid(), binding.isDraft(), learnedBy == null
+                ? null
+                : learnedBy.id()), binding, learnedBy);
+    }
+
+    /// The streams a translation may be reviewed over, each once: the one it learned from, then the streams
+    /// waiting for it where it is a draft, or the streams it has translated lately, newest first, where it is
+    /// in use.
+    private List<ReviewStream> streamsOf(final Learner learner, final Reviewable reviewable) {
+        final Map<Long, ReviewStream> streams = new LinkedHashMap<>();
+        final Long learnedFrom = reviewable.learnedFrom();
+        if (learnedFrom != null && inputsProvider.get().byId(learnedFrom).isPresent()) {
+            streams.put(learnedFrom, new ReviewStream(learnedFrom, ReviewStreamRole.LEARNED_FROM));
+        }
+        if (reviewable.binding().isDraft()) {
+            deferralsProvider.get().waitingOn(learner, 0L, LATEST_STREAMS).rows()
+                    .forEach(row -> streams.putIfAbsent(row.inputId(),
+                            new ReviewStream(row.inputId(), ReviewStreamRole.WAITING)));
+        } else {
+            final List<Replayable> translated = outputsProvider.get().boundBy(reviewable.binding().getUuid(),
+                    reviewable.binding().getPipeline().getUuid());
+            for (int i = translated.size() - 1; i >= 0 && streams.size() < LATEST_STREAMS + 1; i--) {
+                final long inputId = translated.get(i).inputId();
+                streams.putIfAbsent(inputId, new ReviewStream(inputId, ReviewStreamRole.TRANSLATED));
+            }
+        }
+        return List.copyOf(streams.values());
+    }
+
+    // Replays the translation over the stream inside a pipeline scope, holding the stream in it, so that the
+    // functions a stylesheet may use (the year a timestamp lacks, the stream's time zone) answer for this
+    // stream as they do when it is served
+    private Stage.Review review(final Learner learner, final Reviewing reviewing, final Input input) {
+        final String docUuid = reviewing.learnedBy() != null
+                ? reviewing.learnedBy().attempt().docUuid()
+                : access.documentOf(learner).orElseThrow(() -> namesNoLearningFlow(learner));
+        final LearningFlowDoc doc = stored(docUuid)
+                .orElseThrow(() -> new IllegalStateException("The Learning Flow this translation was learned "
+                                                             + "under has been deleted"));
+        final boolean learnedFrom = reviewing.streamId().equals(reviewing.reviewable().learnedFrom());
+        return pipelineScopeProvider.get().scopeResult(() -> {
+            streamHeldProvider.get().hold(reviewing.streamId(), learner);
+            return stageFactoryProvider.get().create().review(doc, reviewing.reviewable().binding(), input,
+                    learnedFrom);
+        });
+    }
+
     /// The translation a session wrote, as it stands: its draft while that awaits review, or the translation
     /// serving its learner once the session put it to use, itself or by being approved. Approving a draft
     /// over a translation already in use copies it into that translation and removes the draft's binding,
@@ -1073,5 +1324,51 @@ public class SupervisorService {
     private static SupervisorTurn turn(final Turn turn) {
         return new SupervisorTurn(turn.number(), turn.stepId(), turn.candidate(), turn.kind(),
                 turn.question(), turn.answer(), turn.answeredBy(), turn.outcome(), turn.score());
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    // A translation that may be reviewed, with the binding it is and the session that learned it, if known
+    private record Reviewable(ReviewTranslation translation, Binding binding, Recorded learnedBy) {
+
+        // The stream it was learned from, where that is known; an improvement learned from no stream
+        Long learnedFrom() {
+            return learnedBy == null
+                    ? null
+                    : learnedBy.attempt().inputId();
+        }
+    }
+
+    // What a review is of: the translations it may choose between and the one chosen, the streams and the one
+    // chosen, or why nothing can be reviewed
+    private record Reviewing(List<ReviewTranslation> translations,
+                             Reviewable reviewable,
+                             List<ReviewStream> streams,
+                             Long streamId,
+                             String refusal) {
+
+        static Reviewing refusal(final List<ReviewTranslation> translations, final String refusal) {
+            return new Reviewing(translations, null, List.of(), null, refusal);
+        }
+
+        ReviewTranslation translation() {
+            return reviewable == null
+                    ? null
+                    : reviewable.translation();
+        }
+
+        Recorded learnedBy() {
+            return reviewable == null
+                    ? null
+                    : reviewable.learnedBy();
+        }
+
+        RecordReviewPage refused(final String why) {
+            return RecordReviewPage.refused(translations, translation() == null
+                    ? null
+                    : translation().getBindingUuid(), streams, streamId, why);
+        }
     }
 }

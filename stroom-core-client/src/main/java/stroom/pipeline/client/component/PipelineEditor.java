@@ -25,6 +25,7 @@ import stroom.document.client.editor.LinkTabPanel;
 import stroom.learningflow.client.component.LearnedTranslationController;
 import stroom.learningflow.client.component.PipelineAiTabController;
 import stroom.learningflow.client.component.QualityTabController;
+import stroom.learningflow.client.component.ReviewTabController;
 import stroom.learningflow.shared.LearningFlowElements;
 import stroom.meta.shared.Meta;
 import stroom.pipeline.shared.PipelineDoc;
@@ -60,7 +61,7 @@ import java.util.function.Consumer;
 
 /// A pipeline's editor: its Data (for a user who may view data), Structure (where a Smart Pipeline element
 /// selected unfolds to what it has learned), Learning Status (where the pipeline, or a parent it inherits from,
-/// has a Smart Pipeline element), Quality Assurance (likewise), Processors and Active Tasks (for a
+/// has a Smart Pipeline element), Review (likewise), Quality Assurance (likewise), Processors and Active Tasks (for a
 /// user who may manage processors), Documentation and Permissions tabs (see [DocumentEditor]). It opens on
 /// Data, or Processors, or Structure, the first the user may see.
 ///
@@ -72,6 +73,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     private static final TabData DATA = new TabDataImpl("Data");
     private static final TabData STRUCTURE = new TabDataImpl("Structure");
     private static final TabData AI_TRANSLATION = new TabDataImpl("Learning Status");
+    private static final TabData REVIEW = new TabDataImpl("Review");
     private static final TabData QUALITY = new TabDataImpl("Quality Assurance");
     private static final TabData PROCESSORS = new TabDataImpl("Processors");
     private static final TabData TASKS = new TabDataImpl("Active Tasks");
@@ -82,6 +84,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     private final PipelineStructureController pipelineStructure;
     private final PipelineAiTabController aiTranslation;
     private final LearnedTranslationController learnedTranslation;
+    private final ReviewTabController review;
     private final QualityTabController quality;
     private final SteppingScreenController stepping;
     private final PipelineElementTypesFactory pipelineElementTypesFactory;
@@ -112,6 +115,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     /// @param pipelineModelFactory        The pipeline model factory.
     /// @param aiTranslationProvider       Makes the Learning Status tab.
     /// @param learnedTranslationProvider  Makes what a Smart Pipeline has learned, on the Structure tab.
+    /// @param reviewProvider              Makes the Review tab.
     /// @param qualityProvider             Makes the Quality Assurance tab.
     @Inject
     public PipelineEditor(final EventBus eventBus,
@@ -128,6 +132,7 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
                           final PipelineModelFactory pipelineModelFactory,
                           final Provider<PipelineAiTabController> aiTranslationProvider,
                           final Provider<LearnedTranslationController> learnedTranslationProvider,
+                          final Provider<ReviewTabController> reviewProvider,
                           final Provider<QualityTabController> qualityProvider) {
         super(eventBus, view);
         this.processors = own(processors);
@@ -176,6 +181,14 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
         setTabHidden(AI_TRANSLATION, true);
         aiTranslation.setOnAvailable(any -> setTabHidden(AI_TRANSLATION, !any));
 
+        // The Review tab shows what the translation wrote for a stream, record by record, for a person to mark
+        // the records it translated wrongly and send them back. It is next to Learning Status, which it acts on
+        review = make(reviewProvider);
+        addOwnedTab(REVIEW, review, (tab, docRef, doc) -> {
+            // Learning Status passes it the elements
+        });
+        setTabHidden(REVIEW, true);
+
         // The Quality Assurance tab shows the figures a person judges the translation by, for the same
         // elements. Learning Status finds the elements and passes them on, so that the pipeline isn't read
         // twice
@@ -185,6 +198,8 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
         });
         setTabHidden(QUALITY, true);
         aiTranslation.setOnElements(found -> {
+            review.setElements(getDocRef(), found);
+            setTabHidden(REVIEW, found.isEmpty());
             quality.setElements(getDocRef(), found);
             setTabHidden(QUALITY, found.isEmpty());
         });
@@ -341,14 +356,16 @@ public class PipelineEditor extends DocumentEditor<PipelineDoc> {
     protected void afterSelectTab(final TabData tab) {
         steppingModeButton.setVisible(STRUCTURE.equals(tab));
         aiTranslation.setShowing(contentVisible && AI_TRANSLATION.equals(tab));
+        review.setShowing(contentVisible && REVIEW.equals(tab));
         quality.setShowing(contentVisible && QUALITY.equals(tab));
     }
 
-    /// The Learning Status and Quality Assurance tabs refresh themselves only while they are on screen.
+    /// The Learning Status, Review and Quality Assurance tabs refresh themselves only while they are on screen.
     @Override
     public void onContentTabVisible(final boolean visible) {
         contentVisible = visible;
         aiTranslation.setShowing(visible && AI_TRANSLATION.equals(getSelectedTab()));
+        review.setShowing(visible && REVIEW.equals(getSelectedTab()));
         quality.setShowing(visible && QUALITY.equals(getSelectedTab()));
     }
 

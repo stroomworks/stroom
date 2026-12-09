@@ -102,6 +102,7 @@ import stroom.gwt.workbench.client.app.learningflow.LearningFlowEditorStories;
 import stroom.gwt.workbench.client.app.learningflow.LearningFlowStopReportStories;
 import stroom.gwt.workbench.client.app.learningflow.PipelineAiTranslationStories;
 import stroom.gwt.workbench.client.app.learningflow.PipelineQualityStories;
+import stroom.gwt.workbench.client.app.learningflow.PipelineReviewStories;
 import stroom.gwt.workbench.client.app.learningflow.StageDecisionPaneStories;
 import stroom.gwt.workbench.client.app.learningflow.SupervisorStories;
 import stroom.gwt.workbench.client.app.main.AboutDialogStories;
@@ -376,6 +377,8 @@ public final class AppStories {
         // App/Editors/PipelineAiTranslation, App/Editors/PipelineQualityAssurance, App/Editors/PipelineStructureLearned
         PipelineAiTranslationStories.addTo(registry);
         PipelineQualityStories.addTo(registry);
+        // App/Editors/PipelineReview
+        PipelineReviewStories.addTo(registry);
         // App/Editors/StatisticStoreEditor
         StatisticStoreEditorStories.addTo(registry);
         // App/Editors/ViewEditor

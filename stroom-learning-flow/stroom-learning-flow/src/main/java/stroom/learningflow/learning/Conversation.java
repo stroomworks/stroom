@@ -54,6 +54,7 @@ import stroom.learningflow.stage.RecordSkeleton;
 import stroom.learningflow.transformation.AiXsltAllowList;
 import stroom.learningflow.transformation.XsltStep;
 import stroom.util.shared.ElementId;
+import stroom.util.shared.NullSafe;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
 
@@ -129,6 +130,9 @@ public final class Conversation {
     private String replacing;
     private String continuing;
     private Settled from;
+    /// The records a person marked as translated wrongly. Every candidate for the chain's last element must
+    /// clear the checks on these and write something other than what the person marked.
+    private List<FlaggedRecord> flagged = List.of();
 
     public Conversation(final Advisor advisor, final List<StepRunner> runners, final Scorecard scorecard) {
         this(advisor, runners, scorecard, Clock.systemUTC());
@@ -280,6 +284,18 @@ public final class Conversation {
     /// @return This conversation, to be run.
     public Conversation startingFrom(final Settled settled) {
         from = settled;
+        return this;
+    }
+
+    /// Makes every candidate for the chain's last element clear the checks on these records **and** write
+    /// something other than what a person marked as wrong for each. A revision is about these records, and
+    /// the sample may not contain them; and since what was marked wrong already cleared every check, clearing
+    /// them again proves nothing on its own.
+    ///
+    /// @param records The records a person marked as translated wrongly.
+    /// @return This conversation, to be run.
+    public Conversation flaggedBy(final List<FlaggedRecord> records) {
+        flagged = List.copyOf(records);
         return this;
     }
 
@@ -1052,6 +1068,49 @@ public final class Conversation {
         return null;
     }
 
+    // Runs a candidate over each record a person marked as translated wrongly, judging each one alone as a
+    // held record is judged, and refusing a candidate that writes for any of them what the person marked as
+    // wrong. Returns the outcome for the first record it fails on, with the record named in the feedback, or
+    // null where it translates every one of them differently and well enough.
+    private Judged flaggedTo(final FlowStep step,
+                             final Scorecard over,
+                             final StepRunner runner,
+                             final String configuration,
+                             final RecordBoundary boundary,
+                             final boolean admitting) {
+        // Yield measures a whole stream, so it has nothing to say about one record, as for the held records
+        final Scorecard onOneRecord = over.only(EnumSet.complementOf(EnumSet.of(Check.YIELD)));
+        try (StepRunner.Prepared prepared = runner.prepare(configuration)) {
+            for (int i = 0; i < flagged.size(); i++) {
+                final FlaggedRecord record = flagged.get(i);
+                final StepResult result = prepared.run(record.record());
+                if (!result.passed()) {
+                    return Judged.failed(result, true);
+                }
+                if (!admitting && admitted(result.output())) {
+                    return refusedAdmission();
+                }
+                final String named = "record " + record.number() + " (" + (i + 1) + " of " + flagged.size()
+                                     + " a person marked as translated wrongly)";
+                final Verdict verdict = onOneRecord.judge(Attempted.of(runner, record.record(), result, boundary));
+                if (Scorecard.outcome(verdict, step) != StepOutcome.PASSED) {
+                    final List<StoredError> feedback = new ArrayList<>();
+                    feedback.add(new StoredError(Severity.ERROR, null, new ElementId(runner.elementId()),
+                            "On " + named + ", as the parser cut it:\n" + record.record()));
+                    feedback.addAll(verdict.feedback());
+                    return Judged.fellShort(verdict, step, feedback);
+                }
+                if (record.unchangedBy(result.output())) {
+                    return Judged.refused("On " + named + ", this writes exactly what the person marked as "
+                                          + "wrong. Translate it as their note says. The record, as the parser "
+                                          + "cut it:\n" + record.record() + "\nWhat they marked as wrong:\n"
+                                          + NullSafe.string(record.output()));
+                }
+            }
+        }
+        return null;
+    }
+
     // Refuses a marked Unknown offered at any step but the exhaustion step.
     private static Judged refusedAdmission() {
         return Judged.refused("The admitted form — an Unknown marked " + LearnedUnknown.MARKER
@@ -1116,6 +1175,13 @@ public final class Conversation {
             final Judged short_ = heldTo(step, over, runner, configuration, boundary, admitting);
             if (short_ != null) {
                 return short_;
+            }
+        }
+        // And over each record a person marked as translated wrongly, which it must translate differently
+        if (last && !runner.parser() && configuration != null && !flagged.isEmpty()) {
+            final Judged unchanged = flaggedTo(step, over, runner, configuration, boundary, admitting);
+            if (unchanged != null) {
+                return unchanged;
             }
         }
         if (!walk.targets.isEmpty()) {

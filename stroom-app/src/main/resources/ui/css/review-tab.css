@@ -1,0 +1,129 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+   A Smart Pipeline's Review tab (stroom.learningflow.client.component.ReviewTab): the element, translation, stream
+   and filter chosen, side by side where there is room; the stream's records in a grid of a fixed height; the record
+   selected, as it arrived beside what it became; and the note to the AI, sent with the records marked.
+*/
+
+.review-tab {
+    overflow: auto;
+}
+
+/* Not a .form: a form reaches outside itself to leave room for focus rings, which overflows the tab, so the tab
+   scrolls sideways. Its own padding leaves the room instead */
+.review-tab__choosers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    padding: 10px 12px 2px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.review-tab__chooser {
+    width: calc(280px * var(--text-scale));
+    max-width: 100%;
+}
+
+.review-tab__nothing {
+    padding: 24px 16px;
+    color: var(--text-color--low-emphasis);
+}
+
+.review-tab__content {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 16px 16px;
+}
+
+.review-tab__summary {
+    color: var(--text-color--low-emphasis);
+}
+
+/* The records' grid, a fixed height inside the tab, which scrolls as a whole */
+.review-tab__records {
+    flex-shrink: 0;
+    height: 320px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}
+
+/* The record selected: as it arrived beside what it became */
+.review-tab__record {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.review-tab__record-head {
+    font-weight: 500;
+}
+
+.review-tab__record-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+}
+
+.review-tab__record-side {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.review-tab__record-title {
+    color: var(--text-color--low-emphasis);
+    font-size: var(--font-size-12);
+}
+
+.review-tab__code {
+    max-height: 240px;
+    overflow: auto;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background-color: rgba(127, 127, 127, .1);
+    font-family: monospace;
+    font-size: var(--font-size-12);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.review-tab__note-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: calc(760px * var(--text-scale));
+}
+
+.review-tab__note-text {
+    height: 70px;
+}
+
+.review-tab__marked {
+    color: var(--text-color--low-emphasis);
+}
+
+.review-tab__note-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}

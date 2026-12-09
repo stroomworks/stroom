@@ -158,6 +158,20 @@ public final class Sessions {
                                final String improving,
                                final Function<String, StageRun> waiting,
                                final Function<Recorder, StageRun> attempt) {
+        return recording(doc, learner, input, advisor, improving, false, waiting, attempt);
+    }
+
+    /// As [#recording(LearningFlowDoc, Learner, Input, Advisor, String, Function, Function)], for an
+    /// improvement or a revision. A revision learns from a stream, which the session records, so that the
+    /// worker resuming it reads that stream rather than reassembling the corpus.
+    StageRun recording(final LearningFlowDoc doc,
+                               final Learner learner,
+                               final Input input,
+                               final Advisor advisor,
+                               final String improving,
+                               final boolean fromStream,
+                               final Function<String, StageRun> waiting,
+                               final Function<Recorder, StageRun> attempt) {
         // What the session learns must have somewhere to go, and that is checked now rather than after the
         // model has been paid. A folder that cannot be created would close every session in error once it
         // had learned, and the learner's next stream would open another.
@@ -175,8 +189,8 @@ public final class Sessions {
         final Optional<Long> opened = attempts.opened(new Attempts.Attempt(learner, doc.getUuid(),
                 input.feed(), input.type(),
                 // An improvement has no stream behind it (its sample is the corpus), so the session records
-                // no stream rather than naming one that was never used.
-                improving == null
+                // no stream rather than naming one that was never used. A revision learns from a stream.
+                improving == null || fromStream
                         ? input.id()
                         : null,
                 node, doc.getPromotionMode(),

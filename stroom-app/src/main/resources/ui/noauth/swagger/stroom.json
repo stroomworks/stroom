@@ -8679,6 +8679,51 @@
         "tags" : [ "Learning Flow Supervisor" ]
       }
     },
+    "/learningFlowSupervisor/v1/pipelines/{pipelineUuid}/elements/{elementId}/records" : {
+      "post" : {
+        "operationId" : "reviewLearningFlowLearnerRecords",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "pipelineUuid",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "elementId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RecordReviewRequest"
+              }
+            }
+          },
+          "description" : "request",
+          "required" : true
+        },
+        "responses" : {
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RecordReviewPage"
+                }
+              }
+            },
+            "description" : "default response"
+          }
+        },
+        "summary" : "Show a stream's records beside what a learner's translation made of each",
+        "tags" : [ "Learning Flow Supervisor" ]
+      }
+    },
     "/learningFlowSupervisor/v1/pipelines/{pipelineUuid}/elements/{elementId}/relearn" : {
       "post" : {
         "operationId" : "relearnLearningFlowLearner",
@@ -8719,6 +8764,51 @@
           }
         },
         "summary" : "Send a learner back to learn afresh from its next stream",
+        "tags" : [ "Learning Flow Supervisor" ]
+      }
+    },
+    "/learningFlowSupervisor/v1/pipelines/{pipelineUuid}/elements/{elementId}/revise" : {
+      "post" : {
+        "operationId" : "reviseLearningFlowLearner",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "pipelineUuid",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "elementId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReviseRequest"
+              }
+            }
+          },
+          "description" : "request",
+          "required" : true
+        },
+        "responses" : {
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ImproveOutcome"
+                }
+              }
+            },
+            "description" : "default response"
+          }
+        },
+        "summary" : "Ask for a learner's translation to be revised from records a person marked as wrong",
         "tags" : [ "Learning Flow Supervisor" ]
       }
     },
@@ -18542,6 +18632,17 @@
           "check" : {
             "type" : "string",
             "enum" : [ "COMPILE", "COVERAGE", "COMPLETENESS", "YIELD", "WHOLENESS", "CONFORMANCE", "QUALITY", "RULES", "TIMES", "LITERALS", "MARKERS", "UNSEEN", "PERMITTED", "PRESERVATION", "FIDELITY", "REGRESSION" ]
+          },
+          "failing" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failingRecords" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
           },
           "failing" : {
             "type" : "integer",
@@ -29001,6 +29102,73 @@
           }
         }
       },
+      "RecordReviewPage" : {
+        "type" : "object",
+        "properties" : {
+          "bindingUuid" : {
+            "type" : "string"
+          },
+          "complete" : {
+            "type" : "boolean"
+          },
+          "offset" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReviewedRecord"
+            }
+          },
+          "refusal" : {
+            "type" : "string"
+          },
+          "shown" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "streamId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "streams" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReviewStream"
+            }
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "translations" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ReviewTranslation"
+            }
+          }
+        }
+      },
+      "RecordReviewRequest" : {
+        "type" : "object",
+        "properties" : {
+          "bindingUuid" : {
+            "type" : "string"
+          },
+          "filter" : {
+            "type" : "string",
+            "enum" : [ "ALL", "NOT_SEEN_BY_AI", "NO_EVENT", "FELL_SHORT" ]
+          },
+          "pageRequest" : {
+            "$ref" : "#/components/schemas/PageRequest"
+          },
+          "streamId" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
       "RefDataLookupRequest" : {
         "type" : "object",
         "properties" : {
@@ -30383,6 +30551,97 @@
           },
           "useStateTime" : {
             "type" : "boolean"
+          }
+        }
+      },
+      "ReviewStream" : {
+        "type" : "object",
+        "properties" : {
+          "role" : {
+            "type" : "string",
+            "enum" : [ "LEARNED_FROM", "WAITING", "TRANSLATED" ]
+          },
+          "streamId" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "ReviewTranslation" : {
+        "type" : "object",
+        "properties" : {
+          "attemptId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "bindingUuid" : {
+            "type" : "string"
+          },
+          "draft" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "ReviewedRecord" : {
+        "type" : "object",
+        "properties" : {
+          "asReceived" : {
+            "type" : "boolean"
+          },
+          "events" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "input" : {
+            "type" : "string"
+          },
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "outcome" : {
+            "type" : "string",
+            "enum" : [ "EVENT", "EVENTS", "SKIPPED", "UNKNOWN", "NOTHING" ]
+          },
+          "output" : {
+            "type" : "string"
+          },
+          "problem" : {
+            "type" : "string"
+          },
+          "seenByAi" : {
+            "type" : "boolean"
+          },
+          "shortfalls" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "skipReason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ReviseRequest" : {
+        "type" : "object",
+        "properties" : {
+          "bindingUuid" : {
+            "type" : "string"
+          },
+          "note" : {
+            "type" : "string"
+          },
+          "recordNumbers" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "streamId" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }
       },

@@ -17,6 +17,7 @@
 package stroom.learningflow.impl.db;
 
 import stroom.docref.DocRef;
+import stroom.learningflow.learning.FlaggedRecord;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.PromotionMode;
@@ -69,6 +70,8 @@ class TestDeletedPipelinesDao {
     private CorpusIndexDao corpus;
     @Inject
     private SnapshotsDao snapshots;
+    @Inject
+    private FlaggedRecordsDao flaggedRecords;
 
     @BeforeEach
     void setUp() {
@@ -128,6 +131,7 @@ class TestDeletedPipelinesDao {
         assertThat(guidance.standing(STAYING)).hasSize(1);
         assertThat(deferrals.of(STAYING, 7L)).isPresent();
         assertThat(attempts.byId(stayingsAttempt)).isPresent();
+        assertThat(flaggedRecords.of(stayingsAttempt)).hasSize(1);
         assertThat(corpus.rows(STAYING_BINDING)).hasSize(1);
         assertThat(snapshots.forBinding(STAYING_BINDING)).hasSize(1);
         assertThat(outputs.boundBy(STAYING_BINDING, "fragment-" + STAYING_BINDING)).hasSize(1);
@@ -152,6 +156,7 @@ class TestDeletedPipelinesDao {
                 "node-1", PromotionMode.AUTOMATIC, 60_000L), 1_000L).orElseThrow();
         attempts.turn(attemptId, new Turn(1, "chain", 1, QuestionKind.CHAIN, "Which chain?", "DSParser",
                 "model", null, List.of()));
+        flaggedRecords.flag(attemptId, List.of(new FlaggedRecord(7, "<records/>", "<Events/>")));
         attempts.closed(attemptId, AttemptStatus.PROMOTED, "Promoted.", bindingUuid, 0.95, 10L);
         outputs.emitted(7L, learner.pipelineUuid(), new Produced(DOC, bindingUuid, fragment, null, 0.95));
         corpus.add(List.of(new CorpusIndex.Row(DOC, bindingUuid, 7L, 0, Kind.TRANSLATION, 0.95, attemptId,
@@ -167,6 +172,7 @@ class TestDeletedPipelinesDao {
         assertThat(guidance.standing(learner)).describedAs("what was said to it").isEmpty();
         assertThat(deferrals.of(learner, 7L)).describedAs("what waited on it").isEmpty();
         assertThat(attempts.byId(attemptId)).describedAs("its attempts and their turns").isEmpty();
+        assertThat(flaggedRecords.of(attemptId)).describedAs("the records its revisions were held to").isEmpty();
         assertThat(corpus.rows(bindingUuid)).describedAs("its corpus").isEmpty();
         assertThat(snapshots.forBinding(bindingUuid)).describedAs("its snapshots").isEmpty();
         assertThat(outputs.boundBy(bindingUuid, "fragment-" + bindingUuid)).describedAs("its outputs").isEmpty();

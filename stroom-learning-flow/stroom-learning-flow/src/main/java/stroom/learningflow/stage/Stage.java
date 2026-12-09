@@ -32,6 +32,7 @@ import stroom.learningflow.learning.Advisors;
 import stroom.learningflow.learning.AskedWith;
 import stroom.learningflow.learning.Conversation;
 import stroom.learningflow.learning.Exchange;
+import stroom.learningflow.learning.FlaggedRecord;
 import stroom.learningflow.learning.LearnedStep;
 import stroom.learningflow.learning.Outcome;
 import stroom.learningflow.learning.Outcome.Abandoned;
@@ -67,6 +68,7 @@ import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
 import stroom.learningflow.shared.PromotionMode;
 import stroom.learningflow.shared.RecordBoundary;
+import stroom.learningflow.shared.ReviewedRecord;
 import stroom.learningflow.shared.StopReport;
 import stroom.learningflow.stage.Attempts.Grant;
 import stroom.learningflow.stage.Attempts.Recorded;
@@ -161,6 +163,8 @@ public final class Stage {
     private final Judging judging;
     /// Handles learning, relearning, improving and resuming sessions.
     private final Learning learning;
+    /// Replays a translation record by record for a person reviewing it.
+    private final RecordReviews recordReviews;
 
     /// Creates a stage over its runtime state and the elements it can learn.
     ///
@@ -176,6 +180,7 @@ public final class Stage {
     /// @param spend           The cluster-wide spend counter.
     /// @param breaker         The spend breaker.
     /// @param guidance        The guidance people have left for learners.
+    /// @param flaggedRecords  The records people marked as translated wrongly when asking for a revision.
     /// @param outputs         What produced each output.
     /// @param regressionSet   The corpus records each binding was accepted on.
     /// @param deferrals       The waiting streams.
@@ -203,6 +208,7 @@ public final class Stage {
                  final Spend spend,
                  final SpendBreaker breaker,
                  final Guidance guidance,
+                 final FlaggedRecords flaggedRecords,
                  final Outputs outputs,
                  final RegressionSet regressionSet,
                  final Deferrals deferrals,
@@ -234,8 +240,9 @@ public final class Stage {
         this.judging = new Judging(scorers, this.targetSchemas, fragmentRunner);
         this.sessions = new Sessions(advisors, attempts, breaker, writer, places, clock, lease, node, build);
         this.learning = new Learning(List.copyOf(runners), this.scorers, this.targetSchemas, attempts,
-                learnerBindings, states, spend, breaker, guidance, outputs, regressionSet, wake, places, writer, codes,
-                clock, lease, node, promotion, sessions, judging, fragmentRunner);
+                learnerBindings, states, spend, breaker, guidance, flaggedRecords, outputs, regressionSet, wake, places,
+                writer, codes, clock, lease, node, promotion, sessions, judging, fragmentRunner);
+        this.recordReviews = new RecordReviews(List.copyOf(runners), codes, judging);
     }
 
     /// Resumes a session; see [Learning#resume].
@@ -296,6 +303,66 @@ public final class Stage {
         final Scorecard scorecard = Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null));
         return judging.judge(scorecard, binding.getPipeline(), input.data(), binding.getRecordBoundary())
                 .verdicts();
+    }
+
+    /// Replays a translation over a stream one record at a time, for a person reviewing it: each record as it
+    /// arrived beside what the translation made of it, and which of the Learning Flow's record checks that fell
+    /// short of. Only the part of the stream held in memory is replayed (see [Input#PREFIX_BYTES]). Nothing
+    /// is learned, scored or recorded.
+    ///
+    /// @param doc         The Learning Flow the translation is judged under.
+    /// @param binding     The translation.
+    /// @param input       The stream.
+    /// @param learnedFrom Whether the translation was learned from this stream, in which case each record says
+    ///                    whether the AI was shown it.
+    /// @return The records, or why none can be shown.
+    public Review review(final LearningFlowDoc doc,
+                         final Binding binding,
+                         final Input input,
+                         final boolean learnedFrom) {
+        final RecordReviews.Replay replay = recordReviews.replay(doc, binding, input, learnedFrom);
+        return new Review(replay.records().stream()
+                .map(RecordReviews::reviewed)
+                .toList(), replay.complete(), replay.refusal());
+    }
+
+    /// Opens a revision of a translation for a person who reviewed it over a stream; see [Learning#revise].
+    /// The translation is replayed over the stream as the person saw it on the Review tab, and the records
+    /// they marked are taken from that replay by number, so that the request carries only numbers and
+    /// never the stream's own text.
+    ///
+    /// @param doc           The document.
+    /// @param binding       The translation to revise: the draft awaiting review, or the translation in use.
+    /// @param input         The stream the person reviewed.
+    /// @param recordNumbers The numbers of the records they marked as translated wrongly, counting from 1;
+    ///                      may be empty if there is a note.
+    /// @param note          What they want changed; may be blank if records are marked.
+    /// @param by            Who asked.
+    /// @return The result of the request; a sentinel if the session could not be opened.
+    public StageRun revise(final LearningFlowDoc doc,
+                           final Binding binding,
+                           final Input input,
+                           final List<Integer> recordNumbers,
+                           final String note,
+                           final String by) {
+        final List<FlaggedRecord> flagged = new ArrayList<>();
+        if (!recordNumbers.isEmpty()) {
+            final RecordReviews.Replay replay = recordReviews.replay(doc, binding, input, false);
+            if (replay.refusal() != null) {
+                throw new IllegalArgumentException(replay.refusal());
+            }
+            final Map<Integer, RecordReviews.Replayed> byNumber = replay.records().stream()
+                    .collect(Collectors.toMap(RecordReviews.Replayed::number, Function.identity()));
+            for (final Integer number : new LinkedHashSet<>(recordNumbers)) {
+                final RecordReviews.Replayed replayed = byNumber.get(number);
+                if (replayed == null) {
+                    throw new IllegalArgumentException("Record " + number + " is not one of the records shown "
+                                                       + "for this stream");
+                }
+                flagged.add(new FlaggedRecord(number, replayed.record(), replayed.output()));
+            }
+        }
+        return learning.revise(doc, binding.getUuid(), input, flagged, note, by);
     }
 
     /// Gets what each of the fragment's elements made of the stream on this stage's last run, a list per
@@ -840,6 +907,19 @@ public final class Stage {
     ///                    nothing or the runner has no pipeline under it to produce events with.
     /// @param diagnostics The elements' diagnostics from the run, for the pipeline's error stream.
     public record Served(EventList events, List<StoredError> diagnostics) {
+
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A stream's records as a person reviewing a translation reads them (see [#review]).
+    ///
+    /// @param records  Every record read, in stream order, with what the translation made of it.
+    /// @param complete Whether the records are the whole stream, rather than its start.
+    /// @param refusal  Why no records can be shown, where they can't; otherwise null.
+    public record Review(List<ReviewedRecord> records, boolean complete, String refusal) {
 
     }
 }

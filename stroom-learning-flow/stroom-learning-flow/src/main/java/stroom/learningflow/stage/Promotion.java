@@ -150,6 +150,31 @@ public final class Promotion {
         wake(learner);
     }
 
+    /// Replaces a draft awaiting review with a revision of it that a person asked for from the Review tab.
+    /// The old draft is discarded as [#sendBack] discards it, and the session that wrote it is recorded as
+    /// rejected, since a person found records it translated wrongly. Then the revision is written as a draft
+    /// in its place. The caller stores the revision's corpus records and sets it awaiting review, since the
+    /// learner's state is reset with the old draft.
+    ///
+    /// @param doc       The document.
+    /// @param learner   The learner both drafts are for.
+    /// @param draftUuid The UUID of the draft being replaced, which must be awaiting review.
+    /// @param fragment  The revision's fragment.
+    /// @param score     What the revision scored.
+    /// @param boundary  What one record is, if it was settled.
+    /// @return The revision's draft, as it was written.
+    Binding replaceDraft(final LearningFlowDoc doc,
+                         final Learner learner,
+                         final String draftUuid,
+                         final DocRef fragment,
+                         final Double score,
+                         final RecordBoundary boundary) {
+        discard(doc, draftUuid);
+        Bookkeeping.record(LOGGER, () -> attempts.decided(doc.getUuid(), draftUuid, AttemptStatus.REJECTED,
+                "Replaced by a revision a person asked for", null));
+        return writeDraft(doc, learner, fragment, score, boundary);
+    }
+
     /// Removes a draft awaiting review, with its corpus records and snapshots, and resets its learner; its
     /// documents are left in place, as documents always are.
     ///

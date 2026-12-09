@@ -45,6 +45,7 @@ import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.stage.Attempts;
 import stroom.learningflow.stage.Deferrals;
+import stroom.learningflow.stage.FlaggedRecords;
 import stroom.learningflow.stage.Guidance;
 import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearnerStates;
@@ -115,6 +116,7 @@ public class StageFactory {
     private final LearnerStates states;
     private final Spend spend;
     private final Guidance guidance;
+    private final FlaggedRecords flaggedRecords;
     private final Outputs outputs;
     private final RegressionSet regressionSet;
     private final Deferrals deferrals;
@@ -149,6 +151,7 @@ public class StageFactory {
                         final LearnerStates states,
                         final Spend spend,
                         final Guidance guidance,
+                        final FlaggedRecords flaggedRecords,
                         final Outputs outputs,
                         final RegressionSet regressionSet,
                         final Deferrals deferrals,
@@ -181,6 +184,7 @@ public class StageFactory {
         this.states = states;
         this.spend = spend;
         this.guidance = guidance;
+        this.flaggedRecords = flaggedRecords;
         this.outputs = outputs;
         this.regressionSet = regressionSet;
         this.deferrals = deferrals;
@@ -262,6 +266,7 @@ public class StageFactory {
                 // ceilings from its document.
                 breaker(),
                 guidance,
+                flaggedRecords,
                 outputs,
                 regressionSet,
                 deferrals,
