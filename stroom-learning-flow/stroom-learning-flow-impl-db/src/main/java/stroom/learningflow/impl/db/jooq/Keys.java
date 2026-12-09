@@ -12,6 +12,7 @@ import org.jooq.impl.Internal;
 import org.jooq.impl.QOM.ForeignKeyRule;
 
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt;
+import stroom.learningflow.impl.db.jooq.tables.LearningFlowAttemptFindings;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowCorpus;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeferral;
@@ -23,6 +24,7 @@ import stroom.learningflow.impl.db.jooq.tables.LearningFlowOutput;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowSnapshot;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowSpend;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowTurn;
+import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowAttemptFindingsRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowAttemptRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowBindingRecord;
 import stroom.learningflow.impl.db.jooq.tables.records.LearningFlowCorpusRecord;
@@ -50,6 +52,7 @@ public class Keys {
 
     public static final UniqueKey<LearningFlowAttemptRecord> KEY_LEARNING_FLOW_ATTEMPT_LEARNING_FLOW_ATTEMPT_CLAIM = Internal.createUniqueKey(LearningFlowAttempt.LEARNING_FLOW_ATTEMPT, DSL.name("KEY_learning_flow_attempt_learning_flow_attempt_claim"), new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.PIPELINE_UUID, LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ELEMENT_ID, LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.CLAIMED }, true);
     public static final UniqueKey<LearningFlowAttemptRecord> KEY_LEARNING_FLOW_ATTEMPT_PRIMARY = Internal.createUniqueKey(LearningFlowAttempt.LEARNING_FLOW_ATTEMPT, DSL.name("KEY_learning_flow_attempt_PRIMARY"), new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ID }, true);
+    public static final UniqueKey<LearningFlowAttemptFindingsRecord> KEY_LEARNING_FLOW_ATTEMPT_FINDINGS_PRIMARY = Internal.createUniqueKey(LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS, DSL.name("KEY_learning_flow_attempt_findings_PRIMARY"), new TableField[] { LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID }, true);
     public static final UniqueKey<LearningFlowBindingRecord> KEY_LEARNING_FLOW_BINDING_LEARNING_FLOW_BINDING_BINDING_UUID = Internal.createUniqueKey(LearningFlowBinding.LEARNING_FLOW_BINDING, DSL.name("KEY_learning_flow_binding_learning_flow_binding_binding_uuid"), new TableField[] { LearningFlowBinding.LEARNING_FLOW_BINDING.BINDING_UUID }, true);
     public static final UniqueKey<LearningFlowBindingRecord> KEY_LEARNING_FLOW_BINDING_LEARNING_FLOW_BINDING_LIVE = Internal.createUniqueKey(LearningFlowBinding.LEARNING_FLOW_BINDING, DSL.name("KEY_learning_flow_binding_learning_flow_binding_live"), new TableField[] { LearningFlowBinding.LEARNING_FLOW_BINDING.LIVE_LEARNER }, true);
     public static final UniqueKey<LearningFlowBindingRecord> KEY_LEARNING_FLOW_BINDING_PRIMARY = Internal.createUniqueKey(LearningFlowBinding.LEARNING_FLOW_BINDING, DSL.name("KEY_learning_flow_binding_PRIMARY"), new TableField[] { LearningFlowBinding.LEARNING_FLOW_BINDING.ID }, true);
@@ -75,6 +78,7 @@ public class Keys {
     // FOREIGN KEY definitions
     // -------------------------------------------------------------------------
 
+    public static final ForeignKey<LearningFlowAttemptFindingsRecord, LearningFlowAttemptRecord> LEARNING_FLOW_ATTEMPT_FINDINGS_ATTEMPT_FK = Internal.createForeignKey(LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS, DSL.name("learning_flow_attempt_findings_attempt_fk"), new TableField[] { LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID }, Keys.KEY_LEARNING_FLOW_ATTEMPT_PRIMARY, new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<LearningFlowFlaggedRecordRecord, LearningFlowAttemptRecord> LEARNING_FLOW_FLAGGED_RECORD_ATTEMPT_FK = Internal.createForeignKey(LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD, DSL.name("learning_flow_flagged_record_attempt_fk"), new TableField[] { LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD.FK_ATTEMPT_ID }, Keys.KEY_LEARNING_FLOW_ATTEMPT_PRIMARY, new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
     public static final ForeignKey<LearningFlowTurnRecord, LearningFlowAttemptRecord> LEARNING_FLOW_TURN_ATTEMPT_FK = Internal.createForeignKey(LearningFlowTurn.LEARNING_FLOW_TURN, DSL.name("learning_flow_turn_attempt_fk"), new TableField[] { LearningFlowTurn.LEARNING_FLOW_TURN.FK_ATTEMPT_ID }, Keys.KEY_LEARNING_FLOW_ATTEMPT_PRIMARY, new TableField[] { LearningFlowAttempt.LEARNING_FLOW_ATTEMPT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
 }

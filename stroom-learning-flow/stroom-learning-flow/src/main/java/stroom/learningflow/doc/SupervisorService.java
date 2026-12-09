@@ -128,6 +128,9 @@ public class SupervisorService {
     private static final int LATEST_SESSIONS = 50;
     /// How many streams besides the one it learned from a translation may be reviewed over.
     private static final int LATEST_STREAMS = 10;
+    /// Why a person who may not view data is not shown what the checks found.
+    static final String FINDINGS_NEED_VIEW_DATA =
+            "What the checks found quotes the stream's own text, so it is shown only to someone who may view data.";
 
     private final Provider<Attempts> attemptsProvider;
     private final Provider<LearningFlowStore> storeProvider;
@@ -488,22 +491,41 @@ public class SupervisorService {
                 .orElseGet(DraftSummary::gone);
     }
 
-    /// Works out what each check finds when the translation a session wrote is judged again over the stream
-    /// it learned from, for a person deciding whether to approve it, or wanting to know what advice one put to
-    /// use fell short of. Advice never stops a translation being put to use, so this is the only place it is
-    /// said. Requires VIEW on its pipeline, and permission to view data, since the findings quote the stream.
-    ///
-    /// The findings are worked out again rather than stored, for the same reason as a session's prompts
-    /// ([#fetchPrompt]). The translation is judged by the Learning Flow's checks as they are now; nothing is
-    /// recorded.
+    /// Says what each check said about the translation a session learned, when it was judged as it was
+    /// learned, for a person deciding whether to approve it, or wanting to know what advice one put to use
+    /// fell short of. Advice never stops a translation being put to use, so this is where it is said. What
+    /// the checks said is kept with the session when it is judged, so it is what the decision to write the
+    /// translation rested on, including for a translation improved from the records it was accepted on, or
+    /// learned from a stream since deleted. Requires VIEW on its pipeline, and permission to view data, since
+    /// the findings quote the stream.
     ///
     /// @param id The session's id.
-    /// @return What each check found, or why it can't be shown.
+    /// @return What each check said, or why it can't be shown.
     public DraftFindings fetchFindings(final long id) {
         final Recorded attempt = read(id);
         if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
-            return DraftFindings.refused("What the checks found quotes the stream's own text, so it is shown "
-                                         + "only to someone who may view data.");
+            return DraftFindings.refused(FINDINGS_NEED_VIEW_DATA);
+        }
+        return attemptsProvider.get().findingsOf(attempt.id())
+                .map(DraftFindings::asLearned)
+                .orElseGet(() -> DraftFindings.refused("Nothing the checks said was kept for this run: it was "
+                                                       + "not judged."));
+    }
+
+    /// Works out what each check finds when the translation a session wrote is judged again over the stream
+    /// it learned from, by the Learning Flow's checks as they are now, for a person who wants to know what a
+    /// change to the checks would say of it. What the checks said when it was learned is [#fetchFindings].
+    /// Requires VIEW on its pipeline, and permission to view data, since the findings quote the stream.
+    ///
+    /// The findings are worked out again rather than stored, for the same reason as a session's prompts
+    /// ([#fetchPrompt]). Nothing is recorded.
+    ///
+    /// @param id The session's id.
+    /// @return What each check found, or why it can't be shown.
+    public DraftFindings fetchFindingsJudgedAgain(final long id) {
+        final Recorded attempt = read(id);
+        if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
+            return DraftFindings.refused(FINDINGS_NEED_VIEW_DATA);
         }
         final Optional<Binding> binding = translationOf(attempt);
         if (binding.isEmpty()) {
@@ -528,7 +550,7 @@ public class SupervisorService {
             streamHeldProvider.get().hold(inputId, attempt.attempt().learner());
             return stageFactoryProvider.get().create().rejudge(doc, binding.get(), input.get());
         });
-        return new DraftFindings(Findings.of(verdicts), null);
+        return DraftFindings.judgedAgain(Findings.of(verdicts));
     }
 
     // --------------------------------------------------------------------------------

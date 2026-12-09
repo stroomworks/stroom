@@ -252,19 +252,31 @@ public interface SupervisorResource extends RestResource, DirectRestService {
             operationId = "fetchLearningFlowDraft")
     DraftSummary fetchDraft(@PathParam("id") long id);
 
-    /// Judges the translation an attempt wrote again over the stream it learned from, and says what each
-    /// check found: its draft while that awaits review, or the translation it put to use while nothing later
-    /// has replaced it. Only someone with permission to view data may see it, since the findings quote the
-    /// stream. Nothing is recorded.
+    /// Says what each check said about the translation an attempt learned, when it was judged as it was
+    /// learned. Only someone with permission to view data may see it, since the findings quote the stream.
+    ///
+    /// @param id The attempt.
+    /// @return What each check said, or why it can't be shown.
+    @GET
+    @Path("/attempts/{id}/findings")
+    @Operation(
+            summary = "Say what each check said about the translation an attempt learned, when it was judged",
+            operationId = "fetchLearningFlowAttemptFindings")
+    DraftFindings fetchFindings(@PathParam("id") long id);
+
+    /// Judges the translation an attempt wrote again over the stream it learned from, by the checks as they
+    /// are now, and says what each check found: its draft while that awaits review, or the translation it put
+    /// to use while nothing later has replaced it. Only someone with permission to view data may see it,
+    /// since the findings quote the stream. Nothing is recorded.
     ///
     /// @param id The attempt.
     /// @return What each check found, or why it can't be shown.
     @GET
-    @Path("/attempts/{id}/findings")
+    @Path("/attempts/{id}/findings/judgedAgain")
     @Operation(
             summary = "Judge the translation an attempt wrote again and say what each check found",
-            operationId = "fetchLearningFlowAttemptFindings")
-    DraftFindings fetchFindings(@PathParam("id") long id);
+            operationId = "fetchLearningFlowAttemptFindingsJudgedAgain")
+    DraftFindings fetchFindingsJudgedAgain(@PathParam("id") long id);
 
     /// @param id      The attempt.
     /// @param number  The turn.

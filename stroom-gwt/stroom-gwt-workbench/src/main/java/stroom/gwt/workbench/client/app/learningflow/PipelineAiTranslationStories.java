@@ -392,16 +392,14 @@ public final class PipelineAiTranslationStories {
                             .toBeInTheDocument();
                     DocEditors.expectNoProblems(play);
                 })
-                // What the checks found is judged again only when unfolded, and lists what fell short first,
-                // then what passed but still had something to say, with what isn't listed counted.
+                // Where advice fell short, what the checks said when the draft was learned is shown without
+                // being asked for: what fell short first, then what passed but still had something to say,
+                // with what isn't listed counted. Nothing is judged again until asked.
                 .story("ChecksFound", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
                 .withPlay(play -> {
-                    play.findByRole("list", "Before you approve");
-                    play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
-                            RequestMatcher.get("/learningFlowSupervisor/v1/attempts/7/findings")
-                                    .toSpyMatcher());
-                    play.click(play.getByRole("button", "What the checks found"));
                     final Play found = play.within(play.findByRole("list", "What the checks found"));
+                    play.expect(play.findByText("What the checks said when this translation was learned."))
+                            .toBeInTheDocument();
                     play.expect(found.findByText("Event times are plausible: advice it fell short of"))
                             .toBeInTheDocument();
                     play.expect(found.getByText(TextMatch.startingWith("Record 3's EventTime/TimeCreated")))
@@ -411,6 +409,46 @@ public final class PipelineAiTranslationStories {
                             "Every record becomes an event or a declared skip: a gate it passed"))
                             .toBeInTheDocument();
                     play.expect(found.queryByText(TextMatch.startingWith("Compiles"))).toBeNull();
+                    play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
+                            RequestMatcher.get("/learningFlowSupervisor/v1/attempts/7/findings/judgedAgain")
+                                    .toSpyMatcher());
+                    DocEditors.expectNoProblems(play);
+                })
+                // Judging the draft again by today's checks replaces what they said when it was learned, and
+                // says so.
+                .story("ChecksFoundJudgedAgain", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
+                .withPlay(play -> {
+                    play.findByText("What the checks said when this translation was learned.");
+                    play.click(play.getByRole("button", "Judge it again with today's checks"));
+                    play.expect(play.findByText(TextMatch.startingWith("Judged again just now")))
+                            .toBeInTheDocument();
+                    final Play found = play.within(play.getByRole("list", "What the checks found"));
+                    play.expect(found.queryByText("Event times are plausible: advice it fell short of")).toBeNull();
+                    play.expect(found.getByText(
+                            "Every record becomes an event or a declared skip: a gate it passed"))
+                            .toBeInTheDocument();
+                    DocEditors.expectNoProblems(play);
+                })
+                // A draft that met every check, but one of whose gates said something, is noted in its line
+                // and in a hint, and what was said is folded away until asked for. It says why it waits for
+                // a person on a Learning Flow that approves its own.
+                .story("ChecksFoundNoted", context -> runRender(context,
+                        LearningFlowFixtures.AWAITING_REVIEW_NOTED))
+                .withPlay(play -> {
+                    play.expect(play.findByText(TextMatch.startingWith("It scored 100%. It waits for you: learned "
+                                                                       + "from 3 records"))).toBeInTheDocument();
+                    final Play judged = play.within(play.getByRole("list", "How it was judged"));
+                    play.expect(judged.getByText(
+                            "Every record becomes an event or a declared skip: 100%, a gate it passed, with a note"))
+                            .toBeInTheDocument();
+                    play.expect(play.getByText("Every record becomes an event or a declared skip passed, but said "
+                                               + "something. Open What the checks found to read it."))
+                            .toBeInTheDocument();
+                    play.expect(play.queryByRole("list", "What the checks found")).toBeNull();
+                    play.click(play.getByRole("button", "What the checks found"));
+                    final Play found = play.within(play.findByRole("list", "What the checks found"));
+                    play.expect(found.findByText("12 of 400 records were declared skipped: blank lines."))
+                            .toBeInTheDocument();
                     DocEditors.expectNoProblems(play);
                 })
                 // Someone who may not view data is told why, in place of what the checks found.
@@ -423,7 +461,6 @@ public final class PipelineAiTranslationStories {
                         AiPipelines.ELEMENT))
                 .withPlay(play -> {
                     play.findByRole("list", "Before you approve");
-                    play.click(play.getByRole("button", "What the checks found"));
                     play.expect(play.findByText(TextMatch.startingWith(
                             "What the checks found quotes the stream's own text"))).toBeInTheDocument();
                     play.expect(play.queryByText("Event times are plausible: advice it fell short of")).toBeNull();
@@ -551,13 +588,12 @@ public final class PipelineAiTranslationStories {
                     play.expect(play.queryByRole("list", "Before you approve")).toBeNull();
                     DocEditors.expectNoProblems(play);
                 })
-                // What the checks found is offered for a translation put to use too, since advice never stops
-                // one being put to use and is said nowhere else; where a check fell short, the tab says to look.
+                // What the checks found is shown for a translation put to use too, since advice never stops
+                // one being put to use and is said nowhere else; where advice fell short, it is shown unasked.
                 .story("ApprovedChecksFound", context -> runRender(context, LearningFlowFixtures.APPROVED))
                 .withPlay(play -> {
                     play.expect(play.findByText(TextMatch.startingWith("Open What the checks found")))
                             .toBeInTheDocument();
-                    play.click(play.getByRole("button", "What the checks found"));
                     final Play found = play.within(play.findByRole("list", "What the checks found"));
                     play.expect(found.findByText("Event times are plausible: advice it fell short of"))
                             .toBeInTheDocument();

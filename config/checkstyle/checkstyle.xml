@@ -219,6 +219,7 @@
       stroom.activity.impl.db.jooq.tables.Activity.*,
       stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt.*,
       stroom.learningflow.impl.db.jooq.tables.LearningFlowFlaggedRecord.*,
+      stroom.learningflow.impl.db.jooq.tables.LearningFlowAttemptFindings.*,
       stroom.learningflow.impl.db.jooq.tables.LearningFlowGuidance.*,
       stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding.*,
       stroom.learningflow.impl.db.jooq.tables.LearningFlowLearnerState.*,

@@ -105,7 +105,7 @@ public class FeedDetail extends Component {
     @UiField
     Label reviewed;
     @UiField
-    Label fellShort;
+    Label findingsHint;
     @UiField
     FlowPanel reviewPart;
     @UiField
@@ -116,6 +116,8 @@ public class FeedDetail extends Component {
     Label findingsNote;
     @UiField
     AriaPanel findingsList;
+    @UiField
+    LinkButton judgeAgain;
     @UiField
     AriaPanel details;
     @UiField
@@ -179,6 +181,8 @@ public class FeedDetail extends Component {
     };
     private Runnable onFindingsOpened = () -> {
     };
+    private Runnable onJudgeAgain = () -> {
+    };
     private String toneClass;
     private String chipClass;
 
@@ -197,6 +201,7 @@ public class FeedDetail extends Component {
                 onFindingsOpened.run();
             }
         });
+        judgeAgain.setOnClick(() -> onJudgeAgain.run());
         history.setOnToggle(open -> {
             if (open && isWaitingShown()) {
                 onWaitingShown.run();
@@ -318,15 +323,18 @@ public class FeedDetail extends Component {
         }
     }
 
-    /// Offers *What the checks found* under the scores, or hides it, and says to open it where a check fell
-    /// short.
+    /// Offers *What the checks found* under the scores, or hides it, with a hint saying what to open it for.
     ///
-    /// @param wanted    Whether the run's translation can be judged again.
-    /// @param fellShort Whether it fell short of any check.
-    public void setFindingsWanted(final boolean wanted, final boolean fellShort) {
+    /// @param wanted      Whether what the checks said about the run's translation can be asked for.
+    /// @param hint        What to open it for, e.g. where a check fell short, or null for no hint.
+    /// @param judgeAgain  Whether the translation can also be judged again by today's checks.
+    public void setFindingsWanted(final boolean wanted, final String hint, final boolean judgeAgain) {
         findings.setVisible(wanted);
-        this.fellShort.setText(DraftReview.FELL_SHORT);
-        this.fellShort.setVisible(wanted && fellShort);
+        findingsHint.setText(hint == null
+                ? ""
+                : hint);
+        findingsHint.setVisible(wanted && hint != null);
+        this.judgeAgain.setVisible(wanted && judgeAgain);
     }
 
     /// Folds *What the checks found* and empties it, for another run's translation.
@@ -336,14 +344,26 @@ public class FeedDetail extends Component {
         findingsList.clear();
     }
 
+    /// Unfolds *What the checks found*, as when a person does. Its controller asks for what they said itself,
+    /// since unfolding it here tells nobody.
+    public void openFindings() {
+        findings.setOpen(true);
+    }
+
+    /// Says what the checks said is being read.
+    public void setFindingsReading() {
+        findingsList.clear();
+        findingsNote.setText(DraftReview.READING);
+    }
+
     /// Says the draft is being judged again, while what the checks found is fetched.
     public void setFindingsJudging() {
         findingsList.clear();
         findingsNote.setText(DraftReview.JUDGING);
     }
 
-    /// Shows what each check found when the draft was judged again, what fell short first, or why it can't be
-    /// shown.
+    /// Shows what each check said about the translation, what fell short first, or why it can't be shown:
+    /// what they said when it was learned, or what they found when it was judged again just now.
     ///
     /// @param found What the checks found, or why it can't be shown.
     public void setFindings(final DraftFindings found) {
@@ -355,7 +375,9 @@ public class FeedDetail extends Component {
         final List<CheckFinding> ordered = DraftReview.ordered(found.getChecks());
         findingsNote.setText(ordered.isEmpty()
                 ? DraftReview.NOTHING_FOUND
-                : DraftReview.FINDINGS_NOTE);
+                : found.isJudgedAgain()
+                        ? DraftReview.FINDINGS_NOTE
+                        : DraftReview.AS_LEARNED_NOTE);
         for (final CheckFinding finding : ordered) {
             final FlowPanel check = new FlowPanel();
             final Label heading = new Label(DraftReview.findingHeading(finding));
@@ -380,6 +402,11 @@ public class FeedDetail extends Component {
     /// @param onFindingsOpened Run when *What the checks found* is unfolded, to fetch what they found.
     public void setOnFindingsOpened(final Runnable onFindingsOpened) {
         this.onFindingsOpened = Objects.requireNonNull(onFindingsOpened, "onFindingsOpened");
+    }
+
+    /// @param onJudgeAgain Run when the link that judges the translation again by today's checks is pressed.
+    public void setOnJudgeAgain(final Runnable onJudgeAgain) {
+        this.onJudgeAgain = Objects.requireNonNull(onJudgeAgain, "onJudgeAgain");
     }
 
     /// @param onStep Run when the link that steps through the draft is pressed.

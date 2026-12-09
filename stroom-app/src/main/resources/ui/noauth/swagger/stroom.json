@@ -8213,6 +8213,34 @@
             "description" : "default response"
           }
         },
+        "summary" : "Say what each check said about the translation an attempt learned, when it was judged",
+        "tags" : [ "Learning Flow Supervisor" ]
+      }
+    },
+    "/learningFlowSupervisor/v1/attempts/{id}/findings/judgedAgain" : {
+      "get" : {
+        "operationId" : "fetchLearningFlowAttemptFindingsJudgedAgain",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "default" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DraftFindings"
+                }
+              }
+            },
+            "description" : "default response"
+          }
+        },
         "summary" : "Judge the translation an attempt wrote again and say what each check found",
         "tags" : [ "Learning Flow Supervisor" ]
       }
@@ -18644,6 +18672,10 @@
               "format" : "int32"
             }
           },
+          "said" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
           "score" : {
             "type" : "number",
             "format" : "double"
@@ -21015,6 +21047,9 @@
             "items" : {
               "$ref" : "#/components/schemas/CheckFinding"
             }
+          },
+          "judgedAgain" : {
+            "type" : "boolean"
           },
           "refusal" : {
             "type" : "string"

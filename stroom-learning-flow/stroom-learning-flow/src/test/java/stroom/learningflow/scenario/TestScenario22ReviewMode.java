@@ -20,6 +20,8 @@ import stroom.learningflow.learning.FlowExamples;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckFinding;
+import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.FlowExample;
@@ -34,6 +36,7 @@ import stroom.learningflow.stage.Decision.Deferred;
 import stroom.learningflow.stage.Decision.Drafted;
 import stroom.learningflow.stage.Decision.Sentinel;
 import stroom.learningflow.stage.Deferrals.Deferral;
+import stroom.learningflow.stage.Findings;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.StageRun;
 
@@ -138,6 +141,54 @@ class TestScenario22ReviewMode {
         assertThat(scenarios.deferrals.of(Scenarios.LEARNER,
                 2L)).describedAs("the stream waits behind the draft").isPresent();
         return second;
+    }
+
+    /// What each check said about a draft when it was judged is kept with its session, as the findings the
+    /// approver reads, and each check's score counts what it said, so the two agree.
+    @Test
+    void whatTheChecksSaidAboutADraftIsKeptForItsApprover() {
+        final Scenarios scenarios = new Scenarios();
+        final Script script = learning(scenarios, FOUR_FIELDS);
+        final StageRun first = scenarios.process(script, review(), stream(1, lines(7, 0))).learned();
+        assertThat(first.decision()).isInstanceOf(Drafted.class);
+        final Recorded session = awaitingReview(scenarios);
+
+        final List<CheckFinding> kept = scenarios.attempts.findingsOf(session.id()).orElseThrow();
+
+        assertThat(kept).isEqualTo(Findings.of(first.verdicts()));
+        assertThat(kept).extracting(CheckFinding::getCheck).contains(Check.COMPILE, Check.COVERAGE, Check.YIELD);
+        for (final CheckResult result : session.review().evidence()) {
+            final CheckFinding said = kept.stream()
+                    .filter(finding -> finding.getCheck() == result.getCheck())
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(result.getSaid()).describedAs(result.getCheck().name()).isEqualTo(Findings.said(said));
+        }
+        assertThat(session.decision())
+                .describedAs("a draft in review mode waits for that alone")
+                .isEqualTo("Awaiting review, scored " + ((Drafted) first.decision()).score());
+    }
+
+    /// A first learning from fewer records than the document's minimum waits for a person even where the
+    /// document approves its own, and says so.
+    @Test
+    void aDraftFromTooFewRecordsSaysWhyItWaits() {
+        final Scenarios scenarios = new Scenarios();
+        final Script script = learning(scenarios, FOUR_FIELDS);
+        final LearningFlowDoc automatic = review().copy()
+                .promotionMode(PromotionMode.AUTOMATIC)
+                .minRecordsToLearn(10)
+                .build();
+
+        final StageRun first = scenarios.process(script, automatic, stream(1, lines(7, 0))).learned();
+
+        assertThat(first.decision()).isInstanceOf(Drafted.class);
+        assertThat(((Drafted) first.decision()).reason()).isEqualTo("learned from 7 records, fewer than the "
+                                                                   + "Learning Flow's minimum of 10, so a "
+                                                                   + "person approves it");
+        assertThat(awaitingReview(scenarios).decision()).endsWith(": learned from 7 records, fewer than the "
+                                                                  + "Learning Flow's minimum of 10, so a person "
+                                                                  + "approves it");
     }
 
     @Test
@@ -539,5 +590,12 @@ class TestScenario22ReviewMode {
         other.promotion().reject(second.doc(), rejectable.getUuid(), "the wrong parser", "ann");
 
         assertThat(other.attempts.forDocument(DOC, 10).get(0).review().reviewedBy()).isEqualTo("ann");
+    }
+
+    private static Recorded awaitingReview(final Scenarios scenarios) {
+        return scenarios.attempts.forDocument(DOC, 10).stream()
+                .filter(attempt -> attempt.status() == AttemptStatus.AWAITING_REVIEW)
+                .findFirst()
+                .orElseThrow();
     }
 }

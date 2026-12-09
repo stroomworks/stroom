@@ -37,11 +37,17 @@ import java.util.Set;
 /// A translation is judged one verdict per step, and a check may judge several steps, so a check's findings
 /// are gathered across them: it is met only if it was met on every step, and each different thing it said
 /// is listed once. A check that fails on many records can say a great deal, so only the first
-/// [#MOST_FINDINGS] are listed, with a count of the rest.
+/// [#MOST_FINDINGS] are listed, with a count of the rest, and each is cut to [#LONGEST] characters, since it
+/// can quote a long record. The findings are stored with the session that judged the translation, so these
+/// limits bound what a session keeps.
 public final class Findings {
 
     /// The most findings listed for one check; the rest are counted.
     public static final int MOST_FINDINGS = 20;
+    /// The most characters of one finding listed; a longer one is cut, ending in [#CUT].
+    public static final int LONGEST = 400;
+    /// What a finding that was cut ends with.
+    public static final String CUT = "…";
 
     private Findings() {
         // Static utility
@@ -69,11 +75,30 @@ public final class Findings {
         final List<CheckFinding> findings = new ArrayList<>();
         for (final Gathered check : gathered.values()) {
             final List<String> said = new ArrayList<>(check.said);
-            final List<String> listed = said.subList(0, Math.min(said.size(), MOST_FINDINGS));
+            // Each different thing said is counted before it is cut, so that two long findings that start the
+            // same way are still counted as two
+            final List<String> listed = said.subList(0, Math.min(said.size(), MOST_FINDINGS)).stream()
+                    .map(Findings::cut)
+                    .toList();
             findings.add(new CheckFinding(check.setting.getCheck(), check.setting.getState(), check.met,
                     listed, said.size() - listed.size()));
         }
         return findings;
+    }
+
+    /// Counts the different things a finding's check said, listed or not.
+    ///
+    /// @param finding What one check found.
+    /// @return How many different things it said.
+    public static int said(final CheckFinding finding) {
+        return finding.getFindings().size() + Math.max(0, finding.getMore());
+    }
+
+    // Cuts a finding to the most characters listed
+    private static String cut(final String finding) {
+        return finding.length() <= LONGEST
+                ? finding
+                : finding.substring(0, LONGEST - CUT.length()) + CUT;
     }
 
 

@@ -46,13 +46,15 @@
                     <tx:Label styleName="feed-detail__report-heading" text="How it was judged"/>
                     <c:AriaPanel ui:field="evidence" styleName="feed-detail__report-list" role="list"
                                  ariaLabel="How it was judged"/>
-                    <tx:Label ui:field="fellShort" styleName="feed-detail__note" visible="false"/>
+                    <tx:Label ui:field="findingsHint" styleName="feed-detail__note" visible="false"/>
                     <s:Disclosure ui:field="findings" text="What the checks found" visible="false"
                                   addStyleNames="disclosure--large-target">
                         <g:FlowPanel styleName="feed-detail__findings">
                             <tx:Label ui:field="findingsNote" styleName="feed-detail__note"/>
                             <c:AriaPanel ui:field="findingsList" styleName="feed-detail__report-list" role="list"
                                          ariaLabel="What the checks found"/>
+                            <b:LinkButton ui:field="judgeAgain" text="Judge it again with today's checks"
+                                          visible="false"/>
                         </g:FlowPanel>
                     </s:Disclosure>
                     <tx:Label ui:field="reviewed" styleName="feed-detail__note" visible="false"/>

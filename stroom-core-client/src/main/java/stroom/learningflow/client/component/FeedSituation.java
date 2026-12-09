@@ -114,6 +114,10 @@ public final class FeedSituation {
             if (run.getScore() != null) {
                 said.append("It scored ").append(PlainWords.percent(run.getScore())).append(". ");
             }
+            final String waits = DraftReview.waitsBecause(run);
+            if (waits != null) {
+                said.append("It waits for you: ").append(waits).append(". ");
+            }
             said.append("Approving it puts it to use");
             if (learner.getWaiting() > 0) {
                 said.append(" and tries the ").append(PlainWords.count(learner.getWaiting(), "waiting stream"))

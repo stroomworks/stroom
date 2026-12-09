@@ -13,6 +13,7 @@ import org.jooq.impl.DSL;
 import org.jooq.impl.SchemaImpl;
 
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt;
+import stroom.learningflow.impl.db.jooq.tables.LearningFlowAttemptFindings;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowCorpus;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeferral;
@@ -43,6 +44,11 @@ public class Stroom extends SchemaImpl {
      * The table <code>stroom.learning_flow_attempt</code>.
      */
     public final LearningFlowAttempt LEARNING_FLOW_ATTEMPT = LearningFlowAttempt.LEARNING_FLOW_ATTEMPT;
+
+    /**
+     * The table <code>stroom.learning_flow_attempt_findings</code>.
+     */
+    public final LearningFlowAttemptFindings LEARNING_FLOW_ATTEMPT_FINDINGS = LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS;
 
     /**
      * The table <code>stroom.learning_flow_binding</code>.
@@ -116,6 +122,7 @@ public class Stroom extends SchemaImpl {
     public final List<Table<?>> getTables() {
         return Arrays.asList(
             LearningFlowAttempt.LEARNING_FLOW_ATTEMPT,
+            LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS,
             LearningFlowBinding.LEARNING_FLOW_BINDING,
             LearningFlowCorpus.LEARNING_FLOW_CORPUS,
             LearningFlowDeferral.LEARNING_FLOW_DEFERRAL,

@@ -51,12 +51,21 @@ public sealed interface Decision {
 
     }
 
-    /// The document uses review promotion mode, so a candidate that would have been bound was written as
-    /// a draft binding that serves nothing until a person approves or rejects it. For a learner with no
-    /// serving binding, the stream waits for the draft and is woken when it is approved. For a relearning,
-    /// the serving binding served the stream and goes on serving until the draft is decided.
-    record Drafted(Binding binding, double score) implements Decision {
+    /// A candidate that would have been bound was written as a draft binding that serves nothing until a
+    /// person approves or rejects it: because the document uses review promotion mode, or because something
+    /// about the candidate means a person must look at it even where the document approves its own. For a
+    /// learner with no serving binding, the stream waits for the draft and is woken when it is approved. For
+    /// a relearning, the serving binding served the stream and goes on serving until the draft is decided.
+    ///
+    /// @param reason Why it waits for a person where the document would otherwise have approved it, in
+    ///               words that quote nothing from the stream; null where it waits only because the
+    ///               document uses review promotion mode.
+    record Drafted(Binding binding, double score, String reason) implements Decision {
 
+        /// A draft that waits only because the document uses review promotion mode.
+        public Drafted(final Binding binding, final double score) {
+            this(binding, score, null);
+        }
     }
 
     /// No fragment could be learned, so the learner is recorded as given up. The diagnostics are the last

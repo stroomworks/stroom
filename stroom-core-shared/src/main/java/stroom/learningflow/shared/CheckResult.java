@@ -48,6 +48,8 @@ public class CheckResult {
     private final List<Integer> failingRecords;
     @JsonProperty
     private final Integer failing;
+    @JsonProperty
+    private final Integer said;
 
     /// Creates a result with no events listed as falling short.
     ///
@@ -59,8 +61,7 @@ public class CheckResult {
         this(check, state, score, threshold, null, null);
     }
 
-    /// Creates a result. A result stored before the events that fell short were kept has neither, and reads
-    /// as none.
+    /// Creates a result that says nothing beyond its score.
     ///
     /// @param check          The check.
     /// @param state          Whether it was advice or a gate.
@@ -70,13 +71,37 @@ public class CheckResult {
     ///                       from 1, in order; at most [#MOST_LISTED] of them. Null or empty for none.
     /// @param failing        How many events fell short in all, which may be more than are listed; null
     ///                       for as many as are listed. Ignored where none are listed.
+    public CheckResult(final Check check,
+                       final CheckState state,
+                       final Double score,
+                       final Double threshold,
+                       final List<Integer> failingRecords,
+                       final Integer failing) {
+        this(check, state, score, threshold, failingRecords, failing, null);
+    }
+
+    /// Creates a result. A result stored before the events that fell short were kept has neither, and reads
+    /// as none; one stored before what a check said was counted reads as having said nothing.
+    ///
+    /// @param check          The check.
+    /// @param state          Whether it was advice or a gate.
+    /// @param score          What the translation scored on it: the least of the steps it judged.
+    /// @param threshold      The score it had to reach.
+    /// @param failingRecords Where in the translation's output the events that fell short were, counting
+    ///                       from 1, in order; at most [#MOST_LISTED] of them. Null or empty for none.
+    /// @param failing        How many events fell short in all, which may be more than are listed; null
+    ///                       for as many as are listed. Ignored where none are listed.
+    /// @param said           How many different things the check said about the translation, across the
+    ///                       steps it judged; null or zero for nothing. Only the count is kept here; what
+    ///                       it said is kept apart, because it can quote the stream.
     @JsonCreator
     public CheckResult(@JsonProperty("check") final Check check,
                        @JsonProperty("state") final CheckState state,
                        @JsonProperty("score") final Double score,
                        @JsonProperty("threshold") final Double threshold,
                        @JsonProperty("failingRecords") final List<Integer> failingRecords,
-                       @JsonProperty("failing") final Integer failing) {
+                       @JsonProperty("failing") final Integer failing,
+                       @JsonProperty("said") final Integer said) {
         this.check = check;
         this.state = state;
         this.score = Objects.requireNonNullElse(score, 0.0);
@@ -97,6 +122,11 @@ public class CheckResult {
                     ? listed
                     : failing;
         }
+        // Kept as null rather than zero, so that a result that said nothing is written as it was before
+        // this was counted
+        this.said = said == null || said <= 0
+                ? null
+                : said;
     }
 
     /// @return The check.
@@ -138,6 +168,22 @@ public class CheckResult {
                 : failing;
     }
 
+    /// @return How many different things the check said about the translation, such as the records it
+    ///         found declared skipped; zero for nothing. What it said is read with
+    ///         `SupervisorResource.fetchFindings`, by someone who may view data.
+    @JsonIgnore
+    public int getSaid() {
+        return said == null
+                ? 0
+                : said;
+    }
+
+    /// @return Whether the check said anything about the translation.
+    @JsonIgnore
+    public boolean hasSaid() {
+        return getSaid() > 0;
+    }
+
     /// @return Whether the score reached the threshold.
     @JsonIgnore
     public boolean isMet() {
@@ -158,18 +204,21 @@ public class CheckResult {
                && check == that.check
                && state == that.state
                && Objects.equals(failingRecords, that.failingRecords)
-               && Objects.equals(failing, that.failing);
+               && Objects.equals(failing, that.failing)
+               && Objects.equals(said, that.said);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(check, state, score, threshold, failingRecords, failing);
+        return Objects.hash(check, state, score, threshold, failingRecords, failing, said);
     }
 
     @Override
     public String toString() {
         return check + " " + state + " " + score + "/" + threshold + (failing == null
                 ? ""
-                : " failing " + failing + " " + failingRecords);
+                : " failing " + failing + " " + failingRecords) + (said == null
+                ? ""
+                : " said " + said);
     }
 }

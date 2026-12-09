@@ -864,6 +864,24 @@ public final class Learning {
                 abandoned.diagnostics(), List.of(), abandoned.transcript(), abandoned.report());
     }
 
+    /// Says why a first learning's draft waits for a person on a document that approves its own results:
+    /// it was learned from fewer records than the document's minimum, so there is no meaningful held-out
+    /// judgement behind it. A draft on a document in review mode waits for that reason alone, and needs
+    /// none.
+    ///
+    /// @param doc    The document.
+    /// @param judged How the candidate was judged over the stream.
+    /// @return The reason, or null where the document is in review mode.
+    static String waitsFor(final LearningFlowDoc doc, final Judged judged) {
+        if (!approvesItself(doc)) {
+            return null;
+        }
+        return "learned from " + judged.records() + (judged.records() == 1
+                ? " record"
+                : " records") + ", fewer than the Learning Flow's minimum of " + doc.getMinRecordsToLearn()
+               + ", so a person approves it";
+    }
+
     /// Judges a learned chain over the whole stream, including the records held out from the model.
     private static Judged overStream(final Learned learned, final Input input, final Scorecard scorecard) {
         return Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)), scorecard);
@@ -1233,7 +1251,7 @@ public final class Learning {
         // learning, which is why the relearning paths don't check it.
         if (!approvesItself(doc) || judged.records() < doc.getMinRecordsToLearn()) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, judged.score()), learner, null,
+            return new StageRun(doc, new Drafted(draft, judged.score(), waitsFor(doc, judged)), learner, null,
                     null, judged.verdicts(), transcript, null, List.of());
         }
         final Binding promoted = promotion.promote(doc, learner, draft);

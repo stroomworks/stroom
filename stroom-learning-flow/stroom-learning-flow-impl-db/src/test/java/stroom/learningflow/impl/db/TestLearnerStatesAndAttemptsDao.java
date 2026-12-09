@@ -22,6 +22,7 @@ import stroom.learningflow.learning.FlaggedRecord;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.PromotionMode;
@@ -371,6 +372,26 @@ class TestLearnerStatesAndAttemptsDao {
         assertThat(review.evidence()).isEqualTo(evidence);
         assertThat(review.reviewedBy()).isEqualTo("jo");
         assertThat(review.reviewedTimeMs()).isNotNull();
+    }
+
+    @Test
+    void whatTheChecksSaidIsKeptApartAndReplacedByALaterJudgement() {
+        // What the checks said quotes the stream, so it is read only on its own, never with the session
+        final Learner learner = learner("findings");
+        final long id = attempts.opened(new Attempt(learner, DOC, "F", "T", 1L, "node-1",
+                PromotionMode.REVIEW, now() + 60_000L), now()).orElseThrow();
+        assertThat(attempts.findingsOf(id)).describedAs("nothing until it is judged").isEmpty();
+        final List<CheckFinding> first = List.of(
+                new CheckFinding(Check.COMPLETENESS, CheckState.GATE, true, List.of("3 of 27 records skipped"), 0),
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 4 is dated 1970"), 6));
+        final List<CheckFinding> later = List.of(
+                new CheckFinding(Check.COMPLETENESS, CheckState.GATE, true, List.of(), 0));
+
+        attempts.findings(id, first);
+        assertThat(attempts.findingsOf(id)).contains(first);
+        attempts.findings(id, later);
+        assertThat(attempts.findingsOf(id)).describedAs("a resumed session judged again").contains(later);
+        attempts.closed(id, AttemptStatus.ABANDONED, "done with", null, null, 0L);
     }
 
     @Test
@@ -809,6 +830,9 @@ class TestLearnerStatesAndAttemptsDao {
                 "local-model", StepOutcome.PASSED));
         // A revision's marked records go with it, as its turns do
         flaggedRecords.flag(finished, List.of(new FlaggedRecord(7, "<records/>", "<Events/>")));
+        // So does what the checks said about its candidate
+        attempts.findings(finished, List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 4 is dated 1970"), 0)));
         attempts.closed(finished, AttemptStatus.PROMOTED, "Promoted", "rule-1", 1.0, 0L);
         final long waiting = attempts.opened(new Attempt(
                 new Learner("pipeline-" + doc + "-waiting", "learningFlow"),
@@ -828,6 +852,7 @@ class TestLearnerStatesAndAttemptsDao {
         assertThat(pruned).isGreaterThanOrEqualTo(1);
         assertThat(attempts.byId(finished)).describedAs("the finished one is gone").isEmpty();
         assertThat(flaggedRecords.of(finished)).describedAs("with its marked records").isEmpty();
+        assertThat(attempts.findingsOf(finished)).describedAs("and what the checks said").isEmpty();
         assertThat(attempts.byId(waiting)).describedAs("the one waiting for the model is not").isPresent();
         assertThat(attempts.byId(reviewing)).describedAs("nor the one waiting for a person").isPresent();
         assertThat(attempts.byId(learning)).describedAs("nor the one still learning").isPresent();

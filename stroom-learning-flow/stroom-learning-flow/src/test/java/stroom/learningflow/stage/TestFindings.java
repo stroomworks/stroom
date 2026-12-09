@@ -88,6 +88,37 @@ class TestFindings {
         assertThat(times.getMore()).isEqualTo(5);
     }
 
+    /// A finding can quote a long record, and findings are kept with the session, so each is cut. Two long
+    /// findings that start alike are still two things said.
+    @Test
+    void aLongFindingIsCutButCountedAsItWas() {
+        final String start = "Record 3 reads " + "x".repeat(Findings.LONGEST);
+
+        final CheckFinding literals = Findings.of(List.of(Verdict.of(List.of(
+                judged(LITERALS, 0.5, start + " one", start + " two", "Short."))))).get(0);
+
+        assertThat(literals.getFindings()).hasSize(3);
+        assertThat(literals.getFindings().get(0))
+                .hasSize(Findings.LONGEST)
+                .startsWith("Record 3 reads xxx")
+                .endsWith(Findings.CUT);
+        assertThat(literals.getFindings().get(2)).isEqualTo("Short.");
+        assertThat(Findings.said(literals)).isEqualTo(3);
+    }
+
+    /// What a check said is counted whether it is listed or not.
+    @Test
+    void whatACheckSaidIsCountedListedOrNot() {
+        final String[] said = IntStream.rangeClosed(1, Findings.MOST_FINDINGS + 5)
+                .mapToObj(record -> "Record " + record + "'s time is a year out.")
+                .toArray(String[]::new);
+
+        final CheckFinding times = Findings.of(List.of(Verdict.of(List.of(
+                judged(CheckSetting.of(Check.TIMES, CheckState.ADVICE), 0.5, said))))).get(0);
+
+        assertThat(Findings.said(times)).isEqualTo(Findings.MOST_FINDINGS + 5);
+    }
+
     @Test
     void nothingJudgedFindsNothing() {
         assertThat(Findings.of(List.of())).isEmpty();

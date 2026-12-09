@@ -18,6 +18,7 @@ package stroom.learningflow.state;
 
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.StopReport;
 import stroom.learningflow.stage.Attempts;
@@ -61,6 +62,8 @@ public final class InMemoryAttempts implements Attempts {
     private final Set<Long> exhaustNext = new HashSet<>();
     /// The evidence each attempt's draft was judged on, and who decided about it and when.
     private final Map<Long, Review> reviews = new LinkedHashMap<>();
+    /// What each check said about each attempt's candidate, when it was judged.
+    private final Map<Long, List<CheckFinding>> findings = new LinkedHashMap<>();
     private final AtomicLong nextId = new AtomicLong(1);
     /// Which pipelines are deleted. A person sees their attempts only when they ask for them.
     private final DeletedPipelines deletedPipelines;
@@ -227,6 +230,18 @@ public final class InMemoryAttempts implements Attempts {
         reviews.put(attemptId, new Review(evidence, was.reviewedBy(), was.reviewedTimeMs()));
     }
 
+    @Override
+    public synchronized void findings(final long attemptId, final List<CheckFinding> findings) {
+        if (attempts.containsKey(attemptId)) {
+            this.findings.put(attemptId, List.copyOf(findings));
+        }
+    }
+
+    @Override
+    public synchronized Optional<List<CheckFinding>> findingsOf(final long attemptId) {
+        return Optional.ofNullable(findings.get(attemptId));
+    }
+
     /// Updates the attempts that produced this binding, whether they were promoted or are still awaiting a
     /// review that will now never happen.
     @Override
@@ -328,6 +343,7 @@ public final class InMemoryAttempts implements Attempts {
         old.forEach(id -> {
             attempts.remove(id);
             turns.remove(id);
+            findings.remove(id);
         });
         return old.size();
     }

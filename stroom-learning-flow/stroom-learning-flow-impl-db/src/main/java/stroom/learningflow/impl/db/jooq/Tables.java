@@ -5,6 +5,7 @@ package stroom.learningflow.impl.db.jooq;
 
 
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt;
+import stroom.learningflow.impl.db.jooq.tables.LearningFlowAttemptFindings;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowBinding;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowCorpus;
 import stroom.learningflow.impl.db.jooq.tables.LearningFlowDeferral;
@@ -28,6 +29,11 @@ public class Tables {
      * The table <code>stroom.learning_flow_attempt</code>.
      */
     public static final LearningFlowAttempt LEARNING_FLOW_ATTEMPT = LearningFlowAttempt.LEARNING_FLOW_ATTEMPT;
+
+    /**
+     * The table <code>stroom.learning_flow_attempt_findings</code>.
+     */
+    public static final LearningFlowAttemptFindings LEARNING_FLOW_ATTEMPT_FINDINGS = LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS;
 
     /**
      * The table <code>stroom.learning_flow_binding</code>.

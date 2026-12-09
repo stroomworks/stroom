@@ -22,6 +22,7 @@ import stroom.learningflow.learning.AskedWith;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.PromotionMode;
 import stroom.learningflow.shared.QuestionKind;
@@ -55,6 +56,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowAttempt.LEARNING_FLOW_ATTEMPT;
+import static stroom.learningflow.impl.db.jooq.tables.LearningFlowAttemptFindings.LEARNING_FLOW_ATTEMPT_FINDINGS;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowFlaggedRecord.LEARNING_FLOW_FLAGGED_RECORD;
 import static stroom.learningflow.impl.db.jooq.tables.LearningFlowTurn.LEARNING_FLOW_TURN;
 
@@ -449,6 +451,28 @@ public class AttemptsDao implements Attempts {
                 .execute());
     }
 
+    @Override
+    public void findings(final long attemptId, final List<CheckFinding> findings) {
+        final String json = JsonUtil.writeValueAsString(findings, false);
+        JooqUtil.context(connProvider, context -> context
+                .insertInto(LEARNING_FLOW_ATTEMPT_FINDINGS)
+                .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID, attemptId)
+                .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS, json)
+                .onDuplicateKeyUpdate()
+                .set(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS, json)
+                .execute());
+    }
+
+    @Override
+    public Optional<List<CheckFinding>> findingsOf(final long attemptId) {
+        return JooqUtil.contextResult(connProvider, context -> context
+                        .select(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS)
+                        .from(LEARNING_FLOW_ATTEMPT_FINDINGS)
+                        .where(LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID.eq(attemptId))
+                        .fetchOptional(LEARNING_FLOW_ATTEMPT_FINDINGS.FINDINGS))
+                .map(json -> List.of(JsonUtil.readValue(json, CheckFinding[].class)));
+    }
+
     /// Updates the attempts that produced this binding, whether they were promoted or are still awaiting a
     /// review that will now never happen. This differs from [#decided], which only updates a draft
     /// awaiting review; this method is for a binding that was serving, such as one being retracted.
@@ -467,10 +491,10 @@ public class AttemptsDao implements Attempts {
                 .execute());
     }
 
-    /// Deletes up to [#PRUNE_BATCH] finished attempts last updated before the given time. Their turns are
-    /// deleted first, because the turn rows reference the attempt rows and the foreign key would refuse
-    /// the other order. Both deletes are in one transaction, so a reader never sees an attempt with its
-    /// turns removed.
+    /// Deletes up to [#PRUNE_BATCH] finished attempts last updated before the given time. Their turns,
+    /// flagged records and findings are deleted first, because those rows reference the attempt rows and the
+    /// foreign keys would refuse the other order. The deletes are in one transaction, so a reader never sees
+    /// an attempt with its turns removed.
     @Override
     public int prune(final long finishedBeforeMs) {
         return JooqUtil.transactionResult(connProvider, context -> {
@@ -489,6 +513,9 @@ public class AttemptsDao implements Attempts {
                     .execute();
             context.deleteFrom(LEARNING_FLOW_FLAGGED_RECORD)
                     .where(LEARNING_FLOW_FLAGGED_RECORD.FK_ATTEMPT_ID.in(old))
+                    .execute();
+            context.deleteFrom(LEARNING_FLOW_ATTEMPT_FINDINGS)
+                    .where(LEARNING_FLOW_ATTEMPT_FINDINGS.FK_ATTEMPT_ID.in(old))
                     .execute();
             return context.deleteFrom(LEARNING_FLOW_ATTEMPT)
                     .where(LEARNING_FLOW_ATTEMPT.ID.in(old))

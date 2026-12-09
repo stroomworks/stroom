@@ -30,6 +30,7 @@ import stroom.learningflow.scoring.Judgement;
 import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.LearningFlowDoc;
@@ -274,10 +275,13 @@ public final class Sessions {
     // Keeps how the session's candidate was judged, whenever it was judged: for a translation that was
     // written, draft or not, so that one that went live without review can be inspected in the same way, and
     // for one that stopped, given up or parked, so that a person can see afterwards which check stopped it
-    // and on which events
+    // and on which events. What the checks said is kept beside the scores, apart from them, so that the
+    // person approving the translation reads what was said about it when it was judged
     private void keepEvidence(final long attemptId, final StageRun run) {
         if (!NullSafe.isEmptyCollection(run.verdicts())) {
-            Bookkeeping.record(LOGGER, () -> attempts.evidence(attemptId, evidence(run.verdicts())));
+            final List<CheckFinding> findings = Findings.of(run.verdicts());
+            Bookkeeping.record(LOGGER, () -> attempts.evidence(attemptId, evidence(run.verdicts(), findings)));
+            Bookkeeping.record(LOGGER, () -> attempts.findings(attemptId, findings));
         }
     }
 
@@ -329,11 +333,16 @@ public final class Sessions {
     /// stream's text, and storing them would keep a second copy of real data under the session's retention
     /// rather than the stream's (samples are never redacted). For the same reason a turn records a summary
     /// of what it asked rather than the prompt it sent.
-    private static String reason(final Decision decision) {
+    ///
+    /// @param decision How the session ended.
+    /// @return The session's line, e.g. "Awaiting review, scored 0.97".
+    static String reason(final Decision decision) {
         return switch (decision) {
             case Promoted promoted -> "Promoted " + promoted.score();
             case Rebound rebound -> "Rebound " + rebound.score();
-            case Drafted drafted -> "Awaiting review, scored " + drafted.score();
+            case Drafted drafted -> "Awaiting review, scored " + drafted.score() + (drafted.reason() == null
+                    ? ""
+                    : ": " + drafted.reason());
             case Kept kept -> "Kept the incumbent: " + kept.reason();
             case GivenUp givenUp -> givenUp.reason();
             case Sentinel sentinel -> sentinel.reason();
@@ -346,11 +355,22 @@ public final class Sessions {
     /// held to. Only numbers are kept, because the diagnostics quote the stream: for a check that judges
     /// records one at a time, that includes where in the step's output the events that fell short were,
     /// counting from 1, so that a person can find them. They are output events, not the stream's records:
-    /// after a declared skip the two are out of step.
+    /// after a declared skip the two are out of step. How many different things each check said is
+    /// counted, as [Findings#of] counts them, so that a person who may not read what was said can still be
+    /// told there is something to read.
     ///
     /// @param verdicts One per step judged.
     /// @return One result per check, in the order the checks are declared.
     static List<CheckResult> evidence(final List<Verdict> verdicts) {
+        return evidence(verdicts, Findings.of(verdicts));
+    }
+
+    // Summarises the verdicts, counting what each check said from the findings already gathered from them
+    private static List<CheckResult> evidence(final List<Verdict> verdicts, final List<CheckFinding> findings) {
+        final Map<Check, Integer> said = new EnumMap<>(Check.class);
+        for (final CheckFinding finding : findings) {
+            said.put(finding.getCheck(), Findings.said(finding));
+        }
         final Map<Check, CheckResult> least = new EnumMap<>(Check.class);
         for (final Verdict verdict : NullSafe.list(verdicts)) {
             for (final Judgement judgement : verdict.judgements()) {
@@ -361,7 +381,8 @@ public final class Sessions {
                         .toList();
                 final CheckResult result = new CheckResult(setting.getCheck(), setting.getState(),
                         judgement.score().value(), setting.getPassingValue(),
-                        failing.subList(0, Math.min(failing.size(), CheckResult.MOST_LISTED)), failing.size());
+                        failing.subList(0, Math.min(failing.size(), CheckResult.MOST_LISTED)), failing.size(),
+                        said.get(setting.getCheck()));
                 least.merge(setting.getCheck(), result, (was, now) -> now.getScore() < was.getScore()
                         ? now
                         : was);

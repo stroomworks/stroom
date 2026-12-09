@@ -28,6 +28,10 @@ import stroom.learningflow.learning.TargetSchemas;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
+import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.CheckFinding;
+import stroom.learningflow.shared.CheckState;
+import stroom.learningflow.shared.DraftFindings;
 import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.GrantRequest;
 import stroom.learningflow.shared.GuidanceRequest;
@@ -550,11 +554,57 @@ class TestSupervisorService {
         Mockito.verifyNoInteractions(fragmentParts);
     }
 
-    /// What the checks found quotes the stream, so it is refused without permission to view data, as a
-    /// session's prompt is, and refused with the reason where there is nothing to judge or nothing to judge
-    /// it over. None of these judges anything.
+    /// What the checks said when a translation was learned is kept with its session, so it is read back as
+    /// it was, with nothing judged again: for a draft, and for a translation improved from the records it was
+    /// accepted on, which has no stream to judge it over again.
     @Test
-    void whatTheChecksFoundIsRefusedWithTheReason() {
+    void whatTheChecksSaidWhenItWasLearnedIsReadBackWithoutJudgingAgain() {
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        final List<CheckFinding> said = List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0),
+                new CheckFinding(Check.COMPLETENESS, CheckState.GATE, true, List.of("2 records skipped"), 0));
+        attempts.findings(drafted, said);
+        final long improved = attempts.opened(new Attempts.Attempt(learner(OURS), "doc-1", "F", "T", null,
+                "node-1", PromotionMode.REVIEW, Long.MAX_VALUE, null, "serving-1"), 0L).orElseThrow();
+        attempts.closed(improved, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-2", 0.9, 0L);
+        attempts.findings(improved, said);
+
+        assertThat(resource.fetchFindings(drafted)).isEqualTo(DraftFindings.asLearned(said));
+        assertThat(resource.fetchFindings(improved).getChecks())
+                .describedAs("an improvement has findings, though it has no stream to judge again")
+                .isEqualTo(said);
+        assertThat(resource.fetchFindings(drafted).isJudgedAgain()).isFalse();
+        Mockito.verifyNoInteractions(stageFactory, streamHeld);
+    }
+
+    /// What the checks said quotes the stream, so it is refused without permission to view data, and a run
+    /// that was never judged says that nothing was kept.
+    @Test
+    void whatTheChecksSaidIsRefusedWithTheReason() {
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        attempts.findings(drafted, List.of(
+                new CheckFinding(Check.TIMES, CheckState.ADVICE, false, List.of("Record 3 is dated 1970"), 0)));
+        final long none = attemptWithATurn();
+        attempts.closed(none, AttemptStatus.ABANDONED, "Gave up", null, null, 0L);
+        final SecurityContext noData = Mockito.mock(SecurityContext.class);
+        Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
+
+        assertThat(resource(() -> noData).fetchFindings(drafted).getRefusal())
+                .contains("only to someone who may view data");
+        assertThat(resource.fetchFindings(none).getRefusal()).contains("it was not judged");
+        assertThatThrownBy(() -> resource(grants(Map.of())).fetchFindings(drafted))
+                .describedAs("not to a stranger")
+                .isInstanceOf(PermissionException.class);
+    }
+
+    /// Judging again quotes the stream, so it is refused without permission to view data, as a session's
+    /// prompt is, and refused with the reason where there is nothing to judge or nothing to judge it over.
+    /// None of these judges anything.
+    @Test
+    void judgingAgainIsRefusedWithTheReason() {
         learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
                 .uuid("draft-1")
                 .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2"))
@@ -568,24 +618,24 @@ class TestSupervisorService {
         Mockito.when(noData.hasDocumentPermission(Mockito.any(), Mockito.any())).thenReturn(true);
         Mockito.when(noData.hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)).thenReturn(false);
 
-        assertThat(resource(() -> noData).fetchFindings(drafted).getRefusal())
+        assertThat(resource(() -> noData).fetchFindingsJudgedAgain(drafted).getRefusal())
                 .contains("only to someone who may view data");
-        assertThat(resource.fetchFindings(none).getRefusal())
+        assertThat(resource.fetchFindingsJudgedAgain(none).getRefusal())
                 .contains("no translation left to judge");
-        assertThat(resource.fetchFindings(drafted).getRefusal())
+        assertThat(resource.fetchFindingsJudgedAgain(drafted).getRefusal())
                 .describedAs("the stream it learned from is gone")
                 .contains("has been deleted");
-        assertThatThrownBy(() -> resource(grants(Map.of())).fetchFindings(drafted))
+        assertThatThrownBy(() -> resource(grants(Map.of())).fetchFindingsJudgedAgain(drafted))
                 .describedAs("not to a stranger")
                 .isInstanceOf(PermissionException.class);
         Mockito.verifyNoInteractions(streamHeld);
     }
 
-    /// What the checks found is offered for the translation a run put to use as well as for a draft, since
-    /// advice never stops a translation being put to use and is said nowhere else. It is judged only while
-    /// nothing later has replaced it, or a later run's translation would be passed off as this run's.
+    /// Judging again is offered for the translation a run put to use as well as for a draft. It is judged
+    /// only while nothing later has replaced it, or a later run's translation would be passed off as this
+    /// run's.
     @Test
-    void whatTheChecksFoundIsJudgedForATranslationInUseUntilItIsReplaced() {
+    void judgingAgainIsForATranslationInUseUntilItIsReplaced() {
         // Put to use long before the run's record was last touched
         learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
                 .uuid("serving-1")
@@ -602,11 +652,11 @@ class TestSupervisorService {
         attempts.closed(retracted, AttemptStatus.RETRACTED, "Retracted", "serving-1", 0.9, 0L);
 
         // Each reaches the stream, which no test makes readable, so it is refused for that instead
-        assertThat(resource.fetchFindings(putToUse).getRefusal()).contains("has been deleted");
-        assertThat(resource.fetchFindings(approved).getRefusal())
+        assertThat(resource.fetchFindingsJudgedAgain(putToUse).getRefusal()).contains("has been deleted");
+        assertThat(resource.fetchFindingsJudgedAgain(approved).getRefusal())
                 .describedAs("the translation in use is what it was approved into")
                 .contains("has been deleted");
-        assertThat(resource.fetchFindings(retracted).getRefusal()).contains("no translation left to judge");
+        assertThat(resource.fetchFindingsJudgedAgain(retracted).getRefusal()).contains("no translation left to judge");
 
         // A later run puts another translation to use in the same binding
         learnerBindings.replace(learner(OURS), "doc-1", Binding.builder()
@@ -616,8 +666,8 @@ class TestSupervisorService {
                 .promotedTimeMs(Long.MAX_VALUE)
                 .build());
 
-        assertThat(resource.fetchFindings(putToUse).getRefusal()).contains("a later run has replaced it");
-        assertThat(resource.fetchFindings(approved).getRefusal()).contains("a later run has replaced it");
+        assertThat(resource.fetchFindingsJudgedAgain(putToUse).getRefusal()).contains("a later run has replaced it");
+        assertThat(resource.fetchFindingsJudgedAgain(approved).getRefusal()).contains("a later run has replaced it");
     }
 
     /// Sending a draft back keeps the person's notes as guidance, but only once the draft has been sent back:

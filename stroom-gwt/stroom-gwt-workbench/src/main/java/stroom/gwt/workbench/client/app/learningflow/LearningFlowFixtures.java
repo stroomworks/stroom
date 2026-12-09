@@ -324,6 +324,23 @@ final class LearningFlowFixtures {
     static final String AWAITING_REVIEW = firewallRun("Awaiting review", "Awaiting review, scored 0.825", "null")
             .replace("\"turns\": ", "\"score\": 0.825, \"bindingUuid\": \"b-7\", " + EVIDENCE + "\"turns\": ");
 
+    /// How the firewall's draft was judged when it met every check, though completeness said what was
+    /// skipped.
+    private static final String EVIDENCE_NOTED = """
+            "evidence": [
+              {"check": "COMPILE", "state": "GATE", "score": 1.0, "threshold": 1.0},
+              {"check": "COMPLETENESS", "state": "GATE", "score": 1.0, "threshold": 1.0, "said": 1},
+              {"check": "TIMES", "state": "ADVICE", "score": 1.0, "threshold": 1.0}], \
+            """;
+
+    /// The firewall's run with a draft that met every check, but which waits for a person although its
+    /// Learning Flow approves its own, since it was learned from too few records.
+    static final String AWAITING_REVIEW_NOTED = firewallRun("Awaiting review", "Awaiting review, scored 1.0: "
+            + "learned from 3 records, fewer than the Learning Flow's minimum of 10, so a person approves it",
+            "null")
+            .replace("\"turns\": ", "\"score\": 1.0, \"bindingUuid\": \"b-7\", " + EVIDENCE_NOTED
+                                    + "\"turns\": ");
+
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft`: what the firewall's draft is made of, a
     /// fragment for raw text that starts with its parser, so it can be stepped through.
     static final String DRAFT = """
@@ -340,8 +357,8 @@ final class LearningFlowFixtures {
               "documents": [{"type": "XSLT", "uuid": "x-7", "name": "FIREWALL learned 2-xsltFilter"}],
               "steppable": false}""";
 
-    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings`: what the checks found when the
-    /// firewall's draft was judged again. The times advice fell short on more records than are listed,
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings`: what the checks said about the
+    /// firewall's draft when it was learned. The times advice fell short on more records than are listed,
     /// completeness passed but says what was skipped, and compile had nothing to say.
     static final String FINDINGS = """
             {"checks": [
@@ -351,6 +368,16 @@ final class LearningFlowFixtures {
               {"check": "TIMES", "state": "ADVICE", "met": false,
                 "findings": ["Record 3's EventTime/TimeCreated is 2025-01-04T09:12:00Z, a year before the \
             stream was received."], "more": 41}]}""";
+
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings/judgedAgain`: what today's checks
+    /// find when the firewall's draft is judged again, by which time the times advice is met.
+    static final String FINDINGS_JUDGED_AGAIN = """
+            {"checks": [
+              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
+              {"check": "COMPLETENESS", "state": "GATE", "met": true,
+                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
+              {"check": "TIMES", "state": "ADVICE", "met": true, "findings": [], "more": 0}],
+              "judgedAgain": true}""";
 
     /// The reply to the same request from someone who may not view data.
     static final String FINDINGS_REFUSED = """
@@ -504,8 +531,8 @@ final class LearningFlowFixtures {
     /// @param firewall         The firewall's learning run, as JSON, e.g. [#AWAITING_REVIEW].
     /// @param firewallLearners The firewall's pipeline's learners, as JSON, e.g. `[FIREWALL_LEARNER]`.
     /// @param draft            What the firewall run's draft is made of, as JSON, e.g. [#DRAFT] or [#XML_DRAFT].
-    /// @param findings         What the checks found when it was judged again, as JSON, e.g. [#FINDINGS] or
-    ///                         [#FINDINGS_REFUSED].
+    /// @param findings         What the checks said when it was learned, as JSON, e.g. [#FINDINGS] or
+    ///                         [#FINDINGS_REFUSED]. Judging it again replies [#FINDINGS_JUDGED_AGAIN].
     /// @return The builder.
     static RestFixtures.Builder pipelineRoutes(final RestFixtures.Builder builder,
                                                final String doc,
@@ -515,6 +542,8 @@ final class LearningFlowFixtures {
                                                final String findings) {
         return editorRoutes(builder, doc, firewall)
                 .get("/learningFlowSupervisor/v1/attempts/7/findings", RestReply.json(findings))
+                .get("/learningFlowSupervisor/v1/attempts/7/findings/judgedAgain",
+                        RestReply.json(FINDINGS_JUDGED_AGAIN))
                 .get("/learningFlowSupervisor/v1/attempts/7/draft", RestReply.json(draft))
                 .get("/learningFlowSupervisor/v1/pipelines/p-1/learners", RestReply.json(firewallLearners))
                 .get("/learningFlowSupervisor/v1/pipelines/p-3/learners",

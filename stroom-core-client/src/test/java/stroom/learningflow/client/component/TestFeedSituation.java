@@ -75,6 +75,22 @@ class TestFeedSituation {
         assertThat(situation.getMore()).doesNotContain(FeedAction.GIVE_UP, FeedAction.RELEARN);
     }
 
+    /// A draft that waits for a person where its Learning Flow would have approved it says why.
+    @Test
+    void aDraftSaysWhyItWaitsForAPerson() {
+        final SupervisorAttempt run = new SupervisorAttempt(7, DOC_REF, new LearnerRef("p-1", "learningFlow"),
+                "FIREWALL", "Raw Events", 101L, "node1a", PromotionMode.AUTOMATIC, AttemptStatus.AWAITING_REVIEW,
+                "Awaiting review, scored 0.94: learned from 3 records, fewer than the Learning Flow's minimum of "
+                + "10, so a person approves it", null, 0.94, 12000, 0, 0, false, 0, 0, List.of(), false, null);
+
+        final FeedSituation situation = FeedSituation.of(learner(LearnerState.AWAITING_PERSON, null, 0), run, DOC,
+                NOW);
+
+        assertThat(situation.getDetail()).isEqualTo("It scored 94%. It waits for you: learned from 3 records, "
+                                                    + "fewer than the Learning Flow's minimum of 10, so a person "
+                                                    + "approves it. Approving it puts it to use.");
+    }
+
     /// Learn again only marks the feed, and nothing happens until its next stream; without this the tab
     /// would look as if asking had done nothing.
     @Test

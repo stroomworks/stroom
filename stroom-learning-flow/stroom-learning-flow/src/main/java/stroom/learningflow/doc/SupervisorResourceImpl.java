@@ -179,6 +179,12 @@ public class SupervisorResourceImpl implements SupervisorResource {
     }
 
     @Override
+    @AutoLogged(OperationType.VIEW)
+    public DraftFindings fetchFindingsJudgedAgain(final long id) {
+        return serviceProvider.get().fetchFindingsJudgedAgain(id);
+    }
+
+    @Override
     @AutoLogged(value = OperationType.PROCESS, verb = "Answering or editing a learning attempt turn")
     public SupervisorAttempt amendTurn(final long id, final int number, final AmendTurnRequest request) {
         return serviceProvider.get().amendTurn(id, number, request);

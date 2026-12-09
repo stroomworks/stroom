@@ -23,10 +23,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Objects;
 
-/// What one check said about a draft translation when it was judged again over the stream it learned from:
-/// whether it was met, and what it found, e.g. the literals written into a stylesheet, or how many records a
-/// translation declared it skipped. The findings quote the stream, so they are rebuilt on request and never
-/// stored.
+/// What one check said about a translation when it was judged: whether it was met, and what it found, e.g.
+/// the literals written into a stylesheet, or how many records a translation declared it skipped. The
+/// findings are kept with the session that learned the translation, apart from its scores, because they
+/// quote the stream; they are shown only to someone who may view data. They can also be worked out again,
+/// by today's checks, over the stream it learned from.
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class CheckFinding {
 
@@ -43,7 +44,7 @@ public class CheckFinding {
 
     /// @param check    The check.
     /// @param state    Whether it is a gate or advice.
-    /// @param met      Whether the draft met the check's threshold this time.
+    /// @param met      Whether the translation met the check's threshold.
     /// @param findings What the check said, each once, up to a limit.
     /// @param more     How many more different things it said beyond the limit.
     @JsonCreator
@@ -71,7 +72,7 @@ public class CheckFinding {
         return state;
     }
 
-    /// @return Whether the draft met the check's threshold this time.
+    /// @return Whether the translation met the check's threshold.
     public boolean isMet() {
         return met;
     }

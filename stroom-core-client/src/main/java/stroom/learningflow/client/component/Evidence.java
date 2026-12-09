@@ -59,7 +59,8 @@ public final class Evidence {
     }
 
     /// The question asked before a draft is approved. It names every check that fell short, gates before
-    /// advice, so that nothing that counted against the draft is approved without being seen.
+    /// advice, so that nothing that counted against the draft is approved without being seen, and then every
+    /// check that passed but said something.
     ///
     /// @param results The draft's result on each check, or null for none.
     /// @return The question, e.g. "Approve this translation? It fell short of 1 piece of advice: Event times
@@ -79,6 +80,12 @@ public final class Evidence {
                     .append(count(advice.size(), "piece of advice", "pieces of advice")).append(": ")
                     .append(String.join(", ", advice)).append('.');
         }
+        final List<String> noted = noted(results);
+        if (!noted.isEmpty()) {
+            question.append(' ').append(names(noted)).append(noted.size() == 1
+                    ? " passed with a note."
+                    : " passed with notes.");
+        }
         return question.append(" It is put to use for this feed, and every stream that waited for it is tried ")
                 .append("again.")
                 .toString();
@@ -90,6 +97,40 @@ public final class Evidence {
     /// @return Whether any check wasn't met.
     public static boolean fellShort(final List<CheckResult> results) {
         return !shortOf(results, true).isEmpty() || !shortOf(results, false).isEmpty();
+    }
+
+    /// The plain names of the checks a translation met but that still said something about it, such as the
+    /// records it declared skipped, gates before advice.
+    ///
+    /// @param results The translation's result on each check, or null for none.
+    /// @return Their names, in that order; empty for none.
+    public static List<String> noted(final List<CheckResult> results) {
+        final List<String> names = new ArrayList<>();
+        if (results == null) {
+            return names;
+        }
+        for (final CheckResult result : results) {
+            if (result.isMet() && result.hasSaid() && result.getState() == CheckState.GATE) {
+                names.add(PlainWords.checkName(result.getCheck()));
+            }
+        }
+        for (final CheckResult result : results) {
+            if (result.isMet() && result.hasSaid() && result.getState() != CheckState.GATE) {
+                names.add(PlainWords.checkName(result.getCheck()));
+            }
+        }
+        return names;
+    }
+
+    /// Joins names as a person would list them, e.g. "Completeness, Yield and Event times are plausible".
+    ///
+    /// @param names The names; at least one.
+    /// @return The list in words.
+    static String names(final List<String> names) {
+        if (names.size() == 1) {
+            return names.get(0);
+        }
+        return String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.get(names.size() - 1);
     }
 
     /// Describes who approved or rejected a run's translation, and when, e.g.
@@ -133,16 +174,19 @@ public final class Evidence {
     private static String line(final CheckResult result) {
         final String scored = PlainWords.checkName(result.getCheck()) + ": "
                               + PlainWords.percent(result.getScore());
+        final String noted = result.isMet() && result.hasSaid()
+                ? ", with a note"
+                : "";
         if (result.getState() == CheckState.GATE) {
             return scored + (result.isMet()
                     ? ", a gate it passed"
                     : ", a gate it fell short of, needing " + PlainWords.percent(result.getThreshold()))
-                   + failingEvents(result);
+                   + noted + failingEvents(result);
         }
         return scored + (result.isMet()
                 ? ", advice it met"
                 : ", advice it fell short of, which asks for " + PlainWords.percent(result.getThreshold()))
-               + failingEvents(result);
+               + noted + failingEvents(result);
     }
 
     /// Says which events fell short of a check, by where they were in the translation's output, so that a

@@ -101,6 +101,33 @@ class TestEvidence {
                            + "tried again.");
     }
 
+    /// A check that passed but said something, such as the records it found declared skipped, says so in its
+    /// line and in the question before approving; one that fell short is already named for that.
+    @Test
+    void aCheckThatPassedButSaidSomethingIsNoted() {
+        final List<CheckResult> results = List.of(
+                new CheckResult(Check.TIMES, CheckState.ADVICE, 1.0, 1.0, null, null, 2),
+                new CheckResult(Check.COMPLETENESS, CheckState.GATE, 1.0, 1.0, null, null, 1),
+                new CheckResult(Check.CONFORMANCE, CheckState.GATE, 0.9, 1.0, null, null, 3),
+                new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0));
+
+        assertThat(Evidence.lines(results)).containsExactly(
+                "Every record becomes an event or a declared skip: 100%, a gate it passed, with a note",
+                "Valid against the target schema: 90%, a gate it fell short of, needing 100%",
+                "Compiles: 100%, a gate it passed",
+                "Event times are plausible: 100%, advice it met, with a note");
+        assertThat(Evidence.noted(results))
+                .containsExactly("Every record becomes an event or a declared skip", "Event times are plausible");
+        assertThat(Evidence.approveQuestion(results)).isEqualTo(
+                "Approve this translation? It fell short of 1 gate: Valid against the target schema. Every record "
+                + "becomes an event or a declared skip and Event times are plausible passed with notes. It is put "
+                + "to use for this feed, and every stream that waited for it is tried again.");
+        assertThat(Evidence.approveQuestion(List.of(results.get(1)))).isEqualTo(
+                "Approve this translation? Every record becomes an event or a declared skip passed with a note. It "
+                + "is put to use for this feed, and every stream that waited for it is tried again.");
+        assertThat(Evidence.noted(null)).isEmpty();
+    }
+
     @Test
     void aTranslationFellShortWhereAnyCheckWasNotMet() {
         assertThat(Evidence.fellShort(List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0),

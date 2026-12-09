@@ -19,6 +19,7 @@ package stroom.learningflow.stage;
 import stroom.learningflow.learning.AskedWith;
 import stroom.learningflow.shared.AttemptCriteria;
 import stroom.learningflow.shared.AttemptStatus;
+import stroom.learningflow.shared.CheckFinding;
 import stroom.learningflow.shared.CheckResult;
 import stroom.learningflow.shared.PromotionMode;
 import stroom.learningflow.shared.QuestionKind;
@@ -178,6 +179,22 @@ public interface Attempts {
     /// @param attemptId The session's id.
     /// @param evidence  One result per check.
     void evidence(long attemptId, List<CheckResult> evidence);
+
+    /// Records what each check said about the candidate a session learned, when it was judged, for the person
+    /// deciding whether to approve it. It is kept apart from the session's other records because it can quote
+    /// the stream's records, so it is read only by [#findingsOf], for someone who may view data, and deleted
+    /// with the session. A later judgement of the same session replaces it.
+    ///
+    /// @param attemptId The session's id.
+    /// @param findings  One finding per check that ran.
+    void findings(long attemptId, List<CheckFinding> findings);
+
+    /// Reads what each check said about the candidate a session learned, when it was judged.
+    ///
+    /// @param attemptId The session's id.
+    /// @return One finding per check that ran; empty where the session was never judged, or no longer
+    ///         exists.
+    Optional<List<CheckFinding>> findingsOf(long attemptId);
 
     /// Records what has become of the binding a session bound, e.g. that it was retracted.
     ///

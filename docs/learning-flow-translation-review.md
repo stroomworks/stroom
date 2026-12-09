@@ -1387,6 +1387,10 @@ translation." under Completeness.
   is still called only from `Judged` (`stage/Judged.java:157`). But that no longer matters to the
   approver, since the fold works them out again.
 
+> **Replaced, 9 December 2026,** by Part 1 of
+> [2026-12-09-learning-flow-stored-advice-plan.md](2026-12-09-learning-flow-stored-advice-plan.md), which
+> builds items 1 to 4 and stores what the checks said, which makes item 5 unnecessary.
+
 **Change.**
 
 1. **Count what each check said.** Add `said`, a count, to `CheckResult`
