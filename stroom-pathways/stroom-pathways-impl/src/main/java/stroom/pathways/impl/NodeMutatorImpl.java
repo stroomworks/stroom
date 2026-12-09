@@ -1207,24 +1207,8 @@ public class NodeMutatorImpl {
                     }
                 }
             }
-//        } else if (current instanceof final IntegerSet intSet) {
-//            final Set<Integer> set = new HashSet<>(intSet.getSet());
-//            set.add(value);
-//
-//            if (set.size() > MAX_SET_SIZE) {
-//                // Convert to range.
-//                int min = value;
-//                int max = value;
-//                for (final int num : intSet.getSet()) {
-//                    min = Math.min(min, num);
-//                    max = Math.max(max, num);
-//                }
-//                return new IntegerRange(min, max);
-//            } else {
-//                return new IntegerSet(set);
-//            }
         } else if (current instanceof final NanoTimeRange timeRange) {
-            if (timeRange.getMin().isGreaterThan(value)) {
+            if (timeRange.getMin() != null && timeRange.getMin().isGreaterThan(value)) {
                 if (!pathwaysDoc.isAllowPathwayMutation()) {
                     messageReceiver.log(Severity.ERROR, () ->
                             "Time exceeds min constraint: " + location.get() + " " + value);
@@ -1233,7 +1217,7 @@ public class NodeMutatorImpl {
                             "Expanding min time constraint: " + location.get() + " " + value);
                     return new NanoTimeRange(value, timeRange.getMax());
                 }
-            } else if (timeRange.getMax().isLessThan(value)) {
+            } else if (timeRange.getMax() != null && timeRange.getMax().isLessThan(value)) {
                 if (!pathwaysDoc.isAllowPathwayMutation()) {
                     messageReceiver.log(Severity.ERROR, () ->
                             "Time exceeds max constraint: " + location.get() + " " + value);

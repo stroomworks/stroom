@@ -251,6 +251,42 @@ class TestPathwayMutations {
     }
 
     @Test
+    void aRangeWithNoMaxOnlyEverMovesItsMin() {
+        final PathNode root = learntWith("duration", new NanoTimeRange(millis(5), null));
+
+        final NodeMutatorImpl slower = mutator();
+        final PathNode unchanged = slower.process(trace("GET", 90, PING), key(), root, quiet(), doc());
+        assertThat(duration(unchanged))
+                .as("a missing max admits anything above the min")
+                .isEqualTo(new NanoTimeRange(millis(5), null));
+        assertThat(slower.getMutations()).extracting(PathwayMutation::getConstraint)
+                .doesNotContain("duration");
+
+        final NodeMutatorImpl faster = mutator();
+        final PathNode widened = faster.process(trace("GET", 1, PING), key(), root, quiet(), doc());
+        assertThat(duration(widened)).isEqualTo(new NanoTimeRange(millis(1), null));
+        assertThat(durationChange(faster)).isEqualTo(MutationType.CONSTRAINT_MIN_EXPANDED);
+    }
+
+    @Test
+    void aRangeWithNoMinOnlyEverMovesItsMax() {
+        final PathNode root = learntWith("duration", new NanoTimeRange(null, millis(20)));
+
+        final NodeMutatorImpl faster = mutator();
+        final PathNode unchanged = faster.process(trace("GET", 1, PING), key(), root, quiet(), doc());
+        assertThat(duration(unchanged))
+                .as("a missing min admits anything below the max")
+                .isEqualTo(new NanoTimeRange(null, millis(20)));
+        assertThat(faster.getMutations()).extracting(PathwayMutation::getConstraint)
+                .doesNotContain("duration");
+
+        final NodeMutatorImpl slower = mutator();
+        final PathNode widened = slower.process(trace("GET", 90, PING), key(), root, quiet(), doc());
+        assertThat(duration(widened)).isEqualTo(new NanoTimeRange(null, millis(90)));
+        assertThat(durationChange(slower)).isEqualTo(MutationType.CONSTRAINT_MAX_EXPANDED);
+    }
+
+    @Test
     void aValueJoiningASetSaysSo() {
         final PathNode root = mutator().process(trace("GET", 20, PING), key(), null, quiet(), doc());
 
@@ -538,11 +574,14 @@ class TestPathwayMutations {
                 .orElseThrow();
     }
 
-    // A pathway learnt from one trace, with its method constraint swapped for the pattern given.
     private static PathNode withMethodPattern(final String regex) {
+        return learntWith(METHOD, new Regex(regex));
+    }
+
+    private static PathNode learntWith(final String name, final ConstraintValue value) {
         final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
         final Map<String, Constraint> constraints = new HashMap<>(root.getConstraints());
-        constraints.put(METHOD, new Constraint(METHOD, new Regex(regex), false));
+        constraints.put(name, new Constraint(name, value, false));
         return root.copy().constraints(constraints).build();
     }
 
@@ -599,6 +638,10 @@ class TestPathwayMutations {
 
     private static NanoTime millis(final int millis) {
         return NanoTime.ofNanos(NanoDuration.ofMillis(millis).getNanos());
+    }
+
+    private static ConstraintValue duration(final PathNode root) {
+        return root.getConstraints().get("duration").getValue();
     }
 
     private static ConstraintValue sinceParentStart(final PathNode root) {
