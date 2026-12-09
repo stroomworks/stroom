@@ -19,6 +19,7 @@ package stroom.pathways.impl;
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.docref.DocRef;
+import stroom.docstore.api.DocumentNotFoundException;
 import stroom.docstore.api.DocumentStore;
 import stroom.docstore.api.DocumentStoreRegistry;
 import stroom.pathways.shared.PathwaysDoc;
@@ -58,9 +59,11 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -207,6 +210,33 @@ class TestTraceMergeCompletionStrategy {
         assertThat(bucketDir().resolve(PlanBConstants.VERSION_FILE_NAME))
                 .as("the bucket must not publish, so the whole cycle is retried and nothing is lost")
                 .doesNotExist();
+    }
+
+    @Test
+    void missingPathwaysDocDropsTraces() throws IOException {
+        doThrow(new DocumentNotFoundException(pathwaysDoc.asDocRef()))
+                .when(pathwaysStore).readDocument(any());
+
+        assertThatCode(() ->
+                publisher.pushArchive(linkedDoc, 0, stagedBatch("batch1", TRACE_A, NAME_A)))
+                .doesNotThrowAnyException();
+
+        verify(pathwaysStore).readDocument(any());
+        assertThat(queueRoot()).doesNotExist();
+    }
+
+    @Test
+    void unreadablePathwaysDocThrows() {
+        final RuntimeException cause = new RuntimeException("read failed");
+        doThrow(cause).when(pathwaysStore).readDocument(any());
+
+        assertThatThrownBy(() ->
+                publisher.pushArchive(linkedDoc, 0, stagedBatch("batch1", TRACE_A, NAME_A)))
+                .isInstanceOf(IOException.class)
+                .hasCause(cause);
+
+        verify(pathwaysStore).readDocument(any());
+        assertThat(queueRoot()).doesNotExist();
     }
 
     @Test
