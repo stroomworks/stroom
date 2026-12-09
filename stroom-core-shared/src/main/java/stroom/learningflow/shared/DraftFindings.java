@@ -44,16 +44,16 @@ public class DraftFindings {
     ///                    it can't be shown.
     /// @param refusal     Why it can't be shown, where it can't; null where it is.
     /// @param judgedAgain Whether the translation was judged again just now, by today's checks, rather than
-    ///                    these being what the checks said when it was learned.
+    ///                    these being what the checks said when it was learned; null is taken as false.
     @JsonCreator
     public DraftFindings(@JsonProperty("checks") final List<CheckFinding> checks,
                          @JsonProperty("refusal") final String refusal,
-                         @JsonProperty("judgedAgain") final boolean judgedAgain) {
+                         @JsonProperty("judgedAgain") final Boolean judgedAgain) {
         this.checks = checks == null
                 ? List.of()
                 : List.copyOf(checks);
         this.refusal = refusal;
-        this.judgedAgain = judgedAgain;
+        this.judgedAgain = Boolean.TRUE.equals(judgedAgain);
     }
 
     /// @param checks What each check that ran said when the translation was learned.

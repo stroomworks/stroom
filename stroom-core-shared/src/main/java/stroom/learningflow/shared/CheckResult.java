@@ -179,7 +179,6 @@ public class CheckResult {
     }
 
     /// @return Whether the check said anything about the translation.
-    @JsonIgnore
     public boolean hasSaid() {
         return getSaid() > 0;
     }

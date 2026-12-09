@@ -714,6 +714,44 @@ say so: off under *Lenient*, advice under *Standard* (and so for a new Learning 
 *Strict*. The demo document has it as advice. Scenarios that count a session's questions or turns switch
 it off, and a scripted model passes a review it was not told to expect, quietly.
 
+# What is left (9 December 2026)
+
+Both parts are built, stage 7 has been measured and the presets set from it, and stage 8 is done. What
+follows is not scheduled.
+
+## Gaps in the measurement
+
+- **Fault 8, the sample cutting multi-line records, was not measured.** The review was put to LF18N's
+  regression corpus, not to a session's sample, so it could never see it. Only a rerun of the LF18N feeds
+  through sessions with the review on can, and that would also measure what stage 7 left out: records
+  shown beyond the sample, and the checks' findings in the question.
+- **A separate review model.** MR2 makes it the next change if the reviewer often agrees with the
+  learner's own misreadings. Stage 7 found some sign of that (one login written as six logons only "worth
+  confirming"), not enough to act on. The session rerun above is where to look again.
+
+## Follow-ons
+
+From the first review of everything above:
+
+- A review turn's prompt cannot be rebuilt by *Show the prompt as it was sent*.
+- A review that was never asked shows as "not passed" in the score line.
+- The spend count records one question per review, whatever was asked, a retry included.
+- Records the size budget left out are not counted, for the reviewer or for the approver.
+- The retry's note quoting the unreadable reply sits outside the data markers.
+- The review may show as an extra step in a promoted run's step details.
+
+From the second review:
+
+- A review that was not asked cannot be asked again from its own turn: a person must change the answer
+  before it.
+- The client's findings key misses a new candidate whose scores and status are the same as the last.
+- Changing `maxReviewFailures` while a session is parked changes what its replay does.
+- A not-asked turn's guidance id can be stale.
+- "With N comments" counts the summary as a comment.
+
+The cheapest of these are the score line and the comment count; the session rerun is the one that would
+tell us most.
+
 # How the two parts fit
 
 | Part 2 needs | Part 1 provides |

@@ -122,11 +122,9 @@ public enum CheckPreset implements HasDisplayValue {
             // translations: it failed every one graded poor and named most of their faults without a false
             // blocking objection, for about a fifth of a session's tokens. It is not consistent about what
             // blocks, so only Strict lets an objection open another round
-            case MODEL_REVIEW -> CheckSetting.of(check, switch (this) {
-                case LENIENT -> CheckState.OFF;
-                case STANDARD -> CheckState.ADVICE;
-                case STRICT -> CheckState.GATE;
-            });
+            // The state is chosen by a method rather than a switch written in the call: GWT's production
+            // compiler fails to inline a switch expression passed as an argument
+            case MODEL_REVIEW -> CheckSetting.of(check, state(CheckState.OFF, CheckState.ADVICE, CheckState.GATE));
             // A gate except under Lenient: it holds a mapping to what its own tables declare, so a
             // stylesheet that does something else with a value the sample did not hold is wrong by
             // definition. It measures nothing for a translation learned as XSLT
@@ -134,6 +132,15 @@ public enum CheckPreset implements HasDisplayValue {
                     ? CheckState.ADVICE
                     : CheckState.GATE);
         };
+    }
+
+    private CheckState state(final CheckState lenient, final CheckState standard, final CheckState strict) {
+        if (this == LENIENT) {
+            return lenient;
+        }
+        return this == STANDARD
+                ? standard
+                : strict;
     }
 
     private double threshold(final double lenient, final double standard, final double strict) {

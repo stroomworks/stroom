@@ -12,7 +12,12 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 3 December 2026 (branch `ai_translations_server_mapping_language`).** The mapping language
+> **Latest, 9 December 2026.** Storing what the checks said, and a final review of a learned translation
+> by a model, are built, measured and finished: see
+> [2026-12-09-learning-flow-stored-advice-plan.md](2026-12-09-learning-flow-stored-advice-plan.md). Its
+> section *What is left* lists the gaps in the measurement and the follow-ons, none of them scheduled.
+
+> **3 December 2026 (branch `ai_translations_server_mapping_language`).** The mapping language
 > work is recorded in [learning-flow-mapping-language-implementation-plan.md](learning-flow-mapping-language-implementation-plan.md):
 > read its status table, then [1.8 on the development instance](learning-flow-mapping-language-implementation-plan.md#18-on-the-development-instance-3-december-2026),
 > which says where the measurement stands and what comes next. The language itself is described in
