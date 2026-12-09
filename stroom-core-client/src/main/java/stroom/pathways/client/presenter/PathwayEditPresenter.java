@@ -274,8 +274,6 @@ public class PathwayEditPresenter
                 .addSelectionHandler(e -> showNodeTab(e.getSelectedItem())));
         registerHandler(getView().getTabBar().addShowMenuHandler(e -> getEventBus().fireEvent(e)));
 
-        // Paths first: what the pathway actually does is what a reader opens it for, and the changes
-        // are how it came to be that way.
         showTab(changesTab);
 
 //        registerHandler(getView().getDetails().addClickHandler(e -> {
@@ -1061,9 +1059,6 @@ public class PathwayEditPresenter
         showModel();
     }
 
-    // The node the tree is holding, whichever model it came from. Winding the model back picks the same
-    // node out again, and the selection model treats that as no change and says nothing, so this has to
-    // be asked for rather than waited for.
     /**
      * Shows what is known about the node picked out on the drawing, once a change to the tree's
      * selection has settled.
@@ -1420,9 +1415,7 @@ public class PathwayEditPresenter
 
         void setTree(View view);
 
-        /**
-         * Which node the constraints below belong to, or nothing where none is picked out.
-         */
+        /** The Changes and Paths tabs. */
         LinkTabBar getTabBar();
 
         LayerContainer getLayerContainer();
