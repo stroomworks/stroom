@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -42,6 +43,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * A week's bucket on the shared file store, written and read back.
@@ -123,6 +125,28 @@ class TestPathwayBuckets {
         assertThat(bucket.resolve(PlanBConstants.LOCK_FILE_NAME))
                 .as("a bucket is a data file and a version, nothing else")
                 .doesNotExist();
+    }
+
+    @Test
+    void anInterruptedHolderDoesNotPublish() throws IOException {
+        final PathwaysShardStore store = store();
+        final PathwaysDoc doc = doc();
+
+        store.withBucket(doc, 0, WEEK, db -> put(db, Map.of("one", "first")));
+
+        try {
+            assertThatThrownBy(() -> store.withBucket(doc, 0, WEEK, db -> {
+                put(db, Map.of("two", "second"));
+                Thread.currentThread().interrupt();
+                return true;
+            })).isInstanceOf(InterruptedIOException.class);
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertThat(read(store, doc))
+                .as("a holder that lost its lease never reached the shared store")
+                .containsOnlyKeys("one");
     }
 
     @Test
