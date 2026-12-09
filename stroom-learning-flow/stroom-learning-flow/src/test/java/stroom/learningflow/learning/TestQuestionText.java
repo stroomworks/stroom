@@ -325,7 +325,8 @@ class TestQuestionText {
         while (fenced.find()) {
             examples.add(fenced.group(1));
         }
-        assertThat(examples).hasSize(2);
+        // The third, of blocks of lines, is run by TestSeparatorRecords
+        assertThat(examples).hasSize(3);
         final DataSplitterStep splitter = new DataSplitterStep(new NodeFixture().compiler());
         final String headed = "time,user,place,action\n2026-09-22T09:00:00Z,alice,lobby,logon\n"
                               + "2026-09-22T09:01:00Z,bob,lobby,logoff\n";

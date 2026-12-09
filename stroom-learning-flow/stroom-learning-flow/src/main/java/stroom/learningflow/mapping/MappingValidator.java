@@ -61,8 +61,8 @@ public final class MappingValidator {
     private static final Pattern RECORD = Pattern.compile(
             "/?(\\*|[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?)(/(\\*|[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?))*");
     /// Added where a slot of remaining fields is written where text may not be.
-    private static final String REMAINING_HINT = " {\"remaining\": …} joins the fields no value reads into one "
-            + "text, as name=value pairs; write it into an element that holds text, e.g. "
+    private static final String REMAINING_HINT = " {\"remaining\": …} joins the fields its event does not write "
+            + "into one text, as name=value pairs; write it into an element that holds text, e.g. "
             + "\"EventDetail/Description\". Its value names the record's elements that hold the fields, not an "
             + "element of the event: \"*\" lists them all.";
     /// Which form of `remaining` fits which input.

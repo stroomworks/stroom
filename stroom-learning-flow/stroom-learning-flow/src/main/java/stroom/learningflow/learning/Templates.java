@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 22;
+    public static final int VERSION = 24;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -228,7 +228,8 @@ public final class Templates {
             into lines; inside it, one <group value="$1"> takes each line as the text the elements inside \
             the group match. Inside the group put a <regex pattern="..."> (or a further <split>); the \
             <data name="..." value="$n"/> elements go directly inside that <regex> or <split>, one per \
-            captured field, never wrapped in another <group>. Each line that matches becomes one record. \
+            captured field, never wrapped in another <group>. Each line that matches becomes one record, unless \
+            records are blocks of lines (below). \
             <var id="..."/> stores a match for later reference as $id$n. A worked example for lines of \
             "time,user,place,action":
 
@@ -279,7 +280,40 @@ public final class Templates {
                 </group>
               </split>
             </dataSplitter>
-            ```""");
+            ```
+
+            Where one record is a block of lines, such as the lines between two "----" lines, split on what \
+            separates the blocks, so that each block is one record and a separator is never a record of its \
+            own. Within the block split on line breaks, and put each line's fields in a <data> named after the \
+            kind of line, so that fields two lines both have stay apart. A worked example for blocks of \
+            "type=KIND key=value ..." lines between "----" lines:
+
+            ```xml
+            <?xml version="1.0" encoding="UTF-8"?>
+            <dataSplitter xmlns="data-splitter:3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" \
+            xsi:schemaLocation="data-splitter:3 file://data-splitter-v3.0.xsd" version="3.0">
+              <split delimiter="----\\n">
+                <group value="$1">
+                  <split delimiter="\\n">
+                    <group value="$1">
+                      <regex pattern="^type=(\\S+) (.*)$">
+                        <data name="$1">
+                          <group value="$2">
+                            <regex pattern="\\s*(\\w+)=(\\S*)">
+                              <data name="$1" value="$2"/>
+                            </regex>
+                          </group>
+                        </data>
+                      </regex>
+                    </group>
+                  </split>
+                </group>
+              </split>
+            </dataSplitter>
+            ```
+
+            A record then holds, e.g., <data name="SYSCALL"><data name="exe" value="/usr/bin/cat"/></data> \
+            beside <data name="PATH"><data name="name" value="/etc/hosts"/></data>.""");
         BUILT_IN.put(Template.TARGET_STRUCTURE, """
             holding one <Event> per record. Every Event needs \
             EventTime/TimeCreated, EventSource and EventDetail, in that order. EventSource needs System (Name, \
@@ -329,7 +363,7 @@ public final class Templates {
                 there is no "otherwise" to write.
                 - "output": what one record becomes, as paths in the target schema below ${outputRecord}, \
                 e.g. "${outputExample}", each holding an XPath expression (a constant is a quoted string, \
-                e.g. "'Logon'"), or {"remaining": "*"} for the record's fields no value reads (at any depth: \
+                e.g. "'Logon'"), or {"remaining": "*"} for the record's fields its event does not write (at any depth: \
                 fields named by @name or @key, or in XML each element and attribute holding text), joined as \
                 name=value pairs into a text \
                 element${remainingExample}. Lose no field: one with no typed element of its own goes there. \

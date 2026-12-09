@@ -127,6 +127,8 @@ public final class Conversation {
     /// Every candidate for the chain's last element must pass on these as well as on the sample.
     private List<String> held = List.of();
     private String replacing;
+    private String continuing;
+    private Settled from;
 
     public Conversation(final Advisor advisor, final List<StepRunner> runners, final Scorecard scorecard) {
         this(advisor, runners, scorecard, Clock.systemUTC());
@@ -252,6 +254,35 @@ public final class Conversation {
         return this;
     }
 
+    /// Shows the transform's first question the stylesheet this session last learned or is serving, as the
+    /// configuration it is asked to improve on. It is the stylesheet counterpart of [#replacing(String)]: a
+    /// later round is about the records the stylesheet fell short on, and shown it the model can add to it,
+    /// where otherwise it would write the whole stylesheet again and fall short of what it had already
+    /// passed.
+    ///
+    /// It is shown only where the document asks for stylesheets, only to the chain's last element, never to
+    /// the exhaustion step, and only until the model has answered the question.
+    ///
+    /// @param stylesheet The stylesheet to start from; null where there is none.
+    /// @return This conversation, to be run.
+    public Conversation continuing(final String stylesheet) {
+        continuing = stylesheet;
+        return this;
+    }
+
+    /// Starts the walk where an earlier round of the same session left it, rather than at the flow's first
+    /// step: with the chain, the split, the targets and what each element learned as that round settled
+    /// them, at the step that configured the transform, or the parser where [Settled#reopeningTheParser()]
+    /// says so. The steps before it are not walked and nothing is asked for them. The walk must be over the
+    /// same sample as the round that settled them.
+    ///
+    /// @param settled What the earlier round settled; null to walk the flow from its first step.
+    /// @return This conversation, to be run.
+    public Conversation startingFrom(final Settled settled) {
+        from = settled;
+        return this;
+    }
+
     /// Sets where the guidance a person has left for the learner comes from. It is included in every
     /// question.
     ///
@@ -286,6 +317,9 @@ public final class Conversation {
     /// @return How the attempt ended.
     public Outcome run(final LearningFlowDoc policy, final Sample sample, final List<StoredError> opening) {
         final Walk walk = new Walk(policy, sample, opening);
+        if (from != null) {
+            walk.settledAs(from);
+        }
         // Read the guidance as this walk begins. A deferred attempt is walked again from the start on every
         // pass, so each pass reads it afresh, and a hint given between passes reaches the next one.
         standing = List.copyOf(guidance.get());
@@ -317,13 +351,14 @@ public final class Conversation {
         }
         final List<FlowStep> steps = flow.getSteps();
 
-        int at = 0;
+        int at = walk.entry;
         // Whether the step at `at` was reached by a transition rather than by the step before it ending.
         // The exhaustion step is entered only that way, because it is reached when another step's
         // candidates are spent, never because the step above it passed.
         boolean jumped = false;
         while (at < steps.size()) {
             final FlowStep step = steps.get(at);
+            walk.at = at;
             final Visit visit = step.getKind() == QuestionKind.ADMIT && !jumped
                     ? Visit.next()
                     : enter(step, allowed, walk);
@@ -367,7 +402,8 @@ public final class Conversation {
         return new Learned(List.of(walk.learned), walk.learned[walk.learned.length - 1].result().output(),
                 walk.targets, List.copyOf(walk.transcript), walk.split == null
                 ? null
-                : walk.split.shared());
+                : walk.split.shared(), Settled.of(walk.chain, walk.kind, walk.split, walk.records, walk.targets,
+                walk.learned, walk.previous, walk.parserAt, walk.transformAt));
     }
 
     private static int indexOf(final List<FlowStep> steps, final String id) {
@@ -650,6 +686,10 @@ public final class Conversation {
             if (!result.passed()) {
                 return Judged.failed(result, true);
             }
+            final Optional<Judged> separated = separated(step, result);
+            if (separated.isPresent()) {
+                return separated.get();
+            }
             final Verdict verdict = over.judge(Attempted.of(first, walk.sample.text(), result));
             if (Scorecard.outcome(verdict, step) != StepOutcome.PASSED) {
                 return Judged.fellShort(verdict, step, verdict.feedback());
@@ -799,8 +839,22 @@ public final class Conversation {
         final ConfigureRole role = admitting
                 ? ConfigureRole.TRANSFORM
                 : step.getRole();
+        // Where the walk started at this step from what an earlier round settled, the elements before the
+        // one it started for keep what they learned, and are not asked again
+        final int keep = walk.keep;
+        walk.keep = 0;
         for (final int index : walk.elements(role, runners)) {
             final StepRunner runner = runners.get(walk.chain.get(index));
+            if (index < keep && walk.learned[index] != null) {
+                continue;
+            }
+            if (!admitting) {
+                if (runner.parser()) {
+                    walk.parserAt = walk.at;
+                } else {
+                    walk.transformAt = walk.at;
+                }
+            }
             if (index > 0 && walk.learned[index - 1] == null) {
                 return Visit.abandon(StopCause.STEP_FAILED, runner.elementType() + " cannot be configured before "
                                      + walk.chain.get(index - 1) + " has been", List.of());
@@ -883,10 +937,17 @@ public final class Conversation {
                                        && XsltStep.ELEMENT_TYPE.equals(runner.elementType())
                                        && walk.policy.getTransformLanguage() == TransformLanguage.MAPPING;
                 final Visit asked = candidates(step, walk, (candidate, feedback) -> {
-                    // Before the model has answered, a mapped transform is shown the mapping it replaces
-                    final String previous = walk.previous[index] == null && mapped
-                            ? replacing
-                            : walk.previous[index];
+                    // Before the model has answered, a transform is shown the mapping or stylesheet it replaces
+                    final String previous;
+                    if (walk.previous[index] != null) {
+                        previous = walk.previous[index];
+                    } else if (mapped) {
+                        previous = replacing;
+                    } else if (last && !admitting && XsltStep.ELEMENT_TYPE.equals(runner.elementType())) {
+                        previous = continuing;
+                    } else {
+                        previous = null;
+                    }
                     final String reply = ask(walk, step, candidate, new Question.Configuration(runner.elementType(),
                             configured.get().documentType(), walk.sample, shown, previous, split,
                             walk.targets, oneAtATime, carried(perRecord), otherKinds, admitting, feedback));
@@ -1030,6 +1091,12 @@ public final class Conversation {
         if (!admitting && !runner.parser() && admitted(result.output())) {
             return refusedAdmission();
         }
+        if (runner.parser()) {
+            final Optional<Judged> separated = separated(step, result);
+            if (separated.isPresent()) {
+                return separated.get();
+            }
+        }
         // A configured transform can be run again by a scorer that asks what it does with records it was not
         // given; a parser cannot, because its input is raw text rather than records a scorer could change
         final Rerun rerun = configuration != null && !runner.parser()
@@ -1071,6 +1138,16 @@ public final class Conversation {
         }
         return new Judged(StepOutcome.PASSED, List.of(), new LearnedStep(runner, configuration, result, verdict),
                 Scorecard.deciding(verdict, step).orElse(null));
+    }
+
+    // A parser's records that are only the lines separating records, such as ausearch's "----", show that a
+    // record is the block between them: judged as wholeness, since each such record is a part of one
+    private Optional<Judged> separated(final FlowStep step, final StepResult result) {
+        if (!scorecard.decides(Check.WHOLENESS, step)) {
+            return Optional.empty();
+        }
+        return SeparatorRecords.find(result.output())
+                .map(shortfall -> new Judged(StepOutcome.WHOLENESS_SHORT, List.of(shortfall), null));
     }
 
     // Returns the records targets are proposed over where no split step has run: the non-blank lines of
@@ -1338,11 +1415,45 @@ public final class Conversation {
         private List<Target> targets = List.of();
         private LearnedStep[] learned = new LearnedStep[0];
         private String[] previous = new String[0];
+        /// The index of the flow step the walk starts at.
+        private int entry;
+        /// The index of the flow step being walked.
+        private int at;
+        /// The index of the flow step that last configured the parser, and the transform, or -1.
+        private int parserAt = -1;
+        private int transformAt = -1;
+        /// How many of the chain's first elements the step the walk starts at keeps rather than asks for.
+        private int keep;
 
         private Walk(final LearningFlowDoc policy, final Sample sample, final List<StoredError> opening) {
             this.policy = policy;
             this.sample = sample;
             this.opening = opening;
+        }
+
+        // Starts the walk from what an earlier round settled. Starting at the transform's step, every element
+        // before the chain's first transform keeps what it learned; starting at the parser's, nothing is kept
+        // and the parser is asked again, shown the configuration it had.
+        private void settledAs(final Settled settled) {
+            chain = settled.chain();
+            kind = settled.kind();
+            split = settled.split();
+            records = settled.records();
+            targets = settled.targets();
+            learned = settled.learned().toArray(LearnedStep[]::new);
+            previous = settled.previous().toArray(String[]::new);
+            parserAt = settled.parserAt();
+            transformAt = settled.transformAt();
+            entry = settled.entry();
+            if (settled.reopen()) {
+                Arrays.fill(learned, null);
+                keep = 0;
+            } else {
+                keep = settled.parserAt() >= 0
+                        ? 1
+                        : 0;
+                Arrays.fill(learned, keep, learned.length, null);
+            }
         }
 
         // Records the chain, when it is settled or settled again. The split, the targets and what was learned

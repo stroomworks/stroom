@@ -22,8 +22,12 @@ import stroom.learningflow.mapping.Mapping.Slot;
 import stroom.learningflow.mapping.Mapping.Table;
 import stroom.learningflow.scoring.DeclaredSkips;
 import stroom.learningflow.transformation.AiXsltAllowList;
+import stroom.util.shared.NullSafe;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /// Writes the XSLT 2.0 stylesheet a validated [Mapping] means.
 ///
@@ -74,7 +79,17 @@ public final class MappingCompiler {
     /// A relative path an expression reads: names and attributes joined by `/`, not followed by `(`, so not a
     /// function's name, and not preceded by a character that would make it part of something else.
     private static final Pattern PATH = Pattern.compile(
-            "(?<![\\w.:@/-])(@?[A-Za-z_][\\w.-]*(?:\\s*/\\s*@?[A-Za-z_][\\w.-]*)*)(?![\\w.-]|\\s*\\(|\\s*::)");
+            "(?<![\\w.:@/#-])(@?[A-Za-z_][\\w.-]*(?:#\\d+#)?(?:\\s*/\\s*@?[A-Za-z_][\\w.-]*(?:#\\d+#)?)*)"
+            + "(?![\\w.#-]|\\s*\\(|\\s*::)");
+    /// The attributes that name a plain XML element holding text, as Windows names `<Data Name="IpPort">`.
+    private static final List<String> NAMING_ATTRIBUTES = List.of("Name", "name", "key");
+    /// A predicate choosing a plain XML field by the attribute that names it, `[@Name='IpPort']`.
+    private static final Pattern NAMING_PREDICATE = Pattern.compile(
+            "\\[\\s*@(?:Name|name|key)\\s*(?:=|eq)\\s*(['\"])(.*?)\\1\\s*]");
+    /// Where a naming predicate was set aside in a path, holding its index.
+    private static final Pattern MARKER = Pattern.compile("#(\\d+)#");
+    /// A reference to a value or table, `$name`.
+    private static final Pattern REFERENCE = Pattern.compile("\\$([A-Za-z_][\\w.-]*)");
 
     private MappingCompiler() {
     }
@@ -130,8 +145,15 @@ public final class MappingCompiler {
             variable(in, name, chain(name, table), out);
         });
         final TimeVariables time = timeVariables(mapping.time(), "", in, out);
-        // One variable per slot, the shared part's first, then each kind's
-        final Map<String, String> shared = slotVariables(mapping.event(), "", mapping, in, out);
+        // One variable per slot, the shared part's first, then each kind's. What a remaining slot lists
+        // depends on what the event leaves out, which differs from kind to kind, so a shared one is declared
+        // in each kind
+        final Map<String, Slot> eachKind = mapping.kinds().isEmpty()
+                ? Map.of()
+                : remainingOf(mapping.event());
+        final Map<String, Slot> once = new LinkedHashMap<>(mapping.event());
+        once.keySet().removeAll(eachKind.keySet());
+        final Map<String, String> shared = slotVariables(once, "", mapping, null, in, out);
         if (mapping.kinds().isEmpty()) {
             event(mapping, profile, mapping.event(), shared, time, in, out);
         } else {
@@ -149,7 +171,10 @@ public final class MappingCompiler {
                     final TimeVariables kindTime = kind.time() == null
                             ? time
                             : timeVariables(kind.time(), "." + i, in + INDENT.repeat(2), inner);
-                    slots.putAll(slotVariables(kind.event(), i + ".", mapping, in + INDENT.repeat(2), inner));
+                    slots.putAll(slotVariables(eachKind, i + ".shared.", mapping, kind, in + INDENT.repeat(2),
+                            inner));
+                    slots.putAll(slotVariables(kind.event(), i + ".", mapping, kind, in + INDENT.repeat(2),
+                            inner));
                     out.append(inner);
                     event(mapping, profile, mapping.eventOf(kind), slots, kindTime, in + INDENT.repeat(2), out);
                 }
@@ -181,10 +206,12 @@ public final class MappingCompiler {
 
     /// Declares a variable for each slot, holding its value as one string.
     ///
+    /// @param kind The kind whose event the slots are written in, or null where the mapping has none.
     /// @return Each slot's path and the name of its variable.
     private static Map<String, String> slotVariables(final Map<String, Slot> event,
                                                      final String prefix,
                                                      final Mapping mapping,
+                                                     final Kind kind,
                                                      final String in,
                                                      final StringBuilder out) {
         final Map<String, String> slots = new LinkedHashMap<>();
@@ -193,10 +220,21 @@ public final class MappingCompiler {
             final String variable = "lfm:slot." + prefix + index++;
             slots.put(slot.getKey(), variable);
             variable(in, variable, slot.getValue().isRemaining()
-                    ? remaining(slot.getValue().remaining(), mapping)
+                    ? remaining(slot.getValue().remaining(), mapping, kind)
                     : joined(slot.getValue().expression()), out);
         }
         return slots;
+    }
+
+    /// @return The slots of an event that are remaining ones, in order.
+    private static Map<String, Slot> remainingOf(final Map<String, Slot> event) {
+        final Map<String, Slot> remaining = new LinkedHashMap<>();
+        event.forEach((path, slot) -> {
+            if (slot.isRemaining()) {
+                remaining.put(path, slot);
+            }
+        });
+        return remaining;
     }
 
     /// Writes one event, first marking the record unexpected where a table it uses has no row for the
@@ -449,9 +487,11 @@ public final class MappingCompiler {
         return chain.toString();
     }
 
-    /// The record's fields that no value reads, as `name=value` pairs.
-    private static String remaining(final String element, final Mapping mapping) {
-        final List<String> expressions = readExpressions(mapping);
+    /// The record's fields that the event its kind writes does not read, as `name=value` pairs.
+    ///
+    /// @param kind The kind whose event the fields are listed in, or null where the mapping has none.
+    private static String remaining(final String element, final Mapping mapping, final Kind kind) {
+        final List<String> expressions = readExpressions(mapping, kind);
         if (ANY_FIELD.equals(element) && mapping.input().kind() == InputKind.XML) {
             return remainingXml(expressions);
         }
@@ -477,12 +517,14 @@ public final class MappingCompiler {
 
     /// The record's unread fields where the record is plain XML: each leaf element and attribute that holds
     /// text, named by its path down from the record with dots (`session.client.ip` for
-    /// `session/client/@ip`), leaving out those whose path a value reads.
+    /// `session/client/@ip`), leaving out those whose path a value reads. A leaf element that a `Name`,
+    /// `name` or `key` attribute names, as Windows names `<Data Name="IpPort">`, is named by that attribute
+    /// (`EventData.IpPort`), and the attribute is not a field of its own.
     private static String remainingXml(final List<String> expressions) {
         final Set<String> read = new LinkedHashSet<>();
         expressions.forEach(expression -> read.addAll(readPaths(expression)));
-        final String name = "string-join((($lfm:field/ancestor-or-self::* intersect descendant::*)/local-name(), "
-                            + "$lfm:field/self::attribute()/local-name()), '.')";
+        final String name = "string-join((($lfm:field/ancestor::* intersect descendant::*)/local-name(), "
+                            + "(" + naming("$lfm:field") + "/string(), local-name($lfm:field))[1]), '.')";
         final String pair = "concat($lfm:name, '=', string($lfm:field))";
         final String listed = read.isEmpty()
                 ? pair
@@ -492,47 +534,126 @@ public final class MappingCompiler {
                + " return " + listed + ", ' ')";
     }
 
+    /// The attribute that names an element holding text, as XPath: its first non-empty `Name`, `name` or
+    /// `key` attribute.
+    ///
+    /// @param element An expression for the element.
+    private static String naming(final String element) {
+        return "(" + NAMING_ATTRIBUTES.stream().map(attribute -> element + "/@" + attribute)
+                .collect(Collectors.joining(", ")) + ")[normalize-space()][1]";
+    }
+
     /// The paths below the record that an expression reads, written with dots: `actor/login` as `actor.login`,
-    /// `session/client/@ip` as `session.client.ip`, `@id` as `id`. Read from the text rather than parsed, so a
-    /// path written another way (`.//login`) is not recognised, and its field is listed as well as read.
+    /// `session/client/@ip` as `session.client.ip`, `@id` as `id`, and `EventData/Data[@Name='IpPort']` as
+    /// `EventData.IpPort`, as `remaining` names the field. Read from the text rather than parsed, so a path
+    /// written another way (`.//login`) is not recognised, and its field is listed as well as read. A path
+    /// followed by any other predicate (`Data[1]`) reads only some of the fields it names, so it is not
+    /// taken as reading any of them either.
     static Set<String> readPaths(final String expression) {
+        // A predicate naming a field is set aside, with its name, before literals are blanked
+        final List<String> names = new ArrayList<>();
+        final Matcher naming = NAMING_PREDICATE.matcher(expression);
+        final StringBuilder marked = new StringBuilder();
+        while (naming.find()) {
+            naming.appendReplacement(marked, "#" + names.size() + "#");
+            names.add(naming.group(2));
+        }
+        naming.appendTail(marked);
         // Literals and variables are not paths
-        final String bare = expression.replaceAll("'[^']*'|\"[^\"]*\"", "''").replaceAll("\\$[\\w.:-]+", "");
+        final String bare = marked.toString().replaceAll("'[^']*'|\"[^\"]*\"", "''")
+                .replaceAll("\\$[\\w.:-]+", "");
         final Set<String> paths = new LinkedHashSet<>();
         final Matcher matcher = PATH.matcher(bare);
         while (matcher.find()) {
-            paths.add(matcher.group(1).replaceAll("\\s", "").replace("@", "").replace('/', '.'));
+            final String path = readPath(matcher.group(1), names, bare.substring(matcher.end()));
+            if (path != null) {
+                paths.add(path);
+            }
         }
         return paths;
     }
 
-    /// The expressions whose fields "remaining" leaves out: values, the tables' values, the time, the kinds'
-    /// tests, and every slot but the remaining ones.
-    private static List<String> readExpressions(final Mapping mapping) {
-        final List<String> expressions = new ArrayList<>(mapping.values().values());
-        mapping.tables().values().forEach(table -> expressions.add(table.from()));
-        // The time is written in TimeCreated, so its field is not one of those remaining
-        if (mapping.time() != null) {
-            expressions.add(mapping.time().from());
+    /// @param path  A path as an expression writes it, its naming predicates marked.
+    /// @param names What each marked predicate names.
+    /// @param after What the expression has after the path.
+    /// @return The path written with dots, or null where it reads only some of the fields it names.
+    private static String readPath(final String path, final List<String> names, final String after) {
+        if (after.stripLeading().startsWith("[")) {
+            return null;
         }
-        final List<Slot> slots = new ArrayList<>(mapping.event().values());
-        mapping.kinds().forEach(kind -> {
-            slots.addAll(kind.event().values());
+        final String[] steps = path.replaceAll("\\s", "").replace("@", "").split("/");
+        for (int i = 0; i < steps.length; i++) {
+            final Matcher marker = MARKER.matcher(steps[i]);
+            if (marker.find()) {
+                // Only the field itself is named by its attribute, not an element above it
+                if (i < steps.length - 1) {
+                    return null;
+                }
+                steps[i] = names.get(Integer.parseInt(marker.group(1)));
+            }
+        }
+        return String.join(".", steps);
+    }
+
+    /// The expressions that read the fields an event writes, which "remaining" leaves out: the event's slots
+    /// other than the remaining ones, its time, the test that chose its kind, and each value and table they
+    /// refer to, directly or through another. A value or table that nothing written refers to reads a field
+    /// the event does not hold, so that field is listed: in LF18M a process's title and a logon's audit user
+    /// were read by values that no event of their kind wrote, and were lost.
+    ///
+    /// @param kind The kind whose event it is, or null where the mapping has none.
+    private static List<String> readExpressions(final Mapping mapping, final Kind kind) {
+        final List<String> expressions = new ArrayList<>();
+        final Deque<String> referred = new ArrayDeque<>();
+        final Mapping.Time time = mapping.timeOf(kind);
+        // The time is written in TimeCreated, so its field is not one of those remaining
+        if (time != null) {
+            expressions.add(time.from());
+        }
+        // The kind's test decides which event the record becomes, so what it reads is conveyed by the kind
+        if (kind != null) {
             expressions.add(kind.when());
-            if (kind.time() != null) {
-                expressions.add(kind.time().from());
+        }
+        mapping.eventOf(kind).forEach((path, slot) -> {
+            // A path may choose an element with a table, {$name}, which reads what the table reads
+            referred.addAll(references(path));
+            if (!slot.isRemaining()) {
+                expressions.add(slot.expression());
             }
         });
-        slots.stream()
-                .filter(slot -> !slot.isRemaining())
-                .forEach(slot -> expressions.add(slot.expression()));
+        expressions.forEach(expression -> referred.addAll(references(expression)));
+        final Set<String> followed = new HashSet<>();
+        while (!referred.isEmpty()) {
+            final String name = referred.pop();
+            if (followed.add(name)) {
+                final String expression = mapping.values().containsKey(name)
+                        ? mapping.values().get(name)
+                        : NullSafe.get(mapping.tables().get(name), Table::from);
+                if (expression != null) {
+                    expressions.add(expression);
+                    referred.addAll(references(expression));
+                }
+            }
+        }
         return expressions;
+    }
+
+    /// @return The names of the variables an expression or a path refers to, leaving out those inside
+    ///         literals.
+    private static List<String> references(final String text) {
+        final Matcher matcher = REFERENCE.matcher(text.replaceAll("'[^']*'|\"[^\"]*\"", "''"));
+        final List<String> names = new ArrayList<>();
+        while (matcher.find()) {
+            names.add(matcher.group(1));
+        }
+        return names;
     }
 
     /// The record's fields that `remaining` lists, as an XPath expression over the record: the elements it
     /// names, or for `*` every field at any depth. A Data Splitter or JSON record names its fields with `@name`
     /// or `@key`, and `*` takes those that hold no other field, as a JSON record's `client` holds `ip` and
-    /// `port`; a plain XML record's fields are its leaf elements and its attributes that hold text.
+    /// `port`; a plain XML record's fields are its leaf elements and its attributes that hold text, other
+    /// than an attribute that names its element ([#remainingXml]).
     ///
     /// @param element What `remaining` names: an element name, or `*`.
     /// @param input   The kind of record.
@@ -542,7 +663,8 @@ public final class MappingCompiler {
             return element;
         }
         return input == InputKind.XML
-                ? "(descendant::*[not(*)][normalize-space()], descendant-or-self::*/@*[normalize-space()])"
+                ? "(descendant::*[not(*)][normalize-space()], descendant-or-self::*/@*[normalize-space()]"
+                  + "[not(empty(../*) and normalize-space(..) and . is " + naming("..") + ")])"
                 : "descendant::*[@name or @key][not(*)]";
     }
 

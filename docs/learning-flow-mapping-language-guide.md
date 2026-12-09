@@ -456,7 +456,7 @@ gives `<Data Name="session" Value="s-1"/>` (verified).
 
 #### The rest of the record: `{"remaining": "data"}`
 
-A slot written `{"remaining": "data"}` collects the record's fields that **no value, table, kind test, slot or time reads**, as `name=value` pairs, into one text. `"data"` names the record's *own* elements that hold the fields (`data` for Data Splitter records). It is not an event element. The slot's path must be a text element such as `EventDetail/Description`.
+A slot written `{"remaining": "data"}` collects the record's fields that **the event its kind writes does not read**, as `name=value` pairs, into one text. A field counts as read where a slot of that event, its time or its kind's test reads it, directly or through a value or table they refer to; a value that no slot of the event refers to reads nothing, so its field is still listed. A plain XML element named by a `Name`, `name` or `key` attribute, as Windows writes `<Data Name="IpPort">`, is listed under that name (`EventData.IpPort=…`). `"data"` names the record's *own* elements that hold the fields (`data` for Data Splitter records). It is not an event element. The slot's path must be a text element such as `EventDetail/Description`.
 
 Record:
 
@@ -498,7 +498,7 @@ Only `agent` was left over: `time`, `user`, `host`, `action` and `session` are a
 
 Writing `remaining` into `Data` is refused. `Data` holds elements, and the remaining fields are one text:
 
-> "EventDetail/Authenticate/Data" ends at Data, which holds elements, not text. … {"remaining": …} joins the fields no value reads into one text, as name=value pairs; write it into an element that holds text, e.g. "EventDetail/Description". Its value names the record's elements that hold the fields, not an element of the event.
+> "EventDetail/Authenticate/Data" ends at Data, which holds elements, not text. … {"remaining": …} joins the fields its event does not write into one text, as name=value pairs; write it into an element that holds text, e.g. "EventDetail/Description". Its value names the record's elements that hold the fields, not an element of the event.
 
 ### 2.6 time
 

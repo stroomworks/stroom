@@ -69,15 +69,16 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
     @Test
     void theWorkerSkipsTheTransformsQuestionAndAdmitsAtTheExhaustionStep() {
         final Scenarios scenarios = new Scenarios();
-        // Four tokens at one token per question, the budget covering all of the attempt's rounds: enough for
-        // round one's three questions and round two's chain question, so round two's parser question goes
-        // over it.
+        // Three tokens at one token per question, the budget covering all of the attempt's rounds: enough for
+        // round one's three questions. Round two keeps round one's chain and parser, so its first question is
+        // the transform's, whose answer takes the session over the budget. The transform has a second
+        // candidate, which is what the request to go to the exhaustion step cuts short.
         final LearningFlowDoc doc = doc(FlowStep.builder(QuestionKind.CONFIGURE)
                 .role(ConfigureRole.TRANSFORM)
-                .candidates(1)
+                .candidates(2)
                 .whenSpentGoTo("admit")
                 .build())
-                .copy().tokenBudget(4L).build();
+                .copy().tokenBudget(3L).build();
         scenarios.documents.put(doc);
         scenarios.inputs.put(streamed(1L));
         final Script silent = Script.of();
@@ -88,15 +89,15 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY))
-                .expect(QuestionMatcher.chain().withFeedbackMentioning("of the held stream fell short"))
-                .reply("DSParser -> XSLTFilter")
-                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()));
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("of the held stream fell short"))
+                .reply(Scenarios.fenced(LOGON_ONLY));
         assertThat(scenarios.worker(learning).advance(10)).isEqualTo(1);
         learning.verifyExhausted();
         final Recorded parked = scenarios.attempts.forDocument(DOC, 10).get(0);
         assertThat(parked.status()).describedAs(String.valueOf(parked.decision())).isEqualTo(AttemptStatus.PARKED);
         assertThat(parked.decision()).startsWith("Ran out of tokens at ");
-        assertThat(parked.report().getDetails()).first().asString().startsWith("A run may spend 4 tokens;");
+        assertThat(parked.report().getDetails()).first().asString().startsWith("A run may spend 3 tokens;");
         assertThat(parked.exhaustNext()).isFalse();
 
         // Sent to the exhaustion step, the attempt records the request and is reopened for the worker.
@@ -118,10 +119,10 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
         assertThat(parkedAgain.exhaustNext()).describedAs("stands through the park").isTrue();
 
         // Granted enough to finish, the request still stands. The recorded turns (round one, and round two's
-        // chain and parser, whose answers were recorded before the budget stopped the session) are replayed at
-        // no cost, the transform question is not asked, and the flow goes to the exhaustion step, which asks
-        // for the admitted form and gets it. The request is then used up, and the closed attempt no longer
-        // carries it.
+        // first transform, whose answer was recorded before the budget stopped the session) are replayed at
+        // no cost, the transform's second question is not asked, and the flow goes to the exhaustion step,
+        // which asks for the admitted form and gets it. The request is then used up, and the closed attempt
+        // no longer carries it.
         scenarios.supervisorActions().grant(doc, parked.id(), 10L, 0L);
         assertThat(scenarios.attempts.byId(parked.id()).orElseThrow().exhaustNext())
                 .describedAs("stands through the grant").isTrue();
@@ -140,7 +141,8 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
                 .doesNotContain("shortfall(s)");
         assertThat(finished.turns()).filteredOn(turn -> turn.kind() == QuestionKind.CONFIGURE
                                                         && turn.question().contains("XSLTFilter"))
-                .describedAs("the transform was asked once, in round one").hasSize(1);
+                .describedAs("the transform was asked once in each round, the second before the budget ran out")
+                .hasSize(2);
         final Binding binding = scenarios.learnerBindings.forLearner(Scenarios.LEARNER).get(0);
         final List<Accepted> corpus = scenarios.regressionSet.accepted(binding.getUuid());
         assertThat(corpus).filteredOn(entry -> entry.kind() == Kind.UNKNOWN).hasSize(LOGOFFS);
@@ -152,9 +154,9 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
         final Scenarios scenarios = new Scenarios();
         final LearningFlowDoc doc = doc(FlowStep.builder(QuestionKind.CONFIGURE)
                 .role(ConfigureRole.TRANSFORM)
-                .candidates(1)
+                .candidates(2)
                 .build())
-                .copy().tokenBudget(4L).build();
+                .copy().tokenBudget(3L).build();
         scenarios.documents.put(doc);
         scenarios.inputs.put(streamed(1L));
         final Script silent = Script.of();
@@ -163,8 +165,7 @@ class TestScenario62AParkedSessionSentToTheExhaustionStepCarriesOn {
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY))
-                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
-                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()));
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY));
         assertThat(scenarios.worker(learning).advance(10)).isEqualTo(1);
         final Recorded parked = scenarios.attempts.forDocument(DOC, 10).get(0);
         assertThat(parked.status()).isEqualTo(AttemptStatus.PARKED);

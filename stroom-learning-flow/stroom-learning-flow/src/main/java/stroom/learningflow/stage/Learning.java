@@ -36,6 +36,7 @@ import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.QuestionText;
 import stroom.learningflow.learning.RecordedAdvisor;
 import stroom.learningflow.learning.Sample;
+import stroom.learningflow.learning.Settled;
 import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.learning.StepRunner;
 import stroom.learningflow.learning.StopReports;
@@ -51,6 +52,7 @@ import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.Check;
+import stroom.learningflow.shared.LearnedUnknown;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
 import stroom.learningflow.shared.PromotionMode;
@@ -308,7 +310,7 @@ public final class Learning {
             final boolean beganRelearning = turns.stream().allMatch(turn -> turn.answer() == null)
                                             || Question.toldOfShortfalls(turns.getFirst().question());
             final HeldPass pass = beganRelearning
-                    ? fullPass(doc, binding, input)
+                    ? fullPass(doc, binding, input, false)
                     : null;
             final Judged served = pass == null || pass.clear()
                     ? judging.judge(scorecard, binding.getPipeline(), input.data(), binding.getRecordBoundary())
@@ -466,7 +468,7 @@ public final class Learning {
         opening.add(new StoredError(Severity.ERROR, null, STAGE,
                 "Improving " + incumbent.getPipeline().getName() + ", which is serving and scored "
                 + incumbent.getScore() + " when it was promoted. It is not failing: make it better."));
-        final Outcome outcome = learn(doc, learner, input, scorecard, opening, List.of(), mappingOf(incumbent),
+        final Outcome outcome = learn(doc, learner, input, scorecard, opening, List.of(), carriedFrom(incumbent), null,
                 recorder);
         if (outcome instanceof final Abandoned abandoned) {
             return kept(doc, learner, incumbent, "No candidate: " + abandoned.reason(), outcome.transcript());
@@ -562,7 +564,8 @@ public final class Learning {
                                   final Scorecard scorecard,
                                   final Recorder recorder) {
         // Learn on a prefix, judge on the whole stream.
-        final Outcome outcome = learn(doc, learner, input, scorecard, List.of(), List.of(), null, recorder);
+        final Outcome outcome = learn(doc, learner, input, scorecard, List.of(), List.of(), Carried.NOTHING, null,
+                recorder);
         if (outcome instanceof final Abandoned abandoned) {
             return stoppedLearning(doc, learner, abandoned, recorder);
         }
@@ -589,8 +592,8 @@ public final class Learning {
                     + "stream, on records the sample did not hold. They follow; learn for them as well as for "
                     + "the sample"));
             opening.addAll(unseen.evidence());
-            final Outcome next = learn(doc, learner, input, scorecard, opening, unseen.held(), mappingOf(learned),
-                    recorder);
+            final Outcome next = learn(doc, learner, input, scorecard, opening, unseen.held(), carriedFrom(learned),
+                    startingFrom(learned.settled(), judged), recorder);
             if (next instanceof final Abandoned abandoned) {
                 return stoppedLearning(doc, learner, abandoned, recorder);
             }
@@ -637,7 +640,7 @@ public final class Learning {
     private Unseen unseen(final LearningFlowDoc doc, final Learned learned, final Input input) {
         final RecordBoundary boundary = boundary(learned);
         final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
-        final Scorecard bar = judging.recordBar(doc);
+        final Scorecard bar = judging.shortfallBar(doc);
         final List<String> cut = Corpus.records(learned.chain(), boundary, input.data());
         // Where only the stream's first bytes are in memory, its last record may be cut short there, and
         // falls short for that alone; a round learned for it would learn for a record the stream does not hold
@@ -665,6 +668,62 @@ public final class Learning {
         return new Unseen(held, evidence);
     }
 
+    /// Finds what a relearning's candidate falls short on, for another round: the records of the stream it
+    /// fails over the whole stream, judged each against the bar a served record is held to; or, where it
+    /// clears the stream, the records of the corpus the translation it replaces was accepted on that it
+    /// falls short on, as the regression check judges them. At most as many records as a full pass keeps.
+    ///
+    /// @param doc       The Learning Flow document.
+    /// @param learned   The candidate.
+    /// @param input     The stream being relearned.
+    /// @param candidate How the candidate was judged over the whole stream.
+    /// @param corpus    The records the translation being replaced was accepted on; empty where the regression
+    ///                  check is not a gate.
+    /// @return What it falls short on, or null where it clears both the stream and the corpus.
+    private Shortfall shortfallOf(final LearningFlowDoc doc,
+                                  final Learned learned,
+                                  final Input input,
+                                  final Judged candidate,
+                                  final List<Accepted> corpus) {
+        if (!candidate.clearsGates()) {
+            final Unseen unseen = unseen(doc, learned, input);
+            return new Shortfall("Candidate failed " + candidate.failedGates(),
+                    "the candidate passed on the sample but failed " + candidate.failedGates() + " over the whole "
+                    + "stream, on records the sample did not hold. They follow; learn for them as well as for the "
+                    + "sample", unseen.held(), unseen.evidence(), false);
+        }
+        final Scorecard bar = judging.recordBar(doc);
+        final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
+        String reason = null;
+        final List<String> held = new ArrayList<>();
+        final List<StoredError> evidence = new ArrayList<>();
+        for (int i = 0; i < corpus.size() && held.size() < EVIDENCE; i++) {
+            final Accepted accepted = corpus.get(i);
+            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, accepted.record(),
+                    boundary(learned)), bar);
+            final String output = Corpus.outputFor(transforms, accepted.record(), boundary(learned));
+            final Optional<String> shortfall = Corpus.shortfall(accepted, onRecord.verdicts(), output);
+            if (shortfall.isPresent()) {
+                if (reason == null) {
+                    reason = "Candidate " + shortfall.get() + " — " + Corpus.name(i + 1, corpus.size(), accepted);
+                }
+                held.add(accepted.record());
+                evidence.add(new StoredError(Severity.ERROR, null, STAGE, "Record " + (i + 1) + " of the records "
+                        + "the translation being replaced was accepted on: the candidate " + shortfall.get()
+                        + ". The record as the parser cut it:\n" + accepted.record()
+                        + "\nWhat the transform made of it:\n" + output));
+                onRecord.verdicts().forEach(verdict -> evidence.addAll(verdict.feedback()));
+            }
+        }
+        if (reason == null) {
+            return null;
+        }
+        return new Shortfall(reason, "the candidate cleared the whole stream but falls short on records the "
+                + "translation it replaces was accepted on. They may be in a format the feed no longer sends, but "
+                + "the feed may send both, so they must still be translated. They follow, as the parser that was "
+                + "serving cut them; learn for them as well as for the stream", held, evidence, true);
+    }
+
     /// Finds an `Unexpected` marker in what a translation made of one record.
     ///
     /// @param output The translation's output for the record.
@@ -685,18 +744,41 @@ public final class Learning {
         }
     }
 
-    /// Gets the mapping a learned chain's translation was compiled from, so that a later round adds to it.
+    /// Decides where the next round of a run starts, from what the last round settled and how it fell short.
+    ///
+    /// It starts at the transform, keeping the chain, the split and the parser, unless the shortfall is the
+    /// parser's: a gate on what the parser reads (input coverage) or on its records being whole failed, or
+    /// the stream's records went missing before any record could be judged. Then it starts at the parser,
+    /// which is shown the configuration it had. Either way, the flow's rules take it on from there, so a
+    /// transform that finds the parser lacking can still send the round back to it.
+    ///
+    /// @param settled What the last round settled, or null where nothing has been in this run.
+    /// @param judged  How the last round's candidate, or the binding it became, fell short.
+    /// @return Where the next round starts, or null to start at the flow's first step.
+    static Settled startingFrom(final Settled settled, final Judged judged) {
+        if (settled == null) {
+            return null;
+        }
+        final Set<Check> failed = judged.failedChecks();
+        final boolean parsersShortfall = judged.verdicts().isEmpty()
+                                         || failed.contains(Check.COVERAGE)
+                                         || failed.contains(Check.WHOLENESS);
+        return parsersShortfall
+                ? settled.reopeningTheParser()
+                : settled;
+    }
+
+    /// Gets what a learned chain's translation was written as, so that a later round adds to it rather than
+    /// starting again: its mapping, where it was compiled from one, and otherwise its stylesheet.
     ///
     /// @param learned The learned chain.
-    /// @return The mapping's JSON, or null where the translation is a stylesheet.
-    private static String mappingOf(final Learned learned) {
-        String found = null;
+    /// @return The mapping or stylesheet to start the next round's transform from.
+    private static Carried carriedFrom(final Learned learned) {
+        final List<String> stylesheets = new ArrayList<>();
         for (final LearnedStep step : Corpus.transforms(learned.chain())) {
-            if (step.configuration() != null && !EmbeddedMapping.editedByHand(step.configuration())) {
-                found = EmbeddedMapping.json(step.configuration()).orElse(found);
-            }
+            stylesheets.add(step.configuration());
         }
-        return found;
+        return Carried.of(stylesheets);
     }
 
     /// Binds a first learning's candidate, or parks or gives up where it still falls short over the stream.
@@ -754,8 +836,10 @@ public final class Learning {
         // the parser split them and as the transform output them, which the model needs to see to learn for
         // a record that lay beyond the sample.
         opening.addAll(served.diagnostics());
+        // A round of a run that has already learned over this sample starts from what it settled; a
+        // relearning that a stream opened, or a resumed run's first walk, starts at the flow's first step
         final Outcome outcome = learn(doc, learner, input, scorecard, opening, served.held(),
-                mappingOf(incumbent), recorder);
+                carriedFrom(incumbent), startingFrom(recorder.settled, served), recorder);
         // The relearning mark is cleared now that the relearning has happened, and not before. A session
         // that stops at a question is resumed by the worker, which must find the learner as this walk found
         // it, or it would ask something different. It is cleared whatever the candidate came to, or a learner
@@ -772,36 +856,58 @@ public final class Learning {
             return emit(doc, new Kept(incumbent, "No candidate: " + abandoned.reason()), learner, input, incumbent,
                     served, outcome.transcript());
         }
-        final Learned learned = (Learned) outcome;
-        final Judged candidate = Judging.asLearned(Judging.rerun(learned.chain(), input.data(), boundary(learned)),
-                scorecard);
-        if (!candidate.clearsGates()) {
-            return emit(doc, new Kept(incumbent, "Candidate failed " + candidate.failedGates()), learner, input,
-                    incumbent, served, learned.transcript());
-        }
+        Learned learned = (Learned) outcome;
         // The candidate's score is not compared with the serving binding's. Instead, the regression corpus
         // check holds a relearning to doing no worse than what it replaces: every record the binding was
         // accepted on, run through the candidate's transform, must clear the bar, and no record that was
         // translated may become an Unknown. The output may otherwise change; the output each record was
         // accepted with is kept so that a person can see what changed, not so that the gate can refuse it.
         // The corpus is only checked if the regression check is a gate, and against the same bar a served
-        // record is held to.
+        // record is held to. Where the feed's format has drifted, the corpus holds records in the old format,
+        // and the candidate must still translate them, since the feed may send both.
         final List<Accepted> corpus = doc.getCheck(Check.REGRESSION).isGate()
                 ? regressionSet.accepted(incumbent.getUuid())
                 : List.of();
-        final Scorecard bar = judging.recordBar(doc);
-        for (int i = 0; i < corpus.size(); i++) {
-            final Accepted accepted = corpus.get(i);
-            final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
-            final Judged onRecord = Judging.asLearned(Judging.rerun(transforms, accepted.record(),
-                    boundary(learned)), bar);
-            final Optional<String> shortfall = Corpus.shortfall(accepted, onRecord.verdicts(),
-                    Corpus.outputFor(transforms, accepted.record(), boundary(learned)));
-            if (shortfall.isPresent()) {
-                return emit(doc, new Kept(incumbent, "Candidate " + shortfall.get() + " — "
-                                                     + Corpus.name(i + 1, corpus.size(), accepted)),
-                        learner, input, incumbent, served, learned.transcript());
+        // A relearning learns over the stream's sample, as a first learning does, so it can fall short on
+        // records of the stream the sample did not hold, or on records of the corpus. Either way the records
+        // it fell short on are shown to the model in another round, with the candidate carried, rather than
+        // the serving translation being kept at once. A kept translation that no longer reads the feed is
+        // marked again by the next stream, and each relearning ended where the last had: in LF18N four
+        // relearnings of a drifted firewall log each missed the same two rule prefixes beyond the sample.
+        final List<String> heldInAll = new ArrayList<>();
+        Judged candidate = overStream(learned, input, scorecard);
+        Shortfall shortfall = shortfallOf(doc, learned, input, candidate, corpus);
+        for (int round = 2; shortfall != null && !shortfall.held().isEmpty() && round <= MOST_ROUNDS; round++) {
+            if (!shortfall.ofCorpus()) {
+                heldInAll.addAll(shortfall.held());
             }
+            final List<StoredError> next = new ArrayList<>();
+            next.add(new StoredError(Severity.ERROR, null, STAGE, "Relearning, round " + round + ": "
+                                                                  + shortfall.why()));
+            next.addAll(shortfall.evidence());
+            final Outcome again = learn(doc, learner, input, scorecard, next, shortfall.held(), carriedFrom(learned),
+                    startingFrom(learned.settled(), candidate), recorder);
+            if (again instanceof final Abandoned abandoned) {
+                if (recorder.worker()) {
+                    return parked(doc, learner, abandoned.reason(), abandoned.report(), again.transcript());
+                }
+                return emit(doc, new Kept(incumbent, "No candidate: " + abandoned.reason()), learner, input,
+                        incumbent, served, again.transcript());
+            }
+            learned = (Learned) again;
+            candidate = overStream(learned, input, scorecard);
+            shortfall = shortfallOf(doc, learned, input, candidate, corpus);
+        }
+        if (shortfall != null) {
+            if (recorder.worker()) {
+                // Parked, as a first learning that falls short over the stream is, so that the learner's
+                // streams wait for a person rather than each marking it for another relearning that would
+                // end the same way
+                return parkedJudged(doc, learner, shortfall.reason(), candidate.verdicts(),
+                        learned.transcript());
+            }
+            return emit(doc, new Kept(incumbent, shortfall.reason()), learner, input, incumbent, served,
+                    learned.transcript());
         }
         // The corpus gets what this session learned for: the records of the stream that fell short under the
         // serving binding, with what the candidate makes of them. If no record was named (the stream fell
@@ -824,11 +930,17 @@ public final class Learning {
                     learned.targets(), candidate.score(), recorder.attemptId(), clock.millis(),
                     doc.getRegressionCap());
         }
+        // The records of the stream a later round was shown go in too, so that a later relearning keeps them
+        // right
+        final List<Accepted> learnedFor = new ArrayList<>(entries);
+        learnedFor.addAll(Corpus.heldEntries(learned.chain(), boundary(learned), heldInAll, learned.targets(),
+                candidate.score(), recorder.attemptId(), clock.millis(),
+                Math.max(0, doc.getRegressionCap() - entries.size())));
         // Always written as a draft, whatever the promotion mode. The serving binding goes on serving;
         // approval rebinds it to this fragment and carries the draft's history over.
         final DocRef fragment = write(learner, learned);
         final Binding draft = promotion.writeDraft(doc, learner, fragment, candidate.score(), boundary(learned));
-        regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), entries,
+        regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), learnedFor,
                 doc.getRegressionCap());
         if (!approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
@@ -909,7 +1021,8 @@ public final class Learning {
                           final Scorecard scorecard,
                           final List<StoredError> opening,
                           final List<String> held,
-                          final String replacing,
+                          final Carried carried,
+                          final Settled from,
                           final Recorder recorder) {
         // The claim is kept alive while a question is with the model as well as between questions,
         // otherwise one call longer than the lease would let another node take over the session mid-call.
@@ -927,8 +1040,12 @@ public final class Learning {
                 // The records the held stream fell short on: every candidate for the transform is held to
                 // them, even though they are not in the sample.
                 .heldTo(held)
-                // The mapping of the translation this session replaces, so that a relearn adds to it
-                .replacing(replacing)
+                // The mapping or stylesheet of the translation this session replaces, so that a later round
+                // or a relearn adds to it
+                .replacing(carried.mapping())
+                .continuing(carried.stylesheet())
+                // Where an earlier round of this run settled the chain over the same sample, start there
+                .startingFrom(from)
                 // The guidance left for this learner, read afresh before every question, so that guidance
                 // given while the session was parked is included by the turn that resumes it.
                 .guidedBy(() -> guidance.standing(learner));
@@ -938,6 +1055,9 @@ public final class Learning {
         try {
             final Outcome outcome = conversation.run(doc, sample, opening);
             asked.addAll(outcome.transcript());
+            if (outcome instanceof final Learned learned) {
+                recorder.settled = learned.settled();
+            }
             return outcome;
         } finally {
             // What the session cost is added to the document's cluster-wide count, whether it learned
@@ -1000,24 +1120,17 @@ public final class Learning {
         return Optional.of(new Rebuilt(capture.prompts(), capture.withdrawn(), askedWith.olderThanBuiltIn()));
     }
 
-    /// The mapping a binding's translation was compiled from, so that a session replacing it can be shown
-    /// what it replaces. Where the fragment runs more than one stylesheet, the last that holds a mapping is
-    /// the transform's. A stylesheet edited by hand since it was compiled is not described by its mapping,
-    /// and is passed over.
+    /// Gets what a serving binding's translation was written as, so that a relearning or an improvement
+    /// adds to it rather than starting again: its mapping, where it was compiled from one, and otherwise its
+    /// stylesheet.
     ///
-    /// @param incumbent The binding being replaced.
-    /// @return The mapping's JSON, or null where its translation holds none.
-    private String mappingOf(final Binding incumbent) {
+    /// @param incumbent The serving binding.
+    /// @return The mapping or stylesheet to start the transform from.
+    private Carried carriedFrom(final Binding incumbent) {
         if (incumbent.getPipeline() == null) {
-            return null;
+            return Carried.NOTHING;
         }
-        String found = null;
-        for (final String stylesheet : codes.stylesheets(incumbent.getPipeline()).values()) {
-            if (!EmbeddedMapping.editedByHand(stylesheet)) {
-                found = EmbeddedMapping.json(stylesheet).orElse(found);
-            }
-        }
-        return found;
+        return Carried.of(List.copyOf(codes.stylesheets(incumbent.getPipeline()).values()));
     }
 
     /// Checks the fragment's stylesheets for anything a learned stylesheet may not use.
@@ -1071,7 +1184,7 @@ public final class Learning {
                 }
             }
             if (kept == null) {
-                pass = fullPass(doc, binding, input);
+                pass = fullPass(doc, binding, input, true);
                 if (pass.clear()) {
                     return run;
                 }
@@ -1096,7 +1209,15 @@ public final class Learning {
     /// What the run made of the **input** is kept as well as what it made of the output. Without it, the
     /// worker would treat a stream the parser could make nothing of as a stream with nothing wrong, and wake
     /// it, and the task would defer it again: a relearning loop that costs money on every round.
-    private HeldPass fullPass(final LearningFlowDoc doc, final Binding binding, final Input input) {
+    ///
+    /// @param learned Whether the binding is what this session learned, whose parser is held to the
+    ///                sample's rule that it log no error ([Judging#heldInputShortfall]); otherwise it is the
+    ///                binding being relearned, which goes on serving the stream meanwhile and is judged as
+    ///                serving judges it ([Judging#inputShortfall]).
+    private HeldPass fullPass(final LearningFlowDoc doc,
+                              final Binding binding,
+                              final Input input,
+                              final boolean learned) {
         final Scorecard bar = judging.recordBar(doc);
         final Shortfalls shortfalls = new Shortfalls((index, record, parsed) -> bar.judge(
                 new Attempted(TRANSFORM, false, null, new StepResult(record, List.of()),
@@ -1104,7 +1225,10 @@ public final class Learning {
                 EVIDENCE);
         final ServedStream served = fragmentRunner.serve(binding.getPipeline(), input.open(),
                 binding.getRecordBoundary(), shortfalls, null);
-        return new HeldPass(shortfalls, served, Judging.inputShortfall(doc, served).orElse(null));
+        final Optional<String> lostInput = learned
+                ? Judging.heldInputShortfall(doc, served)
+                : Judging.inputShortfall(doc, served);
+        return new HeldPass(shortfalls, served, lostInput.orElse(null));
     }
 
     /// Parks the session for a person.
@@ -1226,5 +1350,56 @@ public final class Learning {
     /// @param evidence What each record was and what it became, with the verdicts on it.
     private record Unseen(List<String> held, List<StoredError> evidence) {
 
+    }
+
+    /// What a relearning's candidate falls short on, to be shown to the model in another round.
+    ///
+    /// @param reason   Why the candidate is not taken, as the session's decision gives it.
+    /// @param why      What the next round's question says of the records.
+    /// @param held     The records it fell short on, as the parser cut them.
+    /// @param evidence Each record, what the transform made of it and why it fell short.
+    /// @param ofCorpus Whether the records are the corpus's rather than the stream's.
+    private record Shortfall(String reason,
+                             String why,
+                             List<String> held,
+                             List<StoredError> evidence,
+                             boolean ofCorpus) {
+
+    }
+
+    /// What a session's transform starts from: the translation it replaces, as the model would write it.
+    ///
+    /// @param mapping    The mapping the translation was compiled from, or null where it has none. A
+    ///                   stylesheet edited by hand since it was compiled is not described by its mapping, so
+    ///                   none is taken from it.
+    /// @param stylesheet The translation's stylesheet, or null where it has none. One that writes marked
+    ///                   Unknowns came from the exhaustion step, whose answers every other question refuses,
+    ///                   so none is taken from it.
+    record Carried(String mapping, String stylesheet) {
+
+        /// Nothing to start from, as in a first round.
+        static final Carried NOTHING = new Carried(null, null);
+
+        /// Takes what a translation's stylesheets were written as. Where there is more than one, the last
+        /// is the transform's: the last that holds a mapping, and the last stylesheet.
+        ///
+        /// @param stylesheets The translation's stylesheets, in the order they run; an entry may be null.
+        /// @return What the transform starts from.
+        static Carried of(final List<String> stylesheets) {
+            String mapping = null;
+            String stylesheet = null;
+            for (final String each : stylesheets) {
+                if (each == null) {
+                    continue;
+                }
+                if (!EmbeddedMapping.editedByHand(each)) {
+                    mapping = EmbeddedMapping.json(each).orElse(mapping);
+                }
+                stylesheet = each;
+            }
+            return new Carried(mapping, stylesheet == null || stylesheet.contains(LearnedUnknown.MARKER)
+                    ? null
+                    : stylesheet);
+        }
     }
 }

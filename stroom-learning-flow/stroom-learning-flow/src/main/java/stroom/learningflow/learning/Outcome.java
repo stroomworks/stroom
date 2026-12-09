@@ -43,11 +43,14 @@ public sealed interface Outcome {
     /// @param transcript Every turn of the attempt, oldest first.
     /// @param boundary   What one record is, as the split step settled it, for the binding to store and the
     ///                   stage to count records by. Null where the input is raw text or no split was asked.
+    /// @param settled    What the walk settled, for a later round over the same sample to start from; null
+    ///                   where it walked no transform step.
     record Learned(List<LearnedStep> chain,
                    String output,
                    List<Target> targets,
                    List<Exchange> transcript,
-                   RecordBoundary boundary) implements Outcome {
+                   RecordBoundary boundary,
+                   Settled settled) implements Outcome {
 
     }
 

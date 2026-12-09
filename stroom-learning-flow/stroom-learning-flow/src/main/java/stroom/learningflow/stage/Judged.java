@@ -31,6 +31,7 @@ import stroom.util.shared.StoredError;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -193,6 +194,16 @@ record Judged(String output, List<Verdict> verdicts, double score, int records,
         return !verdicts.isEmpty()
                && verdicts.stream().allMatch(Verdict::gatesPassed)
                && failingRecords().isEmpty();
+    }
+
+    /// @return The checks whose gates failed.
+    Set<Check> failedChecks() {
+        final Set<Check> failed = EnumSet.noneOf(Check.class);
+        verdicts.stream()
+                .flatMap(verdict -> verdict.judgements().stream())
+                .filter(Judgement::failedGate)
+                .forEach(judgement -> failed.add(judgement.setting().getCheck()));
+        return failed;
     }
 
     /// @return The gates that failed, named for a person, e.g. "the Schema conformance gate (0.4 of 1.0)".

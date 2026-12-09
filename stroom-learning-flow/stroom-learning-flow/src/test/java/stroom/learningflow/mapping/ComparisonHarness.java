@@ -118,7 +118,7 @@ final class ComparisonHarness {
             no "otherwise" to write.
             - "output": event-logging paths below Event, e.g. "EventDetail/Authenticate/Action", each holding \
             an XPath expression (a constant is a quoted string, e.g. "'Logon'"), or {"remaining": "data"} for \
-            the record's fields no value reads. A step written {$t} is an element named by table t, e.g. \
+            the record's fields its event does not write. A step written {$t} is an element named by table t, e.g. \
             "EventDetail/{$detail}/Document/Name". Stroom writes the event's elements in schema order and \
             leaves out any whose value is empty.
             - "kinds" (only where records become different shapes of event, e.g. some an Authenticate and \

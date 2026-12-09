@@ -374,8 +374,6 @@ class TestScenariosScoring {
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(FOUR_FIELDS))
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(marksOthersUnexpected))
-                .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
-                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(FOUR_FIELDS))
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(XSLT));
         // Completeness is a gate, as on the development instance, so a record marked unexpected fails it
         final List<CheckSetting> checks = new ArrayList<>(doc().getChecks());
@@ -386,13 +384,19 @@ class TestScenariosScoring {
         final StageRun run = scenarios.process(script, doc, stream(1, data)).learned();
 
         script.verifyExhausted();
-        // The second round opens with the record the first candidate fell short on
-        final Question second = script.asked().stream()
-                .filter(question -> question.summary().startsWith("Chain"))
+        // The second round keeps the first's chain, split, targets and parser, so its first question is the
+        // transform's. It opens with the record the first candidate fell short on, and starts from the first
+        // round's stylesheet, so it can add the logoff rather than start again
+        final Question.Configuration secondTransform = script.asked().stream()
+                .filter(Question.Configuration.class::isInstance)
+                .map(Question.Configuration.class::cast)
+                .filter(question -> question.elementType().equals("XSLTFilter"))
                 .skip(1)
                 .findFirst()
                 .orElseThrow();
-        assertThat(String.join("\n", feedback(second))).contains("Learning, round 2").contains("user5");
+        assertThat(script.asked().getLast()).isSameAs(secondTransform);
+        assertThat(String.join("\n", feedback(secondTransform))).contains("Learning, round 2").contains("user5");
+        assertThat(secondTransform.previousConfiguration()).isEqualTo(marksOthersUnexpected);
         assertThat(run.decision()).isInstanceOf(Promoted.class);
     }
 

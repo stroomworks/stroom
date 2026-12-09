@@ -183,15 +183,14 @@ class TestScenario57TheSessionRunsTheHeldStreamInFullInAPipeline extends Abstrac
         assertThat(open).hasSize(1);
 
         // In one run of the worker: round one learns from the sample, the full pass runs, and round two
-        // shows the logoffs to the model.
+        // shows the logoffs to the model. It keeps round one's chain and parser, so it is asked only for the
+        // transform.
         final Script script = script(CSV.configuration(), LOGON_ONLY)
-                .expect(QuestionMatcher.chain()
+                .expect(QuestionMatcher.configuration("XSLTFilter")
                         .withFeedbackMentioning("of the held stream fell short of the bar")
                         .withFeedbackMentioning("The record as the parser cut it")
                         .withFeedbackMentioning("logoff"))
-                .reply("DSParser -> XSLTFilter")
-                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
-                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(TRANSLATES_BOTH));
+                .reply(Scenarios.fenced(TRANSLATES_BOTH));
         advisor.set(script);
         deferredLearning.exec();
         script.verifyExhausted();

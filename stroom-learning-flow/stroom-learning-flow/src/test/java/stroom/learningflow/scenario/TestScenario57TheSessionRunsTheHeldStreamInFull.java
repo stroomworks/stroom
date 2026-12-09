@@ -18,6 +18,7 @@ package stroom.learningflow.scenario;
 
 import stroom.learningflow.extraction.ExtractionCorpus.Golden;
 import stroom.learningflow.learning.FlowExamples;
+import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.pack.DemoDocument;
 import stroom.learningflow.shared.AttemptStatus;
 import stroom.learningflow.shared.Binding;
@@ -76,20 +77,29 @@ class TestScenario57TheSessionRunsTheHeldStreamInFull {
         assertThat(first.decision()).isInstanceOf(Deferred.class);
 
         // Round one learns from the sample, where every record is a logon. The full pass then finds the
-        // logoffs, and round two is asked with them included.
+        // logoffs, and round two is asked with them included. It keeps round one's chain and parser, so it
+        // is asked only for the transform.
         final Script script = scenarios.script(CSV.configuration(), LOGON_ONLY)
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY))
-                .expect(QuestionMatcher.chain()
+                .expect(QuestionMatcher.configuration("XSLTFilter")
                         .withFeedbackMentioning("of the held stream fell short of the bar")
                         .withFeedbackMentioning("The record as the parser cut it")
                         .withFeedbackMentioning("logoff"))
-                .reply("DSParser -> XSLTFilter")
-                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
-                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(TRANSLATES_BOTH));
+                .reply(Scenarios.fenced(TRANSLATES_BOTH));
         assertThat(scenarios.worker(script).advance(10)).isEqualTo(1);
         script.verifyExhausted();
+        // Round two's transform starts from the stylesheet round one bound, so it can add the logoffs to it
+        final List<Configuration> transforms = script.asked().stream()
+                .filter(Configuration.class::isInstance)
+                .map(Configuration.class::cast)
+                .filter(question -> question.elementType().equals("XSLTFilter"))
+                .toList();
+        assertThat(transforms).hasSize(2);
+        assertThat(transforms.getFirst().previousConfiguration()).isNull();
+        assertThat(transforms.get(1).previousConfiguration())
+                .contains("<xsl:template match=\"record[data[@name='what']/@value != 'logon']\">");
 
         final List<Recorded> attempts = scenarios.attempts.forDocument(DOC, 10);
         assertThat(attempts).describedAs("one session, carried to its end (A64)").hasSize(1);

@@ -79,17 +79,17 @@ class TestScenario59AnExhaustedSessionAdmitsAMarkedUnknown {
                 streamed(1L)).decision()).isInstanceOf(Deferred.class);
 
         // Round one learns from the sample of logons and is promoted, and the full pass finds the logoffs.
-        // Round two is checked against them. The model offers the admitted form at the transform question and
-        // is refused for it, which spends the transform's one candidate. The flow then goes to the exhaustion
-        // step, whose question carries the refusal and the admitted form, and the admission clears there.
+        // Round two keeps round one's chain and parser, and is checked against them. The model offers the
+        // admitted form at the transform question and is refused for it, which spends the transform's one
+        // candidate. The flow then goes to the exhaustion step, whose question carries the refusal and the
+        // admitted form, and the admission clears there.
         final Script script = scenarios.script(CSV.configuration(), LOGON_ONLY)
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(LOGON_ONLY))
-                .expect(QuestionMatcher.chain().withFeedbackMentioning("of the held stream fell short"))
-                .reply("DSParser -> XSLTFilter")
-                .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(CSV.configuration()))
-                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(ADMITS_LOGOFF))
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("of the held stream fell short"))
+                .reply(Scenarios.fenced(ADMITS_LOGOFF))
                 .expect(QuestionMatcher.admission("XSLTFilter")
                         .withFeedbackMentioning("is the exhaustion step's to ask for"))
                 .reply(Scenarios.fenced(ADMITS_LOGOFF));

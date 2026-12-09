@@ -90,6 +90,20 @@ public final class Judging {
                 .toList(), scorers, targetSchemas.of(doc).orElse(null));
     }
 
+    /// Builds the bar a record of a stream is held to when looking for the records a candidate fell short
+    /// on: the record bar, and completeness as well where it is a gate. A record the candidate turns into
+    /// neither an event nor a declared skip fails completeness over the whole stream, but the record bar
+    /// says nothing of it, so without completeness here the record could not be shown to the model.
+    ///
+    /// @param doc The Learning Flow document.
+    /// @return The bar.
+    Scorecard shortfallBar(final LearningFlowDoc doc) {
+        return Scorecard.of(doc.getChecks().stream()
+                .filter(setting -> setting.getCheck().judgesRecords()
+                                   || (setting.getCheck() == Check.COMPLETENESS && setting.isGate()))
+                .toList(), scorers, targetSchemas.of(doc).orElse(null));
+    }
+
     /// Runs a learned chain over an input, step by step, in the same way the fragment will run it. If a step
     /// produces nothing, the rest are not run; a step that produces output with errors is followed by the
     /// next step, as [FragmentRunner] does.
@@ -171,6 +185,29 @@ public final class Judging {
                                + "asks for.");
         }
         return Optional.empty();
+    }
+
+    /// Checks whether all of a held stream's input was accounted for, when a session runs it in full
+    /// through what it has learned.
+    ///
+    /// This is stricter than serving ([#inputShortfall]): **any error the parser logs means the stream did
+    /// not come through**, whatever the coverage gate tolerates. A parser that logs an error on the sample
+    /// fails its step, and the held stream is the rest of the stream being learned, so it is held to the
+    /// same rule. The coverage gate alone let it through: in LF18M a Data Splitter logged an error for two
+    /// of a firewall log's thirty lines, which is 93% coverage, and both records were dropped while the
+    /// session was promoted.
+    ///
+    /// @param doc    The document.
+    /// @param served The result of running the held stream.
+    /// @return Why the held stream did not come through, or empty if it did.
+    static Optional<String> heldInputShortfall(final LearningFlowDoc doc, final ServedStream served) {
+        final Optional<String> shortfall = inputShortfall(doc, served);
+        if (shortfall.isPresent() || !served.input().counted() || served.input().errors() == 0) {
+            return shortfall;
+        }
+        return Optional.of("The parser logged " + served.input().errors() + " error(s) on the held stream, "
+                           + "and a record the parser logs an error for does not reach the translation. As on "
+                           + "the sample, the parser must read every record without one.");
     }
 
     /// @param doc   The document.

@@ -25,6 +25,7 @@ import stroom.explorer.shared.ExplorerNode;
 import stroom.explorer.shared.PermissionInheritance;
 import stroom.security.api.DocumentPermissionService;
 import stroom.security.api.SecurityContext;
+import stroom.security.api.exception.AuthenticationException;
 import stroom.security.shared.DocumentPermission;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.UserRef;
@@ -425,11 +426,12 @@ class ExplorerNodeServiceImpl implements ExplorerNodeService {
                                         final DocRef dest,
                                         final boolean setOwnerPerm,
                                         final boolean cascade) {
-        final UserRef userRef = securityContext.getUserRef();
+        // STROOMWORKS-LOCAL: see getOwnerUserRef(), prefer upstream on merge.
+        final UserRef userRef = getOwnerUserRef();
         final boolean isFolder = NullSafe.test(source, DocRef::getType, DocumentTypes::isFolder);
 
         final Consumer<DocRef> docRefConsumer = destDocRef -> {
-            if (setOwnerPerm) {
+            if (setOwnerPerm && userRef != null) {
                 // We are making them the owner therefore, they won't hold owner, and thus we will get
                 // a perm exception as they need owner to change the perms. Hence, run as proc user.
                 securityContext.asProcessingUser(() ->
@@ -449,6 +451,35 @@ class ExplorerNodeServiceImpl implements ExplorerNodeService {
         }
 
         docRefConsumer.accept(dest);
+    }
+
+    // --------------------------------------------------------------------------------
+    // TODO STROOMWORKS-LOCAL WORKAROUND - PREFER UPSTREAM ON MERGE FROM master.
+    //  As for StoreImpl.getAuditUserRef(): no service user identity implements HasUserRef, so
+    //  SecurityContext.getUserRef() throws AuthenticationException inside asProcessingUser(...).
+    //  Here that threw before the destination's permissions were copied, and createNode() caught
+    //  and logged it, so a document the processing user created (e.g. one Learning Flow's worker
+    //  learned) got no permissions at all: no owner, and none inherited from its folder. The
+    //  processing user has no account to make the owner, so the owner is skipped and the rest of
+    //  the permissions are still added.
+    // --------------------------------------------------------------------------------
+
+    /// Gets the user to make the owner of a document being created, copied or moved.
+    ///
+    /// @return The current user, or null where the current identity is the processing user, which
+    ///         has no stroom user account to own the document.
+    private UserRef getOwnerUserRef() {
+        try {
+            return securityContext.getUserRef();
+        } catch (final AuthenticationException e) {
+            if (!securityContext.isProcessingUser()) {
+                // Any other identity that cannot be named is an authentication failure
+                throw e;
+            }
+            LOGGER.debug("No stroom user account for the processing user, so a document it creates has no "
+                         + "owner, only the permissions it inherits");
+            return null;
+        }
     }
 
     private void removeAllDocumentPermissions(final DocRef docRef) {

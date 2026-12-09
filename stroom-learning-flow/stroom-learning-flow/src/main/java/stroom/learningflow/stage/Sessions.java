@@ -24,6 +24,7 @@ import stroom.learningflow.learning.AskedWith;
 import stroom.learningflow.learning.Exchange;
 import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.RecordedAdvisor.AwaitingAnswer;
+import stroom.learningflow.learning.Settled;
 import stroom.learningflow.learning.StopReports;
 import stroom.learningflow.scoring.Judgement;
 import stroom.learningflow.scoring.Verdict;
@@ -445,6 +446,10 @@ public final class Sessions {
         /// on from.
         int highest;
         int base;
+        /// What the last walk of this run that learned a chain settled, for the next round over the same
+        /// sample to start from; null until one has. A run that resumes a session replays its walks in the
+        /// order they were first walked, so it settles the same before each round.
+        Settled settled;
 
         Recorder(final LearningFlowDoc doc,
                          final Advisor advisor,

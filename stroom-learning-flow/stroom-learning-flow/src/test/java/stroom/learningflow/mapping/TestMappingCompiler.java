@@ -324,6 +324,80 @@ class TestMappingCompiler {
     }
 
     @Test
+    void aFieldChosenByTheAttributeThatNamesItIsReadByThatName() {
+        assertThat(MappingCompiler.readPaths("normalize-space(EventData/Data[@Name='IpPort'])"))
+                .containsExactly("EventData.IpPort");
+        assertThat(MappingCompiler.readPaths("string(item[@key = \"ip\"])")).containsExactly("ip");
+        // A path that reads only some of the fields it names reads none of them, so none is lost
+        assertThat(MappingCompiler.readPaths("string(EventData/Data[1])")).isEmpty();
+        assertThat(MappingCompiler.readPaths("string(Group[@Name='g']/Item)")).isEmpty();
+    }
+
+    @Test
+    void remainingListsAWindowsRecordsUnreadDataByTheNamesTheirAttributesGiveThem() {
+        // LF18M: "EventData/Data[@Name='TargetUserName']" was read as "EventData.Data", which left out every
+        // Data element, and each Data's Name was listed instead, as "EventData.Data.Name=TargetUserName"
+        final String output = run(compileWindows(), windows("4624", "10.0.1.20"));
+
+        // The provider's Name names an element holding no text, so it is a field of its own
+        assertThat(output)
+                .contains("<Description>EventData.SubjectUserName=WS01$ EventData.LogonType=2 "
+                          + "System.Provider.Name=Microsoft-Windows-Security-Auditing</Description>")
+                .doesNotContain("Data.Name");
+    }
+
+    @Test
+    void remainingListsWhatTheEventOfTheRecordsKindDoesNotWrite() {
+        // LF18M: a field read by a value counted as read in every kind, though the logoff's event never wrote
+        // it, so a logoff's client address was lost
+        final String output = run(compileWindows(), windows("4634", "10.0.1.20"));
+
+        assertThat(output).contains("<Description>EventData.SubjectUserName=WS01$ EventData.IpAddress=10.0.1.20 "
+                                    + "EventData.LogonType=2 System.Provider.Name=Microsoft-Windows-Security-Auditing"
+                                    + "</Description>");
+    }
+
+    @Test
+    void remainingListsAFieldWhoseValueNoEventWrites() {
+        // LF18M: the audit log's process title was read by a value that no event wrote, and was lost
+        final String mapping = """
+                {
+                  "input": "records:2",
+                  "record": "record",
+                  "values": {
+                    "action": "upper-case(normalize-space(data[@name='action']/@value))",
+                    "user": "normalize-space(data[@name='user']/@value)",
+                    "terminal": "normalize-space(data[@name='terminal']/@value)",
+                    "reason": "normalize-space(data[@name='reason']/@value)"
+                  },
+                  "time": { "from": "data[@name='time']/@value" },
+                  "output": {
+                    "EventSource/System/Name": "'Mainframe'",
+                    "EventSource/System/Environment": "'Test'",
+                    "EventSource/Generator": "'Fixed width security log'",
+                    "EventSource/Device/HostName": "'mainframe'",
+                    "EventSource/User/Id": "$user",
+                    "EventDetail/TypeId": "$action",
+                    "EventDetail/Description": { "remaining": "*" }
+                  },
+                  "kinds": [
+                    { "name": "logon", "when": "$action = 'LOGON'", "output": {
+                        "EventSource/Client/HostName": "$terminal",
+                        "EventDetail/Authenticate/Action": "'Logon'", "EventDetail/Authenticate/User/Id": "$user" } },
+                    { "name": "logoff", "when": "$action = 'LOGOFF'", "output": {
+                        "EventDetail/Authenticate/Action": "'Logoff'", "EventDetail/Authenticate/User/Id": "$user" } }
+                  ]
+                }
+                """;
+        final String stylesheet = compile(mapping);
+
+        assertThat(run(stylesheet, RECORDS.getFirst()))
+                .contains("<Description>result=GRANTED reason=PASSWORD OK</Description>");
+        assertThat(run(stylesheet, RECORDS.get(2)))
+                .contains("<Description>terminal=TSO01 result=GRANTED reason=NORMAL END</Description>");
+    }
+
+    @Test
     void anElementChosenByATableIsWrittenAsTheTableSays() {
         final String mapping = """
                 {
@@ -505,6 +579,48 @@ class TestMappingCompiler {
         return "<records xmlns=\"records:2\"><record>" + data("priority", "38") + data("time", time)
                + data("host", host) + data("app", "sshd") + data("message", message)
                + "</record></records>";
+    }
+
+    /// A Windows security mapping whose logon writes the client's address and whose logoff does not.
+    private static String compileWindows() {
+        final String mapping = """
+                {
+                  "input": "xml",
+                  "record": "Event",
+                  "values": {
+                    "id": "normalize-space(System/EventID)",
+                    "target": "normalize-space(EventData/Data[@Name='TargetUserName'])",
+                    "ip": "normalize-space(EventData/Data[@Name='IpAddress'])"
+                  },
+                  "time": { "from": "System/TimeCreated/@SystemTime" },
+                  "output": {
+                    "EventSource/System/Name": "'Windows'",
+                    "EventSource/System/Environment": "'Test'",
+                    "EventSource/Generator": "'Security'",
+                    "EventSource/Device/HostName": "normalize-space(System/Computer)",
+                    "EventSource/User/Id": "$target",
+                    "EventDetail/TypeId": "$id",
+                    "EventDetail/Description": { "remaining": "*" }
+                  },
+                  "kinds": [
+                    { "name": "logon", "when": "$id = '4624'", "output": {
+                        "EventSource/Client/IPAddress": "$ip",
+                        "EventDetail/Authenticate/Action": "'Logon'", "EventDetail/Authenticate/User/Id": "$target" } },
+                    { "name": "logoff", "when": "$id = '4634'", "output": {
+                        "EventDetail/Authenticate/Action": "'Logoff'", "EventDetail/Authenticate/User/Id": "$target" } }
+                  ]
+                }
+                """;
+        return compile(mapping, List.of(windows("4624", "10.0.1.20"), windows("4634", "10.0.1.20")));
+    }
+
+    private static String windows(final String id, final String ip) {
+        return "<Events><Event><System><Provider Name=\"Microsoft-Windows-Security-Auditing\"/>"
+               + "<EventID>" + id + "</EventID><TimeCreated SystemTime=\"2026-09-21T09:15:00.123Z\"/>"
+               + "<Computer>WS01.corp.example.org</Computer></System><EventData>"
+               + "<Data Name=\"SubjectUserName\">WS01$</Data><Data Name=\"TargetUserName\">alice</Data>"
+               + "<Data Name=\"IpAddress\">" + ip + "</Data><Data Name=\"LogonType\">2</Data>"
+               + "</EventData></Event></Events>";
     }
 
     private static String netfilter(final String rule) {

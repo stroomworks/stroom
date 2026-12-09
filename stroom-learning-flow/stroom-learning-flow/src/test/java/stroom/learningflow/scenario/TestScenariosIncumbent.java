@@ -30,7 +30,7 @@ import stroom.learningflow.shared.XPathAssertion;
 import stroom.learningflow.shared.YieldBasis;
 import stroom.learningflow.shared.YieldParameters;
 import stroom.learningflow.stage.Decision.Bound;
-import stroom.learningflow.stage.Decision.Kept;
+import stroom.learningflow.stage.Decision.Parked;
 import stroom.learningflow.stage.Decision.Promoted;
 import stroom.learningflow.stage.Decision.Rebound;
 import stroom.learningflow.stage.Input;
@@ -116,6 +116,29 @@ class TestScenariosIncumbent {
                 .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(xslt));
     }
 
+    /// Adds to a relearning's script its second round, in which the candidate is shown what it fell short on
+    /// and the model answers with the same transform. Each question costs a token, so under [#budgeted] the
+    /// walk runs out at the question after it and the session parks with no candidate.
+    ///
+    /// @param script    The relearning's script, up to its first transform.
+    /// @param xslt      The transform the model answers with again.
+    /// @param shortfall What the second round's feedback says the candidate fell short on.
+    /// @return The script.
+    private static Script askedAgain(final Script script, final String xslt, final String shortfall) {
+        return script.charging(1L)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("Relearning, round 2")
+                        .withFeedbackMentioning(shortfall))
+                .reply(Scenarios.fenced(xslt));
+    }
+
+    /// Gives a document a budget of five tokens, enough for the questions [#askedAgain] answers and no more.
+    private static LearningFlowDoc budgeted(final Scenarios scenarios, final LearningFlowDoc doc) {
+        final LearningFlowDoc budgeted = doc.copy().tokenBudget(5L).build();
+        scenarios.documents.put(budgeted);
+        return budgeted;
+    }
+
     /// Builds a transform that names the user, at the source and on the logon, only for records matching the
     /// predicate. Tests use it to make a transform that is right on the records it was shown and wrong on
     /// others.
@@ -171,20 +194,19 @@ class TestScenariosIncumbent {
         // It is not compared with v1's score. Instead, over all seven records it is held to the bar it would
         // be served to, and user6's record falls short of it.
         final String v2 = userOnlyWhen(V1, "not(data[@name='who']/@value = 'user6')");
-        final Script relearn = learning(scenarios, v2);
-        final StageRun run = scenarios.process(relearn, marked.doc(), stream(3, CsvLines.lines(7, "user",
-                0))).learned();
+        // It is shown user6's record and asked again, answers with v2 once more, and the budget runs out. The
+        // session parks for a person, and v1 goes on serving.
+        final Script relearn = askedAgain(learning(scenarios, v2), v2,
+                "failed the gates that judge records on 1 record of the stream");
+        final StageRun run = scenarios.process(relearn, budgeted(scenarios, marked.doc()), stream(3,
+                CsvLines.lines(7, "user", 0))).learned();
         relearn.verifyExhausted();
 
-        assertThat(run.decision()).isInstanceOf(Kept.class);
-        final Kept kept = (Kept) run.decision();
-        assertThat(kept.incumbent()).isEqualTo(v1);
-        assertThat(kept.reason()).isEqualTo("Candidate failed the gates that judge records on 1 record of the stream");
+        assertThat(run.decision()).isInstanceOf(Parked.class);
+        assertThat(((Parked) run.decision()).reason()).startsWith("Ran out of tokens");
         assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).containsExactly(v1);
         assertThat(scenarios.stores.pipelines.list()).describedAs("v2's documents were not written").hasSize(1);
         assertThat(scenarios.stores.xslts.list()).hasSize(1);
-        assertThat(run.transcript()).describedAs("chain, split, target, parser, transform").hasSize(5);
-        assertThat(run.produced().fragment()).describedAs("the incumbent served").isEqualTo(v1.getPipeline());
     }
 
     @Test
@@ -198,13 +220,16 @@ class TestScenariosIncumbent {
         assertThat(scenarios.regressionSet.accepted(v1.getUuid())).hasSize(6);
 
         final String v2 = userOnlyWhen(XSLT, "starts-with(data[@name='who']/@value, 'staff')");
-        final Script relearn = learning(scenarios, v2);
-        final StageRun run = scenarios.process(relearn, marked.doc(), stream(3, CsvLines.lines(7, "staff",
-                0))).learned();
+        // It is shown the records v1 was accepted on and asked again, answers with v2 once more, and the
+        // budget runs out. The session parks for a person, and v1 goes on serving.
+        final Script relearn = askedAgain(learning(scenarios, v2), v2,
+                "the translation it replaces was accepted on");
+        final StageRun run = scenarios.process(relearn, budgeted(scenarios, marked.doc()), stream(3,
+                CsvLines.lines(7, "staff", 0))).learned();
         relearn.verifyExhausted();
 
-        assertThat(run.decision()).isInstanceOf(Kept.class);
-        assertThat(((Kept) run.decision()).reason()).contains("falls short of the bar on a record it was accepted on");
+        assertThat(run.decision()).isInstanceOf(Parked.class);
+        assertThat(((Parked) run.decision()).reason()).startsWith("Ran out of tokens");
         assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).containsExactly(v1);
         assertThat(scenarios.stores.xslts.list()).hasSize(1);
     }

@@ -294,6 +294,85 @@ class TestConversation {
     }
 
     @Test
+    void aLaterRoundStartedFromWhatWasSettledIsAskedOnlyForTheTransform() {
+        final Learned first = (Learned) conversation(new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT))).run(policy(), SAMPLE);
+        final List<StoredError> opening = List.of(new StoredError(Severity.ERROR, null, new ElementId("Stage"),
+                "Learning, round 2: records the sample did not hold"));
+        final CannedAdvisor model = new CannedAdvisor(CannedAdvisor.fenced(XSLT));
+
+        final Outcome outcome = conversation(model).startingFrom(first.settled()).run(policy(), SAMPLE, opening);
+
+        // The chain and the parser are kept: the first question is the transform's, shown the parser's real
+        // output, the stylesheet it is to improve on and the round's evidence, with no earlier turns
+        assertThat(model.questions()).singleElement().isInstanceOfSatisfying(Configuration.class, transform -> {
+            assertThat(transform.elementType()).isEqualTo("XSLTFilter");
+            assertThat(transform.input()).isEqualTo(CSV.expectedRecords());
+            assertThat(transform.previousConfiguration()).isEqualTo(XSLT);
+            assertThat(transform.feedback()).isEqualTo(opening);
+        });
+        assertThat(model.transcriptAt(0)).isEmpty();
+        final Learned learned = (Learned) outcome;
+        assertThat(learned.chain()).extracting(LearnedStep::configuration)
+                .containsExactly(CSV.configuration(), XSLT);
+        assertThat(learned.output()).isEqualTo(EXPECTED_EVENTS);
+        assertThat(learned.transcript()).hasSize(1);
+        assertThat(learned.settled().transformAt()).isEqualTo(first.settled().transformAt());
+    }
+
+    @Test
+    void aLaterRoundReopeningTheParserAsksItAgainShownWhatItHad() {
+        final Learned first = (Learned) conversation(new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT))).run(policy(), SAMPLE);
+        final CannedAdvisor model = new CannedAdvisor(
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT));
+
+        final Outcome outcome = conversation(model).startingFrom(first.settled().reopeningTheParser())
+                .run(policy(), SAMPLE);
+
+        assertThat(outcome).isInstanceOf(Learned.class);
+        assertThat(model.questions()).extracting(question -> ((Configuration) question).elementType())
+                .containsExactly("DSParser", "XSLTFilter");
+        assertThat(((Configuration) model.questions().getFirst()).previousConfiguration())
+                .isEqualTo(CSV.configuration());
+    }
+
+    @Test
+    void aLaterRoundStartedAtTheTransformFollowsTheFlowsRuleBackToTheParser() {
+        // The transform's rule sends a refused stylesheet back to the parser, as target-first's does when the
+        // parser's records lack what the transform needs. A round started at the transform still follows it
+        final LearningFlowDoc doc = policy().copy().flow(FlowExamples.flow(FlowExample.DIRECT).withSteps(List.of(
+                FlowStep.builder(QuestionKind.CHAIN).build(),
+                FlowStep.builder(QuestionKind.CONFIGURE).role(ConfigureRole.PARSER).build(),
+                FlowStep.builder(QuestionKind.CONFIGURE)
+                        .role(ConfigureRole.TRANSFORM)
+                        .goTo(StepOutcome.COMPILE_FAILED, "parser")
+                        .build()))).build();
+        final Learned first = (Learned) conversation(new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT))).run(doc, SAMPLE);
+        final CannedAdvisor model = new CannedAdvisor(
+                CannedAdvisor.fenced("<not a stylesheet"),
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(XSLT));
+
+        final Outcome outcome = conversation(model).startingFrom(first.settled()).run(doc, SAMPLE);
+
+        assertThat(outcome).isInstanceOf(Learned.class);
+        assertThat(model.questions()).extracting(question -> ((Configuration) question).elementType())
+                .containsExactly("XSLTFilter", "DSParser", "XSLTFilter");
+        assertThat(((Configuration) model.questions().get(1)).previousConfiguration())
+                .describedAs("the parser is shown what it had")
+                .isEqualTo(CSV.configuration());
+    }
+
+    @Test
     void feedbackGoesToTheStepThatFailedAndTheChainIsNotReAsked() {
         final CannedAdvisor model = new CannedAdvisor(
                 "DSParser, XSLTFilter",

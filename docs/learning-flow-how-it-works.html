@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Learning Flow works</title>
+<meta name="claude:search" content="A technical explainer of Stroom's Learning Flow and Smart Pipelines: how a stream is served or deferred, how a learning session asks a model for a parser and transform and judges each answer, how a draft is promoted, and where every piece of data is stored. Set in a clean documentation style with IBM Plex type, hairline rules and an orange accent. Diagrams of the stream route, the learning rounds and the storage map, with reference tables of tables, documents and limits, the questions the model is asked at each step word for word, and hover explanations of its terms.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* VOICE work: a technical reference for the team, calm and exact, in the stroomworks.com house style
+   IDEA a page of the stroomworks.com documentation: hairline-ruled sections, orange used sparingly for what matters
+   PICTURE the route a stream takes through the Smart Pipeline element, drawn as one loop with the model outside it
+   COLOUR the site's tokens: white or near-black ground, ink #14161a, muted slate text, hairlines, orange accent #bb4b00 (#ff6f00 at night)
+   TYPE IBM Plex Sans throughout, semibold headings with tight tracking; IBM Plex Mono for code and labels
+   LAYOUT title across the top, the loop full width beneath it, then hairline-topped sections, alternate ones on the surface tone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0b0d);--sunken:light-dark(#f4f6f8,#07080a);--panel:light-dark(#f8f9fb,#101318);--ink:light-dark(#14161a,#e9ecf1);--soft:light-dark(#576070,#9aa3b2);--rule:light-dark(#dee2e9,#242832);--rule2:light-dark(#c6ccd6,#363c48);--accent:light-dark(#bb4b00,#ff6f00);--accent-fg:light-dark(#ffffff,#0a0b0d);--tint:light-dark(#fff1e6,#1e1408);--grid:light-dark(#14161a0e,#e9ecf10d);--shadow:0 1px 2px #10141e0a,0 8px 24px -12px #10141e1f}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(40px,6vw,88px);padding-inline:max(5vw,20px);border-top:1px solid var(--rule)}
+.wrap{max-width:1200px;margin:0 auto}
+h1,h2,h3{font-weight:600;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.5rem,5.4vw,3.75rem);line-height:1.04;letter-spacing:-.035em;max-width:22ch}
+h2{font-size:clamp(1.875rem,3.2vw,2.25rem);line-height:1.15;letter-spacing:-.02em;margin-bottom:16px;max-width:34ch}
+h3{font-size:1.1875rem;line-height:1.3;letter-spacing:-.01em;margin:26px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+.lede{font-size:1.125rem;line-height:1.65;color:var(--soft);max-width:68ch;margin-top:20px;border-left:2px solid var(--accent);padding-left:16px}
+.meta{color:var(--soft);font-size:.8125rem;font-weight:500;line-height:1.4;margin-top:12px}
+.top{border-top:0;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:48px 48px;background-position:-1px -1px}
+nav{position:relative;z-index:2;border-top:1px solid var(--rule);background:var(--bg)}
+nav .scroll{display:flex;gap:2px;padding:8px max(5vw,20px)}
+nav a{flex:none;color:var(--soft);text-decoration:none;font-size:.875rem;padding:8px 12px;border-radius:6px;transition:color .15s}
+nav a:hover,nav a:focus-visible{color:var(--ink);background:var(--panel);outline:none}
+@media(min-width:900px){nav{position:sticky;top:0;border-bottom:1px solid var(--rule)}}
+.scroll{overflow-x:auto}
+figure{margin:22px 0 0}
+figcaption{color:var(--soft);font-size:.875rem;margin-top:10px;max-width:80ch}
+.dia{min-width:780px;width:100%;height:auto;display:block;color:var(--ink)}
+.dia text{font:13px "IBM Plex Sans",system-ui,sans-serif;fill:currentColor;pointer-events:none}
+.term{border-bottom:1.5px dotted var(--accent);cursor:help}
+.term:focus-visible,.dia [data-tip]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dia [data-tip]{cursor:help}
+.dia [data-tip]:hover{stroke:var(--accent);stroke-width:2}
+.tip{position:fixed;z-index:20;display:none;max-width:min(340px,calc(100vw - 16px));background:var(--bg);color:var(--ink);border:1px solid var(--rule2);font:400 14px/1.5 "IBM Plex Sans",system-ui,sans-serif;padding:10px 12px;border-radius:3px;box-shadow:var(--shadow);pointer-events:none}
+.dia .t{font-weight:600;font-size:14px}
+.dia .s{fill:var(--soft);font-size:12px}
+.dia .lab{font:12px "IBM Plex Mono",ui-monospace,monospace;fill:var(--soft);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.alt .dia .lab{stroke:var(--panel)}
+.dia .bx{fill:var(--bg);stroke:var(--rule2);stroke-width:1.2}
+.dia .key{fill:var(--tint);stroke:var(--accent);stroke-width:1.6}
+.dia .out{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:5 4}
+.dia .zone{fill:var(--bg);stroke:var(--rule2)}
+.dia .ln{fill:none;stroke:var(--soft);stroke-width:1.3}
+.dia .rt{fill:none;stroke:var(--accent);stroke-width:2.2}
+.dia .ds{fill:none;stroke:var(--soft);stroke-width:1.4;stroke-dasharray:6 4}
+.dia .ah{fill:var(--soft)}
+.dia .aht{fill:var(--accent)}
+.dia .ahs{fill:var(--soft)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,48px)}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%;font-size:.9375rem}
+th{text-align:left;font-weight:600;border-bottom:1px solid var(--rule2);padding:.6em 1em .6em 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:.6em 1em .6em 0;vertical-align:top}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font:.8125rem "IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);border:1px solid var(--rule);padding:.05em .35em;border-radius:4px;overflow-wrap:anywhere}
+.alt code{background:var(--bg)}
+.alt{background:var(--panel)}
+ol.steps{padding-left:22px;max-width:76ch}
+ol.steps li{margin-bottom:10px}
+ol.steps li::marker{color:var(--accent);font-weight:600}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:12px;margin-top:24px}
+.figs div{padding:14px 16px;border:1px solid var(--rule);border-radius:3px;background:var(--bg);box-shadow:var(--shadow)}
+.figs b{display:block;font-weight:600;font-size:clamp(1.75rem,3vw,2.125rem);line-height:1.1;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
+.figs b::before{content:"";display:inline-block;width:10px;height:10px;background:var(--accent);margin-right:10px;vertical-align:.32em}
+.figs span{font-size:.875rem;color:var(--soft)}
+.chip{display:inline-block;font:500 .75rem/1.25 "IBM Plex Mono",ui-monospace,monospace;padding:2px 6px;border-radius:2px;border:1px solid transparent;white-space:nowrap}
+.chip.gate{background:var(--accent);color:var(--accent-fg)}
+.chip.advice{border-color:var(--accent);color:var(--accent);background:var(--tint)}
+.chip.off{color:var(--soft);border-color:var(--rule);background:var(--sunken)}
+.bar{font:.8125rem "IBM Plex Mono",ui-monospace,monospace;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+td.st{white-space:nowrap}
+@media(max-width:600px){td.st{white-space:normal}}
+.stages{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;max-width:80ch}
+.stage{border:1px solid var(--rule);border-radius:3px;background:var(--bg);padding:14px 16px;display:flex;flex-direction:column}
+.stage.key{border-color:var(--accent);box-shadow:var(--shadow)}
+.stage h3{margin:0 0 4px;font-size:1rem}
+.stage .cap{color:var(--soft);font-size:.875rem;margin:0 0 10px}
+pre.prompt{font:12.5px/1.55 "IBM Plex Mono",ui-monospace,monospace;background:var(--sunken);border:1px solid var(--rule);border-radius:4px;padding:12px 14px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:34em;overflow:auto}
+details.ask{border-top:1px solid var(--rule)}
+details.ask:last-of-type{border-bottom:1px solid var(--rule)}
+details.ask summary{cursor:pointer;display:flex;justify-content:space-between;gap:12px;padding:12px 0;font-weight:600;min-height:44px;align-items:center}
+details.ask summary:hover{color:var(--accent)}
+details.ask summary .sz{font:500 .8125rem "IBM Plex Mono",ui-monospace,monospace;color:var(--soft);white-space:nowrap}
+details.ask[open] summary{color:var(--accent)}
+details.ask pre{margin-bottom:14px}
+.note{border-left:2px solid var(--accent);padding:2px 0 2px 16px;margin:18px 0;max-width:76ch}
+footer{color:var(--soft);font-size:.875rem;background:var(--sunken)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+<div class="wrap">
+<h1>How Learning Flow learns a translation, and where it keeps what it learns</h1>
+<p class="lede">A <span class="term" tabindex="0" data-tip="A pipeline element that takes the place of a hand-written parser and XSLT. It names a Learning Flow document in its properties, and serves each stream through what it has learned.">Smart Pipeline element</span> serves each stream through a small learned pipeline, its <span class="term" tabindex="0" data-tip="The small pipeline a learner serves through: a parser and a transform, starting at the Source element, with no writer. It is stored as ordinary Pipeline, Text Converter and XSLT documents."><em>fragment</em></span>. When it has none, it <span class="term" tabindex="0" data-tip="Puts the stream&#x27;s processor task aside with the DEFERRED status, rather than processing or failing it. It is tried again after a delay, or as soon as a promotion wakes it.">defers the stream</span> and <span class="term" tabindex="0" data-tip="The Learning Flow Deferred Learning job. It runs on every node and carries on the sessions waiting for the model, outside any processing task, so no task waits on a model.">a background worker</span> asks a model for a parser and a transform, judging every answer before anything serves. <span class="term" tabindex="0" data-tip="What Learning Flow must remember while it runs: which fragment serves each learner, the sessions and their questions, the streams waiting, the spend. Not the learned content itself.">Runtime state</span> is in eleven MySQL tables. What is learned is ordinary Stroom documents. <span class="term" tabindex="0" data-tip="The regression corpus: records an earlier translation was accepted on, kept with the output it was accepted with. A later candidate must do no worse on them.">Records kept for regression testing</span> are streams on the source feed.</p>
+<p class="meta">Terms with a dotted underline, and the boxes in the diagrams, explain themselves when you hover over, tap or tab to them.</p>
+<p class="meta">Branch <code>ai_translations_server_mapping_language</code> as of 9 December 2026, including the uncommitted relearning work. Names are the code's after the 23 November rename.</p>
+</div>
+</header>
+
+<nav aria-label="Sections"><div class="scroll">
+<a href="#route">The route</a><a href="#parts">The parts</a><a href="#session">A learning session</a><a href="#seen">What the model sees</a><a href="#judging">Judging</a><a href="#promotion">Promotion and relearning</a><a href="#storage">Where data is stored</a><a href="#tables">The tables</a><a href="#limits">Limits</a>
+</div></nav>
+
+<section class="band" id="route">
+<div class="wrap">
+<h2>Every stream either serves or waits for learning</h2>
+<p>The element makes one decision per stream: serve it with the learner's <span class="term" tabindex="0" data-tip="The record of which fragment serves a learner, and of any draft awaiting review. Stored in learning_flow_binding.">binding</span>, defer it while a <span class="term" tabindex="0" data-tip="One learning attempt: the conversation with the model for one learner, from the first question to a draft or a stop. A learning_flow_attempt row, with a learning_flow_turn row for each question.">session</span> learns, or fail it because the learner has been <span class="term" tabindex="0" data-tip="A learner that has stopped trying to learn, because its flow or a person said so. Its streams are errored until someone resets it.">given up</span>. A <span class="term" tabindex="0" data-tip="The unit that learns. Two pipelines that use the same Learning Flow document are two learners, each with its own binding, sessions and corpus."><em>learner</em></span> is one Smart Pipeline element in one pipeline, keyed by the pipeline's UUID and the element's id.</p>
+<div class="scroll"><figure>
+<svg class="dia" viewBox="0 0 1000 400" role="img" aria-label="A stream reaches the Smart Pipeline element. If the learner is bound it is served through the fragment and gated record by record. If not, the task is deferred, the deferred worker asks the model, each candidate is judged, and a promoted draft wakes the waiting task.">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah" d="M0,0L10,5L0,10z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="aht" d="M0,0L10,5L0,10z"/></marker>
+<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ahs" d="M0,0L10,5L0,10z"/></marker>
+</defs>
+<rect class="bx" x="20" y="40" width="170" height="64" rx="3" tabindex="0" data-tip="A stream reaches the pipeline as a processor task: one stream for one pipeline, claimed by a node."/><text class="t" x="105" y="68" text-anchor="middle">Stream arrives</text><text class="s" x="105" y="88" text-anchor="middle">a processor task</text>
+<rect class="bx" x="230" y="40" width="190" height="64" rx="3" tabindex="0" data-tip="Supervision hands the stream to a Stage, which decides: serve, defer, or error because the learner has been given up."/><text class="t" x="325" y="68" text-anchor="middle">Smart Pipeline element</text><text class="s" x="325" y="88" text-anchor="middle">Supervision → Stage</text>
+<path class="bx" d="M500,32 L552,72 L500,112 L448,72 Z"/><text class="t" x="500" y="77" text-anchor="middle">Bound?</text>
+<rect class="key" x="600" y="40" width="190" height="64" rx="3" tabindex="0" data-tip="The bound fragment runs as a pipeline. RecordGate judges each output record against the bar as it is made, and passes only those that clear it."/><text class="t" x="695" y="68" text-anchor="middle">Serve the stream</text><text class="s" x="695" y="88" text-anchor="middle">fragment + RecordGate</text>
+<rect class="bx" x="830" y="40" width="150" height="64" rx="3"/><text class="t" x="905" y="68" text-anchor="middle">Events out</text><text class="s" x="905" y="88" text-anchor="middle">to the next element</text>
+<path class="rt" d="M190,72H228" marker-end="url(#a2)"/><path class="rt" d="M420,72H446" marker-end="url(#a2)"/><path class="rt" d="M552,72H598" marker-end="url(#a2)"/><path class="rt" d="M790,72H828" marker-end="url(#a2)"/>
+<text class="lab" x="575" y="62" text-anchor="middle">yes</text>
+<rect class="bx" x="410" y="190" width="180" height="64" rx="3" tabindex="0" data-tip="The task goes to DEFERRED and a session row is opened, waiting at its first question. No model is asked inside the processing task."/><text class="t" x="500" y="218" text-anchor="middle">Defer the task</text><text class="s" x="500" y="238" text-anchor="middle">open a session, no model call</text>
+<path class="ln" d="M500,112V188" marker-end="url(#a1)"/><text class="lab" x="510" y="150">no</text>
+<rect class="bx" x="630" y="190" width="170" height="64" rx="3" tabindex="0" data-tip="The Deferred Learning job. Any node&#x27;s worker can take a waiting session by taking its learner&#x27;s claim, then advances it one step per pass."/><text class="t" x="715" y="218" text-anchor="middle">Deferred worker</text><text class="s" x="715" y="238" text-anchor="middle">scheduled job, 4 at once</text>
+<path class="ln" d="M590,222H628" marker-end="url(#a1)"/>
+<rect class="out" x="845" y="190" width="135" height="64" rx="3" tabindex="0" data-tip="The model named by the Learning Flow document&#x27;s AI model, called through langchain4j. It receives the unredacted sample, the feed and type, and the transcript."/><text class="t" x="912" y="218" text-anchor="middle">Model provider</text><text class="s" x="912" y="238" text-anchor="middle">outside Stroom</text>
+<path class="ln" d="M800,210H843" marker-end="url(#a1)"/><path class="ln" d="M845,236H802" marker-end="url(#a1)"/>
+<text class="lab" x="822" y="203" text-anchor="middle">asks</text><text class="lab" x="822" y="252" text-anchor="middle">answers</text>
+<rect class="bx" x="630" y="310" width="170" height="64" rx="3" tabindex="0" data-tip="Each answer is run on real input with Stroom&#x27;s own Data Splitter and XSLT, and scored by every check the document has switched on."/><text class="t" x="715" y="338" text-anchor="middle">Judge the candidate</text><text class="s" x="715" y="358" text-anchor="middle">run it, apply the checks</text>
+<path class="ln" d="M715,254V308" marker-end="url(#a1)"/><text class="lab" x="725" y="285">each answer</text>
+<rect class="key" x="410" y="310" width="180" height="64" rx="3" tabindex="0" data-tip="FragmentWriter writes new documents for the draft. Promotion copies it into the serving fragment, writes a snapshot and corpus entries, and updates the binding."/><text class="t" x="500" y="338" text-anchor="middle">Draft, then promote</text><text class="s" x="500" y="358" text-anchor="middle">at once, or on approval</text>
+<path class="ln" d="M630,342H592" marker-end="url(#a1)"/><text class="lab" x="611" y="334" text-anchor="middle">passes</text>
+<path class="rt" d="M410,342H105V106" marker-end="url(#a2)"/><text class="lab" x="250" y="334" text-anchor="middle">promotion wakes the waiting tasks</text>
+<path class="ds" d="M695,104V150H560V188" marker-end="url(#a3)"/><text class="lab" x="705" y="140">a record falls short: relearn</text>
+</svg>
+<figcaption>The teal route is the everyday path and the way back to it. Serving needs no model: the model is asked only while a learner has nothing that serves, or after a served record falls short of the bar. A given-up learner's streams are errored and not shown here.</figcaption>
+</figure></div>
+<ol class="steps" style="margin-top:22px">
+<li><b>Serving.</b> <code>Judging</code> runs the bound fragment as a pipeline through <code>PipelineFragmentRunner</code>. <code>RecordGate</code> judges each output record as it is made and lets it through only if it clears <span class="term" tabindex="0" data-tip="The minimum each output record must meet while serving, built from the document&#x27;s gate checks. A record below it stops the run and marks the learner to relearn.">the bar</span>, so a run whose first record falls short sends nothing.</li>
+<li><b>Deferring.</b> With no binding, the element throws <code>DeferTaskException</code>. The <span class="term" tabindex="0" data-tip="Stroom&#x27;s unit of pipeline work: one stream to be run through one pipeline, created by a processor filter and claimed by a node.">processor task</span> goes to the <code>DEFERRED</code> status and returns to <code>CREATED</code> after a delay, or sooner when woken. A session row is opened and left waiting at its first question. The processing task never waits on the model.</li>
+<li><b>Learning.</b> The <code>DeferredWorker</code> job, on any node, takes the learner's <span class="term" tabindex="0" data-tip="An open session is its learner&#x27;s claim, so only one session learns for a learner at a time. The lease is how long a node holds the claim without renewing it; if the node dies, another node takes over when it expires.">claim with a lease</span> and advances each waiting session one step per pass. It runs several sessions at once (<code>deferredLearningConcurrency</code>, default 4) and waits out a provider's rate limit without counting it against the session's time budget.</li>
+<li><b>Promotion</b> makes the draft serve, writes a <span class="term" tabindex="0" data-tip="A frozen copy of the fragment&#x27;s code at one promotion, so a stream can be reprocessed exactly as it was first processed, and a hand edit to the fragment noticed.">snapshot</span> and corpus entries, and wakes the learner's deferred tasks. The waiting streams are then processed again, and served.</li>
+</ol>
+</div>
+</section>
+
+<section class="band alt" id="parts">
+<div class="wrap">
+<h2>Six modules, with the logic in one</h2>
+<p>The server logic is in <code>stroom-learning-flow</code>, its database code in <code>-impl-db</code>, and the rest in Stroom's existing shared, client and app modules. Four changes reach outside it: deferred processor tasks, running a pipeline without a stepping session (<code>InjectedCode</code>, <code>HeadlessCapture</code>), <span class="term" tabindex="0" data-tip="Stroom&#x27;s stepper, which runs a pipeline one record at a time and shows each element&#x27;s input and output.">stepping</span> into a fragment, and registration.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Package</th><th>What it does</th><th>Classes to start with</th></tr></thead>
+<tbody>
+<tr><td><code>element</code></td><td>The element in a real pipeline: supervision, the real XSLT and Data Splitter runners, the model client, jobs, Guice</td><td><code>Supervision</code>, <code>StageFactory</code>, <code>ModelAdvisor</code>, <code>StoredRegressionSet</code></td></tr>
+<tr><td><code>stage</code></td><td>The per-stream decision, sessions and rounds, promotion, corpus, spend, and the row interfaces the database implements</td><td><code>Stage</code>, <code>Learning</code>, <code>Judging</code>, <code>Promotion</code>, <code>DeferredWorker</code></td></tr>
+<tr><td><code>learning</code></td><td>The conversation with the model: questions, wording, templates, replies, target schema, why a run stopped</td><td><code>Conversation</code>, <code>QuestionText</code>, <code>Templates</code>, <code>Settled</code></td></tr>
+<tr><td><code>mapping</code></td><td>The mapping language: read, validate and compile a mapping into XSLT, and the target schema's paths and guidance</td><td><code>MappingReader</code>, <code>MappingValidator</code>, <code>MappingCompiler</code>, <code>EmbeddedMapping</code></td></tr>
+<tr><td><code>scoring</code></td><td>The checks, combined into a scorecard and a verdict</td><td><code>Scorecard</code>, <code>Verdict</code>, <code>CompletenessScorer</code></td></tr>
+<tr><td><code>fragment</code></td><td>Writing fragments as Stroom documents, running them, gating served records</td><td><code>FragmentWriter</code>, <code>PipelineFragmentRunner</code>, <code>RecordGate</code></td></tr>
+<tr><td><code>extraction</code>, <code>transformation</code></td><td>The parser end (<span class="term" tabindex="0" data-tip="Stroom&#x27;s parser for text: regular expressions and splits that turn lines into XML records. Its configuration is kept in a Text Converter document.">Data Splitter</span>, JSON, XML fragment) and the XSLT end, with the <span class="term" tabindex="0" data-tip="The functions a learned stylesheet may use. Anything else is refused when a candidate is judged and again at promotion, because on an automatic flow nobody reads the stylesheet before it runs.">allow-list</span> of what a learned stylesheet may call</td><td><code>DataSplitterStep</code>, <code>XsltStep</code>, <code>LearnedStylesheetCheck</code></td></tr>
+<tr><td><code>doc</code>, <code>quality</code>, <code>cache</code></td><td>The document store and REST resources, <span class="term" tabindex="0" data-tip="A Smart Pipeline&#x27;s Quality Assurance tab in the pipeline editor: daily volumes, and sample records beside what they became.">the QA tab</span>, and the caches the serving path reads</td><td><code>LearningFlowStoreImpl</code>, <code>SupervisorService</code>, <code>CachedLearnerBindings</code></td></tr>
+</tbody></table></div>
+</div>
+</section>
+
+<section class="band" id="session">
+<div class="wrap">
+<h2>A session walks the document's flow, round by round, until the whole stream clears the bar</h2>
+<p>The <span class="term" tabindex="0" data-tip="The document that says how a learner learns: which model to ask, the target schema, the flow of questions, the checks, budgets, the sample size, the transform language and whether drafts need review."><em>Learning Flow</em> document</span> is <span class="term" tabindex="0" data-tip="Each step asks one kind of question: Chain, Split, Target, Configure or Admit. Each outcome of a step (it passed, a check fell short, it ran out of tries) has a transition: to the next step, back to an earlier one, or to an exit.">a graph of typed question steps</span>, with a transition for each outcome. The <span class="term" tabindex="0" data-tip="Direct asks for the chain, then each element&#x27;s configuration. Target first settles the record boundary, asks what each kind of record should become, and holds every configuration to that. Escalating settles the split, asks for the configurations directly, and asks for a target only when the transform keeps falling short.">Direct, Target first and Escalating</span> built-in flows are JSON resources the Setup tab starts from. Each answer is run on real input and judged at once. A refused answer is <span class="term" tabindex="0" data-tip="The next question carries what fell short: which check failed, by how much, and on which records, so the model can correct its answer rather than start over.">asked again with feedback</span> on what fell short.</p>
+<div class="scroll"><figure>
+<svg class="dia" viewBox="0 0 1000 330" role="img" aria-label="A session cuts a sample, then asks for the chain, the split, the targets, the parser and the transform, each judged and asked again if refused. The candidate is then judged over the whole stream. If it falls short, another round starts at the transform, or at the parser if the parser fell short, up to ten rounds. If it clears the bar a draft is written.">
+<defs>
+<marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah" d="M0,0L10,5L0,10z"/></marker>
+<marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="aht" d="M0,0L10,5L0,10z"/></marker>
+<marker id="b3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ahs" d="M0,0L10,5L0,10z"/></marker>
+</defs>
+<rect class="bx" x="20" y="110" width="120" height="64" rx="3" tabindex="0" data-tip="A prefix of the stream, cut at whole records within the sample size limit (8,192 bytes by default). The rest is held out."/><text class="t" x="80" y="138" text-anchor="middle">Sample</text><text class="s" x="80" y="158" text-anchor="middle">≤ 8 KiB prefix</text>
+<rect class="bx" x="158" y="110" width="120" height="64" rx="3" tabindex="0" data-tip="Chain: which elements make up the pipeline, in order, e.g. Data Splitter then XSLT, checked against the elements the document allows."/><text class="t" x="218" y="138" text-anchor="middle">Chain</text><text class="s" x="218" y="158" text-anchor="middle">which elements</text>
+<rect class="bx" x="296" y="110" width="120" height="64" rx="3" tabindex="0" data-tip="Split: what one record is. For text, a parser configuration that cuts the sample into whole records; for XML or JSON, the element that holds one record."/><text class="t" x="356" y="138" text-anchor="middle">Split</text><text class="s" x="356" y="158" text-anchor="middle">what one record is</text>
+<rect class="bx" x="434" y="110" width="120" height="64" rx="3" tabindex="0" data-tip="Target: what one kind of record should become, as an example target event, or none. Validated against the schema at once."/><text class="t" x="494" y="138" text-anchor="middle">Target</text><text class="s" x="494" y="158" text-anchor="middle">what each becomes</text>
+<rect class="bx" x="572" y="110" width="120" height="64" rx="3" tabindex="0" data-tip="Configure the parser: the Data Splitter, JSON or XML configuration, run on the sample and checked for coverage, whole records, and keeping what the targets need."/><text class="t" x="632" y="138" text-anchor="middle">Parser</text><text class="s" x="632" y="158" text-anchor="middle">configure step</text>
+<rect class="key" x="710" y="110" width="120" height="64" rx="3" tabindex="0" data-tip="Configure the transform: an XSLT stylesheet, or a mapping that Stroom validates and compiles to XSLT. Judged by every check that applies."/><text class="t" x="770" y="138" text-anchor="middle">Transform</text><text class="s" x="770" y="158" text-anchor="middle">XSLT or mapping</text>
+<rect class="bx" x="848" y="110" width="132" height="64" rx="3" tabindex="0" data-tip="The candidate is run over the whole stream, held-out records included. A stream up to 64 KiB is judged in memory; a larger one gets a full pass."/><text class="t" x="914" y="138" text-anchor="middle">Whole stream</text><text class="s" x="914" y="158" text-anchor="middle">held-out records</text>
+<path class="ln" d="M140,142H156" marker-end="url(#b1)"/><path class="ln" d="M278,142H294" marker-end="url(#b1)"/><path class="ln" d="M416,142H432" marker-end="url(#b1)"/><path class="ln" d="M554,142H570" marker-end="url(#b1)"/><path class="ln" d="M692,142H708" marker-end="url(#b1)"/><path class="ln" d="M830,142H846" marker-end="url(#b1)"/>
+<path class="ln" d="M805,110C805,72 735,72 735,108" marker-end="url(#b1)"/><path class="ln" d="M667,110C667,72 597,72 597,108" marker-end="url(#b1)"/><path class="ln" d="M253,110C253,72 183,72 183,108" marker-end="url(#b1)"/>
+<text class="lab" x="494" y="58" text-anchor="middle">each step: refused → feedback, asked again</text>
+<path class="ds" d="M880,174V222H770V176" marker-end="url(#b3)"/><text class="lab" x="825" y="240" text-anchor="middle">falls short: next round</text>
+<path class="ds" d="M865,174V272H632V176" marker-end="url(#b3)"/><text class="lab" x="748" y="290" text-anchor="middle">parser fell short: round starts here</text>
+<path class="rt" d="M960,174V246" marker-end="url(#b2)"/>
+<rect class="key" x="900" y="250" width="80" height="44" rx="3" tabindex="0" data-tip="Written as new documents. Promoted at once under Automatic promotion; under Review it waits for a person."/><text class="t" x="940" y="277" text-anchor="middle">Draft</text>
+<text class="lab" x="20" y="222">up to 10 rounds; each shows the model</text><text class="lab" x="20" y="240">the records the last one failed</text>
+</svg>
+<figcaption>Which steps are asked, and in what order, is the document's flow. Split and Target are asked only where the flow names them. A later round keeps what the round before settled (<code>Settled</code>) and starts at the transform, or at the parser when input coverage, wholeness or records lost before judging fell short.</figcaption>
+</figure></div>
+
+<div class="two" style="margin-top:24px">
+<div>
+<h3>What the model sees</h3>
+<p>A prefix of the stream, cut at whole records within the document's sample size limit (8,192 bytes by default). The remaining records are <span class="term" tabindex="0" data-tip="Records after the sample, never shown to the model. A candidate is judged on them too, to catch a translation that only fits what it was shown."><em>held out</em></span>, so a candidate is also judged on records the model never saw. The model is shown the stream's feed and type and none of its other attributes.</p>
+<p><b>Samples are never redacted.</b> Point a feed at a model only where its data may be sent to that model. Each question carries the whole transcript so far, worded by <code>QuestionText</code> from the document's <span class="term" tabindex="0" data-tip="Prompt templates kept in the Learning Flow document: the wording of the system text and of each kind of question.">templates</span>, plus any <span class="term" tabindex="0" data-tip="Notes a person writes to a learner in the Smart Pipelines screen, such as which field holds the source host. Every later question carries them.">guidance</span> a person gave the learner.</p>
+</div>
+<div>
+<h3>XSLT or a mapping</h3>
+<p>The document's transform language is <code>XSLT</code> or <code>Mapping</code>. With a mapping, the model writes a small <span class="term" tabindex="0" data-tip="A description of which input field fills which path of the target event, with tables for codes. It cannot run code, guess at codes the sample did not show, or choose a time&#x27;s format.">declarative mapping</span>, which Stroom validates against the sample and the <span class="term" tabindex="0" data-tip="The XML Schema the events must conform to, such as event-logging 4.1.0. The Learning Flow document names an XML Schema document.">target schema</span> and compiles into XSLT. The model never decides a time's form, year or zone, and <span class="term" tabindex="0" data-tip="A code the sample did not show. The compiled stylesheet marks its record unexpected, so the stream is held and relearned with it, rather than the code being given a guessed meaning.">an unseen code</span> holds the stream instead of being guessed.</p>
+<p>The mapping is kept inside the stylesheet compiled from it, as an <code>lfm:mapping</code> element with a <span class="term" tabindex="0" data-tip="A hash of the rest of the stylesheet. If someone edits the stylesheet by hand, the digest no longer matches, so Stroom knows the mapping no longer describes what runs.">digest</span> of the rest. It needs no table of its own, and a hand edit to the stylesheet is detected.</p>
+</div>
+</div>
+<p class="note">When the flow runs out of candidates or budget it can send the session to an <span class="term" tabindex="0" data-tip="The flow&#x27;s fallback when a session runs out of candidates or budget with records still falling short. It is the only step that may write marked Unknowns, and it is reached only by a transition or a person.">exhaustion step</span>, <code>ADMIT</code>, which writes the records it cannot place as <span class="term" tabindex="0" data-tip="An EventDetail/Unknown element carrying a marker, so the record is kept and visibly untranslated rather than lost or guessed.">marked Unknowns</span>. Where the walk cannot finish, a worker session now <span class="term" tabindex="0" data-tip="Stops and waits for a person, keeping its claim. Someone can answer it, give it more budget, or send it to the exhaustion step."><em>parks</em></span> for a person instead of being abandoned, and its stream waits.</p>
+</div>
+</section>
+
+<section class="band alt" id="seen">
+<div class="wrap">
+<h2>The transform question is shown one parsed record at a time</h2>
+<p>The first questions are shown the raw sample. Once there is a parser, Stroom runs the transform once for each record, so the transform question is shown a single record as the parser broke it into named fields, in <span class="term" tabindex="0" data-tip="The XML a Data Splitter writes: a records element holding one record element per record, with a data element for each field giving its name and value."><code>records:2</code></span> XML. It is also shown one record of each other kind in the stream, so that its answer handles those too.</p>
+<figure>
+<div class="stages">
+<div class="stage"><h3>1. As it arrives</h3><p class="cap">The Chain, Split and Parser questions see lines like this</p><pre class="prompt">2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED</pre></div>
+<div class="stage"><h3>2. After the split</h3><p class="cap">The Target question sees the whole line; nothing is extracted yet</p><pre class="prompt">2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED</pre></div>
+<div class="stage key"><h3>3. After the parser</h3><p class="cap">The transform question sees one record like this</p><pre class="prompt">&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:14:02&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-04&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;BADGE_IN&quot;/&gt;
+      &lt;data name=&quot;user&quot; value=&quot;alice&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Server room&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;GRANTED&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;</pre></div>
+</div>
+<figcaption>One line of a made-up door-access log at each stage. Stroom's own Data Splitter produced stages 2 and 3.</figcaption>
+</figure>
+<div class="scroll" style="margin-top:24px"><table class="stack">
+<thead><tr><th>Question</th><th>What the model is shown</th><th>What it is asked for</th></tr></thead>
+<tbody><tr><td><b>System text</b></td><td>Sent at the start of every conversation</td><td>Nothing: it sets out the task. The Learning Flow document's instructions, and anything its checks require, are added to it.</td></tr><tr><td><b>Chain</b></td><td>The raw sample, and the elements it may use</td><td>The elements to use, in order.</td></tr><tr><td><b>Split</b></td><td>The raw sample</td><td>A parser configuration that only cuts the sample into whole records.</td></tr><tr><td><b>Target</b></td><td>One raw record of each kind, with one question per kind</td><td>The event that record should become, or "none" if it shouldn't become one.</td></tr><tr><td><b>Parser</b></td><td>The raw sample, the split configuration, and the event agreed for each kind</td><td>A parser configuration that cuts the same records and names every field the events need.</td></tr><tr><td><b>Transform, as XSLT</b></td><td><b>One parsed record</b>, plus one example of each other kind</td><td>A stylesheet that turns one record into one event.</td></tr><tr><td><b>Transform, as a mapping</b></td><td>The same records, plus the target schema paths a mapping may write</td><td>A mapping, which Stroom checks and compiles into a stylesheet.</td></tr><tr><td><b>Asked again</b></td><td>The same question, with its previous answer and the checks that fell short</td><td>A corrected answer. The list of checks includes advice as well as gates.</td></tr><tr><td><b>A later round</b></td><td>The same question, with the records from the whole stream that the answer failed on</td><td>An answer that also handles those records. Each is shown as the parser produced it, with the output it got.</td></tr></tbody></table></div>
+<p class="note">Each question is sent with the whole conversation so far: the system text, then every earlier question and answer. The prompts below show only the new question.</p>
+<h3>The questions in full</h3>
+<p>These were produced by Stroom's own question code (<code>QuestionText</code>), with the built-in templates and event-logging 4.1.0 as the target, from the four-line log above. The answers that later questions include (the split, the target event and the earlier mapping) and the round-2 failure were written by hand for this example.</p>
+<details class="ask"><summary><span>System text</span><span class="sz">0.5 KB</span></summary><pre class="prompt">You configure one stage of a Stroom data pipeline so that it turns the streams a feed sends into well-formed, meaningful events. You are asked a series of questions: which chain of elements fits a sample of the data, then the configuration document for each element in turn, each shown the real output of the elements before it. When a candidate falls short you are asked again with exactly what lost the marks; fix that. Answer each question in the form it asks for and nothing else.</pre></details><details class="ask"><summary><span>Chain</span><span class="sz">0.9 KB</span></summary><pre class="prompt">Which chain of elements turns this stream into events?
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The elements you may use:
+- DSParser: parses raw text into records:2 XML with a Stroom Data Splitter 3.0 configuration
+- XSLTFilter: transforms XML records into event-logging:3 events with an XSLT 2.0 stylesheet
+
+A sample of the stream:
+```xml
+2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED
+2026-12-08 09:15:40,RDR-04,BADGE_IN,bob,Server room,DENIED
+2026-12-08 09:31:12,RDR-01,DOOR_FORCED,,Loading bay,ALARM
+2026-12-08 09:40:05,RDR-04,BADGE_OUT,alice,Server room,OK
+```
+
+Raw text needs a parser first, to cut it into records; a stream that is already XML needs none, and the chain begins with the transform.
+
+Reply with the element names in order, joined by -&gt;, for example &quot;DSParser -&gt; XSLTFilter&quot; for text or &quot;XSLTFilter&quot; for XML, and nothing else.</pre></details><details class="ask"><summary><span>Split</span><span class="sz">1.8 KB</span></summary><pre class="prompt">Before anything is extracted, settle what one record is in this stream.
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+Write the TextConverter document for the DSParser element that cuts the input into records and emits each record whole, as one field named &quot;record&quot;, and extracts nothing else. Often one record is one line; where a record spans several lines, the boundary is what separates records, not lines. Every line must belong to some record.
+
+The root element is &lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;; the schemaLocation is mandatory. For records that are lines:
+
+```xml
+&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;
+  &lt;split delimiter=&quot;\n&quot;&gt;
+    &lt;group value=&quot;$1&quot;&gt;
+      &lt;regex pattern=&quot;^(.+)$&quot;&gt;
+        &lt;data name=&quot;record&quot; value=&quot;$1&quot;/&gt;
+      &lt;/regex&gt;
+    &lt;/group&gt;
+  &lt;/split&gt;
+&lt;/dataSplitter&gt;
+```
+
+For records of several lines, split on what separates records — a blank line, a line that begins a record — and capture the whole record as the one field. Where a field is quoted and may hold the delimiter, doubled quotes or line breaks, do not split on lines: match each record with one &lt;regex&gt; over the stream, in which &quot;(?:[^&quot;]|&quot;&quot;)*&quot; matches one quoted field. Do not use ignoreErrors.
+
+A sample of the stream:
+```xml
+2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED
+2026-12-08 09:15:40,RDR-04,BADGE_IN,bob,Server room,DENIED
+2026-12-08 09:31:12,RDR-01,DOOR_FORCED,,Loading bay,ALARM
+2026-12-08 09:40:05,RDR-04,BADGE_OUT,alice,Server room,OK
+```
+
+Reply with the TextConverter document as a single fenced XML code block and nothing else.</pre></details><details class="ask"><summary><span>Target</span><span class="sz">3.9 KB</span></summary><pre class="prompt">Record kind 1 of 2: what event should this record become?
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The stylesheet reads records:2 (use xpath-default-namespace=&quot;records:2&quot;) and writes event-logging:3 events: &lt;Events xmlns=&quot;event-logging:3&quot; xsi:schemaLocation=&quot;event-logging:3 file://event-logging-v4.1.0.xsd&quot; Version=&quot;4.1.0&quot;&gt; holding one &lt;Event&gt; per record. Every Event needs EventTime/TimeCreated, EventSource and EventDetail, in that order. EventSource needs System (Name, Environment), Generator and Device: the device the event&#x27;s generator runs on, the host that wrote the record, or where the record names no such host, the terminal or workstation it was recorded at. The device a user or program connected from is Client, never Device: its host name, IP address and port go there. Write no placeholder such as Unknown for a value the record does not hold, and put a place (a site, a building, a room) in Device/Location, not in a host name. EventSource should name the User where the input has one. EventDetail needs TypeId and then exactly one branch describing what happened, from this list and no other: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold their own typed elements — a Description is a child of the branch&#x27;s element, never the branch. Element order is enforced everywhere. Write every datetime as an ISO 8601 instant in UTC with milliseconds, e.g. 2026-11-11T09:18:19.000Z. Read every timestamp with stroom:format-date(value, pattern, $zone), declaring xmlns:stroom=&quot;stroom&quot; on the stylesheet and &lt;xsl:variable name=&quot;zone&quot; select=&quot;(stroom:meta(&#x27;ResolvedTimeZone&#x27;)[. != &#x27;&#x27;], &#x27;UTC&#x27;)[1]&quot;/&gt;: that is the zone the stream or its pipeline says its times are written in, and an offset written in the timestamp is used in its place. Write the pattern as the timestamp is written and pass the value as it is: never write a year or a zone as a literal, and never make a two-digit year four digits or a four-digit year two (yy reads 2000 to 2099). Whatever the timestamp leaves out, such as its year, is taken from the time this stream was received, so the same translation is right for a stream received next year. Every field the input carries should land in a typed element. Do not put fields into Data elements or use the Unknown branch: output that validates but says nothing scores as nothing. Every record must be accounted for: produce an Event for each one. Where a record is deliberately not an event - a header line, a column banner, a heartbeat, a comment - write &lt;Skipped xmlns=&quot;learningflow:skips&quot; reason=&quot;...&quot;/&gt; in its place, saying briefly why. A record whose action, result, outcome, event type or other code is one these records do not hold is not skipped: write &lt;Unexpected xmlns=&quot;learningflow:skips&quot; reason=&quot;...&quot;/&gt; in its place, naming the value. Never give a value you have not seen the meaning of one you have (an unknown action is not a logon, an unknown result is not a failure), because the translation will serve streams holding values the sample did not; Stroom holds a stream with an unexpected record and learns again with it. Both markers are counted, shown to the reviewer and removed before anything is written, so neither is a way to make an awkward record go away: a record you cannot read is a record to ask about, not to skip.
+
+The record:
+```xml
+2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED
+```
+
+Write the single &lt;Event&gt; this record should become, with every value the record carries in a typed element and the constants the stream&#x27;s description gives. If this kind of record should produce no event at all — a header, a comment — reply with the single word none.
+
+Reply with the event as a single fenced XML code block, or the word none, and nothing else.</pre></details><details class="ask"><summary><span>Parser</span><span class="sz">5.8 KB</span></summary><pre class="prompt">Write the TextConverter document for the DSParser element.
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The root element is &lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;. The schemaLocation is mandatory; a configuration without it is rejected.
+
+The structure is strict, so follow this shape exactly. A &lt;split delimiter=&quot;\n&quot;&gt; cuts the input into lines; inside it, one &lt;group value=&quot;$1&quot;&gt; takes each line as the text the elements inside the group match. Inside the group put a &lt;regex pattern=&quot;...&quot;&gt; (or a further &lt;split&gt;); the &lt;data name=&quot;...&quot; value=&quot;$n&quot;/&gt; elements go directly inside that &lt;regex&gt; or &lt;split&gt;, one per captured field, never wrapped in another &lt;group&gt;. Each line that matches becomes one record, unless records are blocks of lines (below). &lt;var id=&quot;...&quot;/&gt; stores a match for later reference as $id$n. A worked example for lines of &quot;time,user,place,action&quot;:
+
+```xml
+&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;
+  &lt;split delimiter=&quot;\n&quot;&gt;
+    &lt;group value=&quot;$1&quot;&gt;
+      &lt;regex pattern=&quot;^([^,]+),([^,]+),([^,]+),([^,]+)$&quot;&gt;
+        &lt;data name=&quot;time&quot; value=&quot;$1&quot;/&gt;
+        &lt;data name=&quot;user&quot; value=&quot;$2&quot;/&gt;
+        &lt;data name=&quot;place&quot; value=&quot;$3&quot;/&gt;
+        &lt;data name=&quot;action&quot; value=&quot;$4&quot;/&gt;
+      &lt;/regex&gt;
+    &lt;/group&gt;
+  &lt;/split&gt;
+&lt;/dataSplitter&gt;
+```
+
+Where the input has more than one kind of line, put one &lt;regex&gt; per kind inside the same group. Where a field is quoted and may hold the delimiter, doubled quotes or line breaks, use a &lt;regex&gt; over the stream in place of the &lt;split&gt;, matching each record from its start, with &quot;(?:[^&quot;]|&quot;&quot;)*&quot; for a quoted field. Do not use ignoreErrors. Every line of the input should be consumed by a match that emits a record; a line the configuration quietly drops counts against it.
+
+Where the first line is a header naming the fields, read it into a variable and name every record&#x27;s data from it, so that the names travel with each record and a reordered column still lands in the right field; the header is then not a record. A worked example for a file whose first line is &quot;time,user,place,action&quot;:
+
+```xml
+&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;
+  &lt;split delimiter=&quot;\n&quot; maxMatch=&quot;1&quot;&gt;
+    &lt;group&gt;
+      &lt;split delimiter=&quot;,&quot;&gt;
+        &lt;var id=&quot;heading&quot;/&gt;
+      &lt;/split&gt;
+    &lt;/group&gt;
+  &lt;/split&gt;
+  &lt;split delimiter=&quot;\n&quot;&gt;
+    &lt;group value=&quot;$1&quot;&gt;
+      &lt;split delimiter=&quot;,&quot;&gt;
+        &lt;data name=&quot;$heading$1&quot; value=&quot;$1&quot;/&gt;
+      &lt;/split&gt;
+    &lt;/group&gt;
+  &lt;/split&gt;
+&lt;/dataSplitter&gt;
+```
+
+Where one record is a block of lines, such as the lines between two &quot;----&quot; lines, split on what separates the blocks, so that each block is one record and a separator is never a record of its own. Within the block split on line breaks, and put each line&#x27;s fields in a &lt;data&gt; named after the kind of line, so that fields two lines both have stay apart. A worked example for blocks of &quot;type=KIND key=value ...&quot; lines between &quot;----&quot; lines:
+
+```xml
+&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;
+  &lt;split delimiter=&quot;----\n&quot;&gt;
+    &lt;group value=&quot;$1&quot;&gt;
+      &lt;split delimiter=&quot;\n&quot;&gt;
+        &lt;group value=&quot;$1&quot;&gt;
+          &lt;regex pattern=&quot;^type=(\S+) (.*)$&quot;&gt;
+            &lt;data name=&quot;$1&quot;&gt;
+              &lt;group value=&quot;$2&quot;&gt;
+                &lt;regex pattern=&quot;\s*(\w+)=(\S*)&quot;&gt;
+                  &lt;data name=&quot;$1&quot; value=&quot;$2&quot;/&gt;
+                &lt;/regex&gt;
+              &lt;/group&gt;
+            &lt;/data&gt;
+          &lt;/regex&gt;
+        &lt;/group&gt;
+      &lt;/split&gt;
+    &lt;/group&gt;
+  &lt;/split&gt;
+&lt;/dataSplitter&gt;
+```
+
+A record then holds, e.g., &lt;data name=&quot;SYSCALL&quot;&gt;&lt;data name=&quot;exe&quot; value=&quot;/usr/bin/cat&quot;/&gt;&lt;/data&gt; beside &lt;data name=&quot;PATH&quot;&gt;&lt;data name=&quot;name&quot; value=&quot;/etc/hosts&quot;/&gt;&lt;/data&gt;.
+
+The element will receive this input:
+```xml
+2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED
+2026-12-08 09:15:40,RDR-04,BADGE_IN,bob,Server room,DENIED
+2026-12-08 09:31:12,RDR-01,DOOR_FORCED,,Loading bay,ALARM
+2026-12-08 09:40:05,RDR-04,BADGE_OUT,alice,Server room,OK
+```
+
+The record boundary is settled; this configuration cuts one record per unit, and yours must cut the same records while extracting every field:
+```xml
+&lt;?xml version=&quot;1.1&quot; encoding=&quot;UTF-8&quot;?&gt;
+&lt;dataSplitter xmlns=&quot;data-splitter:3&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;data-splitter:3 file://data-splitter-v3.0.xsd&quot; version=&quot;3.0&quot;&gt;
+  &lt;split delimiter=&quot;\n&quot;&gt;
+    &lt;group value=&quot;$1&quot;&gt;
+      &lt;regex pattern=&quot;^(.+)$&quot;&gt;
+        &lt;data name=&quot;record&quot; value=&quot;$1&quot;/&gt;
+      &lt;/regex&gt;
+    &lt;/group&gt;
+  &lt;/split&gt;
+&lt;/dataSplitter&gt;
+```
+
+What each kind of record must become — the records you emit must carry, as data values, every value these events take from the record:
+
+Record kind 1:
+```xml
+2026-12-08 09:14:02,RDR-04,BADGE_IN,alice,Server room,GRANTED
+```
+becomes:
+```xml
+&lt;Event&gt;
+  &lt;EventTime&gt;&lt;TimeCreated&gt;2026-12-08T09:14:02.000Z&lt;/TimeCreated&gt;&lt;/EventTime&gt;
+  &lt;EventSource&gt;
+    &lt;System&gt;&lt;Name&gt;Door access&lt;/Name&gt;&lt;/System&gt;
+    &lt;Generator&gt;Badge reader log&lt;/Generator&gt;
+    &lt;Device&gt;&lt;Name&gt;RDR-04&lt;/Name&gt;&lt;Location&gt;&lt;Room&gt;Server room&lt;/Room&gt;&lt;/Location&gt;&lt;/Device&gt;
+    &lt;User&gt;&lt;Id&gt;alice&lt;/Id&gt;&lt;/User&gt;
+  &lt;/EventSource&gt;
+  &lt;EventDetail&gt;
+    &lt;TypeId&gt;BADGE_IN&lt;/TypeId&gt;
+    &lt;Authenticate&gt;
+      &lt;Action&gt;Logon&lt;/Action&gt;
+      &lt;User&gt;&lt;Id&gt;alice&lt;/Id&gt;&lt;/User&gt;
+      &lt;Outcome&gt;&lt;Success&gt;true&lt;/Success&gt;&lt;Description&gt;GRANTED&lt;/Description&gt;&lt;/Outcome&gt;
+    &lt;/Authenticate&gt;
+  &lt;/EventDetail&gt;
+&lt;/Event&gt;
+```
+
+Reply with the TextConverter document as a single fenced XML code block and nothing else.</pre></details><details class="ask"><summary><span>Transform, as XSLT</span><span class="sz">5.0 KB</span></summary><pre class="prompt">Write the XSLT document for the XSLTFilter element.
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The stylesheet reads records:2 (use xpath-default-namespace=&quot;records:2&quot;) and writes event-logging:3 events: &lt;Events xmlns=&quot;event-logging:3&quot; xsi:schemaLocation=&quot;event-logging:3 file://event-logging-v4.1.0.xsd&quot; Version=&quot;4.1.0&quot;&gt; holding one &lt;Event&gt; per record. Every Event needs EventTime/TimeCreated, EventSource and EventDetail, in that order. EventSource needs System (Name, Environment), Generator and Device: the device the event&#x27;s generator runs on, the host that wrote the record, or where the record names no such host, the terminal or workstation it was recorded at. The device a user or program connected from is Client, never Device: its host name, IP address and port go there. Write no placeholder such as Unknown for a value the record does not hold, and put a place (a site, a building, a room) in Device/Location, not in a host name. EventSource should name the User where the input has one. EventDetail needs TypeId and then exactly one branch describing what happened, from this list and no other: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold their own typed elements — a Description is a child of the branch&#x27;s element, never the branch. Element order is enforced everywhere. Write every datetime as an ISO 8601 instant in UTC with milliseconds, e.g. 2026-11-11T09:18:19.000Z. Read every timestamp with stroom:format-date(value, pattern, $zone), declaring xmlns:stroom=&quot;stroom&quot; on the stylesheet and &lt;xsl:variable name=&quot;zone&quot; select=&quot;(stroom:meta(&#x27;ResolvedTimeZone&#x27;)[. != &#x27;&#x27;], &#x27;UTC&#x27;)[1]&quot;/&gt;: that is the zone the stream or its pipeline says its times are written in, and an offset written in the timestamp is used in its place. Write the pattern as the timestamp is written and pass the value as it is: never write a year or a zone as a literal, and never make a two-digit year four digits or a four-digit year two (yy reads 2000 to 2099). Whatever the timestamp leaves out, such as its year, is taken from the time this stream was received, so the same translation is right for a stream received next year. Every field the input carries should land in a typed element. Do not put fields into Data elements or use the Unknown branch: output that validates but says nothing scores as nothing. Every record must be accounted for: produce an Event for each one. Where a record is deliberately not an event - a header line, a column banner, a heartbeat, a comment - write &lt;Skipped xmlns=&quot;learningflow:skips&quot; reason=&quot;...&quot;/&gt; in its place, saying briefly why. A record whose action, result, outcome, event type or other code is one these records do not hold is not skipped: write &lt;Unexpected xmlns=&quot;learningflow:skips&quot; reason=&quot;...&quot;/&gt; in its place, naming the value. Never give a value you have not seen the meaning of one you have (an unknown action is not a logon, an unknown result is not a failure), because the translation will serve streams holding values the sample did not; Stroom holds a stream with an unexpected record and learns again with it. Both markers are counted, shown to the reviewer and removed before anything is written, so neither is a way to make an awkward record go away: a record you cannot read is a record to ask about, not to skip.
+
+The element will receive this input:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:14:02&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-04&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;BADGE_IN&quot;/&gt;
+      &lt;data name=&quot;user&quot; value=&quot;alice&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Server room&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;GRANTED&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+The input below is **one record**: this configuration is run once for each record of the stream, with one record in front of it each time, exactly as shown. Produce the one event for the record you are given, and do not look outside it — there is nothing outside it to look at.
+The stream holds 4 records of 2 different shapes, and this is one of them: handle every shape it may be given, not only this one.
+
+It will be given the stream&#x27;s other shapes in the same way — one record at a time, each on its own run. Here is one record of each of them:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:31:12&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-01&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;DOOR_FORCED&quot;/&gt;
+      &lt;data name=&quot;user&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Loading bay&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;ALARM&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+Reply with the XSLT document as a single fenced XML code block and nothing else.</pre></details><details class="ask"><summary><span>Transform, as a mapping</span><span class="sz">11.9 KB</span></summary><pre class="prompt">Write a mapping for the XSLTFilter element. Stroom checks the mapping and compiles it into the XSLT document the element runs.
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The mapping turns each record into an Event; Stroom writes the document around them. Every Event says when (EventTime), where and by whom (EventSource) and what happened (EventDetail). EventDetail holds the record&#x27;s TypeId and then exactly one branch saying what happened, with the branch&#x27;s own elements below it. Write no placeholder such as Unknown for a value the record does not hold: leave the path out. EventSource should name the User where the record has one. Every field the input carries should land in a typed element. Do not put fields into Data elements or use the Unknown branch: output that validates but says nothing scores as nothing. Every record must be accounted for. Where a record is deliberately not an event - a header line, a column banner, a heartbeat, a comment - give it a kind that skips it, saying briefly why. A record whose action, result, outcome, event type or other code is one these records do not hold is not skipped and not guessed at: the table that reads the code has no row for it, and that is what Stroom acts on. Never give a value you have not seen the meaning of one you have (an unknown action is not a logon, an unknown result is not a failure), because the translation will serve streams holding values the sample did not; Stroom holds a stream with an unexpected record and learns again with it. A skip is counted and shown to the reviewer, so it is not a way to make an awkward record go away.
+
+The paths below &lt;Event&gt; that &quot;output&quot; may write, in schema order. &quot;required&quot; marks a path every &lt;Event&gt; must have, and &quot;required in X&quot; one that must be written wherever anything in X is. [ | ] are the only values the schema allows. A line for an element that holds others says what it is for.
+- EventTime/TimeCreated (required; date and time; &quot;time&quot; fills it, so leave it out of &quot;output&quot;)
+- EventSource/System/Name (required): The system the records come from.
+- EventSource/System/Environment (required): Its environment, e.g. Production.
+- EventSource/Generator (required): The program or log that wrote the record.
+- EventSource/Device: The device the event&#x27;s generator runs on: the host that wrote the record, or where the record names no such host, the terminal or workstation it was recorded at. Never the device a user or program connected from, which is Client.
+- EventSource/Device/HostName
+- EventSource/Device/IPAddress
+- EventSource/Device/Location: A place (a site, a building, a room) goes here, never in a host name.
+- EventSource/Device/Location/Site
+- EventSource/Device/Location/Building
+- EventSource/Device/Location/Room
+- EventSource/Client: The device a user or program connected from: its host name, IP address and port go here, never in Device.
+- EventSource/Client/HostName
+- EventSource/Client/IPAddress
+- EventSource/Client/Port
+- EventSource/User/Id: The user who did what the event records.
+- EventSource/User/Name
+- EventDetail holds exactly one of: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, Print, Install, Uninstall, Network, Alert, Send, Receive, Approval, Unknown
+- EventDetail/TypeId (required): The record&#x27;s own code or name for what happened.
+- EventDetail/Description: A sentence saying what happened, or with {&quot;remaining&quot;: &quot;*&quot;}, the record&#x27;s fields that no typed element takes.
+- EventDetail/Authenticate: A logon, a logoff, or another use of credentials.
+- EventDetail/Authenticate holds exactly one of: User, Device, Group
+- EventDetail/Authenticate/Action (required in EventDetail/Authenticate) [Logon | Logoff | ChangePassword | ResetPassword | ScreenLock | ScreenUnlock | AccountLock | AccountUnlock | …]
+- EventDetail/Authenticate/User/Id: The user who logged on or off.
+- EventDetail/Authenticate/Outcome/Success (true or false)
+- EventDetail/Authenticate/Outcome/Reason [IncorrectUsernameOrPassword | IncorrectUsername | IncorrectPassword | ExpiredCertificate | RevokedCertificate | IncorrectCA | ExpiredCA | AccountLocked | …]
+- EventDetail/View: Something read or opened. Create, Update and Delete hold the same objects as View: a File, a Document, a Configuration and others.
+- EventDetail/View holds exactly one of: Association, Banner, Chat, Configuration, Criteria, Document, Email, File, Folder, Group, GroupChat, Object, SearchResults, Shortcut, User, VirtualSession, VOIP, Resource
+- EventDetail/View/Document/Name
+- EventDetail/View/File/Name
+- EventDetail/View/File/Path
+- EventDetail/Process: A program, command or job that was run.
+- EventDetail/Process/Action [Startup | Shutdown | Execute | Terminate | ChangeDir | Call | Access | RequestObjectHandle | …]
+- EventDetail/Process/Type [OS | Service | Application]
+- EventDetail/Process/Command
+- EventDetail/Process/Arguments
+- EventDetail/Process/ProcessId
+- EventDetail/Network: A connection or traffic seen on a network. Its action (Connect, Deny, Send and others) holds a Source, where the traffic came from, and a Destination, where it went.
+- EventDetail/Network/Connect/Source/Device/IPAddress
+- EventDetail/Network/Connect/Source/TransportProtocol [TCP | UDP | ICMP | IGMP | Other]
+- EventDetail/Network/Connect/Source/Port
+- EventDetail/Network/Connect/Destination/Device/IPAddress
+- EventDetail/Network/Connect/Destination/Port
+- EventDetail/Alert: A warning or detection the record raises.
+- EventDetail/Alert/Type (required in EventDetail/Alert) [Vulnerability | IDS | Malware | Network | Change | Error | Other]
+- EventDetail/Alert/Severity [Info | Minor | Major | Critical]
+The schema allows more than is listed. Write another path only where none of these fits; where a path is wrong, Stroom says what each step may hold.
+
+Write a mapping rather than a stylesheet. A mapping is one JSON object with:
+- &quot;input&quot;: &quot;records:2&quot; for Data Splitter records, &quot;json&quot; for JSON (as Stroom&#x27;s JSON parser writes it, in the http://www.w3.org/2013/XSL/json namespace), or &quot;xml &quot; followed by the records&#x27; own namespace (just &quot;xml&quot; for none).
+- &quot;record&quot;: the element that is one record, e.g. &quot;record&quot;.
+- &quot;values&quot;: named XPath expressions over one record. A value called x is used elsewhere as $x, and may use only the values written before it. Copy free text (a note, a message, a command line) as the record writes it, with string(...): normalize-space() turns its line breaks into spaces.
+- &quot;tables&quot;: named tables. Each has &quot;from&quot; (the value it reads, e.g. &quot;$action&quot;), optionally &quot;match&quot;: &quot;contains&quot; (the default is equals), &quot;rows&quot; (each code the records hold and what it means). A table called t is used as $t. Give every code these records hold a row. A value no row matches is not yours to decide: Stroom holds the stream and relearns with that record, so there is no &quot;otherwise&quot; to write.
+- &quot;output&quot;: what one record becomes, as paths in the target schema below &lt;Event&gt;, e.g. &quot;EventDetail/Authenticate/Action&quot;, each holding an XPath expression (a constant is a quoted string, e.g. &quot;&#x27;Logon&#x27;&quot;), or {&quot;remaining&quot;: &quot;*&quot;} for the record&#x27;s fields its event does not write (at any depth: fields named by @name or @key, or in XML each element and attribute holding text), joined as name=value pairs into a text element such as EventDetail/Description. Lose no field: one with no typed element of its own goes there. A step written {$t} is an element named by table t, e.g. &quot;EventDetail/{$detail}/Document/Name&quot;. Stroom writes the elements in schema order and leaves out any whose value is empty.
+- &quot;time&quot;: {&quot;from&quot;: the field that holds the record&#x27;s time, exactly as written}. Stroom fills EventTime/TimeCreated from it, so do not write that path. Stroom works out how the time is written, its year and its time zone, so use no date functions and do not change the time (no substring(), no digits of your own). Where the date and the time are in separate fields, select both, e.g. &quot;(data[@name=&#x27;date&#x27;]/@value, data[@name=&#x27;time&#x27;]/@value)&quot;. Add &quot;pattern&quot; only when Stroom asks you to choose. Where kinds of record write their time differently (e.g. a syslog&#x27;s &quot;Sep 21 09:15:00&quot; and &quot;2026-09-21T09:15:02Z&quot; lines), give each such kind a &quot;time&quot; of its own, {&quot;from&quot;: ...}, which its records use in place of the top-level one.
+- &quot;kinds&quot; (only where records become different shapes of output, e.g. some an Authenticate and others a Process): a list, tried in order, of {&quot;name&quot;: ..., &quot;when&quot;: an XPath test, &quot;output&quot;: {...}} or {&quot;name&quot;: ..., &quot;when&quot;: ..., &quot;skip&quot;: &quot;why&quot;}. A record becomes the first kind whose test it passes; the top-level &quot;output&quot; then holds only what every kind shares, and each kind&#x27;s &quot;output&quot; adds its own paths. Give every kind of record these records hold a kind; a record no kind matches is held for relearning, as an unseen code is. A kind&#x27;s &quot;when&quot; may compare with a string, e.g. &quot;$id = &#x27;4624&#x27;&quot;: it is the only place that may.
+A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a table. Comparing with a number is allowed. Do not read a record&#x27;s neighbours (no sibling, preceding or following axes). Use only fields these records hold.
+
+For example, for a VPN log whose records look like
+&lt;record&gt;&lt;data name=&quot;when&quot; value=&quot;2026-03-01 08:00:01&quot;/&gt;&lt;data name=&quot;who&quot; value=&quot;jsmith&quot;/&gt;&lt;data name=&quot;gateway&quot; value=&quot;vpn02&quot;/&gt;&lt;data name=&quot;event&quot; value=&quot;CONNECT&quot;/&gt;&lt;data name=&quot;status&quot; value=&quot;OK&quot;/&gt;&lt;/record&gt;
+a mapping is:
+```json
+{
+  &quot;input&quot;: &quot;records:2&quot;,
+  &quot;record&quot;: &quot;record&quot;,
+  &quot;values&quot;: {
+    &quot;who&quot;: &quot;normalize-space(data[@name=&#x27;who&#x27;]/@value)&quot;,
+    &quot;event&quot;: &quot;upper-case(normalize-space(data[@name=&#x27;event&#x27;]/@value))&quot;,
+    &quot;status&quot;: &quot;upper-case(normalize-space(data[@name=&#x27;status&#x27;]/@value))&quot;
+  },
+  &quot;tables&quot;: {
+    &quot;action&quot;: { &quot;from&quot;: &quot;$event&quot;, &quot;rows&quot;: { &quot;CONNECT&quot;: &quot;Logon&quot;, &quot;DISCONNECT&quot;: &quot;Logoff&quot; } },
+    &quot;success&quot;: { &quot;from&quot;: &quot;$status&quot;, &quot;rows&quot;: { &quot;OK&quot;: &quot;true&quot;, &quot;FAIL&quot;: &quot;false&quot; } }
+  },
+  &quot;time&quot;: { &quot;from&quot;: &quot;data[@name=&#x27;when&#x27;]/@value&quot; },
+  &quot;output&quot;: {
+    &quot;EventSource/System/Name&quot;: &quot;&#x27;Remote access&#x27;&quot;,
+    &quot;EventSource/System/Environment&quot;: &quot;&#x27;Production&#x27;&quot;,
+    &quot;EventSource/Generator&quot;: &quot;&#x27;VPN gateway log&#x27;&quot;,
+    &quot;EventSource/Device/Name&quot;: &quot;data[@name=&#x27;gateway&#x27;]/@value&quot;,
+    &quot;EventSource/User/Id&quot;: &quot;$who&quot;,
+    &quot;EventDetail/TypeId&quot;: &quot;$event&quot;,
+    &quot;EventDetail/Authenticate/Action&quot;: &quot;$action&quot;,
+    &quot;EventDetail/Authenticate/User/Id&quot;: &quot;$who&quot;,
+    &quot;EventDetail/Authenticate/Outcome/Success&quot;: &quot;$success&quot;
+  }
+}
+```
+
+The element will receive this input:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:14:02&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-04&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;BADGE_IN&quot;/&gt;
+      &lt;data name=&quot;user&quot; value=&quot;alice&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Server room&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;GRANTED&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+The input below is **one record**: this configuration is run once for each record of the stream, with one record in front of it each time, exactly as shown. Produce the one event for the record you are given, and do not look outside it — there is nothing outside it to look at.
+The stream holds 4 records of 2 different shapes, and this is one of them: handle every shape it may be given, not only this one.
+
+It will be given the stream&#x27;s other shapes in the same way — one record at a time, each on its own run. Here is one record of each of them:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:31:12&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-01&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;DOOR_FORCED&quot;/&gt;
+      &lt;data name=&quot;user&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Loading bay&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;ALARM&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+Reply with the mapping as one JSON object in a single fenced code block and nothing else.</pre></details><details class="ask"><summary><span>Asked again</span><span class="sz">13.5 KB</span></summary><pre class="prompt">Write a mapping for the XSLTFilter element. Stroom checks the mapping and compiles it into the XSLT document the element runs.
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The mapping turns each record into an Event; Stroom writes the document around them. Every Event says when (EventTime), where and by whom (EventSource) and what happened (EventDetail). EventDetail holds the record&#x27;s TypeId and then exactly one branch saying what happened, with the branch&#x27;s own elements below it. Write no placeholder such as Unknown for a value the record does not hold: leave the path out. EventSource should name the User where the record has one. Every field the input carries should land in a typed element. Do not put fields into Data elements or use the Unknown branch: output that validates but says nothing scores as nothing. Every record must be accounted for. Where a record is deliberately not an event - a header line, a column banner, a heartbeat, a comment - give it a kind that skips it, saying briefly why. A record whose action, result, outcome, event type or other code is one these records do not hold is not skipped and not guessed at: the table that reads the code has no row for it, and that is what Stroom acts on. Never give a value you have not seen the meaning of one you have (an unknown action is not a logon, an unknown result is not a failure), because the translation will serve streams holding values the sample did not; Stroom holds a stream with an unexpected record and learns again with it. A skip is counted and shown to the reviewer, so it is not a way to make an awkward record go away.
+
+The paths below &lt;Event&gt; that &quot;output&quot; may write, in schema order. &quot;required&quot; marks a path every &lt;Event&gt; must have, and &quot;required in X&quot; one that must be written wherever anything in X is. [ | ] are the only values the schema allows. A line for an element that holds others says what it is for.
+- EventTime/TimeCreated (required; date and time; &quot;time&quot; fills it, so leave it out of &quot;output&quot;)
+- EventSource/System/Name (required): The system the records come from.
+- EventSource/System/Environment (required): Its environment, e.g. Production.
+- EventSource/Generator (required): The program or log that wrote the record.
+- EventSource/Device: The device the event&#x27;s generator runs on: the host that wrote the record, or where the record names no such host, the terminal or workstation it was recorded at. Never the device a user or program connected from, which is Client.
+- EventSource/Device/HostName
+- EventSource/Device/IPAddress
+- EventSource/Device/Location: A place (a site, a building, a room) goes here, never in a host name.
+- EventSource/Device/Location/Site
+- EventSource/Device/Location/Building
+- EventSource/Device/Location/Room
+- EventSource/Client: The device a user or program connected from: its host name, IP address and port go here, never in Device.
+- EventSource/Client/HostName
+- EventSource/Client/IPAddress
+- EventSource/Client/Port
+- EventSource/User/Id: The user who did what the event records.
+- EventSource/User/Name
+- EventDetail holds exactly one of: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, Print, Install, Uninstall, Network, Alert, Send, Receive, Approval, Unknown
+- EventDetail/TypeId (required): The record&#x27;s own code or name for what happened.
+- EventDetail/Description: A sentence saying what happened, or with {&quot;remaining&quot;: &quot;*&quot;}, the record&#x27;s fields that no typed element takes.
+- EventDetail/Authenticate: A logon, a logoff, or another use of credentials.
+- EventDetail/Authenticate holds exactly one of: User, Device, Group
+- EventDetail/Authenticate/Action (required in EventDetail/Authenticate) [Logon | Logoff | ChangePassword | ResetPassword | ScreenLock | ScreenUnlock | AccountLock | AccountUnlock | …]
+- EventDetail/Authenticate/User/Id: The user who logged on or off.
+- EventDetail/Authenticate/Outcome/Success (true or false)
+- EventDetail/Authenticate/Outcome/Reason [IncorrectUsernameOrPassword | IncorrectUsername | IncorrectPassword | ExpiredCertificate | RevokedCertificate | IncorrectCA | ExpiredCA | AccountLocked | …]
+- EventDetail/View: Something read or opened. Create, Update and Delete hold the same objects as View: a File, a Document, a Configuration and others.
+- EventDetail/View holds exactly one of: Association, Banner, Chat, Configuration, Criteria, Document, Email, File, Folder, Group, GroupChat, Object, SearchResults, Shortcut, User, VirtualSession, VOIP, Resource
+- EventDetail/View/Document/Name
+- EventDetail/View/File/Name
+- EventDetail/View/File/Path
+- EventDetail/Process: A program, command or job that was run.
+- EventDetail/Process/Action [Startup | Shutdown | Execute | Terminate | ChangeDir | Call | Access | RequestObjectHandle | …]
+- EventDetail/Process/Type [OS | Service | Application]
+- EventDetail/Process/Command
+- EventDetail/Process/Arguments
+- EventDetail/Process/ProcessId
+- EventDetail/Network: A connection or traffic seen on a network. Its action (Connect, Deny, Send and others) holds a Source, where the traffic came from, and a Destination, where it went.
+- EventDetail/Network/Connect/Source/Device/IPAddress
+- EventDetail/Network/Connect/Source/TransportProtocol [TCP | UDP | ICMP | IGMP | Other]
+- EventDetail/Network/Connect/Source/Port
+- EventDetail/Network/Connect/Destination/Device/IPAddress
+- EventDetail/Network/Connect/Destination/Port
+- EventDetail/Alert: A warning or detection the record raises.
+- EventDetail/Alert/Type (required in EventDetail/Alert) [Vulnerability | IDS | Malware | Network | Change | Error | Other]
+- EventDetail/Alert/Severity [Info | Minor | Major | Critical]
+The schema allows more than is listed. Write another path only where none of these fits; where a path is wrong, Stroom says what each step may hold.
+
+Write a mapping rather than a stylesheet. A mapping is one JSON object with:
+- &quot;input&quot;: &quot;records:2&quot; for Data Splitter records, &quot;json&quot; for JSON (as Stroom&#x27;s JSON parser writes it, in the http://www.w3.org/2013/XSL/json namespace), or &quot;xml &quot; followed by the records&#x27; own namespace (just &quot;xml&quot; for none).
+- &quot;record&quot;: the element that is one record, e.g. &quot;record&quot;.
+- &quot;values&quot;: named XPath expressions over one record. A value called x is used elsewhere as $x, and may use only the values written before it. Copy free text (a note, a message, a command line) as the record writes it, with string(...): normalize-space() turns its line breaks into spaces.
+- &quot;tables&quot;: named tables. Each has &quot;from&quot; (the value it reads, e.g. &quot;$action&quot;), optionally &quot;match&quot;: &quot;contains&quot; (the default is equals), &quot;rows&quot; (each code the records hold and what it means). A table called t is used as $t. Give every code these records hold a row. A value no row matches is not yours to decide: Stroom holds the stream and relearns with that record, so there is no &quot;otherwise&quot; to write.
+- &quot;output&quot;: what one record becomes, as paths in the target schema below &lt;Event&gt;, e.g. &quot;EventDetail/Authenticate/Action&quot;, each holding an XPath expression (a constant is a quoted string, e.g. &quot;&#x27;Logon&#x27;&quot;), or {&quot;remaining&quot;: &quot;*&quot;} for the record&#x27;s fields its event does not write (at any depth: fields named by @name or @key, or in XML each element and attribute holding text), joined as name=value pairs into a text element such as EventDetail/Description. Lose no field: one with no typed element of its own goes there. A step written {$t} is an element named by table t, e.g. &quot;EventDetail/{$detail}/Document/Name&quot;. Stroom writes the elements in schema order and leaves out any whose value is empty.
+- &quot;time&quot;: {&quot;from&quot;: the field that holds the record&#x27;s time, exactly as written}. Stroom fills EventTime/TimeCreated from it, so do not write that path. Stroom works out how the time is written, its year and its time zone, so use no date functions and do not change the time (no substring(), no digits of your own). Where the date and the time are in separate fields, select both, e.g. &quot;(data[@name=&#x27;date&#x27;]/@value, data[@name=&#x27;time&#x27;]/@value)&quot;. Add &quot;pattern&quot; only when Stroom asks you to choose. Where kinds of record write their time differently (e.g. a syslog&#x27;s &quot;Sep 21 09:15:00&quot; and &quot;2026-09-21T09:15:02Z&quot; lines), give each such kind a &quot;time&quot; of its own, {&quot;from&quot;: ...}, which its records use in place of the top-level one.
+- &quot;kinds&quot; (only where records become different shapes of output, e.g. some an Authenticate and others a Process): a list, tried in order, of {&quot;name&quot;: ..., &quot;when&quot;: an XPath test, &quot;output&quot;: {...}} or {&quot;name&quot;: ..., &quot;when&quot;: ..., &quot;skip&quot;: &quot;why&quot;}. A record becomes the first kind whose test it passes; the top-level &quot;output&quot; then holds only what every kind shares, and each kind&#x27;s &quot;output&quot; adds its own paths. Give every kind of record these records hold a kind; a record no kind matches is held for relearning, as an unseen code is. A kind&#x27;s &quot;when&quot; may compare with a string, e.g. &quot;$id = &#x27;4624&#x27;&quot;: it is the only place that may.
+A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a table. Comparing with a number is allowed. Do not read a record&#x27;s neighbours (no sibling, preceding or following axes). Use only fields these records hold.
+
+For example, for a VPN log whose records look like
+&lt;record&gt;&lt;data name=&quot;when&quot; value=&quot;2026-03-01 08:00:01&quot;/&gt;&lt;data name=&quot;who&quot; value=&quot;jsmith&quot;/&gt;&lt;data name=&quot;gateway&quot; value=&quot;vpn02&quot;/&gt;&lt;data name=&quot;event&quot; value=&quot;CONNECT&quot;/&gt;&lt;data name=&quot;status&quot; value=&quot;OK&quot;/&gt;&lt;/record&gt;
+a mapping is:
+```json
+{
+  &quot;input&quot;: &quot;records:2&quot;,
+  &quot;record&quot;: &quot;record&quot;,
+  &quot;values&quot;: {
+    &quot;who&quot;: &quot;normalize-space(data[@name=&#x27;who&#x27;]/@value)&quot;,
+    &quot;event&quot;: &quot;upper-case(normalize-space(data[@name=&#x27;event&#x27;]/@value))&quot;,
+    &quot;status&quot;: &quot;upper-case(normalize-space(data[@name=&#x27;status&#x27;]/@value))&quot;
+  },
+  &quot;tables&quot;: {
+    &quot;action&quot;: { &quot;from&quot;: &quot;$event&quot;, &quot;rows&quot;: { &quot;CONNECT&quot;: &quot;Logon&quot;, &quot;DISCONNECT&quot;: &quot;Logoff&quot; } },
+    &quot;success&quot;: { &quot;from&quot;: &quot;$status&quot;, &quot;rows&quot;: { &quot;OK&quot;: &quot;true&quot;, &quot;FAIL&quot;: &quot;false&quot; } }
+  },
+  &quot;time&quot;: { &quot;from&quot;: &quot;data[@name=&#x27;when&#x27;]/@value&quot; },
+  &quot;output&quot;: {
+    &quot;EventSource/System/Name&quot;: &quot;&#x27;Remote access&#x27;&quot;,
+    &quot;EventSource/System/Environment&quot;: &quot;&#x27;Production&#x27;&quot;,
+    &quot;EventSource/Generator&quot;: &quot;&#x27;VPN gateway log&#x27;&quot;,
+    &quot;EventSource/Device/Name&quot;: &quot;data[@name=&#x27;gateway&#x27;]/@value&quot;,
+    &quot;EventSource/User/Id&quot;: &quot;$who&quot;,
+    &quot;EventDetail/TypeId&quot;: &quot;$event&quot;,
+    &quot;EventDetail/Authenticate/Action&quot;: &quot;$action&quot;,
+    &quot;EventDetail/Authenticate/User/Id&quot;: &quot;$who&quot;,
+    &quot;EventDetail/Authenticate/Outcome/Success&quot;: &quot;$success&quot;
+  }
+}
+```
+
+The element will receive this input:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:14:02&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-04&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;BADGE_IN&quot;/&gt;
+      &lt;data name=&quot;user&quot; value=&quot;alice&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Server room&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;GRANTED&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+The input below is **one record**: this configuration is run once for each record of the stream, with one record in front of it each time, exactly as shown. Produce the one event for the record you are given, and do not look outside it — there is nothing outside it to look at.
+The stream holds 4 records of 2 different shapes, and this is one of them: handle every shape it may be given, not only this one.
+
+It will be given the stream&#x27;s other shapes in the same way — one record at a time, each on its own run. Here is one record of each of them:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:31:12&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-01&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;DOOR_FORCED&quot;/&gt;
+      &lt;data name=&quot;user&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Loading bay&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;ALARM&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+Your previous configuration was:
+```xml
+{
+  &quot;input&quot;: &quot;records:2&quot;,
+  &quot;record&quot;: &quot;record&quot;,
+  &quot;values&quot;: {
+    &quot;action&quot;: &quot;normalize-space(data[@name=&#x27;action&#x27;]/@value)&quot;,
+    &quot;result&quot;: &quot;normalize-space(data[@name=&#x27;result&#x27;]/@value)&quot;,
+    &quot;user&quot;: &quot;normalize-space(data[@name=&#x27;user&#x27;]/@value)&quot;
+  },
+  &quot;tables&quot;: {
+    &quot;logon&quot;: { &quot;from&quot;: &quot;$action&quot;, &quot;rows&quot;: { &quot;BADGE_IN&quot;: &quot;Logon&quot;, &quot;BADGE_OUT&quot;: &quot;Logoff&quot; } },
+    &quot;success&quot;: { &quot;from&quot;: &quot;$result&quot;, &quot;rows&quot;: { &quot;GRANTED&quot;: &quot;true&quot;, &quot;DENIED&quot;: &quot;false&quot;, &quot;OK&quot;: &quot;true&quot; } },
+    &quot;severity&quot;: { &quot;from&quot;: &quot;$action&quot;, &quot;rows&quot;: { &quot;DOOR_FORCED&quot;: &quot;Major&quot; } }
+  },
+  &quot;time&quot;: { &quot;from&quot;: &quot;data[@name=&#x27;time&#x27;]/@value&quot; },
+  &quot;output&quot;: {
+    &quot;EventSource/System/Name&quot;: &quot;&#x27;Door access&#x27;&quot;,
+    &quot;EventSource/Generator&quot;: &quot;&#x27;Badge reader log&#x27;&quot;,
+    &quot;EventSource/Device/Name&quot;: &quot;data[@name=&#x27;reader&#x27;]/@value&quot;,
+    &quot;EventSource/Device/Location/Room&quot;: &quot;data[@name=&#x27;door&#x27;]/@value&quot;,
+    &quot;EventDetail/TypeId&quot;: &quot;$action&quot;
+  },
+  &quot;kinds&quot;: [
+    { &quot;name&quot;: &quot;badge&quot;, &quot;when&quot;: &quot;exists(data[@name=&#x27;user&#x27;]/@value)&quot;, &quot;output&quot;: {
+        &quot;EventSource/User/Id&quot;: &quot;$user&quot;,
+        &quot;EventDetail/Authenticate/Action&quot;: &quot;$logon&quot;,
+        &quot;EventDetail/Authenticate/User/Id&quot;: &quot;$user&quot;,
+        &quot;EventDetail/Authenticate/Outcome/Success&quot;: &quot;$success&quot; } },
+    { &quot;name&quot;: &quot;alarm&quot;, &quot;when&quot;: &quot;not(exists(data[@name=&#x27;user&#x27;]/@value))&quot;, &quot;output&quot;: {
+        &quot;EventDetail/Alert/Type&quot;: &quot;&#x27;Other&#x27;&quot;,
+        &quot;EventDetail/Alert/Severity&quot;: &quot;$severity&quot;,
+        &quot;EventDetail/Description&quot;: {&quot;remaining&quot;: &quot;*&quot;} } }
+  ]
+}
+```
+
+What fell short:
+- ERROR: Schema conformance scored 0.75 against a threshold of 1.0 (a gate)
+- ERROR: Event times are plausible scored 0.5 against a threshold of 1.0 (advice)
+
+Reply with the mapping as one JSON object in a single fenced code block and nothing else.</pre></details><details class="ask"><summary><span>A later round</span><span class="sz">14.2 KB</span></summary><pre class="prompt">Write a mapping for the XSLTFilter element. Stroom checks the mapping and compiles it into the XSLT document the element runs.
+
+The stream is described by:
+- Feed: DOOR-ACCESS-EVENTS
+- Type: Raw Events
+
+The mapping turns each record into an Event; Stroom writes the document around them. Every Event says when (EventTime), where and by whom (EventSource) and what happened (EventDetail). EventDetail holds the record&#x27;s TypeId and then exactly one branch saying what happened, with the branch&#x27;s own elements below it. Write no placeholder such as Unknown for a value the record does not hold: leave the path out. EventSource should name the User where the record has one. Every field the input carries should land in a typed element. Do not put fields into Data elements or use the Unknown branch: output that validates but says nothing scores as nothing. Every record must be accounted for. Where a record is deliberately not an event - a header line, a column banner, a heartbeat, a comment - give it a kind that skips it, saying briefly why. A record whose action, result, outcome, event type or other code is one these records do not hold is not skipped and not guessed at: the table that reads the code has no row for it, and that is what Stroom acts on. Never give a value you have not seen the meaning of one you have (an unknown action is not a logon, an unknown result is not a failure), because the translation will serve streams holding values the sample did not; Stroom holds a stream with an unexpected record and learns again with it. A skip is counted and shown to the reviewer, so it is not a way to make an awkward record go away.
+
+The paths below &lt;Event&gt; that &quot;output&quot; may write, in schema order. &quot;required&quot; marks a path every &lt;Event&gt; must have, and &quot;required in X&quot; one that must be written wherever anything in X is. [ | ] are the only values the schema allows. A line for an element that holds others says what it is for.
+- EventTime/TimeCreated (required; date and time; &quot;time&quot; fills it, so leave it out of &quot;output&quot;)
+- EventSource/System/Name (required): The system the records come from.
+- EventSource/System/Environment (required): Its environment, e.g. Production.
+- EventSource/Generator (required): The program or log that wrote the record.
+- EventSource/Device: The device the event&#x27;s generator runs on: the host that wrote the record, or where the record names no such host, the terminal or workstation it was recorded at. Never the device a user or program connected from, which is Client.
+- EventSource/Device/HostName
+- EventSource/Device/IPAddress
+- EventSource/Device/Location: A place (a site, a building, a room) goes here, never in a host name.
+- EventSource/Device/Location/Site
+- EventSource/Device/Location/Building
+- EventSource/Device/Location/Room
+- EventSource/Client: The device a user or program connected from: its host name, IP address and port go here, never in Device.
+- EventSource/Client/HostName
+- EventSource/Client/IPAddress
+- EventSource/Client/Port
+- EventSource/User/Id: The user who did what the event records.
+- EventSource/User/Name
+- EventDetail holds exactly one of: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, Print, Install, Uninstall, Network, Alert, Send, Receive, Approval, Unknown
+- EventDetail/TypeId (required): The record&#x27;s own code or name for what happened.
+- EventDetail/Description: A sentence saying what happened, or with {&quot;remaining&quot;: &quot;*&quot;}, the record&#x27;s fields that no typed element takes.
+- EventDetail/Authenticate: A logon, a logoff, or another use of credentials.
+- EventDetail/Authenticate holds exactly one of: User, Device, Group
+- EventDetail/Authenticate/Action (required in EventDetail/Authenticate) [Logon | Logoff | ChangePassword | ResetPassword | ScreenLock | ScreenUnlock | AccountLock | AccountUnlock | …]
+- EventDetail/Authenticate/User/Id: The user who logged on or off.
+- EventDetail/Authenticate/Outcome/Success (true or false)
+- EventDetail/Authenticate/Outcome/Reason [IncorrectUsernameOrPassword | IncorrectUsername | IncorrectPassword | ExpiredCertificate | RevokedCertificate | IncorrectCA | ExpiredCA | AccountLocked | …]
+- EventDetail/View: Something read or opened. Create, Update and Delete hold the same objects as View: a File, a Document, a Configuration and others.
+- EventDetail/View holds exactly one of: Association, Banner, Chat, Configuration, Criteria, Document, Email, File, Folder, Group, GroupChat, Object, SearchResults, Shortcut, User, VirtualSession, VOIP, Resource
+- EventDetail/View/Document/Name
+- EventDetail/View/File/Name
+- EventDetail/View/File/Path
+- EventDetail/Process: A program, command or job that was run.
+- EventDetail/Process/Action [Startup | Shutdown | Execute | Terminate | ChangeDir | Call | Access | RequestObjectHandle | …]
+- EventDetail/Process/Type [OS | Service | Application]
+- EventDetail/Process/Command
+- EventDetail/Process/Arguments
+- EventDetail/Process/ProcessId
+- EventDetail/Network: A connection or traffic seen on a network. Its action (Connect, Deny, Send and others) holds a Source, where the traffic came from, and a Destination, where it went.
+- EventDetail/Network/Connect/Source/Device/IPAddress
+- EventDetail/Network/Connect/Source/TransportProtocol [TCP | UDP | ICMP | IGMP | Other]
+- EventDetail/Network/Connect/Source/Port
+- EventDetail/Network/Connect/Destination/Device/IPAddress
+- EventDetail/Network/Connect/Destination/Port
+- EventDetail/Alert: A warning or detection the record raises.
+- EventDetail/Alert/Type (required in EventDetail/Alert) [Vulnerability | IDS | Malware | Network | Change | Error | Other]
+- EventDetail/Alert/Severity [Info | Minor | Major | Critical]
+The schema allows more than is listed. Write another path only where none of these fits; where a path is wrong, Stroom says what each step may hold.
+
+Write a mapping rather than a stylesheet. A mapping is one JSON object with:
+- &quot;input&quot;: &quot;records:2&quot; for Data Splitter records, &quot;json&quot; for JSON (as Stroom&#x27;s JSON parser writes it, in the http://www.w3.org/2013/XSL/json namespace), or &quot;xml &quot; followed by the records&#x27; own namespace (just &quot;xml&quot; for none).
+- &quot;record&quot;: the element that is one record, e.g. &quot;record&quot;.
+- &quot;values&quot;: named XPath expressions over one record. A value called x is used elsewhere as $x, and may use only the values written before it. Copy free text (a note, a message, a command line) as the record writes it, with string(...): normalize-space() turns its line breaks into spaces.
+- &quot;tables&quot;: named tables. Each has &quot;from&quot; (the value it reads, e.g. &quot;$action&quot;), optionally &quot;match&quot;: &quot;contains&quot; (the default is equals), &quot;rows&quot; (each code the records hold and what it means). A table called t is used as $t. Give every code these records hold a row. A value no row matches is not yours to decide: Stroom holds the stream and relearns with that record, so there is no &quot;otherwise&quot; to write.
+- &quot;output&quot;: what one record becomes, as paths in the target schema below &lt;Event&gt;, e.g. &quot;EventDetail/Authenticate/Action&quot;, each holding an XPath expression (a constant is a quoted string, e.g. &quot;&#x27;Logon&#x27;&quot;), or {&quot;remaining&quot;: &quot;*&quot;} for the record&#x27;s fields its event does not write (at any depth: fields named by @name or @key, or in XML each element and attribute holding text), joined as name=value pairs into a text element such as EventDetail/Description. Lose no field: one with no typed element of its own goes there. A step written {$t} is an element named by table t, e.g. &quot;EventDetail/{$detail}/Document/Name&quot;. Stroom writes the elements in schema order and leaves out any whose value is empty.
+- &quot;time&quot;: {&quot;from&quot;: the field that holds the record&#x27;s time, exactly as written}. Stroom fills EventTime/TimeCreated from it, so do not write that path. Stroom works out how the time is written, its year and its time zone, so use no date functions and do not change the time (no substring(), no digits of your own). Where the date and the time are in separate fields, select both, e.g. &quot;(data[@name=&#x27;date&#x27;]/@value, data[@name=&#x27;time&#x27;]/@value)&quot;. Add &quot;pattern&quot; only when Stroom asks you to choose. Where kinds of record write their time differently (e.g. a syslog&#x27;s &quot;Sep 21 09:15:00&quot; and &quot;2026-09-21T09:15:02Z&quot; lines), give each such kind a &quot;time&quot; of its own, {&quot;from&quot;: ...}, which its records use in place of the top-level one.
+- &quot;kinds&quot; (only where records become different shapes of output, e.g. some an Authenticate and others a Process): a list, tried in order, of {&quot;name&quot;: ..., &quot;when&quot;: an XPath test, &quot;output&quot;: {...}} or {&quot;name&quot;: ..., &quot;when&quot;: ..., &quot;skip&quot;: &quot;why&quot;}. A record becomes the first kind whose test it passes; the top-level &quot;output&quot; then holds only what every kind shares, and each kind&#x27;s &quot;output&quot; adds its own paths. Give every kind of record these records hold a kind; a record no kind matches is held for relearning, as an unseen code is. A kind&#x27;s &quot;when&quot; may compare with a string, e.g. &quot;$id = &#x27;4624&#x27;&quot;: it is the only place that may.
+A value may not decide anything: no if/then/else, no some/every, and no comparison or contains(), starts-with(), ends-with() or matches() with a string. Every decision about a code goes in a table. Comparing with a number is allowed. Do not read a record&#x27;s neighbours (no sibling, preceding or following axes). Use only fields these records hold.
+
+For example, for a VPN log whose records look like
+&lt;record&gt;&lt;data name=&quot;when&quot; value=&quot;2026-03-01 08:00:01&quot;/&gt;&lt;data name=&quot;who&quot; value=&quot;jsmith&quot;/&gt;&lt;data name=&quot;gateway&quot; value=&quot;vpn02&quot;/&gt;&lt;data name=&quot;event&quot; value=&quot;CONNECT&quot;/&gt;&lt;data name=&quot;status&quot; value=&quot;OK&quot;/&gt;&lt;/record&gt;
+a mapping is:
+```json
+{
+  &quot;input&quot;: &quot;records:2&quot;,
+  &quot;record&quot;: &quot;record&quot;,
+  &quot;values&quot;: {
+    &quot;who&quot;: &quot;normalize-space(data[@name=&#x27;who&#x27;]/@value)&quot;,
+    &quot;event&quot;: &quot;upper-case(normalize-space(data[@name=&#x27;event&#x27;]/@value))&quot;,
+    &quot;status&quot;: &quot;upper-case(normalize-space(data[@name=&#x27;status&#x27;]/@value))&quot;
+  },
+  &quot;tables&quot;: {
+    &quot;action&quot;: { &quot;from&quot;: &quot;$event&quot;, &quot;rows&quot;: { &quot;CONNECT&quot;: &quot;Logon&quot;, &quot;DISCONNECT&quot;: &quot;Logoff&quot; } },
+    &quot;success&quot;: { &quot;from&quot;: &quot;$status&quot;, &quot;rows&quot;: { &quot;OK&quot;: &quot;true&quot;, &quot;FAIL&quot;: &quot;false&quot; } }
+  },
+  &quot;time&quot;: { &quot;from&quot;: &quot;data[@name=&#x27;when&#x27;]/@value&quot; },
+  &quot;output&quot;: {
+    &quot;EventSource/System/Name&quot;: &quot;&#x27;Remote access&#x27;&quot;,
+    &quot;EventSource/System/Environment&quot;: &quot;&#x27;Production&#x27;&quot;,
+    &quot;EventSource/Generator&quot;: &quot;&#x27;VPN gateway log&#x27;&quot;,
+    &quot;EventSource/Device/Name&quot;: &quot;data[@name=&#x27;gateway&#x27;]/@value&quot;,
+    &quot;EventSource/User/Id&quot;: &quot;$who&quot;,
+    &quot;EventDetail/TypeId&quot;: &quot;$event&quot;,
+    &quot;EventDetail/Authenticate/Action&quot;: &quot;$action&quot;,
+    &quot;EventDetail/Authenticate/User/Id&quot;: &quot;$who&quot;,
+    &quot;EventDetail/Authenticate/Outcome/Success&quot;: &quot;$success&quot;
+  }
+}
+```
+
+The element will receive this input:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:14:02&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-04&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;BADGE_IN&quot;/&gt;
+      &lt;data name=&quot;user&quot; value=&quot;alice&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Server room&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;GRANTED&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+The input below is **one record**: this configuration is run once for each record of the stream, with one record in front of it each time, exactly as shown. Produce the one event for the record you are given, and do not look outside it — there is nothing outside it to look at.
+The stream holds 4 records of 2 different shapes, and this is one of them: handle every shape it may be given, not only this one.
+
+It will be given the stream&#x27;s other shapes in the same way — one record at a time, each on its own run. Here is one record of each of them:
+```xml
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 09:31:12&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-01&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;DOOR_FORCED&quot;/&gt;
+      &lt;data name=&quot;user&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Loading bay&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;ALARM&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+```
+
+Your previous configuration was:
+```xml
+{
+  &quot;input&quot;: &quot;records:2&quot;,
+  &quot;record&quot;: &quot;record&quot;,
+  &quot;values&quot;: {
+    &quot;action&quot;: &quot;normalize-space(data[@name=&#x27;action&#x27;]/@value)&quot;,
+    &quot;result&quot;: &quot;normalize-space(data[@name=&#x27;result&#x27;]/@value)&quot;,
+    &quot;user&quot;: &quot;normalize-space(data[@name=&#x27;user&#x27;]/@value)&quot;
+  },
+  &quot;tables&quot;: {
+    &quot;logon&quot;: { &quot;from&quot;: &quot;$action&quot;, &quot;rows&quot;: { &quot;BADGE_IN&quot;: &quot;Logon&quot;, &quot;BADGE_OUT&quot;: &quot;Logoff&quot; } },
+    &quot;success&quot;: { &quot;from&quot;: &quot;$result&quot;, &quot;rows&quot;: { &quot;GRANTED&quot;: &quot;true&quot;, &quot;DENIED&quot;: &quot;false&quot;, &quot;OK&quot;: &quot;true&quot; } },
+    &quot;severity&quot;: { &quot;from&quot;: &quot;$action&quot;, &quot;rows&quot;: { &quot;DOOR_FORCED&quot;: &quot;Major&quot; } }
+  },
+  &quot;time&quot;: { &quot;from&quot;: &quot;data[@name=&#x27;time&#x27;]/@value&quot; },
+  &quot;output&quot;: {
+    &quot;EventSource/System/Name&quot;: &quot;&#x27;Door access&#x27;&quot;,
+    &quot;EventSource/Generator&quot;: &quot;&#x27;Badge reader log&#x27;&quot;,
+    &quot;EventSource/Device/Name&quot;: &quot;data[@name=&#x27;reader&#x27;]/@value&quot;,
+    &quot;EventSource/Device/Location/Room&quot;: &quot;data[@name=&#x27;door&#x27;]/@value&quot;,
+    &quot;EventDetail/TypeId&quot;: &quot;$action&quot;
+  },
+  &quot;kinds&quot;: [
+    { &quot;name&quot;: &quot;badge&quot;, &quot;when&quot;: &quot;exists(data[@name=&#x27;user&#x27;]/@value)&quot;, &quot;output&quot;: {
+        &quot;EventSource/User/Id&quot;: &quot;$user&quot;,
+        &quot;EventDetail/Authenticate/Action&quot;: &quot;$logon&quot;,
+        &quot;EventDetail/Authenticate/User/Id&quot;: &quot;$user&quot;,
+        &quot;EventDetail/Authenticate/Outcome/Success&quot;: &quot;$success&quot; } },
+    { &quot;name&quot;: &quot;alarm&quot;, &quot;when&quot;: &quot;not(exists(data[@name=&#x27;user&#x27;]/@value))&quot;, &quot;output&quot;: {
+        &quot;EventDetail/Alert/Type&quot;: &quot;&#x27;Other&#x27;&quot;,
+        &quot;EventDetail/Alert/Severity&quot;: &quot;$severity&quot;,
+        &quot;EventDetail/Description&quot;: {&quot;remaining&quot;: &quot;*&quot;} } }
+  ]
+}
+```
+
+What fell short:
+- ERROR: Learning, round 2: the candidate passed on the sample but failed [Completeness] over the whole stream, on records the sample did not hold. They follow; learn for them as well as for the sample
+- ERROR: Record 37 of the stream fell short of the bar: the translation marked it unexpected (DOOR_HELD_OPEN). The record as the parser cut it:
+&lt;records xmlns=&quot;records:2&quot; xmlns:xsi=&quot;http://www.w3.org/2001/XMLSchema-instance&quot; xsi:schemaLocation=&quot;records:2 file://records-v2.0.xsd&quot; version=&quot;2.0&quot;&gt;&lt;record&gt;
+      &lt;data name=&quot;time&quot; value=&quot;2026-12-08 11:02:47&quot;/&gt;
+      &lt;data name=&quot;reader&quot; value=&quot;RDR-07&quot;/&gt;
+      &lt;data name=&quot;action&quot; value=&quot;DOOR_HELD_OPEN&quot;/&gt;
+      &lt;data name=&quot;user&quot;/&gt;
+      &lt;data name=&quot;door&quot; value=&quot;Plant room&quot;/&gt;
+      &lt;data name=&quot;result&quot; value=&quot;WARNING&quot;/&gt;
+   &lt;/record&gt;&lt;/records&gt;
+What the transform made of it:
+&lt;Unexpected xmlns=&quot;learningflow:skips&quot; reason=&quot;DOOR_HELD_OPEN: no row in table severity&quot;/&gt;
+
+Reply with the mapping as one JSON object in a single fenced code block and nothing else.</pre></details>
+</div>
+</section>
+<section class="band" id="judging">
+<div class="wrap">
+<h2>Sixteen checks judge every candidate, and a preset makes each Off, Advice or a Gate</h2>
+<p>A step does not choose its checks: every check that can measure a step judges it. The document says whether each is <span class="term" tabindex="0" data-tip="Off: not measured. Advice: measured and shown, but does not stop promotion. Gate: must reach its threshold, or the candidate is refused.">Off, Advice or a Gate</span>, with its threshold. A candidate is promoted only when every gate passes. Compile and <em>Uses only what it may</em> cannot be turned down.</p>
+<p>The Setup tab's three <span class="term" tabindex="0" data-tip="A preset sets every check&#x27;s state and threshold at once. A person can then change any check on its own, after which the document no longer matches a preset.">presets</span> set them all at once. A new document starts with Standard. The percentage is the threshold a gate must reach; an Off check is not measured.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Check</th><th>What it asks</th><th>Lenient</th><th>Standard (default)</th><th>Strict</th></tr></thead>
+<tbody>
+<tr><td>Compile</td><td>Does every element's configuration compile?</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td></tr>
+<tr><td>Input coverage</td><td>Did the parser read the input?</td><td class="st"><span class="chip advice">Advice</span> <span class="bar">80%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">90%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">95%</span></td></tr>
+<tr><td>Completeness</td><td>Did every record become an event or a <span class="term" tabindex="0" data-tip="A record the translation deliberately writes no event for, with a stated reason, such as a header line. It counts as accounted for, but not as an event.">declared skip</span>?</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td></tr>
+<tr><td>Yield</td><td>How many records became events, not skips?</td><td class="st"><span class="chip off">Off</span></td><td class="st"><span class="chip off">Off</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">90%</span></td></tr>
+<tr><td>Whole records</td><td>Is each parsed record <span class="term" tabindex="0" data-tip="Not half of a multi-line record, and not a separator line such as ---- that the parser took for a record of its own.">one whole record</span>, not a fragment or separator line?</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">80%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">90%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">95%</span></td></tr>
+<tr><td>Schema conformance</td><td>Is the output valid against the target schema?</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td></tr>
+<tr><td>Extraction quality</td><td>Are the fields filled well?</td><td class="st"><span class="chip off">Off</span></td><td class="st"><span class="chip off">Off</span></td><td class="st"><span class="chip advice">Advice</span> <span class="bar">90%</span></td></tr>
+<tr><td>Business rules</td><td>Do the document's <span class="term" tabindex="0" data-tip="Rules written in the Learning Flow document as XPath expressions, each of which must hold for every output event.">XPath assertions</span> hold?</td><td class="st"><span class="chip off">Off</span></td><td class="st"><span class="chip off">Off</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td></tr>
+<tr><td>Event times are plausible</td><td>Are times near when the stream was received?</td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td></tr>
+<tr><td>No data written into the translation</td><td>Are values read, not copied in as <span class="term" tabindex="0" data-tip="Values typed into the stylesheet from the sample, such as a host name, instead of read from the record. Every event would then say the same thing.">literals</span>?</td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td></tr>
+<tr><td>Unseen values don't become confident events</td><td>Is an unseen code marked unexpected, not read as a known one?</td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td></tr>
+<tr><td>Unseen values are handled as the mapping declares</td><td>Does a mapping's table do what it declares for values the sample did not hold?</td><td class="st"><span class="chip advice">Advice</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">100%</span></td></tr>
+<tr><td>Uses only what it may</td><td>Does the stylesheet call only what is on the allow-list? Checked again at promotion.</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td></tr>
+<tr><td>Preservation</td><td>Does the parser keep what the targets need?</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td></tr>
+<tr><td>Fidelity</td><td>Does the transform reproduce the targets?</td><td class="st"><span class="chip advice">Advice</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td></tr>
+<tr><td>Regression corpus</td><td>Does it still do as well on records earlier bindings were accepted on?</td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td><td class="st"><span class="chip gate">Gate</span> <span class="bar">pass/fail</span></td></tr>
+</tbody></table></div>
+<p class="note"><b>Advice is kept as numbers, not words.</b> Every check's score, state and threshold is kept in the session's <code>evidence</code>, and the Supervisor shows it beside a draft. What a check said about particular records is not stored, because it quotes the stream, and rendered prompts are not stored either; a person can rebuild a prompt by replaying the session.</p>
+<p class="note"><b>The model hears advice only when an answer is refused.</b> The feedback for the retry lists every check below its threshold, advice included. An answer that passes every gate but falls short on advice moves on to the next step with no feedback (<code>Conversation</code> returns <code>Visit.next()</code>), so the model is never told, and the shortfall survives only as a number in <code>evidence</code>.</p>
+</div>
+</section>
+
+<section class="band alt" id="promotion">
+<div class="wrap">
+<h2>A draft serves at once, or when a person approves it</h2>
+<div class="two">
+<div>
+<p>A passing candidate is written by <code>FragmentWriter</code> as new documents: a pipeline fragment that starts at <code>Source</code>, plus a Text Converter or XSLT for each step that needs one. These go in the folder set on the element (<code>learnedFolder</code>, <code>learnedName</code>), or beside the pipeline, named after it with <em>learned</em> appended, and they take that folder's permissions.</p>
+<p>Under <b>Automatic</b> promotion the draft is promoted straight away. Under <b>Review</b> the session waits in <em>Awaiting review</em> until someone approves or rejects it in the <span class="term" tabindex="0" data-tip="The Supervisor, on the Monitoring menu: every learner, its sessions, turns, waiting streams and drafts, and what a person can do about them.">Smart Pipelines screen</span>.</p>
+<p><code>Promotion</code> copies the draft into the serving fragment, writes an immutable <b>snapshot</b> of its code, writes the records the session learned from as <b>regression corpus</b> entries, updates the <b>binding</b>, and wakes the deferred tasks.</p>
+</div>
+<div>
+<h3>Relearning</h3>
+<p>A served record that falls short marks the learner to relearn and opens a session under its claim. That session runs rounds like a first learning. Each round shows the model the records the candidate failed over the whole stream, or the corpus records it regressed on.</p>
+<p>A relearning must still translate every <span class="term" tabindex="0" data-tip="Format drift: the feed starts sending lines in a new format. Lines in the old format must still translate, because the feed may send both.">old-format</span> corpus record, because the feed may send both formats (your decision of 8 December). That holds for the transform. The parser half is not built yet: the corpus check reruns only the transforms.</p>
+<h3>Session states</h3>
+<p>In progress, Awaiting model, Parked and Awaiting review are open. Promoted, Rejected, <span class="term" tabindex="0" data-tip="A person took back a promoted binding. The learner is reset rather than given up, so its next stream is learned afresh.">Retracted</span>, Abandoned and Error are final. At most three sessions are opened per stream.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="storage">
+<div class="wrap">
+<h2>Data is stored in five places, and the model gets only what is sent to it</h2>
+<p>Runtime state, meaning who is bound, what is learning and what was spent, is in MySQL. What is learned is ordinary Stroom content, so it exports, imports and is permissioned like any document. Corpus records follow the source feed's classification and retention.</p>
+<div class="scroll"><figure>
+<svg class="dia" viewBox="0 0 1000 500" role="img" aria-label="Storage map: eleven MySQL tables hold runtime state; node memory holds two caches; the model provider receives samples and transcripts; the Stroom document store holds the Learning Flow document, its model and schema, and the learned fragment documents; the stream store holds source streams, corpus streams and output events; the processor and audit hold deferred tasks and a record of each model call.">
+<defs>
+<marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="aht" d="M0,0L10,5L0,10z"/></marker>
+</defs>
+<rect class="zone" x="10" y="10" width="640" height="262" rx="4" tabindex="0" data-tip="Eleven tables created by one Flyway migration and reached through jOOQ DAOs in stroom-learning-flow-impl-db. Each row is keyed by the learner, the pipeline and element."/>
+<text class="t" x="28" y="38">MySQL: the learning_flow_* tables</text><text class="s" x="28" y="56">runtime state, one Flyway migration</text>
+<g id="tbls"></g>
+<rect class="zone" x="670" y="10" width="320" height="118" rx="4" tabindex="0" data-tip="Caches in front of the binding and learner state rows, which serving reads for every stream. Each node has its own, and they are rebuilt from MySQL."/>
+<text class="t" x="688" y="38">Node memory</text><text class="s" x="688" y="56">per node, rebuilt from MySQL</text>
+<text x="688" y="84">binding cache</text><text x="688" y="106">learner state cache</text>
+<rect class="out" x="670" y="146" width="320" height="126" rx="4" tabindex="0" data-tip="Outside Stroom. Whatever it keeps is up to the provider. Stroom keeps no copy of the rendered prompts; a person can have one rebuilt on demand."/>
+<text class="t" x="688" y="174">Model provider, outside</text><text class="s" x="688" y="192">via langchain4j, per call</text>
+<text x="688" y="220">sample text, feed and type</text><text x="688" y="242">transcript, templates, guidance</text><text x="688" y="264" class="s">rendered prompts are not stored</text>
+<rect class="zone" x="10" y="292" width="470" height="198" rx="4" tabindex="0" data-tip="Ordinary Stroom documents, so they can be exported, imported, permissioned and edited by hand. Learned ones take their folder&#x27;s permissions."/>
+<text class="t" x="28" y="320">Stroom document store</text><text class="s" x="28" y="338">explorer tree, folder permissions</text>
+<text x="28" y="368">Learning Flow document</text><text class="s" x="28" y="386">flow, checks, budgets, templates</text>
+<text x="28" y="414">AI model document</text><text x="28" y="436">XML Schema (the target)</text>
+<text x="250" y="368">Learned fragment</text><text class="s" x="250" y="386">a pipeline from Source</text>
+<text x="250" y="414">Text Converter</text><text x="250" y="436">XSLT, mapping embedded</text>
+<rect class="zone" x="500" y="292" width="490" height="112" rx="4" tabindex="0" data-tip="Stroom&#x27;s stream store: metadata in the database and data on volumes. Corpus streams have their own stream type, on the feed the records came from."/>
+<text class="t" x="518" y="320">Stream store (meta + volumes)</text>
+<text x="518" y="348">source raw streams</text><text x="518" y="370">corpus streams, on the source feed</text><text x="518" y="392">events the fragment wrote</text>
+<rect class="zone" x="500" y="414" width="490" height="76" rx="4" tabindex="0" data-tip="Deferred tasks wait in the processor&#x27;s task table. Every model call is audited against the Learning Flow document, without the sample data."/>
+<text class="t" x="518" y="442">Processor and audit</text>
+<text x="518" y="466">processor_task: DEFERRED · audit: each model call, no sample data</text>
+<path class="rt" d="M330,262V292" marker-end="url(#c1)"/>
+<path class="rt" d="M620,262V355H805" marker-end="url(#c1)"/>
+</svg>
+<figcaption>The two teal arrows are the links between stores: a binding row points at the fragment documents that serve, and a corpus row indexes a stream and segment on the source feed. Snapshots copy a fragment's code into MySQL so a stream can be reprocessed exactly as it was first processed.</figcaption>
+</figure></div>
+
+<div class="scroll" style="margin-top:22px"><table class="stack">
+<thead><tr><th>Data</th><th>Where</th><th>Written by</th><th>How long it lasts</th></tr></thead>
+<tbody>
+<tr><td>Learning Flow settings: model, target schema, flow, checks, budgets, sample size, promotion mode, transform language</td><td>Document store, as JSON</td><td>A person, in the editor</td><td>Until edited or deleted</td></tr>
+<tr><td>The learned parser and transform</td><td>Pipeline, Text Converter and XSLT documents in the learner's folder</td><td><code>FragmentWriter</code>; a draft is copied into the serving fragment</td><td>As documents; each draft is new, so nothing earlier is overwritten</td></tr>
+<tr><td>A mapping</td><td>Inside the XSLT it compiled to</td><td><code>EmbeddedMapping</code></td><td>Wherever the stylesheet goes</td></tr>
+<tr><td>Which fragment serves a learner, and the draft awaiting review</td><td><code>learning_flow_binding</code></td><td><code>Promotion</code></td><td>Until retracted or replaced</td></tr>
+<tr><td>A fragment's code at each promotion</td><td><code>learning_flow_snapshot</code></td><td><code>Promotion</code></td><td>As long as its binding</td></tr>
+<tr><td>Sessions, and each question's one-line summary, answer and outcome, with the one check that decided it and its score</td><td><code>learning_flow_attempt</code>, <code>learning_flow_turn</code></td><td><code>Learning</code>, <code>Conversation</code></td><td><span class="term" tabindex="0" data-tip="A node setting in LearningFlowConfig: how long finished sessions and their turns are kept."><code>attemptRetention</code></span></td></tr>
+<tr><td>How the candidate did on every check that ran, advice and gates alike: the check, its state, its lowest score, the threshold, and where the output events that fell short are</td><td><code>learning_flow_attempt.evidence</code>, as JSON</td><td><code>Sessions.keepEvidence</code>, whenever a candidate was judged: drafted, promoted, parked or given up</td><td>With its session. Numbers and positions only; <span class="term" tabindex="0" data-tip="What a check says about a record quotes the stream, so it is not written to the database (ruling A146). A person finds the events by their positions in the output.">no wording</span></td></tr>
+<tr><td>Records a binding was accepted on, with their accepted output</td><td>Streams on the source feed, <span class="term" tabindex="0" data-tip="Each row names the stream and segment holding one record. The record itself stays in the stream store, where the feed&#x27;s classification and retention apply to it.">indexed</span> in <code>learning_flow_corpus</code></td><td><code>StoredRegressionSet</code></td><td>The feed's retention, capped by the document's regression cap</td></tr>
+<tr><td>Streams waiting for a learner</td><td><code>learning_flow_deferral</code> and the processor task</td><td><code>Stage</code></td><td>Until served, or past the <span class="term" tabindex="0" data-tip="A Learning Flow document setting: how long a stream may wait for its learner.">maximum deferral age</span></td></tr>
+<tr><td>What each binding produced from each stream</td><td><code>learning_flow_output</code></td><td>Serving</td><td>Read by reprocessing and the QA volumes</td></tr>
+<tr><td>Tokens and calls spent, and <span class="term" tabindex="0" data-tip="Stops further model calls for a document once its spend in the hourly window passes the limit, and records when and why.">the breaker</span></td><td><code>learning_flow_spend</code></td><td><code>SpendBreaker</code></td><td>One row per document and hourly window</td></tr>
+<tr><td>What a person told a learner</td><td><code>learning_flow_guidance</code></td><td>The Supervisor screen</td><td>Fed into every later question</td></tr>
+<tr><td>A record of each model call: model, question kind, tokens, outcome</td><td>Stroom's audit log</td><td><code>ModelAdvisor</code></td><td>The audit log's retention</td></tr>
+</tbody></table></div>
+</div>
+</section>
+
+<section class="band alt" id="tables">
+<div class="wrap">
+<h2>The eleven tables, keyed by learner</h2>
+<p>All are created by <code>V08_00_00_001__learning_flow.sql</code>, which is <span class="term" tabindex="0" data-tip="Until Stroom 8.0 is released, the one Flyway migration is edited rather than added to. A database that has already applied it then fails Flyway&#x27;s checksum, so dev and demo databases must be reset.">changed in place</span> until Stroom 8.0 is released, so reset dev databases after a change. Each row records the document it ran under, but the key is the pipeline and element.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Table</th><th>One row is</th><th>Notable columns</th></tr></thead>
+<tbody id="tb"></tbody></table></div>
+</div>
+</section>
+
+<section class="band" id="limits">
+<div class="wrap">
+<h2>The limits that shape a session</h2>
+<div class="figs">
+<div><b>8 KiB</b><span>default sample shown to the model</span></div>
+<div><b>64 KiB</b><span>of a stream held in memory; a full pass reads the rest</span></div>
+<div><b>10</b><span>rounds in one session</span></div>
+<div><b>3</b><span>sessions opened per stream</span></div>
+<div><b>4</b><span>sessions carried at once per node (max 32)</span></div>
+<div><b>10M</b><span>tokens per hour, node-level ceiling</span></div>
+<div><b>1,000</b><span>model calls per hour, node-level ceiling</span></div>
+<div><b>10,000</b><span>records in one fragment run</span></div>
+</div>
+<p class="note">Known gaps, from the 8 December notes: a parser error on a stream held wholly in memory is judged as coverage, not sent back to the parser, so NETFILTER served 28 events from 30 lines. The regression check doesn't yet run old-format lines through a relearned parser.</p>
+</div>
+</section>
+
+<footer class="band">
+<div class="wrap">
+<p>Sources: <code>docs/learning-flow-code-structure.md</code>, <code>docs/learning-flow-mapping-language-implementation-plan.md</code>, the migration, and the class documentation of <code>Stage</code>, <code>Learning</code>, <code>Conversation</code>, <code>Promotion</code>, <code>DeferredWorker</code>, <code>StoredRegressionSet</code>, <code>Snapshots</code> and <code>EmbeddedMapping</code>.</p>
+</div>
+</footer>
+
+<script>
+{
+const T=[
+["learner_state","One learner: given up, marked to relearn, draft awaiting review","rolling_score, relearn_reason, given_up_reason"],
+["binding","The fragment that serves a learner, or a draft","fragment_uuid, draft, snapshot_id, boundary_*"],
+["attempt","One learning session; while open, the learner's claim","status, decision, tokens_spent, report, evidence, reviewed_by"],
+["turn","One question of a session and its answer","question_kind, question, answer, outcome, scorer, score"],
+["snapshot","A fragment's configuration at one promotion","structure, code, versions"],
+["corpus","One corpus entry: a stream and segment on the source feed","meta_id, segment, kind, attempt_id"],
+["deferral","A stream waiting for its learner","meta_id, reason, failing_records, attempts"],
+["output","What a binding produced from one stream","input_meta_id, record_count, skip_count, snapshot_id"],
+["spend","A document's spend in one hourly window, cluster-wide","tokens_spent, calls_made, breaker_open_since_ms"],
+["guidance","A person's note to a learner","message, author"],
+["deleted_pipeline","A deleted pipeline whose learning is kept until it ages out","deleted_time_ms"]];
+const tip=document.createElement("div");tip.className="tip";tip.setAttribute("role","tooltip");document.body.append(tip);
+let cur=null;
+const show=el=>{cur=el;tip.textContent=el.dataset.tip;tip.style.display="block";const r=el.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;let x=Math.min(Math.max(8,r.left),innerWidth-w-8),y=r.bottom+8;if(y+h>innerHeight-8)y=Math.max(8,r.top-h-8);tip.style.left=x+"px";tip.style.top=y+"px"};
+const hide=()=>{cur=null;tip.style.display="none"};
+document.addEventListener("pointerover",ev=>{const el=ev.target.closest&&ev.target.closest("[data-tip]");if(el)show(el)});
+document.addEventListener("pointerout",ev=>{const el=ev.target.closest&&ev.target.closest("[data-tip]");if(el&&!(ev.relatedTarget&&el.contains(ev.relatedTarget))&&document.activeElement!==el)hide()});
+document.addEventListener("focusin",ev=>{const el=ev.target.closest&&ev.target.closest("[data-tip]");if(el)show(el)});
+document.addEventListener("focusout",hide);
+document.addEventListener("keydown",ev=>{if(ev.key==="Escape")hide()});
+addEventListener("scroll",()=>{if(cur)show(cur)},{passive:true});
+const e=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById("tb").innerHTML=T.map(r=>`<tr><td><code>learning_flow_${e(r[0])}</code></td><td>${e(r[1])}</td><td><code>${e(r[2])}</code></td></tr>`).join("");
+const g=document.getElementById("tbls");
+const col=[T.slice(0,6),T.slice(6)];
+g.innerHTML=col.map((c,ci)=>c.map((r,i)=>`<text x="${28+ci*320}" y="${88+i*29}">${e(r[0])}</text><text class="s" x="${28+ci*320}" y="${88+i*29+14}">${e(r[1].length>44?r[1].slice(0,r[1].lastIndexOf(" ",42))+"…":r[1])}</text>`).join("")).join("");
+}
+</script>
+</body>
+</html>
