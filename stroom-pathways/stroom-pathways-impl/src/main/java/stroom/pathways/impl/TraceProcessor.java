@@ -96,9 +96,9 @@ public class TraceProcessor {
      *
      * @return what became of it. {@link ApplyOutcome#APPLIED} means the store was written to and needs
      * copying back.
-     * @throws RuntimeException where the trace could not be applied. Deliberately not absorbed: the
-     * caller holds the only copy and decides whether to delete it, so a failure it cannot see is a
-     * trace lost.
+     * @throws RuntimeException where the trace could not be applied, in which case nothing it wrote
+     * is kept. Deliberately not absorbed: the caller holds the only copy and decides whether to
+     * delete it, so a failure it cannot see is a trace lost.
      *
      * @param oldestDayInWindow the oldest day the model is held to. A trace whose work ran before it
      *                          would be narrowed straight back out, so it changes no model and
@@ -156,14 +156,11 @@ public class TraceProcessor {
                         // together, and a commit between any two of them leaves a model holding
                         // something nothing accounts for.
                         //
-                        // This holds off a commit; it does not undo anything. A trace that throws
-                        // part way leaves what it had already written in the transaction, and the
-                        // hold goes on to commit it - so the trace is offered again and counted
-                        // twice. Covering that means the caller aborting the transaction, which it
-                        // does not do today.
+                        // A trace that throws part way leaves none of its rows behind, marker
+                        // included, so it is offered again whole and counted once.
                         writer.withoutCommitting(() -> {
-                            buildPathways(writer, trace, doc, messageReceiver, pathwaysDb, sourceUuid);
                             markProcessed(writer, processingStatus, keyByteBuffer);
+                            buildPathways(writer, trace, doc, messageReceiver, pathwaysDb, sourceUuid);
                         });
                         wroteToTheShard = true;
                         writer.tryCommit();
@@ -530,11 +527,12 @@ public class TraceProcessor {
             pathwaySerde.writePathway(pathway, storedSize[0], byteBuffer ->
                     pathways.insert(writer, keyByteBuffer, byteBuffer));
 
+            final String name = pathKey.toString();
+            final PathwayHistory history = historyOf(writer, pathwaysDb, name, keyBytes);
             // In the same transaction as the model change they describe, so the two cannot disagree
             // and a batch that fails leaves neither.
             mutationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getMutations(), pathNode, source,
-                    histories.computeIfAbsent(pathKey.toString(),
-                            name -> mutationLog.history(writer, pathwaysDb, keyBytes)));
+                    history);
 
             // Held a day at a time, because that is the smallest step the narrowing moves the
             // window by. Gathered beside the model change it caused rather than in a pass of its own,
@@ -548,7 +546,19 @@ public class TraceProcessor {
             final NanoTime ranAt = NullSafe.getOrElse(nodeMutator.getTraceTime(), t -> t, nanoTime);
             given(writer, pathwaysDb, keyBytes, ranAt, nodeMutator.getObservations(),
                     nodeMutator.getPathShape(), trace.getTraceId(), sourceUuid);
+            histories.put(name, history);
         });
+    }
+
+    // Never the held one, so a trace that throws cannot leave it naming node rows that were discarded.
+    private PathwayHistory historyOf(final LmdbWriter writer,
+                                     final PathwaysDb pathwaysDb,
+                                     final String name,
+                                     final byte[] keyBytes) {
+        final PathwayHistory held = histories.get(name);
+        return held == null
+                ? mutationLog.history(writer, pathwaysDb, keyBytes)
+                : held.copy();
     }
 
     // What each model has been given, by the day the traces ran, built up across a hold and written

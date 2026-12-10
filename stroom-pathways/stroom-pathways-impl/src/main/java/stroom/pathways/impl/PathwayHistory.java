@@ -100,6 +100,17 @@ final class PathwayHistory {
         countsMoved = true;
     }
 
+    /** A copy that can be added to and counted against without touching this one. */
+    PathwayHistory copy() {
+        final PathwayHistory copy = new PathwayHistory();
+        copy.ids.putAll(ids);
+        copy.nodes.putAll(nodes);
+        copy.nextId = nextId;
+        copy.counts.putAll(counts);
+        copy.countsMoved = countsMoved;
+        return copy;
+    }
+
     /** How busy one node was when a reading was taken. */
     record Count(long timesUsed, NanoTime lastUsedTime) {
 
