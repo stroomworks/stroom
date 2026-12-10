@@ -24,12 +24,14 @@ import stroom.docstore.api.DocumentNotFoundException;
 import stroom.docstore.api.StoreFactory;
 import stroom.importexport.api.ImportExportDocument;
 import stroom.importexport.shared.ImportSettings;
+import stroom.importexport.shared.ImportSettings.ImportMode;
 import stroom.importexport.shared.ImportState;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.planb.impl.PlanBConstants;
 import stroom.planb.impl.fs.SharedFileStoreDocStore;
 import stroom.planb.shared.SharedFileStoreSettings;
 import stroom.security.api.SecurityContext;
+import stroom.security.shared.DocumentPermission;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.shared.EntityServiceException;
@@ -110,14 +112,15 @@ public class PathwaysStoreImpl
      */
     @Override
     public PathwaysDoc writeDocument(final PathwaysDoc document) {
-        checkSharedFileStoreUnchanged(document.asDocRef(), document);
+        checkWritable(document.asDocRef(), document);
         return super.writeDocument(document);
     }
 
     /**
      * Refuses an imported document that changes the shared path or the shard count of a store already
      * holding data. Runs the same check as {@link #writeDocument} on the incoming document; a refusal
-     * is added to {@code importState} as an error and nothing is imported.
+     * is added to {@code importState} as an error and nothing is imported. An item that will be neither
+     * imported nor previewed under {@code importSettings} is not checked.
      *
      * @param docRef The reference of the document being imported, used to find the stored document it
      *               would overwrite.
@@ -132,9 +135,9 @@ public class PathwaysStoreImpl
                                  final ImportExportDocument importExportDocument,
                                  final ImportState importState,
                                  final ImportSettings importSettings) {
-        if (importExportDocument != null) {
+        if (importExportDocument != null && isActedOn(importSettings, importState)) {
             try {
-                checkSharedFileStoreUnchanged(docRef, serialiser.read(importExportDocument));
+                checkWritable(docRef, serialiser.read(importExportDocument));
             } catch (final IOException | RuntimeException e) {
                 importState.addMessage(Severity.ERROR, e.getMessage());
                 return docRef;
@@ -143,16 +146,24 @@ public class PathwaysStoreImpl
         return super.importDocument(docRef, importExportDocument, importState, importSettings);
     }
 
-    private void checkSharedFileStoreUnchanged(final DocRef docRef, final PathwaysDoc document) {
+    private static boolean isActedOn(final ImportSettings importSettings, final ImportState importState) {
+        return ImportMode.CREATE_CONFIRMATION.equals(importSettings.getImportMode())
+               || ImportSettings.ok(importSettings, importState);
+    }
+
+    private void checkWritable(final DocRef docRef, final PathwaysDoc document) {
+        if (!getStore().exists(docRef)) {
+            // Importing a document not yet stored needs no EDIT.
+            return;
+        }
+        checkDocumentPermission(docRef, DocumentPermission.EDIT);
         final PathwaysDoc oldDoc;
         try {
             oldDoc = getStore().readDocument(docRef);
         } catch (final DocumentNotFoundException e) {
-            // Nothing is being written over, so there is nothing to preserve. Reached whenever this
-            // node has not held the document before — the ordinary case for an import.
             return;
         }
-        if (oldDoc == null || !hasSharedFileStoreData(oldDoc)) {
+        if (!hasSharedFileStoreData(oldDoc)) {
             return;
         }
         final SharedFileStoreSettings oldSettings = oldDoc.getSharedFileStore();
