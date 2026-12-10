@@ -79,6 +79,9 @@ public class NodeMutatorImpl {
     private static final String MIN_SUFFIX = ".min";
     private static final String MAX_SUFFIX = ".max";
     private static final String OCCURRENCES = "occurrences";
+    private static final long MATCH_READS = 1_000_000;
+    private static final long MATCH_READS_PER_CHAR = 10;
+    private static final int READS_PER_CHECK = 1000;
 
     private final CanonicalSpanOrder spanOrder;
     private final IgnoredAttributes ignoredAttributes;
@@ -1519,18 +1522,14 @@ public class NodeMutatorImpl {
                     }
                 }
             }
-            case final Regex stringPattern -> {
-                final Pattern pattern = patterns.computeIfAbsent(stringPattern.getValue(),
-                        regex -> Pattern.compile(regex, Pattern.DOTALL));
-                if (!pattern.matcher(value).matches()) {
-                    if (!pathwaysDoc.isAllowPathwayMutation()) {
-                        messageReceiver.log(Severity.ERROR, () ->
-                                "Unexpected string: " + location.get() + " " + value);
-                    } else {
-                        messageReceiver.log(Severity.WARNING, () ->
-                                "Changing to any type: " + location.get() + " " + value);
-                        return new AnyTypeValue();
+            case final Regex regex -> {
+                try {
+                    if (!matches(regex.getValue(), value)) {
+                        return miss(location, value, "", current, messageReceiver, pathwaysDoc);
                     }
+                } catch (final CutOff e) {
+                    final String note = " (match cut off " + e.getMessage() + ", pattern " + regex.getValue() + ")";
+                    return miss(location, value, note, current, messageReceiver, pathwaysDoc);
                 }
             }
             default -> {
@@ -1549,4 +1548,85 @@ public class NodeMutatorImpl {
         return current;
     }
 
+    /**
+     * Compiles a regex constraint's pattern the way it is matched against incoming values, with a dot
+     * matching line breaks too.
+     */
+    static Pattern compile(final String regex) {
+        return Pattern.compile(regex, Pattern.DOTALL);
+    }
+
+    private boolean matches(final String regex, final String value) {
+        final Pattern pattern = patterns.computeIfAbsent(regex, NodeMutatorImpl::compile);
+        final long limit = MATCH_READS + MATCH_READS_PER_CHAR * value.length();
+        return pattern.matcher(new Counted(value, limit)).matches();
+    }
+
+    private ConstraintValue miss(final Supplier<String> location,
+                                 final String value,
+                                 final String note,
+                                 final ConstraintValue current,
+                                 final MessageReceiver messageReceiver,
+                                 final PathwaysDoc pathwaysDoc) {
+        if (!pathwaysDoc.isAllowPathwayMutation()) {
+            messageReceiver.log(Severity.ERROR, () ->
+                    "Unexpected string" + note + ": " + location.get() + " " + value);
+            return current;
+        }
+        messageReceiver.log(Severity.WARNING, () ->
+                "Changing to any type" + note + ": " + location.get() + " " + value);
+        return new AnyTypeValue();
+    }
+
+    private static final class Counted implements CharSequence {
+
+        private final CharSequence text;
+        private final long limit;
+        private long reads;
+
+        private Counted(final CharSequence text, final long limit) {
+            this.text = text;
+            this.limit = limit;
+        }
+
+        @Override
+        public char charAt(final int index) {
+            if (++reads % READS_PER_CHECK == 0) {
+                check();
+            }
+            return text.charAt(index);
+        }
+
+        private void check() {
+            // isInterrupted rather than interrupted, so the flag stays set for the merge loop to stop on.
+            if (Thread.currentThread().isInterrupted()) {
+                throw new CutOff("by interrupt");
+            }
+            if (reads > limit) {
+                throw new CutOff("after " + limit + " characters read");
+            }
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public CharSequence subSequence(final int start, final int end) {
+            return new Counted(text.subSequence(start, end), limit - reads);
+        }
+
+        @Override
+        public String toString() {
+            return text.toString();
+        }
+    }
+
+    private static final class CutOff extends RuntimeException {
+
+        private CutOff(final String reason) {
+            super(reason, null, false, false);
+        }
+    }
 }

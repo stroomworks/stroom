@@ -90,7 +90,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 @Singleton
@@ -819,7 +818,7 @@ public class PathwaysService {
             }
             if (value instanceof final Regex regex) {
                 try {
-                    Pattern.compile(regex.getValue());
+                    NodeMutatorImpl.compile(regex.getValue());
                 } catch (final PatternSyntaxException e) {
                     return "is not a valid regular expression: " + e.getDescription();
                 }

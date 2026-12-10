@@ -41,6 +41,7 @@ import stroom.pathways.shared.pathway.StringValue;
 import stroom.util.shared.Severity;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -69,6 +70,9 @@ class TestPathwayMutations {
     private static final String TRACE_ID = "0a0b0c0d0e0f00010203040506070809";
     private static final long BASE = 1_700_000_000_000_000_000L;
     private static final String METHOD = "attribute.http.method";
+    // Lazy, because the JDK already stops the greedy (a+)+ kind of pattern running away on its own.
+    private static final String SLOW_PATTERN = "(a|a)*?b";
+    private static final String SLOW_INPUT = "a".repeat(40) + "!";
 
     // Just the values a node was given, which is what these are about. A day record also carries
     // what is optional, how busy the node was and the trace behind each bound.
@@ -469,6 +473,64 @@ class TestPathwayMutations {
 
         assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex(".*"));
         assertThat(messages).isEmpty();
+    }
+
+    @Test
+    @Timeout(5)
+    void aMatchThatReadsTooMuchIsCutOffAndChangesToAnyType() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode root = mutator().process(trace(SLOW_INPUT, PING), key(), withMethodPattern(SLOW_PATTERN),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new AnyTypeValue());
+        assertThat(messages).singleElement().asString()
+                .startsWith("WARNING ")
+                .contains("Changing to any type (match cut off after 1000410 characters read, pattern "
+                          + SLOW_PATTERN + "): ");
+    }
+
+    @Test
+    @Timeout(5)
+    void aMatchThatReadsTooMuchIsCutOffAndKeptWhereMutationIsNotAllowed() {
+        final List<String> messages = new ArrayList<>();
+        final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+        final PathNode root = mutator().process(trace(SLOW_INPUT, PING), key(), withMethodPattern(SLOW_PATTERN),
+                recording(messages), fixed);
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex(SLOW_PATTERN));
+        assertThat(messages).singleElement().asString()
+                .startsWith("ERROR ")
+                .contains("Unexpected string (match cut off after 1000410 characters read, pattern "
+                          + SLOW_PATTERN + "): ");
+    }
+
+    @Test
+    void aLongValueThatMatchesIsNeverCutOff() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode root = mutator().process(trace("a".repeat(100_000), PING), key(), withMethodPattern("a*"),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex("a*"));
+        assertThat(messages).isEmpty();
+    }
+
+    @Test
+    @Timeout(5)
+    void anInterruptCutsAMatchOffAndIsLeftSet() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode pattern = withMethodPattern("a*");
+        Thread.currentThread().interrupt();
+        try {
+            final PathNode root = mutator().process(trace("a".repeat(5000), PING), key(), pattern,
+                    recording(messages), doc());
+
+            assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new AnyTypeValue());
+            assertThat(messages).singleElement().asString()
+                    .contains("Changing to any type (match cut off by interrupt, pattern a*): ");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test
