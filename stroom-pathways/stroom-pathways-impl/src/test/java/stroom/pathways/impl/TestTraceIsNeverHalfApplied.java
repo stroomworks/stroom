@@ -188,7 +188,7 @@ class TestTraceIsNeverHalfApplied {
         final Trace failing = trace("failing", "POST", PING, COMMIT);
         final Trace good = trace("good", "GET", PING);
 
-        hold(tempDir, new FailsOnce(), hold -> {
+        hold(tempDir, new FailsOnce(1), hold -> {
             assertThatThrownBy(() -> apply(hold, failing))
                     .isInstanceOf(IllegalStateException.class);
             apply(hold, good);
@@ -212,6 +212,65 @@ class TestTraceIsNeverHalfApplied {
             assertThat(changeSets(db).get("failing"))
                     .as("offered again, it is applied exactly once")
                     .hasSize(1);
+        }
+    }
+
+    @Test
+    void aTraceThatThrowsLeavesTheHeldHistoryAsItFoundIt(@TempDir final Path failedDir,
+                                                          @TempDir final Path cleanDir) {
+        final Trace good = trace("good", "GET", PING);
+        final Trace widening = trace("widening", "POST", PING, COMMIT);
+        final Trace later = trace("later", "PUT", PING);
+
+        hold(failedDir, new FailsOnce(2), hold -> {
+            apply(hold, good);
+            assertThatThrownBy(() -> apply(hold, widening))
+                    .isInstanceOf(IllegalStateException.class);
+            apply(hold, later);
+            apply(hold, widening);
+        });
+        hold(cleanDir, new MutationLog(BYTE_BUFFERS, SERDE), hold -> {
+            apply(hold, good);
+            apply(hold, later);
+            apply(hold, widening);
+        });
+
+        try (final PathwaysDb failed = PathwaysDb.create(failedDir, BYTE_BUFFERS, true);
+                final PathwaysDb clean = PathwaysDb.create(cleanDir, BYTE_BUFFERS, true)) {
+            assertThat(nodePaths(failed))
+                    .as("the later trace numbers its nodes as if the failed one never ran")
+                    .isEqualTo(nodePaths(clean));
+            assertThat(readings(failed))
+                    .as("and records the counts it moved as if the failed one never ran")
+                    .isEqualTo(readings(clean));
+        }
+    }
+
+    @Test
+    void theFirstTraceOnAPathwayThatThrowsLeavesNoHistoryBehind(@TempDir final Path failedDir,
+                                                                @TempDir final Path cleanDir) {
+        final Trace widening = trace("widening", "POST", PING, COMMIT);
+        final Trace later = trace("later", "PUT", PING);
+
+        hold(failedDir, new FailsOnce(1), hold -> {
+            assertThatThrownBy(() -> apply(hold, widening))
+                    .isInstanceOf(IllegalStateException.class);
+            apply(hold, later);
+            apply(hold, widening);
+        });
+        hold(cleanDir, new MutationLog(BYTE_BUFFERS, SERDE), hold -> {
+            apply(hold, later);
+            apply(hold, widening);
+        });
+
+        try (final PathwaysDb failed = PathwaysDb.create(failedDir, BYTE_BUFFERS, true);
+                final PathwaysDb clean = PathwaysDb.create(cleanDir, BYTE_BUFFERS, true)) {
+            assertThat(nodePaths(failed))
+                    .as("the later trace numbers its nodes as if the failed one never ran")
+                    .isEqualTo(nodePaths(clean));
+            assertThat(readings(failed))
+                    .as("and records the counts it moved as if the failed one never ran")
+                    .isEqualTo(readings(clean));
         }
     }
 
@@ -344,6 +403,29 @@ class TestTraceIsNeverHalfApplied {
         return ids;
     }
 
+    private static Map<Long, List<String>> nodePaths(final PathwaysDb db) {
+        final Map<Long, List<String>> paths = new HashMap<>();
+        db.getMutations().iterate((key, value) -> {
+            if (markerOf(key) == NODE_MARKER) {
+                paths.put(key.getLong(key.limit() - Long.BYTES), SERDE.readNode(value).path());
+            }
+        });
+        return paths;
+    }
+
+    private static List<String> readings(final PathwaysDb db) {
+        final List<String> found = new ArrayList<>();
+        db.getMutations().iterate((key, value) -> {
+            if (markerOf(key) == USAGE_MARKER) {
+                final StoredUsage usage = SERDE.readUsage(value);
+                found.add(usage.sequence() + " moved " + usage.moved().stream()
+                        .map(count -> count.nodeId() + "=" + count.timesUsed())
+                        .toList() + " gone " + usage.gone());
+            }
+        });
+        return found;
+    }
+
     private static Set<Long> namedNodes(final PathwaysDb db) {
         final Set<Long> ids = new HashSet<>();
         db.getMutations().iterate((key, value) -> {
@@ -392,10 +474,11 @@ class TestTraceIsNeverHalfApplied {
 
     private static final class FailsOnce extends MutationLog {
 
-        private boolean failed;
+        private int appendsLeft;
 
-        private FailsOnce() {
+        private FailsOnce(final int failingAppend) {
             super(BYTE_BUFFERS, SERDE);
+            appendsLeft = failingAppend;
         }
 
         @Override
@@ -407,8 +490,8 @@ class TestTraceIsNeverHalfApplied {
                     final int source,
                     final PathwayHistory history) {
             super.append(writer, pathwaysDb, pathwayKey, mutations, root, source, history);
-            if (!failed) {
-                failed = true;
+            appendsLeft--;
+            if (appendsLeft == 0) {
                 throw new IllegalStateException("the trace could not be applied");
             }
         }

@@ -97,8 +97,9 @@ public class TraceProcessor {
      * @return what became of it. {@link ApplyOutcome#APPLIED} means the store was written to and needs
      * copying back.
      * @throws RuntimeException where the trace could not be applied, in which case nothing it wrote
-     * is kept. Deliberately not absorbed: the caller holds the only copy and decides whether to
-     * delete it, so a failure it cannot see is a trace lost.
+     * is kept, on disk or in the history held for its pathway. Deliberately not absorbed: the caller
+     * holds the only copy and decides whether to delete it, so a failure it cannot see is a trace
+     * lost.
      *
      * @param oldestDayInWindow the oldest day the model is held to. A trace whose work ran before it
      *                          would be narrowed straight back out, so it changes no model and
@@ -157,11 +158,23 @@ public class TraceProcessor {
                         // something nothing accounts for.
                         //
                         // A trace that throws part way leaves none of its rows behind, marker
-                        // included, so it is offered again whole and counted once.
-                        writer.withoutCommitting(() -> {
-                            markProcessed(writer, processingStatus, keyByteBuffer);
-                            buildPathways(writer, trace, doc, messageReceiver, pathwaysDb, sourceUuid);
-                        });
+                        // included, and the pathway's history is wound back to match, so it is
+                        // offered again whole and counted once.
+                        final PathKey pathKey = pathKeyOf(trace);
+                        final PathwayHistory history = histories.computeIfAbsent(pathKey.toString(),
+                                name -> mutationLog.history(writer, pathwaysDb,
+                                        name.getBytes(StandardCharsets.UTF_8)));
+                        history.mark();
+                        try {
+                            writer.withoutCommitting(() -> {
+                                markProcessed(writer, processingStatus, keyByteBuffer);
+                                buildPathways(writer, trace, pathKey, history, doc, messageReceiver,
+                                        pathwaysDb, sourceUuid);
+                            });
+                        } catch (final Throwable e) {
+                            history.undo();
+                            throw e;
+                        }
                         wroteToTheShard = true;
                         writer.tryCommit();
                         return ApplyOutcome.APPLIED;
@@ -413,6 +426,8 @@ public class TraceProcessor {
 
     private void buildPathways(final LmdbWriter writer,
                                final Trace trace,
+                               final PathKey pathKey,
+                               final PathwayHistory history,
                                final PathwaysDoc doc,
                                final MessageReceiver messageReceiver,
                                final PathwaysDb pathwaysDb,
@@ -420,7 +435,6 @@ public class TraceProcessor {
         final NodeMutatorImpl nodeMutator = mutatorFor(doc);
 
         final Span root = trace.root();
-        final PathKey pathKey = pathKeyOf(trace);
         final MessageReceiver messages =
                 MessageReceiver.forSpan(messageReceiver, trace.getTraceId(), root.getSpanId());
 
@@ -527,8 +541,6 @@ public class TraceProcessor {
             pathwaySerde.writePathway(pathway, storedSize[0], byteBuffer ->
                     pathways.insert(writer, keyByteBuffer, byteBuffer));
 
-            final String name = pathKey.toString();
-            final PathwayHistory history = historyOf(writer, pathwaysDb, name, keyBytes);
             // In the same transaction as the model change they describe, so the two cannot disagree
             // and a batch that fails leaves neither.
             mutationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getMutations(), pathNode, source,
@@ -546,19 +558,7 @@ public class TraceProcessor {
             final NanoTime ranAt = NullSafe.getOrElse(nodeMutator.getTraceTime(), t -> t, nanoTime);
             given(writer, pathwaysDb, keyBytes, ranAt, nodeMutator.getObservations(),
                     nodeMutator.getPathShape(), trace.getTraceId(), sourceUuid);
-            histories.put(name, history);
         });
-    }
-
-    // Never the held one, so a trace that throws cannot leave it naming node rows that were discarded.
-    private PathwayHistory historyOf(final LmdbWriter writer,
-                                     final PathwaysDb pathwaysDb,
-                                     final String name,
-                                     final byte[] keyBytes) {
-        final PathwayHistory held = histories.get(name);
-        return held == null
-                ? mutationLog.history(writer, pathwaysDb, keyBytes)
-                : held.copy();
     }
 
     // What each model has been given, by the day the traces ran, built up across a hold and written

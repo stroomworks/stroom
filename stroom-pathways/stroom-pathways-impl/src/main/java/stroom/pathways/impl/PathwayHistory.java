@@ -52,6 +52,10 @@ final class PathwayHistory {
     private final Map<Long, Count> counts = new LinkedHashMap<>();
     private boolean countsMoved;
 
+    private long markedNextId;
+    private boolean markedCountsMoved;
+    private final Map<Long, Count> earlier = new HashMap<>();
+
     /** Takes a node the pathway already held, as it was numbered then. */
     void put(final long id, final StoredNode node) {
         ids.putIfAbsent(node, id);
@@ -91,24 +95,45 @@ final class PathwayHistory {
     }
 
     void count(final long nodeId, final Count count) {
+        keepEarlier(nodeId);
         counts.put(nodeId, count);
         countsMoved = true;
     }
 
     void uncount(final long nodeId) {
+        keepEarlier(nodeId);
         counts.remove(nodeId);
         countsMoved = true;
     }
 
-    /** A copy that can be added to and counted against without touching this one. */
-    PathwayHistory copy() {
-        final PathwayHistory copy = new PathwayHistory();
-        copy.ids.putAll(ids);
-        copy.nodes.putAll(nodes);
-        copy.nextId = nextId;
-        copy.counts.putAll(counts);
-        copy.countsMoved = countsMoved;
-        return copy;
+    /** Marks the point {@link #undo()} goes back to: the start of the trace about to be applied. */
+    void mark() {
+        markedNextId = nextId;
+        markedCountsMoved = countsMoved;
+        earlier.clear();
+    }
+
+    /** Forgets every node numbered and every count moved since {@link #mark()}. */
+    void undo() {
+        for (long id = markedNextId; id < nextId; id++) {
+            ids.remove(nodes.remove(id));
+        }
+        nextId = markedNextId;
+        earlier.forEach((nodeId, count) -> {
+            if (count == null) {
+                counts.remove(nodeId);
+            } else {
+                counts.put(nodeId, count);
+            }
+        });
+        earlier.clear();
+        countsMoved = markedCountsMoved;
+    }
+
+    private void keepEarlier(final long nodeId) {
+        if (!earlier.containsKey(nodeId)) {
+            earlier.put(nodeId, counts.get(nodeId));
+        }
     }
 
     /** How busy one node was when a reading was taken. */
