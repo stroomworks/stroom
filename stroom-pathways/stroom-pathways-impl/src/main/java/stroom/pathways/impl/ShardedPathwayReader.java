@@ -1591,8 +1591,7 @@ public class ShardedPathwayReader {
         }
         final NanoTime lastChanged = node.getLastChangedTime();
         final NodeChange change = lastChanged != null && lastChanged.toEpochMillis() <= momentMs
-                // At least one: a node the narrowing alone has changed has a time and no tally, and
-                // the change rows count a narrowing as one.
+                // At least one: a stored tally can be missing narrowings and edits that set the time.
                 ? new NodeChange(Math.max(1L, node.getTimesChanged()), lastChanged)
                 : counts.node(node.getNodePath());
         if (change != null) {

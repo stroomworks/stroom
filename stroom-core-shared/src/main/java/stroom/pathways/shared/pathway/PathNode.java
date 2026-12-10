@@ -123,16 +123,17 @@ public class PathNode {
     }
 
     /**
-     * How many distinct traces have changed this node, over the whole of its life. Counted the way
-     * the drawing counts, so the two agree: the trace that brought the pathway into being is left
-     * out, and so are the changes that say something was added or was absent.
+     * How many separate occasions have changed this node, over the whole of its life: each trace,
+     * each run of the narrowing and each user edit counts once. Counted the way the drawing counts,
+     * so the two agree: the trace that brought the pathway into being is left out, and so are the
+     * changes that say something was added or was absent.
      *
      * <p>Held so that the scale the drawing measures node sizes against is a walk of the model rather
      * than a read of every change ever made, and so that a node not changed since the moment being
-     * drawn can be sized from itself. Changes made by the narrowing are not counted here. How much a
-     * node had changed <em>by a moment before its last change</em> is not this, and is not held: that
-     * is counted from the changes being undone, because one trace can change a node many times and
-     * only the last of them coming off would lower this.
+     * drawn can be sized from itself. How much a node had changed <em>by a moment before its last
+     * change</em> is not this, and is not held: that is counted from the changes being undone, because
+     * one occasion can change a node many times and only the last of them coming off would lower
+     * this.
      */
     public long getTimesChanged() {
         return timesChanged;
@@ -146,7 +147,7 @@ public class PathNode {
     }
 
     /**
-     * When the learner last took in a trace that changed this node, counted the way
+     * When a trace, a run of the narrowing or a user edit last changed this node, counted the way
      * {@link #getTimesChanged()} is. Null for a node nothing has changed, and for one read from a
      * stored format with no room for it.
      *

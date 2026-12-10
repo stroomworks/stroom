@@ -25,7 +25,9 @@ import stroom.pathways.impl.PathwaySerde.StoredTrace;
 import stroom.pathways.impl.PathwaySerde.StoredUsage;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.Constraint;
+import stroom.pathways.shared.pathway.MutationCounts;
 import stroom.pathways.shared.pathway.MutationType;
+import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayMutation;
@@ -178,6 +180,44 @@ public class MutationLog {
     static PathwayMutation change(final PathNode node, final MutationType type, final NanoTime time) {
         return new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(), node.getUuid(), null,
                 type, false, null, null);
+    }
+
+    /// Raises the change tally of every node the rows of one run changed, counted by
+    /// [MutationCounts], and sets when each last changed. Only the branches holding such a node are
+    /// rebuilt; the rest of the tree is handed back as it stands.
+    static PathNode counted(final PathNode root, final List<PathwayMutation> rows) {
+        return counted(root, MutationCounts.of(rows, 0L));
+    }
+
+    private static PathNode counted(final PathNode node, final MutationCounts counts) {
+        if (node == null) {
+            return null;
+        }
+        final NodeChange change = counts.node(node.getNodePath());
+        final List<PathNode> children = NullSafe.list(node.getChildren());
+        List<PathNode> rebuilt = null;
+        for (int i = 0; i < children.size(); i++) {
+            final PathNode was = children.get(i);
+            final PathNode now = counted(was, counts);
+            if (now != was) {
+                if (rebuilt == null) {
+                    rebuilt = new ArrayList<>(children);
+                }
+                rebuilt.set(i, now);
+            }
+        }
+        if (change == null && rebuilt == null) {
+            return node;
+        }
+        final PathNode.Builder builder = node.copy();
+        if (rebuilt != null) {
+            builder.children(rebuilt);
+        }
+        if (change != null) {
+            builder.timesChanged(node.getTimesChanged() + change.getCount())
+                    .lastChangedTime(change.getLastUpdated());
+        }
+        return builder.build();
     }
 
     /**

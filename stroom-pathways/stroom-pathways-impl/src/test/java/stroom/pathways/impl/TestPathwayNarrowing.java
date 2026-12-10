@@ -32,9 +32,11 @@ import stroom.pathways.shared.pathway.DoubleRange;
 import stroom.pathways.shared.pathway.IntegerRange;
 import stroom.pathways.shared.pathway.IntegerSet;
 import stroom.pathways.shared.pathway.LongRange;
+import stroom.pathways.shared.pathway.MutationCounts;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
+import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayMutation;
@@ -46,6 +48,7 @@ import stroom.pathways.shared.pathway.StringValue;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.util.shared.EntityServiceException;
+import stroom.util.shared.NullSafe;
 import stroom.util.shared.time.SimpleDuration;
 import stroom.util.shared.time.TimeUnit;
 
@@ -522,11 +525,11 @@ class TestPathwayNarrowing {
         assertThat(mutations(tempDir)).hasSize(afterRemoval);
     }
 
-    private static boolean constraintsRemoved(final Path dir, final String uuid, final String constraint) {
+    private static boolean constraintsRemoved(final Path dir, final String uuid, final String... constraints) {
         final String name = onlyPathway(dir).getName();
         return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), serde(), null)
                 .removeConstraintsFromModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid,
-                        List.of(constraint));
+                        List.of(constraints));
     }
 
     @Test
@@ -948,6 +951,80 @@ class TestPathwayNarrowing {
         assertThat(narrow(tempDir, day(1)))
                 .as("and once it is gone there is nothing left to change")
                 .isFalse();
+    }
+
+    @Test
+    void aNarrowingRunRaisesANodesTallyOnceHoweverManyConstraintsItNarrows(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(timed(0, 20, 50, "Ping"), timed(1, 20, 1, "Ping"), timed(2, 20, 2, "Ping")));
+        final long before = child(tempDir, "Ping").getTimesChanged();
+
+        narrow(tempDir, day(1));
+
+        assertThat(since(tempDir, 0L))
+                .filteredOn(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()))
+                .extracting(PathwayMutation::getConstraint)
+                .containsExactlyInAnyOrder("duration", "sinceParentStart");
+        assertThat(child(tempDir, "Ping").getTimesChanged()).isEqualTo(before + 1);
+
+        narrow(tempDir, day(2));
+
+        assertThat(child(tempDir, "Ping").getTimesChanged()).isEqualTo(before + 2);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    @Test
+    void droppingAPathAndNarrowingTheRootInOneRunRaisesTheRootOnce(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(timed(0, 900, 1, "Ping"), timed(1, 20, 1, "Ping", "Commit"),
+                timed(2, 25, 1, "Ping", "Commit")));
+        final PathNode was = onlyPathway(tempDir).getRoot();
+        final long last = lastSequence(tempDir);
+
+        narrow(tempDir, day(1));
+
+        assertThat(since(tempDir, last))
+                .filteredOn(m -> was.getNodePath().equals(m.getNodePath()))
+                .extracting(PathwayMutation::getType)
+                .contains(MutationType.PATH_DROPPED, MutationType.CONSTRAINT_NARROWED);
+        assertThat(onlyPathway(tempDir).getRoot().getTimesChanged()).isEqualTo(was.getTimesChanged() + 1);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    @Test
+    void eachEditRaisesTheTallyOnce(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint before = firstConstraint(was);
+        final Constraint first = before.copy().value(new IntegerRange(1, 5)).build();
+
+        edited(tempDir, was.getUuid(), before, first);
+        edited(tempDir, was.getUuid(), first, first.copy().value(new IntegerRange(1, 6)).build());
+
+        assertThat(child(tempDir, "Commit").getTimesChanged()).isEqualTo(was.getTimesChanged() + 2);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    @Test
+    void removingSeveralConstraintsAtOnceRaisesTheTallyOnce(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final String[] names = was.getConstraints().keySet().stream().limit(2).toArray(String[]::new);
+
+        assertThat(constraintsRemoved(tempDir, was.getUuid(), names)).isTrue();
+
+        assertThat(from(tempDir, MutationType.CONSTRAINT_REMOVED)).hasSize(2);
+        assertThat(child(tempDir, "Commit").getTimesChanged()).isEqualTo(was.getTimesChanged() + 1);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    private static void assertTalliesAgreeWithTheRows(final Path dir) {
+        assertTalliesAgree(onlyPathway(dir).getRoot(), MutationCounts.of(mutations(dir), 0L));
+    }
+
+    private static void assertTalliesAgree(final PathNode node, final MutationCounts counts) {
+        assertThat(node.getTimesChanged())
+                .as("the tally of " + node.getNodePath())
+                .isEqualTo(NullSafe.getOrElse(counts.node(node.getNodePath()), NodeChange::getCount, 0L));
+        NullSafe.list(node.getChildren()).forEach(child -> assertTalliesAgree(child, counts));
     }
 
     private static boolean narrow(final Path dir, final int oldestDay) {
@@ -1579,12 +1656,19 @@ class TestPathwayNarrowing {
 
     // A root on the given day running the named children, one after another.
     private static Trace withChildren(final int dayIndex, final String... childNames) {
+        return timed(dayIndex, 20, 1, childNames);
+    }
+
+    private static Trace timed(final int dayIndex,
+                               final int rootMillis,
+                               final int childMillis,
+                               final String... childNames) {
         final long start = (BASE + (dayIndex * DAY_MS)) * 1_000_000L;
-        final Span root = span(OPERATION, "r" + dayIndex, "", start, 20);
+        final Span root = span(OPERATION, "r" + dayIndex, "", start, rootMillis);
         final List<Span> children = new ArrayList<>();
         for (int i = 0; i < childNames.length; i++) {
             children.add(span(childNames[i], "c" + dayIndex + i, "r" + dayIndex,
-                    start + NanoDuration.ofMillis(i + 1L).getNanos(), 1));
+                    start + NanoDuration.ofMillis((i + 1L) * childMillis).getNanos(), childMillis));
         }
         final Map<String, List<Span>> byParent = new HashMap<>();
         byParent.put("", List.of(root));

@@ -140,7 +140,8 @@ public class PathwayMutation implements HistoryRow {
      * narrowing has no trace to name, and naming none would put every change it has ever made under
      * one name: opening one run would open them all, and picking one out would pick out the lot.
      * Every change a single run makes to a pathway is stamped with the same instant, so that names it
-     * instead.
+     * instead. A user's edits are grouped the same way, one group per save, because each save stamps
+     * all of its rows with one instant.
      */
     public static String groupOf(final PathwayMutation mutation) {
         if (mutation.getTraceId() != null) {

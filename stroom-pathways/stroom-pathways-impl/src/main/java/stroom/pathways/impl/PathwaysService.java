@@ -374,13 +374,10 @@ public class PathwaysService {
                                    final PathNode node,
                                    final NanoTime now,
                                    final List<PathwayMutation> mutations) {
-        PathNode root = MutationLog.delete(pathway.getRoot(), node, MutationType.NODE_REMOVED, now, mutations);
+        final PathNode root = MutationLog.delete(pathway.getRoot(), node, MutationType.NODE_REMOVED, now,
+                mutations);
         final Paths paths = withoutPathsThrough(pathway.getPaths(), uuids(node), root, now, mutations);
-        // A dropped path is counted against the root by the change rows, so the root says when.
-        if (paths != pathway.getPaths()) {
-            root = root.copy().lastChangedTime(now).build();
-        }
-        return pathway.copy().root(root).paths(paths).build();
+        return pathway.copy().root(MutationLog.counted(root, mutations)).paths(paths).build();
     }
 
     private static Set<String> uuids(final PathNode node) {
@@ -471,8 +468,8 @@ public class PathwaysService {
                     return false;
                 }
 
-                final PathNode changed = target.copy().constraints(kept).lastChangedTime(now).build();
-                final PathNode newRoot = replace(root, uuid, changed);
+                final PathNode changed = target.copy().constraints(kept).build();
+                final PathNode newRoot = MutationLog.counted(replace(root, uuid, changed), mutations);
                 save(writer, db, pathwayKey, found[0].copy().root(newRoot).build(), mutations);
                 LOGGER.info(() -> LogUtil.message(
                         "Removed {} constraint(s) from pathway {} in document {} at node {}",
@@ -563,8 +560,8 @@ public class PathwaysService {
                 final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
                 final List<PathwayMutation> mutations = new ArrayList<>();
                 put(target, constraints, constraint, now, mutations);
-                final PathNode edited = target.copy().constraints(constraints).lastChangedTime(now).build();
-                final PathNode newRoot = replace(root, uuid, edited);
+                final PathNode edited = target.copy().constraints(constraints).build();
+                final PathNode newRoot = MutationLog.counted(replace(root, uuid, edited), mutations);
                 save(writer, db, pathwayKey, found[0].copy().root(newRoot).build(), mutations);
                 LOGGER.info(() -> LogUtil.message("Edited constraint {} of pathway {} in document {} at node {}",
                         constraintName, name, docUuid, uuid));

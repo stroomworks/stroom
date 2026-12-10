@@ -265,14 +265,11 @@ public class PathwayNarrower {
             narrowedRoot = MutationLog.delete(narrowedRoot, node, MutationType.NODE_RETIRED, now, mutations);
         }
         final Paths paths = stillTaken(pathway, oldestDay, now, mutations);
-        // A dropped path is counted against the root by the change rows, so the root says when too.
-        final PathNode root = narrowedRoot != null && paths != pathway.getPaths()
-                ? narrowedRoot.copy().lastChangedTime(now).build()
-                : narrowedRoot;
         if (mutations.isEmpty()) {
             return window.dropped() > 0;
         }
 
+        final PathNode root = MutationLog.counted(narrowedRoot, mutations);
         final Pathway narrowed = pathway.copy().root(root).paths(paths).build();
         byteBuffers.useBytes(pathwayKey, (Consumer<ByteBuffer>) keyByteBuffer ->
                 pathwaySerde.writePathway(narrowed, 0, valueByteBuffer ->
@@ -529,7 +526,6 @@ public class PathwayNarrower {
             return null;
         }
         final Map<String, ConstraintValue> seen = window.values().get(node.getNodePath());
-        final int changesBefore = mutations.size();
         final Map<String, Constraint> constraints = new LinkedHashMap<>(NullSafe.map(node.getConstraints()));
         if (seen != null) {
             constraints.replaceAll((name, constraint) -> {
@@ -543,8 +539,6 @@ public class PathwayNarrower {
                 return new Constraint(name, narrowed, constraint.isOptional());
             });
         }
-        // The change rows count a narrowing as a change to the node, so the node says when it was too.
-        final boolean changed = mutations.size() > changesBefore;
 
         final List<PathNode> children = new ArrayList<>();
         for (final PathNode child : NullSafe.list(node.getChildren())) {
@@ -556,13 +550,10 @@ public class PathwayNarrower {
             }
         }
 
-        final PathNode.Builder builder = node.copy()
+        return node.copy()
                 .children(children)
-                .constraints(constraints);
-        if (changed) {
-            builder.lastChangedTime(time);
-        }
-        return builder.build();
+                .constraints(constraints)
+                .build();
     }
 
     // Whether the work no longer does a node, answered from how many times the window saw it run. A
