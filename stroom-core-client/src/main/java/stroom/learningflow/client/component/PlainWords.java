@@ -111,7 +111,7 @@ public final class PlainWords {
             case PERMITTED_SHORT:
                 return "Uses something it may not";
             case TIMES_SHORT:
-                return "Events dated far from the stream";
+                return "Events dated after the stream arrived";
             case LITERALS_SHORT:
                 return "Data written into the translation";
             case MARKERS_SHORT:

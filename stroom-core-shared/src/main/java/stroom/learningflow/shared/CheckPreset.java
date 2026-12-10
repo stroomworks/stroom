@@ -102,15 +102,14 @@ public enum CheckPreset implements HasDisplayValue {
             case RULES -> CheckSetting.of(check, this == STRICT
                     ? CheckState.GATE
                     : CheckState.OFF);
-            // Advice except under Strict: it shows beside a draft and goes back to the model, but the check is
-            // new, so it does not refuse a candidate until it has proved on real feeds that it does not give
-            // false failures. Strict gates it.
-            case TIMES -> CheckSetting.of(check, this == STRICT
-                    ? CheckState.GATE
-                    : CheckState.ADVICE);
-            // Advice except under Strict, for the same reason as the times check: a translation that writes
-            // this stream's year or environment into itself is wrong for the next stream, but the check is new
-            // and has not yet proved it gives no false failures
+            // Advice in every preset. It reports only an event dated after its stream arrived, which is always
+            // wrong, but its causes are gross faults the model review also sees, and when Strict gated the
+            // check's earlier form it refused correct translations of old data and taught the model to drop
+            // the year from timestamps that had one (runs LF12-10-A and LF12-10-B)
+            case TIMES -> CheckSetting.of(check, CheckState.ADVICE);
+            // Advice except under Strict: a translation that writes this stream's year or environment into
+            // itself is wrong for the next stream, but the check is new and has not yet proved it gives no
+            // false failures
             case LITERALS -> CheckSetting.of(check, this == STRICT
                     ? CheckState.GATE
                     : CheckState.ADVICE);

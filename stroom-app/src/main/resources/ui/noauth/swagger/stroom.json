@@ -34067,10 +34067,6 @@
               "type" : "integer",
               "format" : "int32"
             },
-            "beforeDays" : {
-              "type" : "integer",
-              "format" : "int32"
-            },
             "timeField" : {
               "type" : "string"
             }

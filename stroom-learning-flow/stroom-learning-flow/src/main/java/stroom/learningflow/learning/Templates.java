@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 25;
+    public static final int VERSION = 26;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -223,11 +223,19 @@ public final class Templates {
                 and one thing that happened is not written as several;
                 - the event's type and action are what the record says happened;
                 - the user, the device and the client are the right ones, taken from the right fields;
-                - the time is the record's own time, whole and correct;
+                - the time is the record's own time, whole and correct (see how Stroom handles times, below);
                 - the outcome is written where the record states one, and is right;
                 - nothing the record carries is lost or garbled, and nothing is invented: no value the record \
                 does not hold, and no guessed meaning for a code;
                 - a value the sample did not hold is handled sensibly rather than guessed at.
+
+                How Stroom handles times: stroom:format-date is given the pattern of the record's time, not \
+                of the event's, and always writes the time in UTC to the millisecond, so a time ending in Z \
+                is right. Where the record's time has no year, Stroom takes the year from when the data \
+                arrived, and where it has no zone, from the zone set for the feed; neither is invented, so do \
+                not object to either. But where the record's time does carry a year, or is a Unix time, the \
+                event's year must be that year: a translation that drops a year the record holds, so that \
+                Stroom supplies another, writes a false time.
                 ${feedback}
                 Reply with a single JSON object and nothing else, in this form:
                 {"verdict": "pass", "summary": "...", "objections": [{"record": 3, "event": 1, \

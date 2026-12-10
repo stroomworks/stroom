@@ -507,7 +507,7 @@ public final class LearningFlowEditorStories {
                     play.waitFor(() -> play.expect(screen.queryByText(TIMES, StroomDom.DIALOG_TITLE)).toBeNull());
                     save(play, checks(DOC_CHECKS, Map.of(Check.TIMES,
                             "{\"check\": \"TIMES\", \"parameters\": {\"type\": \"times\", "
-                            + "\"beforeDays\": 365, \"afterDays\": 1, \"timeField\": \"When\"}}")));
+                            + "\"afterDays\": 1, \"timeField\": \"When\"}}")));
                 })
                 .story("TimesDialogCancel", context -> render(context, false, LearningFlowFixtures.DOC))
                 .withPlay(play -> {

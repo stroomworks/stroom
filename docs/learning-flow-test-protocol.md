@@ -480,6 +480,12 @@ So this catches **whole-year** errors, which is the clear case, and deliberately
 time-zone errors, which are only hours out — no window tight enough for those survives back-loaded data.
 For zones the tools are the prompt's rule and the `timeZone` property.
 
+> **Superseded, 10 December 2026.** The lower bound did harm: it refused correct translations of old data, and
+> its advice ("a timestamp that does not carry its year must take it from the stream") led the model to cut
+> real years off timestamps (runs LF12-10-A and LF12-10-B). The check now reports only an event dated more
+> than `afterDays` (default a day) after its stream arrived, and is advice in every preset. A missing year
+> needs no check: `stroom:format-date` takes it from the time the stream was received.
+
 ### I4. What needs your decision
 
 N6 says the `timeZone` property is "checked as a zone ID when the pipeline is saved". **There is no hook

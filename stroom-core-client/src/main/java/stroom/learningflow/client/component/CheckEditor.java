@@ -62,8 +62,6 @@ public class CheckEditor extends Component {
     @UiField
     FlowPanel timesParameters;
     @UiField
-    ValueSpinner beforeDays;
-    @UiField
     ValueSpinner afterDays;
     @UiField
     TextBox timeField;
@@ -150,11 +148,6 @@ public class CheckEditor extends Component {
         basis.setValue(value);
     }
 
-    /// @return How many days before its stream was received an event may be dated.
-    public int getBeforeDays() {
-        return beforeDays.getIntValue();
-    }
-
     /// @return How many days after its stream was received an event may be dated.
     public int getAfterDays() {
         return afterDays.getIntValue();
@@ -165,13 +158,11 @@ public class CheckEditor extends Component {
         return timeField.getValue();
     }
 
-    /// Shows the window that an event's time must fall in, and which time is checked.
+    /// Shows how long after its stream was received an event may be dated, and which time is checked.
     ///
-    /// @param before The days before the stream was received.
-    /// @param after  The days after the stream was received.
-    /// @param field  The XPath of the time to check, or null to use the event-logging schema's event time.
-    public void setTimes(final int before, final int after, final String field) {
-        beforeDays.setValue(before);
+    /// @param after The days after the stream was received.
+    /// @param field The XPath of the time to check, or null to use the event-logging schema's event time.
+    public void setTimes(final int after, final String field) {
         afterDays.setValue(after);
         timeField.setValue(field == null
                 ? ""
@@ -222,7 +213,6 @@ public class CheckEditor extends Component {
         basis.setReadOnly(readOnly);
         allowUnknownEventDetail.setReadOnly(readOnly);
         requiredFields.setReadOnly(readOnly);
-        beforeDays.setReadOnly(readOnly);
         afterDays.setReadOnly(readOnly);
         timeField.setReadOnly(readOnly);
         includeTransformMessages.setReadOnly(readOnly);

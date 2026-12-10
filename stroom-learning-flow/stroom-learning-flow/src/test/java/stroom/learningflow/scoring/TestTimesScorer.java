@@ -38,11 +38,11 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// Tests the time plausibility check, which reports an event dated nowhere near the stream it came from.
+/// Tests the times check, which reports an event dated after the stream it came from was received.
 ///
-/// The fault it catches: a syslog date has no year, the translation guesses one, and the events come out dated
-/// three years before their stream. Such events validate, carry real content and obey every rule, so without
-/// this check they would score 1.0 everywhere.
+/// An event cannot have happened after the stream carrying it arrived, so such an event is always wrong. An old
+/// event is not: the check once refused events more than a year older than their stream, and told the model to
+/// take a year from the stream, which led it to cut real years off timestamps (runs LF12-10-A and LF12-10-B).
 class TestTimesScorer {
 
     private static final long RECEIVED = DateUtil.parseNormalDateTimeString("2026-11-11T09:18:19.000Z");
@@ -59,26 +59,40 @@ class TestTimesScorer {
     }
 
     @Test
-    void anEventDatedYearsBeforeItsStreamIsNot() {
-        final Score score = score(events("2023-10-19T09:06:02.000Z"));
+    void anEventDatedYearsBeforeItsStreamIsNotJudgedWrong() {
+        // Old data is ordinary: an archive, a back-load or a test sample. A translation that reads a 2023
+        // record's own year correctly must not be refused, or pushed to drop that year
+        final Score score = score(events("2023-10-19T09:06:02.000Z", "1999-01-01T00:00:00.000Z"));
+
+        assertThat(score.value()).isEqualTo(1.0);
+        assertThat(score.diagnostics()).isEmpty();
+    }
+
+    @Test
+    void anEventDatedAfterItsStreamIsNot() {
+        final Score score = score(events("2029-10-19T09:06:02.000Z"));
 
         assertThat(score.value()).isEqualTo(0.0);
         assertThat(score.diagnostics()).extracting(StoredError::getMessage)
-                .anyMatch(message -> message.contains("2023-10-19T09:06:02.000Z")
-                                     && message.contains("about 3 years before")
-                                     && message.contains("stroom:format-date"));
+                .anyMatch(message -> message.contains("2029-10-19T09:06:02.000Z")
+                                     && message.contains("about 2 years after the stream was received")
+                                     && message.contains("2026-11-11T09:18:19.000Z"));
+    }
+
+    @Test
+    void theFeedbackSuggestsNoFix() {
+        // Telling the model where a year comes from led it to change years that were right; a time in the
+        // future has several causes, so the feedback names the fault and leaves the cause to the model
+        assertThat(score(events("2029-10-19T09:06:02.000Z")).diagnostics()).extracting(StoredError::getMessage)
+                .allMatch(message -> !message.contains("stroom:format-date")
+                                     && !message.contains("from the stream")
+                                     && !message.contains("its year"));
     }
 
     @Test
     void theScoreIsTheShareOfRecordsThatArePlausible() {
-        assertThat(score(events("2026-11-11T09:06:02.000Z", "2023-10-19T09:06:02.000Z")).value())
+        assertThat(score(events("2026-11-11T09:06:02.000Z", "2029-10-19T09:06:02.000Z")).value())
                 .isEqualTo(0.5);
-    }
-
-    @Test
-    void aBackLoadedStreamIsNotPunishedForBeingOld() {
-        // Loading old data from an archive is normal, so the default window reaches a year back
-        assertThat(score(events("2026-06-11T09:06:02.000Z")).value()).isEqualTo(1.0);
     }
 
     @Test
@@ -87,19 +101,28 @@ class TestTimesScorer {
     }
 
     @Test
-    void theWindowIsTheLearningFlowsToSet() {
-        // A feed whose data is never more than a week old can say so and catch more
-        final TimesParameters week = new TimesParameters(7, 1);
-        assertThat(new TimesScorer().score(week, attempted(events("2026-06-11T09:06:02.000Z")), null)
-                .orElseThrow().value()).isEqualTo(0.0);
+    void howFarAheadIsTheLearningFlowsToSet() {
+        // A feed whose clocks are exact can allow no time ahead at all and catch more
+        final Score score = new TimesScorer().score(new TimesParameters(0, null),
+                attempted(events("2026-11-11T15:00:00.000Z")), null).orElseThrow();
+
+        assertThat(score.value()).isEqualTo(0.0);
+        assertThat(score.diagnostics()).extracting(StoredError::getMessage)
+                .anyMatch(message -> message.contains("less than a day after"));
+    }
+
+    @Test
+    void negativeDaysAreRefused() {
+        assertThatThrownBy(() -> new TimesParameters(-1, null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void onlyAFewRecordsAreNamedHoweverManyAreWrong() {
-        // A translation that gets the year wrong gets it wrong for every record, and twenty copies of one
+        // A translation that gets the time wrong gets it wrong for every record, and twenty copies of one
         // fault tell the model nothing that three do not
         final String[] wrong = new String[20];
-        java.util.Arrays.fill(wrong, "2023-10-19T09:06:02.000Z");
+        java.util.Arrays.fill(wrong, "2029-10-19T09:06:02.000Z");
 
         assertThat(score(events(wrong)).diagnostics()).hasSize(3);
     }
@@ -109,7 +132,7 @@ class TestTimesScorer {
         // It says nothing rather than measuring against the current time, which would make the judgement
         // while learning disagree with the judgement while serving
         assertThat(new TimesScorer().score(null, new Attempted("XSLTFilter", false, "<records/>",
-                new StepResult(events("2023-10-19T09:06:02.000Z"), List.of()), (RecordBoundary) null, null,
+                new StepResult(events("2029-10-19T09:06:02.000Z"), List.of()), (RecordBoundary) null, null,
                 StreamFacts.none()), null)).isEmpty();
     }
 
@@ -117,17 +140,17 @@ class TestTimesScorer {
     void aParsersRecordsAreNotJudgedOnTheirTimes() {
         // A parser's records are shaped like the input, not like the target
         assertThat(new TimesScorer().score(null, new Attempted("DSParser", true, "in",
-                new StepResult(events("2023-10-19T09:06:02.000Z"), List.of()), (RecordBoundary) null, null,
+                new StepResult(events("2029-10-19T09:06:02.000Z"), List.of()), (RecordBoundary) null, null,
                 STREAM), null)).isEmpty();
     }
 
     @Test
-    void itIsAdviceUntilAFlowMakesItAGate() {
-        // As advice it is shown beside a draft and sent back to the model, but it does not refuse a candidate
-        // until it has run on real feeds without false failures
-        assertThat(setting(CheckPreset.STANDARD).getState()).isEqualTo(CheckState.ADVICE);
+    void itIsAdviceInEveryPreset() {
+        // It is shown beside a draft and sent back to the model, but no preset refuses a candidate for it:
+        // gated under Strict, its earlier form parked correct translations of old data
         assertThat(setting(CheckPreset.LENIENT).getState()).isEqualTo(CheckState.ADVICE);
-        assertThat(setting(CheckPreset.STRICT).getState()).isEqualTo(CheckState.GATE);
+        assertThat(setting(CheckPreset.STANDARD).getState()).isEqualTo(CheckState.ADVICE);
+        assertThat(setting(CheckPreset.STRICT).getState()).isEqualTo(CheckState.ADVICE);
     }
 
     private static CheckSetting setting(final CheckPreset preset) {
@@ -138,22 +161,22 @@ class TestTimesScorer {
     void anotherSchemaIsNotJudgedUntilTheLearningFlowNamesItsTime() {
         // EventTime/TimeCreated is event-logging's. A schema that keeps its time elsewhere is neither judged
         // on a path it does not have nor refused for lacking it
-        assertThat(new TimesScorer().score(null, attempted(sightings("2023-10-19T09:06:02.000Z")), SIGHTINGS))
+        assertThat(new TimesScorer().score(null, attempted(sightings("2029-10-19T09:06:02.000Z")), SIGHTINGS))
                 .isEmpty();
     }
 
     @Test
     void aNamedTimeFieldIsJudgedForAnotherSchema() {
-        final TimesParameters when = new TimesParameters(null, null, "*[local-name() = 'When']");
+        final TimesParameters when = new TimesParameters(null, "*[local-name() = 'When']");
 
         final Score score = new TimesScorer()
-                .score(when, attempted(sightings("2026-11-11T09:06:02.000Z", "2023-10-19T09:06:02.000Z")),
+                .score(when, attempted(sightings("2026-11-11T09:06:02.000Z", "2029-10-19T09:06:02.000Z")),
                         SIGHTINGS)
                 .orElseThrow();
 
         assertThat(score.value()).isEqualTo(0.5);
         assertThat(score.diagnostics()).extracting(StoredError::getMessage)
-                .anyMatch(message -> message.startsWith("Record 2's *[local-name() = 'When'] is 2023-10-19"));
+                .anyMatch(message -> message.startsWith("Record 2's *[local-name() = 'When'] is 2029-10-19"));
     }
 
     @Test
@@ -162,14 +185,14 @@ class TestTimesScorer {
                 new DocRef(XmlSchemaDoc.TYPE, "schema-2", "event-logging v4.1.0"), "event-logging v4.1.0",
                 TargetSchema.EVENT_LOGGING, "file://event-logging-v4.1.0.xsd", "4.1.0", "Events", null);
 
-        assertThat(new TimesScorer().score(null, attempted(events("2023-10-19T09:06:02.000Z")), eventLogging)
+        assertThat(new TimesScorer().score(null, attempted(events("2029-10-19T09:06:02.000Z")), eventLogging)
                 .orElseThrow().value()).isEqualTo(0.0);
     }
 
     @Test
     void aTimeFieldThatIsNotAnXPathIsRefusedWhenTheScorecardIsBuilt() {
         final CheckSetting broken = new CheckSetting(Check.TIMES, CheckState.ADVICE, null,
-                new TimesParameters(null, null, "When]"));
+                new TimesParameters(null, "When]"));
 
         assertThatThrownBy(() -> Scorecard.of(List.of(broken), List.of(new TimesScorer())))
                 .isInstanceOf(IllegalArgumentException.class)

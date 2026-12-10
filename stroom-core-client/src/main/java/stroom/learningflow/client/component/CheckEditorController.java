@@ -114,7 +114,7 @@ public class CheckEditorController extends Controller {
             view.setAllowUnknownEventDetail(quality.isAllowUnknownEventDetail());
             view.setRequiredFields(quality.getRequiredFields());
         } else if (parameters instanceof final TimesParameters times) {
-            view.setTimes(times.getBeforeDays(), times.getAfterDays(), times.getTimeField());
+            view.setTimes(times.getAfterDays(), times.getTimeField());
         } else if (parameters instanceof final BusinessRulesParameters rules) {
             assertionList.read(rules.getAssertions());
             view.setIncludeTransformMessages(rules.isIncludeTransformMessages());
@@ -127,7 +127,7 @@ public class CheckEditorController extends Controller {
             case QUALITY -> new ExtractionQualityParameters(
                     view.isAllowUnknownEventDetail(), view.getRequiredFields());
             case RULES -> new BusinessRulesParameters(assertionList.write(), view.isIncludeTransformMessages());
-            case TIMES -> new TimesParameters(view.getBeforeDays(), view.getAfterDays(), view.getTimeField());
+            case TIMES -> new TimesParameters(view.getAfterDays(), view.getTimeField());
             default -> null;
         };
     }

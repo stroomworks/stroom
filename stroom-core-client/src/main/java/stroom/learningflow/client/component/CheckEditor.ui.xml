@@ -52,15 +52,9 @@
         </g:FlowPanel>
         <!-- Time plausibility -->
         <g:FlowPanel ui:field="timesParameters" styleName="form">
-            <form:FormGroup identity="timesBeforeDays"
-                            label="Days before the stream was received"
-                            helpText="How long before its stream arrived an event may be dated. A year allows for a stream being loaded from an archive.">
-                <v:ValueSpinner ui:field="beforeDays" addStyleNames="value-spinner--narrow"
-                                minValue="0" maxValue="36500"/>
-            </form:FormGroup>
             <form:FormGroup identity="timesAfterDays"
-                            label="Days after it"
-                            helpText="How long after its stream arrived an event may be dated. A day allows for a clock a little ahead.">
+                            label="Days after the stream was received"
+                            helpText="How long after its stream arrived an event may be dated. A day allows for a clock a little ahead. There is no limit on how old an event may be: old data is ordinary.">
                 <v:ValueSpinner ui:field="afterDays" addStyleNames="value-spinner--narrow"
                                 minValue="0" maxValue="36500"/>
             </form:FormGroup>

@@ -33,20 +33,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/// The times scorer, which checks whether each event is dated anywhere near the time its stream was
-/// received.
+/// The times scorer, which checks that no event is dated after the stream it came from was received.
 ///
-/// It catches a fault no other check does. A timestamp with no year (e.g. `Oct 19 09:06:02`, as syslog
-/// writes it) lands in whatever year the translation guessed, and an event dated three years before its
-/// stream still validates against the schema, still has real content and still obeys every business
-/// rule. It would score 1.0 on every other check while being wrong about when it happened.
+/// An event cannot have happened after the stream carrying it arrived, whatever the age of the data, so an
+/// event dated later is wrong. It catches gross faults that every other check passes: a Unix time read in
+/// the wrong unit, the wrong field read as the time, or a pattern that reads the wrong digits as the year.
 ///
-/// **It is advice by default**: it is shown beside a draft and fed back to the model, but does not refuse
-/// a candidate until it has been shown on real feeds not to give false failures. A Learning Flow may make
-/// it a gate, and the *Strict* preset does.
+/// **It has no lower bound.** It once also refused events more than a year older than their stream, and
+/// told the model that a timestamp without its year must take the year from the stream. Both did harm: old
+/// data is ordinary, so correct translations of it were refused, and the model learned to cut the year off
+/// timestamps that carried one so that Stroom would supply the current year. A missing year needs no check,
+/// because `stroom:format-date` takes it from the time the stream was received.
 ///
-/// The feedback to the model is what makes the check useful, so it names the record, the time it wrote,
-/// how far out it is, and how to fix it, which is to use `stroom:format-date`.
+/// **It is advice in every preset**, and a Learning Flow may make it a gate. The feedback names the record,
+/// the time it wrote and how far after the stream that is, and suggests no fix, because the faults it
+/// catches have no one cause.
 public final class TimesScorer implements Scorer {
 
     private static final ElementId TIMES = new ElementId("Times");
@@ -95,7 +96,6 @@ public final class TimesScorer implements Scorer {
         final OutputRecords output = parsed.get();
         final List<XdmNode> records = output.records();
         final Instant received = Instant.ofEpochMilli(receivedMs);
-        final Instant earliest = received.minus(Duration.ofDays(window.getBeforeDays()));
         final Instant latest = received.plus(Duration.ofDays(window.getAfterDays()));
 
         final List<StoredError> diagnostics = new ArrayList<>();
@@ -115,9 +115,9 @@ public final class TimesScorer implements Scorer {
                             "Record " + (i + 1) + "'s " + field + " is \"" + written
                             + "\", which is not an ISO 8601 instant."));
                 }
-            } else if (time.isBefore(earliest) || time.isAfter(latest)) {
+            } else if (time.isAfter(latest)) {
                 if (diagnostics.size() < SHOWN) {
-                    diagnostics.add(new StoredError(Severity.WARNING, null, TIMES, outOfWindow(i, field,
+                    diagnostics.add(new StoredError(Severity.WARNING, null, TIMES, afterTheStream(i, field,
                             written, time, received)));
                 }
             } else {
@@ -130,22 +130,18 @@ public final class TimesScorer implements Scorer {
         return Optional.of(new Score(type(), (double) plausible / judged, diagnostics));
     }
 
-    /// Builds the message the model is given: when the event says it happened, how far that is from when
-    /// the stream was received, and how to fix it.
-    private static String outOfWindow(final int index,
-                                      final String field,
-                                      final String written,
-                                      final Instant time,
-                                      final Instant received) {
-        final boolean before = time.isBefore(received);
-        final long days = Math.abs(Duration.between(time, received).toDays());
-        return "Record " + (index + 1) + "'s " + field + " is " + written + ", "
-               + gap(days) + (before
-                       ? " before"
-                       : " after")
-               + " the stream was received (" + DateUtil.createNormalDateTimeString(received.toEpochMilli())
-               + "). A timestamp that does not carry its year must take it from the stream, with "
-               + "stroom:format-date(value, pattern), rather than being given one.";
+    /// Builds the message the model is given: when the event says it happened, and how long after the
+    /// stream was received that is. It suggests no fix, because a time in the future has several causes,
+    /// and naming one would lead the model to change what is not wrong.
+    private static String afterTheStream(final int index,
+                                         final String field,
+                                         final String written,
+                                         final Instant time,
+                                         final Instant received) {
+        final long days = Duration.between(received, time).toDays();
+        return "Record " + (index + 1) + "'s " + field + " is " + written + ", " + gap(days)
+               + " after the stream was received (" + DateUtil.createNormalDateTimeString(received.toEpochMilli())
+               + "), so the event is dated after the stream that carries it.";
     }
 
     /// Chooses which time field is judged: the one the Learning Flow names, otherwise event-logging's where
@@ -167,6 +163,9 @@ public final class TimesScorer implements Scorer {
             return years == 1
                     ? "about a year"
                     : "about " + years + " years";
+        }
+        if (days == 0) {
+            return "less than a day";
         }
         return days == 1
                 ? "a day"

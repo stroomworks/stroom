@@ -363,7 +363,7 @@ final class LearningFlowFixtures {
             {"checks": [
               {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
               {"check": "TIMES", "state": "ADVICE", "met": false,
-                "findings": ["Record 3's EventTime/TimeCreated is 2025-01-04T09:12:00Z, a year before the \
+                "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
             stream was received."], "more": 41},
               {"check": "MODEL_REVIEW", "state": "ADVICE", "met": true,
                 "findings": ["Each connection is one Network event with its source and destination.",
@@ -403,7 +403,7 @@ final class LearningFlowFixtures {
               {"check": "COMPLETENESS", "state": "GATE", "met": true,
                 "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
               {"check": "TIMES", "state": "ADVICE", "met": false,
-                "findings": ["Record 3's EventTime/TimeCreated is 2025-01-04T09:12:00Z, a year before the \
+                "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
             stream was received."], "more": 41}]}""";
 
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings/judgedAgain`: what today's checks

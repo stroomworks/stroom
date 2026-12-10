@@ -12,7 +12,18 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 9 December 2026.** Storing what the checks said, and a final review of a learned translation
+> **Latest, 10 December 2026 (B).** Run LF12-10-B repeated LF12-10-A with the samples re-dated into the last 180
+> days and a "How Stroom handles times" paragraph in the review prompt (built-ins version 26): see
+> [2026-12-10-B-learning-report.md](2026-12-10-B-learning-report.md). The paragraph ended the false date
+> objections; the re-dating hid the forged-year fault rather than fixing it. Its section 5 updates LF12-10-A's.
+
+> **10 December 2026 (A).** Run LF12-10-A learned the thirteen samples as XSLT under each preset
+> (Lenient, Standard, Strict) with Haiku, and Fable reviewed the 39 sessions and Haiku's own model reviews:
+> see [2026-12-10-learning-report.md](2026-12-10-learning-report.md). Its section 5 lists the changes that
+> would let every scenario learn; first among them, the times check leads the model to forge a record's year.
+> Nothing in it has been fixed yet.
+
+> **9 December 2026.** Storing what the checks said, and a final review of a learned translation
 > by a model, are built, measured and finished: see
 > [2026-12-09-learning-flow-stored-advice-plan.md](2026-12-09-learning-flow-stored-advice-plan.md). Its
 > section *What is left* lists the gaps in the measurement and the follow-ons, none of them scheduled.
@@ -237,7 +248,7 @@ translation guessed one, and every event was dated three years out while passing
 | Part | Where |
 |---|---|
 | The prompt explains partial dates | `Templates.TRANSFORMATION_RULES`, `VERSION` 7 |
-| The times check | `Check.TIMES`, `TimesParameters`, `TimesScorer` — advice, gate under *Strict* |
+| The times check | `Check.TIMES`, `TimesParameters`, `TimesScorer` — reports only an event dated after its stream arrived; advice in every preset (no lower bound since 10 December 2026) |
 | The literals check | `Check.LITERALS`, `LiteralsScorer` — advice, gate under *Strict* |
 | The stream's time when judging (AS6) | `StreamHeld`, `PipelineStreamHeld`, `DeferredWorker` |
 | The zone (N6) | `ResolvedZone`, the `timeZone` property, `PipelineZones`, `ZonedMetaData` |

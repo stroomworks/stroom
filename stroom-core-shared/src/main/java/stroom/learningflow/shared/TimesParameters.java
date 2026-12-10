@@ -24,65 +24,45 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 import java.util.Objects;
 
-/// Parameters for the event times check: the window an event's time must fall in to be plausible, as a number
-/// of days before and after the stream was received.
+/// Parameters for the event times check: how long after the stream was received an event may be dated.
 ///
-/// The main fault this catches is a timestamp with no year. Read without one, it lands in the wrong year
-/// (most often the current one, which for a back-loaded stream can be years out), and nothing else notices,
-/// because an event dated three years early still validates, still carries real content and still obeys
-/// every business rule.
+/// The check reports an event dated after its stream arrived, which cannot be right whatever the age of the
+/// data: an event cannot have happened after the stream that carries it was received. It catches gross
+/// faults that every other check passes, such as a Unix time read in the wrong unit, the wrong field read as
+/// the time, or a pattern that reads the wrong digits as the year.
 ///
-/// **The window is wide on purpose.** A year before covers a stream being back-loaded, which is ordinary; a
-/// day after covers a clock that is a little ahead and a stream that arrives slowly. A whole-year error is
-/// the clear case and this catches it. A time-zone error is only hours out, and no window tight enough to
-/// catch that would cope with back-loaded data; time zones are handled by the prompt's rule and the Smart
-/// Pipeline element's `timeZone` property instead.
+/// **There is no lower bound.** An old event is not a wrong one: archives, back-loads, slow feeds and test
+/// samples are all old, and a translation must not be refused, or pushed to change a year the record holds,
+/// for reading them correctly. Whether a time is the record's own time is for the model review to judge.
 ///
 /// **The time judged** is event-logging's `EventTime/TimeCreated` unless the Learning Flow document names
 /// another field. A schema that isn't event-logging keeps its time elsewhere, so where such a document names
 /// no field the check doesn't run.
-@JsonPropertyOrder({"beforeDays", "afterDays", "timeField"})
+@JsonPropertyOrder({"afterDays", "timeField"})
 @JsonInclude(Include.NON_NULL)
 public final class TimesParameters extends ScorerParameters {
 
-    /// A year, because a stream being loaded from an archive is ordinary, and a translation should not be
-    /// refused for it.
-    private static final int DEFAULT_BEFORE_DAYS = 365;
     /// A day, which is enough for a clock that is slightly ahead, or a stream that took a while to arrive.
     private static final int DEFAULT_AFTER_DAYS = 1;
 
-    @JsonProperty
-    private final int beforeDays;
     @JsonProperty
     private final int afterDays;
     @JsonProperty
     private final String timeField;
 
-    /// Creates a window that judges event-logging's time field.
-    ///
-    /// @param beforeDays How long before the stream was received an event may be dated; the default is a
-    ///                   year.
-    /// @param afterDays  How long after it an event may be dated; the default is a day.
-    public TimesParameters(final Integer beforeDays, final Integer afterDays) {
-        this(beforeDays, afterDays, null);
-    }
-
-    /// @param beforeDays How long before the stream was received an event may be dated; the default is a
-    ///                   year.
-    /// @param afterDays  How long after it an event may be dated; the default is a day.
-    /// @param timeField  An XPath, from a record, to the time to judge, e.g. `EventTime/TimeCreated`; null
-    ///                   or blank for event-logging's.
+    /// @param afterDays How long after the stream was received an event may be dated; null for the default
+    ///                  of a day.
+    /// @param timeField An XPath, from a record, to the time to judge, e.g. `EventTime/TimeCreated`; null or
+    ///                  blank for event-logging's.
     @JsonCreator
-    public TimesParameters(@JsonProperty("beforeDays") final Integer beforeDays,
-                           @JsonProperty("afterDays") final Integer afterDays,
+    public TimesParameters(@JsonProperty("afterDays") final Integer afterDays,
                            @JsonProperty("timeField") final String timeField) {
-        this.beforeDays = Objects.requireNonNullElse(beforeDays, DEFAULT_BEFORE_DAYS);
         this.afterDays = Objects.requireNonNullElse(afterDays, DEFAULT_AFTER_DAYS);
         this.timeField = timeField == null || timeField.isBlank()
                 ? null
                 : timeField.trim();
-        if (this.beforeDays < 0 || this.afterDays < 0) {
-            throw new IllegalArgumentException("A time window cannot be negative");
+        if (this.afterDays < 0) {
+            throw new IllegalArgumentException("The days after the stream was received cannot be negative");
         }
     }
 
@@ -91,10 +71,7 @@ public final class TimesParameters extends ScorerParameters {
         return Check.TIMES;
     }
 
-    public int getBeforeDays() {
-        return beforeDays;
-    }
-
+    /// @return How many days after its stream was received an event may be dated.
     public int getAfterDays() {
         return afterDays;
     }
@@ -114,14 +91,13 @@ public final class TimesParameters extends ScorerParameters {
             return false;
         }
         final TimesParameters that = (TimesParameters) o;
-        return beforeDays == that.beforeDays
-               && afterDays == that.afterDays
+        return afterDays == that.afterDays
                && Objects.equals(timeField, that.timeField);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(beforeDays, afterDays, timeField);
+        return Objects.hash(afterDays, timeField);
     }
 
     @Override
@@ -129,6 +105,8 @@ public final class TimesParameters extends ScorerParameters {
         return (timeField == null
                 ? ""
                 : timeField + " ")
-               + "within " + beforeDays + " days before and " + afterDays + " days after the stream";
+               + "no more than " + afterDays + (afterDays == 1
+                       ? " day"
+                       : " days") + " after the stream";
     }
 }

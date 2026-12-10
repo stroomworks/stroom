@@ -1207,7 +1207,7 @@ see a feed it reads only half of is worth a second look when the demo evaluation
 | Part | State |
 |---|---|
 | Fix 1: the prompt explains partial dates | **Done.** The "trailing Z" sentence is replaced; `Templates.VERSION` is 7 |
-| Fix 3: the time plausibility check | **Done.** `Check.TIMES`, `TimesParameters` (a year before, a day after, settable), `TimesScorer`. Advice by default, gate under *Strict* |
+| Fix 3: the time plausibility check | **Done.** `Check.TIMES`, `TimesParameters` (a year before, a day after, settable), `TimesScorer`. Advice by default, gate under *Strict*. **Changed 10 December 2026:** no lower bound, so it reports only an event dated after its stream arrived, and advice in every preset |
 | AS6: the stream's time when judging | **Done.** `StreamHeld`/`PipelineStreamHeld`, called by `DeferredWorker` for every attempt |
 | The `stroom-app` test that judging and serving agree | **Done.** `TestJudgingTakesTheYearFromTheStream`, which also holds `StroomStandIns` to the real `format-date` |
 | Fix 4 (N6): the zone resolves and reaches the stylesheet | **Done.** `ResolvedZone`, the `timeZone` property, `PipelineZones`, `ZonedMetaData`; `ResolvedTimeZone` is in the metadata on both paths, and an unreadable zone is reported |

@@ -120,7 +120,7 @@ public final class FlowWords {
             case PERMITTED_SHORT:
                 return "the translation uses something it may not";
             case TIMES_SHORT:
-                return "the events are dated far from the stream";
+                return "the events are dated after the stream arrived";
             case LITERALS_SHORT:
                 return "this stream's own values are written into the translation";
             case MARKERS_SHORT:
