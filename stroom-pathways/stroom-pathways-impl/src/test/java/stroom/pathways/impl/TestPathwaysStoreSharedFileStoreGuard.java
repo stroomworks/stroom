@@ -43,6 +43,9 @@ import org.mockito.MockitoAnnotations;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -276,6 +279,18 @@ class TestPathwaysStoreSharedFileStoreGuard {
                 .hasMessageNotContaining("deserialising");
         verify(store, never()).readDocument(any());
         verify(store, never()).writeDocument(any());
+    }
+
+    @Test
+    void housekeepingSeesEveryStoreEvenWithNoPermissions() {
+        when(securityContext.hasDocumentPermission(any(), any())).thenReturn(false);
+        final PathwaysDoc doc = doc(4, shared);
+        givenStored(doc);
+        when(store.list()).thenReturn(List.of(doc.asDocRef()));
+
+        assertThat(storeImpl.getLiveSharedPathData())
+                .as("a caller who may see nothing still gets the whole live set")
+                .isEqualTo(Map.of(shared, Set.of(UUID)));
     }
 
     private void withoutEdit() {
