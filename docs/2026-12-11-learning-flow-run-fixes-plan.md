@@ -191,3 +191,11 @@ review's objections and the transcript cannot be selected or copied.
 To do: add `user-select: text` (with the `-webkit-` and `-moz-` forms, as `code-editor.css` has) to the classes that
 hold readable content, leaving headings, buttons and row controls as they are; then `gwtCompile`, and check in the
 workbench stories that clicking and selecting rows still work.
+
+**Done (11 December).** `pipeline-ai-tab.css` switches selection back on for the tab's detail panel
+(`pipeline-ai-tab__detail`) and its "nothing learned yet" line, which covers everything the tab shows of a feed:
+the decision and reasons, the checks' and the reviewing model's findings, the translation and the transcript.
+Controls that already refuse selection in their own sheets keep refusing it (buttons, tab bars, grid headers; grid
+cells were already selectable), and `disclosure.css` now makes a disclosure's toggle refuse it too, so clicking
+"What the checks found" never starts a selection. The question dialog's note (`turn-prompt__said`) is selectable
+too; its prompt is a text area, which always was. Not yet tried in a browser.

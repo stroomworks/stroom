@@ -32,6 +32,10 @@
     gap: 6px;
     color: var(--link__text-color);
     font-size: var(--font-size-12);
+    /* A control, so a click on it never starts selecting text where the text around it can be selected */
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    user-select: none;
 }
 
 .disclosure__toggle::before {
