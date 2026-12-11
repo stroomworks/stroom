@@ -16,23 +16,29 @@
 
 package stroom.learningflow.client.component;
 
-import stroom.learningflow.shared.RecordFilter;
 import stroom.learningflow.shared.RecordOutcome;
 import stroom.learningflow.shared.RecordReviewPage;
 import stroom.learningflow.shared.ReviewStream;
 import stroom.learningflow.shared.ReviewStreamRole;
 import stroom.learningflow.shared.ReviewTranslation;
+import stroom.learningflow.shared.ReviewedMapping;
 import stroom.learningflow.shared.ReviewedRecord;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class TestReviewWords {
+
+    private static final ReviewedMapping LOGOFF = mapping(RecordOutcome.EVENT, "4625", "Authenticate / Logoff",
+            "Success", null, 31, 0, 0, List.of(), List.of(14, 52, 61));
+    private static final ReviewedMapping FAILED_LOGON = mapping(RecordOutcome.EVENT, "4625", "Authenticate / Logon",
+            "Failure", null, 3, 1, 0, List.of(), List.of(7));
+    private static final ReviewedMapping HEARTBEAT = mapping(RecordOutcome.SKIPPED, null, null, null, "a heartbeat",
+            15, 15, 0, List.of(), List.of(2));
 
     @Test
     void translationsAndStreamsSayWhatTheyAre() {
@@ -47,48 +53,86 @@ class TestReviewWords {
     }
 
     @Test
-    void theSummaryCountsTheRecordsAndSaysWhenOnlyTheStartIsShown() {
-        assertThat(ReviewWords.summary(page(1_204, 1_204, true), RecordFilter.ALL)).isEqualTo("1,204 records.");
-        assertThat(ReviewWords.summary(page(3, 12, true), RecordFilter.FELL_SHORT))
-                .isEqualTo("3 of 12 records shown.");
-        assertThat(ReviewWords.summary(page(1, 1, false), RecordFilter.ALL))
-                .isEqualTo("1 record. " + ReviewWords.SHORT_OF_THE_END);
+    void theSummaryCountsTheMappingsAndRecordsAndSaysWhenOnlyTheStartIsShown() {
+        assertThat(ReviewWords.summary(page(List.of(LOGOFF, HEARTBEAT), 1_204, true), false))
+                .isEqualTo("2 mappings from 1,204 records.");
+        assertThat(ReviewWords.summary(page(List.of(LOGOFF), 12, true), true))
+                .isEqualTo("1 mapping matches the filter, from 12 records.");
+        assertThat(ReviewWords.summary(page(List.of(), 12, true), true))
+                .isEqualTo("0 mappings match the filter, from 12 records.");
+        assertThat(ReviewWords.summary(page(List.of(LOGOFF), 1, false), false))
+                .isEqualTo("1 mapping from 1 record. " + ReviewWords.SHORT_OF_THE_END);
     }
 
     @Test
-    void eachRecordSaysWhatItBecame() {
+    void eachMappingSaysWhatTheAiSawOfIt() {
+        assertThat(ReviewWords.seen(LOGOFF)).isEqualTo("No");
+        assertThat(ReviewWords.seen(FAILED_LOGON)).isEqualTo("Some, 1 of 3");
+        assertThat(ReviewWords.seen(HEARTBEAT)).isEqualTo("Yes, all 15");
+        assertThat(ReviewWords.seen(mapping(RecordOutcome.EVENT, "1", "View", "Success", null, 1, 1, 0, List.of(),
+                List.of(1)))).isEqualTo("Yes");
+        assertThat(ReviewWords.seen(mapping(RecordOutcome.EVENT, "1", "View", "Success", null, 4, null, 0,
+                List.of(), List.of(1))))
+                .describedAs("not known on a stream it didn't learn from")
+                .isEmpty();
+    }
+
+    @Test
+    void eachMappingSaysWhatTheChecksFound() {
+        assertThat(ReviewWords.checks(LOGOFF)).isEqualTo("Passed");
+        assertThat(ReviewWords.checks(mapping(RecordOutcome.EVENT, "1", "View", "Success", null, 9, 0, 4,
+                List.of("Conformance", "Times"), List.of(1))))
+                .isEqualTo("Fell short on 4 records: Conformance, Times");
+        assertThat(ReviewWords.typeId(HEARTBEAT)).isEmpty();
+        assertThat(ReviewWords.outcome(HEARTBEAT)).isEmpty();
+        assertThat(ReviewWords.outcome(FAILED_LOGON)).isEqualTo("Failure");
+    }
+
+    @Test
+    void aMappingIsNamedByWhatItBecameAndItsTypeId() {
+        assertThat(ReviewWords.name(LOGOFF)).isEqualTo("Authenticate / Logoff (TypeId 4625)");
+        assertThat(ReviewWords.name(FAILED_LOGON))
+                .describedAs("a failure is said, as it tells two rows of the same action apart")
+                .isEqualTo("Authenticate / Logon, Failure (TypeId 4625)");
+        assertThat(ReviewWords.name(HEARTBEAT)).isEqualTo("Skipped: a heartbeat");
+        assertThat(ReviewWords.heading(LOGOFF)).isEqualTo("Authenticate / Logoff (TypeId 4625): 31 records");
+    }
+
+    @Test
+    void aRecordSaysWhatItBecame() {
         assertThat(ReviewWords.output(record(RecordOutcome.EVENT, "<Events>\n  <Event/>\n</Events>", null, null)))
-                .describedAs("on one line")
-                .isEqualTo("<Events><Event/></Events>");
+                .describedAs("as written, in full")
+                .isEqualTo("<Events>\n  <Event/>\n</Events>");
         assertThat(ReviewWords.output(record(RecordOutcome.SKIPPED, null, "a heartbeat", null)))
                 .isEqualTo("Skipped: a heartbeat");
         assertThat(ReviewWords.output(record(RecordOutcome.NOTHING, null, null, "Unexpected end of file")))
                 .isEqualTo("Nothing: Unexpected end of file");
-        assertThat(ReviewWords.checks(record(RecordOutcome.EVENT, "<Events/>", null, null))).isEqualTo("Passed");
-        assertThat(ReviewWords.checks(new ReviewedRecord(1, "x", true, "<Events/>", RecordOutcome.EVENT, 1, null,
-                null, List.of("Conformance", "Fidelity"), null))).isEqualTo("Fell short: Conformance, Fidelity");
-        assertThat(ReviewWords.seen(null)).isEmpty();
-        assertThat(ReviewWords.seen(false)).isEqualTo("No");
+        assertThat(ReviewWords.recordHeading(record(RecordOutcome.EVENT, "<Events/>", null, null)))
+                .isEqualTo("Record 1 · Passed");
+        assertThat(ReviewWords.recordHeading(new ReviewedRecord(4, "x", true, "<Events/>", RecordOutcome.EVENT, 1,
+                null, null, List.of("Conformance", "Fidelity"), null)))
+                .isEqualTo("Record 4 · Fell short: Conformance, Fidelity");
     }
 
     @Test
-    void everyMarkedRecordIsNamed() {
-        assertThat(ReviewWords.marked(List.of())).startsWith("No records marked.");
-        assertThat(ReviewWords.marked(List.of(7))).isEqualTo("Record 7 marked as translated wrongly.");
-        assertThat(ReviewWords.marked(List.of(12, 3, 7)))
-                .describedAs("in order, every one")
-                .isEqualTo("Records 3, 7 and 12 marked as translated wrongly.");
-        assertThat(ReviewWords.marked(IntStream.rangeClosed(1, 21).boxed().collect(Collectors.toList())))
-                .endsWith("Send at most 20 at once.");
+    void everyMarkedMappingIsNamed() {
+        assertThat(ReviewWords.marked(List.of())).startsWith("No mappings marked.");
+        assertThat(ReviewWords.marked(List.of(LOGOFF)))
+                .isEqualTo("Marked as wrong: Authenticate / Logoff (TypeId 4625).");
+        assertThat(ReviewWords.marked(List.of(LOGOFF, HEARTBEAT)))
+                .isEqualTo("Marked as wrong: Authenticate / Logoff (TypeId 4625) and Skipped: a heartbeat.");
+        assertThat(ReviewWords.marked(Collections.nCopies(ReviewedMapping.MOST_MARKED + 1, LOGOFF)))
+                .endsWith("Send at most " + ReviewedMapping.MOST_MARKED + " at once.");
     }
 
     @Test
     void sendingSaysWhatItAsksFor() {
-        assertThat(ReviewWords.send(true, 2)).isEqualTo("Send back with 2 records");
-        assertThat(ReviewWords.send(false, 1)).isEqualTo("Improve with 1 record");
+        assertThat(ReviewWords.send(true, 2)).isEqualTo("Send back with 2 mappings");
+        assertThat(ReviewWords.send(false, 1)).isEqualTo("Improve with 1 mapping");
         assertThat(ReviewWords.send(true, 0)).isEqualTo("Send back with the note");
-        assertThat(ReviewWords.confirm(true, List.of(7, 3), true))
-                .contains("records 3 and 7 and what it wrote for each, with your note")
+        assertThat(ReviewWords.confirm(true, List.of(LOGOFF, HEARTBEAT), true))
+                .contains("The AI is shown records 14, 52 and 61 (Authenticate / Logoff (TypeId 4625)) and record 2 "
+                          + "(Skipped: a heartbeat), and what it wrote for each, with your note")
                 .contains("The draft stays awaiting review until a revision passes its checks")
                 .contains("Your note is kept");
         assertThat(ReviewWords.confirm(false, List.of(), true))
@@ -96,8 +140,25 @@ class TestReviewWords {
                 .contains("goes on translating until a revision is approved");
     }
 
-    private static RecordReviewPage page(final int shown, final int total, final boolean complete) {
-        return new RecordReviewPage(List.of(), "b", List.of(), 1L, List.of(), 0, shown, total, complete, null);
+    private static RecordReviewPage page(final List<ReviewedMapping> mappings,
+                                         final int total,
+                                         final boolean complete) {
+        return new RecordReviewPage(List.of(), "b", List.of(), 1L, mappings, null, List.of(), 0, 0, total, complete,
+                null, null);
+    }
+
+    private static ReviewedMapping mapping(final RecordOutcome outcome,
+                                           final String typeId,
+                                           final String schemaAction,
+                                           final String eventOutcome,
+                                           final String reason,
+                                           final int records,
+                                           final Integer seen,
+                                           final int fellShort,
+                                           final List<String> shortfalls,
+                                           final List<Integer> examples) {
+        return new ReviewedMapping(outcome + "|" + typeId + "|" + schemaAction, outcome, typeId, schemaAction,
+                eventOutcome, reason, records, seen, fellShort, shortfalls, examples);
     }
 
     private static ReviewedRecord record(final RecordOutcome outcome,

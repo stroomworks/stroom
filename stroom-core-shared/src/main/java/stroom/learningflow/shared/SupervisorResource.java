@@ -103,20 +103,22 @@ public interface SupervisorResource extends RestResource, DirectRestService {
                                           @PathParam("elementId") String elementId,
                                           @Parameter(description = "page", required = true) PageRequest pageRequest);
 
-    /// Shows a page of a stream's records, each beside what one of the learner's translations made of it,
-    /// and which of the Learning Flow's record checks it fell short of. The translation is replayed over the
-    /// start of the stream that is held in memory; nothing is recorded. Only someone with permission to view
-    /// data may see it, since it quotes the stream.
+    /// Shows what one of the learner's translations learned to do with a stream, one row per mapping (every
+    /// record it turned into the same TypeId, schema action and outcome), filtered and sorted; and a page of
+    /// one mapping's records, each beside what the translation made of it and which of the Learning Flow's
+    /// record checks it fell short of. The translation is replayed over the start of the stream that is held
+    /// in memory; nothing is recorded. Only someone with permission to view data may see it, since it quotes
+    /// the stream.
     ///
     /// @param pipelineUuid The learner's pipeline.
     /// @param elementId    Its Smart Pipeline element.
-    /// @param request      Which translation, stream, records and page.
-    /// @return The page, with the translations and streams that may be chosen instead; or why nothing can be
-    ///         shown.
+    /// @param request      Which translation and stream, which mappings, and which mapping's records and page.
+    /// @return The mappings and the page, with the translations and streams that may be chosen instead; or why
+    ///         nothing can be shown.
     @POST
     @Path("/pipelines/{pipelineUuid}/elements/{elementId}/records")
     @Operation(
-            summary = "Show a stream's records beside what a learner's translation made of each",
+            summary = "Show what a learner's translation made of a stream's records, grouped by mapping",
             operationId = "reviewLearningFlowLearnerRecords")
     RecordReviewPage reviewRecords(@PathParam("pipelineUuid") String pipelineUuid,
                                    @PathParam("elementId") String elementId,

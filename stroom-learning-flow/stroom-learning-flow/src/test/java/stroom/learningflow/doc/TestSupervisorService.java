@@ -49,11 +49,14 @@ import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.PromotionMode;
 import stroom.learningflow.shared.QuestionKind;
 import stroom.learningflow.shared.ReasonRequest;
+import stroom.learningflow.shared.RecordOutcome;
 import stroom.learningflow.shared.RecordReviewPage;
 import stroom.learningflow.shared.RecordReviewRequest;
 import stroom.learningflow.shared.ReviewStream;
 import stroom.learningflow.shared.ReviewStreamRole;
 import stroom.learningflow.shared.ReviewTranslation;
+import stroom.learningflow.shared.ReviewedMapping;
+import stroom.learningflow.shared.ReviewedRecord;
 import stroom.learningflow.shared.ReviseRequest;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.SupervisorGuidance;
@@ -87,6 +90,7 @@ import stroom.security.mock.MockSecurityContext;
 import stroom.security.shared.AppPermission;
 import stroom.security.shared.DocumentPermission;
 import stroom.util.pipeline.scope.PipelineScopeRunnable;
+import stroom.util.shared.PageRequest;
 import stroom.util.shared.PermissionException;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
@@ -958,7 +962,7 @@ class TestSupervisorService {
         outputs.emitted(6L, "pipeline-1", new Produced("doc-1", "serving-1", fragment, null, 1.0));
 
         final RecordReviewPage draft = resource.reviewRecords("pipeline-1", "learningFlow",
-                new RecordReviewRequest(null, 99L, null, null));
+                new RecordReviewRequest(null, 99L, null, null, null, null));
 
         assertThat(draft.getTranslations())
                 .containsExactly(new ReviewTranslation("draft-1", true, drafted),
@@ -970,21 +974,89 @@ class TestSupervisorService {
         assertThat(draft.getRefusal()).contains("Stream 99 isn't one this translation");
 
         final RecordReviewPage inUse = resource.reviewRecords("pipeline-1", "learningFlow",
-                new RecordReviewRequest("serving-1", 99L, null, null));
+                new RecordReviewRequest("serving-1", 99L, null, null, null, null));
         assertThat(inUse.getStreams())
                 .describedAs("newest first")
                 .containsExactly(new ReviewStream(6L, ReviewStreamRole.TRANSLATED),
                         new ReviewStream(5L, ReviewStreamRole.TRANSLATED));
 
         assertThat(resource.reviewRecords("pipeline-1", "learningFlow",
-                new RecordReviewRequest("approved-meanwhile", null, null, null)).getRefusal())
+                new RecordReviewRequest("approved-meanwhile", null, null, null, null, null)).getRefusal())
                 .contains("has since been approved, replaced or removed");
         Mockito.verifyNoInteractions(stageFactory);
+    }
+
+    /// The Review tab lists what the translation learned, one row per mapping, riskiest first, and pages
+    /// through the records of the mapping asked for; or of the first listed, where that one isn't listed.
+    @Test
+    void theRecordsShownAreThoseOfTheMappingAskedFor() {
+        learnerBindings.append(learner(OURS), "doc-1", Binding.builder()
+                .uuid("draft-1")
+                .pipeline(new DocRef(PipelineDoc.TYPE, "fragment-2", "FIREWALL learned 2"))
+                .draft(true)
+                .build());
+        final long drafted = attemptWithATurn();
+        attempts.closed(drafted, AttemptStatus.AWAITING_REVIEW, "Ready for review", "draft-1", 0.9, 0L);
+        Mockito.when(inputs.byId(1L)).thenReturn(Optional.of(new Input(1L, "F", "T", Map.of(), "text", null)));
+        Mockito.when(store.readDocument(new DocRef(LearningFlowDoc.TYPE, "doc-1")))
+                .thenReturn(LearningFlowDoc.builder().uuid("doc-1").build());
+        final Stage stage = Mockito.mock(Stage.class);
+        Mockito.when(stageFactory.create()).thenReturn(stage);
+        Mockito.when(store.listDocuments()).thenReturn(Set.of(new DocRef(LearningFlowDoc.TYPE, "doc-1")));
+        Mockito.when(stage.review(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn(new Stage.Review(List.of(
+                        logon(1, "Logon", true),
+                        logon(2, "Logon", true),
+                        logon(3, "Logoff", false),
+                        logon(4, "Logon", false)), true, null));
+
+        final RecordReviewPage first = resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest(null, null, null, null, null, new PageRequest(0, 1)));
+
+        assertThat(first.getRefusal()).isNull();
+        assertThat(first.getMappings()).extracting(ReviewedMapping::getSchemaAction)
+                .describedAs("the logoff the AI never saw first")
+                .containsExactly("Authenticate / Logoff", "Authenticate / Logon");
+        assertThat(first.getMappingKey()).isEqualTo(first.getMappings().get(0).getKey());
+        assertThat(first.getRecords()).extracting(ReviewedRecord::getNumber).containsExactly(3);
+        assertThat(first.getShown()).isEqualTo(1);
+        assertThat(first.getTotal()).isEqualTo(4);
+
+        final String logons = first.getMappings().get(1).getKey();
+        final RecordReviewPage second = resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest("draft-1", 1L, null, null, logons, new PageRequest(1, 1)));
+        assertThat(second.getMappingKey()).isEqualTo(logons);
+        assertThat(second.getRecords()).extracting(ReviewedRecord::getNumber).containsExactly(2);
+        assertThat(second.getOffset()).isEqualTo(1);
+        assertThat(second.getShown()).isEqualTo(3);
+
+        final RecordReviewPage filtered = resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest("draft-1", 1L, "action:logon", null, first.getMappingKey(), null));
+        assertThat(filtered.getMappings()).extracting(ReviewedMapping::getKey).containsExactly(logons);
+        assertThat(filtered.getMappingKey())
+                .describedAs("the mapping asked for is filtered out, so the first listed is shown")
+                .isEqualTo(logons);
+
+        final RecordReviewPage none = resource.reviewRecords("pipeline-1", "learningFlow",
+                new RecordReviewRequest("draft-1", 1L, "action:print", null, null, null));
+        assertThat(none.getMappings()).isEmpty();
+        assertThat(none.getMappingKey()).isNull();
+        assertThat(none.getRecords()).isEmpty();
+        assertThat(none.getTotal())
+                .describedAs("the records read are still counted")
+                .isEqualTo(4);
     }
 
     @Test
     void everyCallIsAuditedAsWhatItDoes() {
         ResourceAuditing.assertEveryCallIsAudited(SupervisorResource.class, SupervisorResourceImpl.class);
+    }
+
+    // A record that became one Authenticate event with the action given
+    private static ReviewedRecord logon(final int number, final String action, final boolean seen) {
+        return new ReviewedRecord(number, "line " + number, true, "<Events xmlns=\"event-logging:3\"><Event>"
+                + "<EventDetail><TypeId>logon</TypeId><Authenticate><Action>" + action + "</Action></Authenticate>"
+                + "</EventDetail></Event></Events>", RecordOutcome.EVENT, 1, null, null, List.of(), seen);
     }
 
     // Opens an attempt for our learner, on stream 1, with one answered turn

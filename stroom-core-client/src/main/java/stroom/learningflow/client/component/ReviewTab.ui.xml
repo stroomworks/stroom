@@ -1,15 +1,17 @@
 <!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
-<!-- A Smart Pipeline's Review tab (review-tab.css): which element, translation and stream, and which of its records;
-     then the stream's records beside what the translation made of each, a tick against each to mark it translated
-     wrongly; the record selected, in full; and a note to the AI, sent with the records marked; or why nothing can be
-     shown -->
+<!-- A Smart Pipeline's Review tab (review-tab.css): which element, translation and stream; then what the translation
+     learned from the stream, one row per mapping, filtered and sorted, a tick against each to mark it wrong; the
+     mapping selected, its records one at a time as they arrived beside what each became; and a note to the AI, sent
+     with examples of the mappings marked; or why nothing can be shown -->
 <ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
              xmlns:g="urn:import:com.google.gwt.user.client.ui"
              xmlns:b="urn:import:stroom.widget.button.client"
              xmlns:c="urn:import:stroom.widget.component.client"
+             xmlns:d="urn:import:stroom.data.client.component"
              xmlns:dg="urn:import:stroom.widget.datagrid.client"
              xmlns:form="urn:import:stroom.widget.form.client"
              xmlns:l="urn:import:stroom.widget.selection.client"
+             xmlns:q="urn:import:stroom.widget.quickfilter.client"
              xmlns:tx="urn:import:stroom.widget.text.client">
     <g:FlowPanel styleName="max review-tab">
         <g:FlowPanel styleName="review-tab__choosers">
@@ -21,7 +23,7 @@
             </g:FlowPanel>
             <g:FlowPanel ui:field="translationChooser" styleName="review-tab__chooser">
                 <form:FormGroup identity="learningFlowReviewTranslation" label="Translation"
-                                helpText="The draft awaiting review, if there is one, and the translation in use. Sending records back revises the one shown.">
+                                helpText="The draft awaiting review, if there is one, and the translation in use. Sending mappings back revises the one shown.">
                     <l:SelectionBox ui:field="translation" addStyleNames="w-100"/>
                 </form:FormGroup>
             </g:FlowPanel>
@@ -31,27 +33,32 @@
                     <l:SelectionBox ui:field="stream" addStyleNames="w-100"/>
                 </form:FormGroup>
             </g:FlowPanel>
-            <g:FlowPanel ui:field="filterChooser" styleName="review-tab__chooser">
-                <form:FormGroup identity="learningFlowReviewFilter" label="Show"
-                                helpText="Which of the stream's records to list. Records you have marked stay marked whichever are listed.">
-                    <l:SelectionBox ui:field="filter" addStyleNames="w-100"/>
-                </form:FormGroup>
-            </g:FlowPanel>
         </g:FlowPanel>
         <tx:Label ui:field="nothing" styleName="review-tab__nothing" visible="false"/>
         <g:FlowPanel ui:field="content" styleName="review-tab__content">
-            <c:AriaPanel styleName="review-tab__summary" ariaLive="polite">
-                <tx:Label ui:field="summary"/>
-            </c:AriaPanel>
-            <g:SimplePanel styleName="review-tab__records dock-container-vertical">
-                <dg:PagerPanel ui:field="pager" toolbarName="Records">
-                    <dg:DataGrid ui:field="records" tableName="Records"/>
+            <g:FlowPanel styleName="review-tab__filter-bar">
+                <q:QuickFilter ui:field="quickFilter" addStyleNames="review-tab__filter"
+                               accessibleName="Filter mappings"
+                               placeholder="Filter, e.g. action:logoff seen:no"/>
+                <c:AriaPanel styleName="review-tab__summary" ariaLive="polite">
+                    <tx:Label ui:field="summary"/>
+                </c:AriaPanel>
+            </g:FlowPanel>
+            <g:SimplePanel styleName="review-tab__mappings dock-container-vertical">
+                <dg:PagerPanel ui:field="pager" toolbarName="Mappings">
+                    <dg:DataGrid ui:field="mappings" tableName="Mappings"/>
                 </dg:PagerPanel>
             </g:SimplePanel>
-            <c:AriaPanel ui:field="record" styleName="review-tab__record" role="group" ariaLabel="Selected record"/>
+            <c:AriaPanel ui:field="mapping" styleName="review-tab__mapping" role="group" ariaLabel="Selected mapping">
+                <g:FlowPanel styleName="review-tab__mapping-head">
+                    <tx:Label ui:field="mappingName" styleName="review-tab__mapping-name"/>
+                    <d:ItemNavigator ui:field="navigator"/>
+                </g:FlowPanel>
+                <g:FlowPanel ui:field="example" styleName="review-tab__example"/>
+            </c:AriaPanel>
             <g:FlowPanel ui:field="noteBox" styleName="form review-tab__note-box">
                 <form:FormGroup identity="learningFlowReviewNote" label="Note to the AI"
-                                helpText="What it should do differently with the records you marked, or with the feed. It goes with the records you marked, and is kept for every question asked about this feed from now on.">
+                                helpText="What it should do differently with the mappings you marked, or with the feed. It goes with examples of the mappings you marked, and is kept for every question asked about this feed from now on.">
                     <form:TextArea ui:field="note" addStyleNames="w-100 review-tab__note-text"
                                    placeholder="For example: a failed logon is a logon that failed, not a logoff."/>
                 </form:FormGroup>

@@ -51,6 +51,7 @@ import stroom.learningflow.shared.RecordReviewRequest;
 import stroom.learningflow.shared.ReviewStream;
 import stroom.learningflow.shared.ReviewStreamRole;
 import stroom.learningflow.shared.ReviewTranslation;
+import stroom.learningflow.shared.ReviewedMapping;
 import stroom.learningflow.shared.ReviewedRecord;
 import stroom.learningflow.shared.ReviseRequest;
 import stroom.learningflow.shared.SupervisorAttempt;
@@ -74,6 +75,7 @@ import stroom.learningflow.stage.LearnerBindings;
 import stroom.learningflow.stage.LearningPipelines;
 import stroom.learningflow.stage.Outputs;
 import stroom.learningflow.stage.Rebuilt;
+import stroom.learningflow.stage.RecordMappings;
 import stroom.learningflow.stage.RegressionSet;
 import stroom.learningflow.stage.Replayable;
 import stroom.learningflow.stage.SpendBreaker;
@@ -587,10 +589,15 @@ public class SupervisorService {
     // --------------------------------------------------------------------------------
     // Reviewing records
 
-    /// Shows a page of a stream's records, each beside what one of the learner's translations made of it, so
-    /// that a person can read whether each event says what its record says. The translation is replayed
-    /// record by record over the start of the stream that is held in memory, and each record's output is
-    /// judged by the Learning Flow's record checks. Nothing is recorded.
+    /// Shows what one of the learner's translations learned to do with a stream, one row per mapping (every
+    /// record it turned into the same kind of output), and a page of one mapping's records, each beside what
+    /// the translation made of it, so that a person can read whether each event says what its record says. The
+    /// translation is replayed record by record over the start of the stream that is held in memory, and each
+    /// record's output is judged by the Learning Flow's record checks. Nothing is recorded.
+    ///
+    /// The mappings are filtered by the request's quick filter and sorted by its sort, the riskiest first where
+    /// it asks for none. The records are those of the mapping asked for, or of the first listed where that
+    /// mapping isn't listed.
     ///
     /// The translation is the learner's draft awaiting review, or its translation in use; the stream is one
     /// the translation learned from, one waiting for a draft, or one a translation in use has translated
@@ -599,15 +606,16 @@ public class SupervisorService {
     ///
     /// @param pipelineUuid The learner's pipeline.
     /// @param elementId    Its Smart Pipeline element.
-    /// @param request      Which translation, stream, records and page; null for the defaults.
-    /// @return The page, with the translations and streams that may be chosen instead; or why nothing can be
-    ///         shown.
+    /// @param request      Which translation and stream, which mappings and how sorted, and which mapping's
+    ///                     records and page; null for the defaults.
+    /// @return The mappings and the page, with the translations and streams that may be chosen instead; or why
+    ///         nothing can be shown.
     public RecordReviewPage reviewRecords(final String pipelineUuid,
                                           final String elementId,
                                           final RecordReviewRequest request) {
         final Learner learner = readable(learner(pipelineUuid, elementId));
         final RecordReviewRequest asked = request == null
-                ? new RecordReviewRequest(null, null, null, null)
+                ? new RecordReviewRequest(null, null, null, null, null, null)
                 : request;
         if (!securityContextProvider.get().hasAppPermission(AppPermission.VIEW_DATA_PERMISSION)) {
             return RecordReviewPage.refused(List.of(), null, List.of(), null,
@@ -626,15 +634,26 @@ public class SupervisorService {
         if (review.refusal() != null) {
             return reviewing.refused(review.refusal());
         }
+        final RecordMappings.Mapped mapped = RecordMappings.group(review.records());
+        final MappingQuery.Result listed = MappingQuery.query(mapped.mappings(), asked.getQuickFilter(),
+                asked.getSortList());
+        final String mappingKey = listed.mappings().stream()
+                .map(ReviewedMapping::getKey)
+                .filter(key -> key.equals(asked.getMappingKey()))
+                .findFirst()
+                .orElse(listed.mappings().isEmpty()
+                        ? null
+                        : listed.mappings().get(0).getKey());
         final List<ReviewedRecord> admitted = review.records().stream()
-                .filter(asked.getFilter()::admits)
+                .filter(record -> mapped.isOf(record, mappingKey))
                 .toList();
         final PageRequest page = pageOf(asked.getPageRequest());
         final int offset = (int) Math.min(offsetOf(page), admitted.size());
         final int end = Math.min(admitted.size(), offset + pageLength(page));
         return new RecordReviewPage(reviewing.translations(), reviewing.translation().getBindingUuid(),
-                reviewing.streams(), reviewing.streamId(), admitted.subList(offset, end), offset, admitted.size(),
-                review.records().size(), review.complete(), null);
+                reviewing.streams(), reviewing.streamId(), listed.mappings(), mappingKey,
+                admitted.subList(offset, end), offset, admitted.size(), review.records().size(), review.complete(),
+                listed.filterError(), null);
     }
 
     /// Asks for a translation to be revised by a person reviewing it on the Review tab: they marked records
