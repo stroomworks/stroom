@@ -29,6 +29,7 @@ public class DoubleSelectTester implements HasHandlers {
 
     private final Timer doubleSelectTimer;
     private Object lastSelection;
+    private double lastTime;
     private boolean inDoubleSelectPeriod;
 
     private EventBus eventBus;
@@ -47,18 +48,32 @@ public class DoubleSelectTester implements HasHandlers {
      * Test that the same object was clicked twice.
      */
     public boolean test(final Object selection) {
-        if (inDoubleSelectPeriod && ((selection == null && lastSelection == null)
-                || (selection != null && selection.equals(lastSelection)))) {
-            clear();
-
-            DoubleSelectEvent.fire(this);
-            return true;
+        if (inDoubleSelectPeriod && isLast(selection)) {
+            return onDouble();
 
         } else {
-            lastSelection = selection;
-            inDoubleSelectPeriod = true;
+            remember(selection);
             doubleSelectTimer.cancel();
             doubleSelectTimer.schedule(DOUBLE_SELECT_DELAY);
+            return false;
+        }
+    }
+
+    /**
+     * Test that the same object was clicked twice within the double select period, judged by
+     * when each click happened rather than when it is handled.
+     *
+     * @param selection The object that was clicked.
+     * @param time      The time of the click in milliseconds, e.g. the browser event's time stamp.
+     * @return True if this click completes a double select.
+     */
+    public boolean test(final Object selection, final double time) {
+        if (inDoubleSelectPeriod && isLast(selection) && time - lastTime < DOUBLE_SELECT_DELAY) {
+            return onDouble();
+
+        } else {
+            remember(selection);
+            lastTime = time;
             return false;
         }
     }
@@ -79,8 +94,25 @@ public class DoubleSelectTester implements HasHandlers {
         }
     }
 
+    private boolean isLast(final Object selection) {
+        return (selection == null && lastSelection == null)
+                || (selection != null && selection.equals(lastSelection));
+    }
+
+    private void remember(final Object selection) {
+        lastSelection = selection;
+        inDoubleSelectPeriod = true;
+    }
+
+    private boolean onDouble() {
+        clear();
+        DoubleSelectEvent.fire(this);
+        return true;
+    }
+
     private void clear() {
         lastSelection = null;
+        lastTime = 0;
         inDoubleSelectPeriod = false;
     }
 

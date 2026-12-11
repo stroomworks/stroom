@@ -16,18 +16,17 @@
 
 package stroom.pathways.client.presenter;
 
-import stroom.alert.client.event.AlertEvent;
 import stroom.alert.client.event.ConfirmEvent;
 import stroom.cell.tickbox.client.TickBoxCell;
 import stroom.cell.tickbox.shared.TickBoxState;
 import stroom.data.grid.client.MyDataGrid;
 import stroom.data.grid.client.PagerView;
 import stroom.dispatch.client.RestFactory;
-import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.svg.client.SvgPresets;
 import stroom.util.client.DataGridUtil;
+import stroom.util.shared.NullSafe;
 import stroom.widget.button.client.ButtonView;
 import stroom.widget.util.client.MouseUtil;
 import stroom.widget.util.client.MultiSelectionModelImpl;
@@ -37,10 +36,12 @@ import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
 import com.gwtplatform.mvp.client.MyPresenterWidget;
 
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -49,7 +50,6 @@ public class ConstraintListPresenter
 
 //    private static final ConstraintsResource PATHWAYS_RESOURCE = GWT.create(ConstraintsResource.class);
 
-    //    private final DateTimeFormatter dateTimeFormatter;
     private final PagerView pagerView;
     private final RestFactory restFactory;
     private final MyDataGrid<Constraint> dataGrid;
@@ -61,20 +61,24 @@ public class ConstraintListPresenter
 
 
     private PathNode pathNode;
+    private Map<String, Constraint> constraints;
+    private Set<String> changed = Collections.emptySet();
 
     //    private String filter;
     private boolean readOnly = true;
+    private boolean editable;
+    private Consumer<List<String>> removeHandler;
+    private EditHandler editHandler;
+    private boolean sending;
 
     @Inject
     public ConstraintListPresenter(final EventBus eventBus,
                                    final PagerView view,
                                    final RestFactory restFactory,
-//                                   final DateTimeFormatter dateTimeFormatter,
                                    final ConstraintEditPresenter constraintEditPresenter) {
         super(eventBus, view);
         this.pagerView = view;
         this.restFactory = restFactory;
-//        this.dateTimeFormatter = dateTimeFormatter;
 //        view.setDataView(pagerView);
 //        view.setUiHandlers(this);
 
@@ -82,6 +86,9 @@ public class ConstraintListPresenter
         dataGrid.setTableName("Constraints");
         selectionModel = dataGrid.addDefaultSelectionModel(true);
         pagerView.setDataWidget(dataGrid);
+        // What this shows is the node picked out on the drawing, so it has nothing of its own to fetch
+        // again. Refreshing is done where the model is fetched, and this follows.
+        pagerView.getRefreshButton().setVisible(false);
 
         this.constraintEditPresenter = constraintEditPresenter;
 
@@ -90,6 +97,12 @@ public class ConstraintListPresenter
         removeButton = pagerView.addButton(SvgPresets.DELETE);
 
         addColumns();
+        // Which rows are marked changes with the selection rather than with the data, so the style is
+        // asked for at draw time rather than baked into a row.
+        dataGrid.setRowStyles((constraint, index) ->
+                constraint != null && changed.contains(constraint.getName())
+                        ? "constraint-row--changed"
+                        : "");
         enableButtons();
     }
 
@@ -100,7 +113,7 @@ public class ConstraintListPresenter
         registerHandler(newButton.addClickHandler(event -> {
             if (!readOnly) {
                 if (MouseUtil.isPrimary(event)) {
-                    onAdd();
+                    edit(null, "New Constraint");
                 }
             }
         }));
@@ -121,7 +134,7 @@ public class ConstraintListPresenter
         registerHandler(selectionModel.addSelectionHandler(event -> {
             if (!readOnly) {
                 enableButtons();
-                if (event.getSelectionType().isDoubleSelect()) {
+                if (editable && event.getSelectionType().isDoubleSelect()) {
                     onEdit();
                 }
             }
@@ -136,25 +149,23 @@ public class ConstraintListPresenter
 //    }
 
     private void enableButtons() {
-        newButton.setEnabled(!readOnly);
-        if (!readOnly) {
-            final Constraint selectedElement = selectionModel.getSelected();
-            final boolean enabled = selectedElement != null;
-            editButton.setEnabled(enabled);
-            removeButton.setEnabled(enabled);
-        } else {
-            editButton.setEnabled(false);
-            removeButton.setEnabled(false);
-        }
+        final boolean enabled = !readOnly && editable;
+        newButton.setEnabled(enabled && pathNode != null);
+        editButton.setEnabled(enabled && selectionModel.getSelected() != null);
+        removeButton.setEnabled(enabled && !selectionModel.getSelectedItems().isEmpty());
 
         if (readOnly) {
             newButton.setTitle("New constraint disabled as read only");
             editButton.setTitle("Edit constraint disabled as read only");
             removeButton.setTitle("Remove constraint disabled as read only");
-        } else {
+        } else if (editable) {
             newButton.setTitle("New Constraint");
             editButton.setTitle("Edit Constraint");
             removeButton.setTitle("Remove Constraint");
+        } else {
+            newButton.setTitle("New constraint only works on the model as it stands now");
+            editButton.setTitle("Edit constraint only works on the model as it stands now");
+            removeButton.setTitle("Remove constraint only works on the model as it stands now");
         }
     }
 
@@ -165,8 +176,13 @@ public class ConstraintListPresenter
         addOptionalColumn();
     }
 
+    // How much this constraint has been checked and how often it moved. Uses are counted per span, so
+    // a node one trace reached forty times adds forty; updates are counted per change.
+    //
+    // Wide enough for the longest names a model holds, which are the attributes — the room past that
+    // is worth more to the value beside it, which is a whole sql statement or a set of names.
     private void addNameColumn() {
-        addTextColumn("Name", 300, Constraint::getName);
+        addTextColumn("Name", 220, Constraint::getName);
     }
 
     private void addTextColumn(final String name, final int width, final Function<Constraint, String> function) {
@@ -189,7 +205,7 @@ public class ConstraintListPresenter
     }
 
     private void addValueColumn() {
-        addTextColumn("Type", 400, constraint -> {
+        addTextColumn("Value", 400, constraint -> {
             if (constraint == null || constraint.getValue() == null) {
                 return null;
             }
@@ -220,121 +236,109 @@ public class ConstraintListPresenter
                 100);
     }
 
-    private void onAdd() {
-        final NanoTime now = NanoTime.ofMillis(System.currentTimeMillis());
-        constraintEditPresenter.read(new Constraint("New", null, false));
-        constraintEditPresenter.show("New Constraint", e -> {
-            try {
-                if (e.isOk()) {
-                    final Constraint constraint = constraintEditPresenter.write();
-                    pathNode.getConstraints().remove(constraint.getName());
-                    pathNode.getConstraints().put(constraint.getName(), constraint);
-                    refresh();
-                }
-            } catch (final RuntimeException ex) {
-                AlertEvent.fireErrorFromException(this, "Error", ex, null);
-            } finally {
-                e.hide();
-            }
-        });
+    private void onEdit() {
+        final Constraint selected = selectionModel.getSelected();
+        if (selected != null) {
+            edit(selected, "Edit Constraint");
+        }
     }
 
-    private void onEdit() {
-        final Constraint existingConstraint = selectionModel.getSelected();
-        if (existingConstraint != null) {
-            constraintEditPresenter.read(existingConstraint);
-            constraintEditPresenter.show("Edit Constraint", e -> {
-                try {
-                    if (e.isOk()) {
-                        final Constraint constraint = constraintEditPresenter.write();
-                        pathNode.getConstraints().remove(constraint.getName());
-                        pathNode.getConstraints().put(constraint.getName(), constraint);
-                        refresh();
-
-                    }
-                } catch (final RuntimeException ex) {
-                    AlertEvent.fireErrorFromException(this, "Error", ex, null);
-                } finally {
-                    e.hide();
-                }
+    // The dialog stays open while what was entered is not valid, and while the server has not yet
+    // accepted it. A refusal shows the server's reason in the dialog. Nothing is sent where the
+    // constraint comes back as it went in. While a change is with the server, OK and Cancel are
+    // ignored, so the dialog can neither close nor send it twice.
+    private void edit(final Constraint previous, final String caption) {
+        sending = false;
+        constraintEditPresenter.read(previous);
+        constraintEditPresenter.show(caption, e -> {
+            if (sending) {
+                return;
+            }
+            if (!e.isOk()) {
+                e.hide();
+                return;
+            }
+            final Constraint constraint = constraintEditPresenter.write();
+            if (constraint == null) {
+                e.reset();
+                return;
+            }
+            if (constraint.equals(previous) || editHandler == null) {
+                e.hide();
+                return;
+            }
+            sending = true;
+            editHandler.edit(previous, constraint, () -> {
+                sending = false;
+                e.hide();
+            }, reason -> {
+                sending = false;
+                constraintEditPresenter.getView().setError(reason);
+                e.reset();
             });
-        }
+        });
     }
 
     private void onRemove() {
         final List<Constraint> list = selectionModel.getSelectedItems();
         if (list != null && !list.isEmpty()) {
-            String message = "Are you sure you want to delete the selected constraint?";
-            if (list.size() > 1) {
-                message = "Are you sure you want to delete the selected constraints?";
-            }
+            final String message = "Are you sure you want to delete the selected constraint"
+                                   + (list.size() > 1 ? "s?" : "?");
 
             ConfirmEvent.fire(this, message, result -> {
-                if (result) {
-                    for (final Constraint constraint : list) {
-                        pathNode.getConstraints().remove(constraint.getName());
-                    }
-                    refresh();
+                if (result && removeHandler != null) {
+                    removeHandler.accept(list.stream()
+                            .map(Constraint::getName)
+                            .collect(Collectors.toList()));
                 }
             });
         }
     }
 
+    public void setRemoveHandler(final Consumer<List<String>> removeHandler) {
+        this.removeHandler = removeHandler;
+    }
+
+    public void setEditHandler(final EditHandler editHandler) {
+        this.editHandler = editHandler;
+    }
+
+    /**
+     * @param constraints the constraints the node held at the moment on show, or null where they are
+     *                    not known, which shows none.
+     * @param editable whether adding, changing and removing constraints is allowed, which is only so
+     *                 while the node shown is the model as it stands now.
+     * @param changed the constraints the change being looked at moved, which are marked so the reader
+     *                can see which of a node's constraints that change was about. Empty where no
+     *                change is being looked at.
+     */
     public void setData(final PathNode pathNode,
-                        final boolean readOnly) {
+                        final Map<String, Constraint> constraints,
+                        final boolean readOnly,
+                        final boolean editable,
+                        final Set<String> changed) {
         this.pathNode = pathNode;
+        this.constraints = constraints;
         this.readOnly = readOnly;
+        this.editable = editable;
+        this.changed = NullSafe.set(changed);
+        selectionModel.clear(false);
         refresh();
+        enableButtons();
     }
 
     private void refresh() {
-        final List<Constraint> constraints = getConstraintList(pathNode);
-        dataGrid.setRowData(constraints);
-        dataGrid.setRowCount(constraints.size());
+        final List<Constraint> list = getConstraintList();
+        dataGrid.setRowData(list);
+        dataGrid.setRowCount(list.size());
     }
 
-    private List<Constraint> getConstraintList(final PathNode pathNode) {
-        final List<Constraint> list = new ArrayList<>();
-
-        if (pathNode != null) {
-            final Map<String, Constraint> constraints = pathNode.getConstraints();
-            if (constraints != null) {
-                list.addAll(constraints
-                        .values()
-                        .stream()
-                        .sorted(Comparator.comparing(Constraint::getName))
-                        .collect(Collectors.toList()));
-
-//
-//
-//            if (constraints.getDuration() != null) {
-//                list.add(new Constraint("duration", constraints.getDuration(), false));
-//            }
-//            if (constraints.getFlags() != null) {
-//                list.add(new Constraint("flags", constraints.getFlags(), false));
-//            }
-//            if (constraints.getKind() != null) {
-//                list.add(new Constraint("kind", constraints.getKind(), false));
-//            }
-//
-//            final Map<String, ConstraintValue> requiredAttributes = NullSafe.map(constraints.getRequiredAttributes());
-//            final Map<String, ConstraintValue> optionalAttributes = NullSafe.map(constraints.getOptionalAttributes());
-//            final Set<String> keys = new HashSet<>(requiredAttributes.keySet());
-//            keys.addAll(optionalAttributes.keySet());
-//            final List<String> sortedKeys = keys.stream().sorted().collect(Collectors.toList());
-//            for (final String key : sortedKeys) {
-//                final ConstraintValue required = requiredAttributes.get(key);
-//                if (required != null) {
-//                    list.add(new Constraint("attribute." + key, required, false));
-//                }
-//                final ConstraintValue optional = optionalAttributes.get(key);
-//                if (optional != null) {
-//                    list.add(new Constraint("attribute." + key, optional, true));
-//                }
-//            }
-            }
-        }
-        return list;
+    private List<Constraint> getConstraintList() {
+        return NullSafe.map(constraints)
+                .values()
+                .stream()
+                .sorted(Comparator.comparing(Constraint::getName))
+                .collect(Collectors.toList());
     }
 
 //
@@ -367,4 +371,21 @@ public class ConstraintListPresenter
 //            dataProvider.refresh();
 //        }
 //    }
+
+    /**
+     * Told when a constraint is added or changed in the dialog. The dialog stays open until one of the
+     * two outcomes is called.
+     */
+    public interface EditHandler {
+
+        /**
+         * @param previous   the constraint as the dialog first showed it, null when adding.
+         * @param constraint the constraint the dialog ended with.
+         * @param accepted   to call when the server accepts the change, or when there is no node to
+         *                   send it for; closes the dialog.
+         * @param refused    to call with the reason when the server refuses the change; shows the reason
+         *                   in the dialog and leaves it open.
+         */
+        void edit(Constraint previous, Constraint constraint, Runnable accepted, Consumer<String> refused);
+    }
 }

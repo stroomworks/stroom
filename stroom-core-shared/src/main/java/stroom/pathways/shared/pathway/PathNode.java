@@ -16,7 +16,9 @@
 
 package stroom.pathways.shared.pathway;
 
+import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.util.shared.AbstractBuilder;
+import stroom.util.shared.NullSafe;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -38,42 +40,124 @@ public class PathNode {
     @JsonProperty
     private final String name;
     @JsonProperty
-    private final List<String> path;
+    private final List<String> nodePath;
     @JsonProperty
-    private final List<PathNodeSequence> targets;
+    private final List<PathNode> children;
     @JsonProperty
     private final Map<String, Constraint> constraints;
+    @JsonProperty
+    private final long timesUsed;
+    @JsonProperty
+    private final long timesChanged;
+    @JsonProperty
+    private final NanoTime lastUsedTime;
+    @JsonProperty
+    private final NanoTime lastChangedTime;
 
     @JsonCreator
     public PathNode(@JsonProperty("uuid") final String uuid,
                     @JsonProperty("name") final String name,
-                    @JsonProperty("path") final List<String> path,
-                    @JsonProperty("targets") final List<PathNodeSequence> targets,
-                    @JsonProperty("constraints") final Map<String, Constraint> constraints) {
+                    @JsonProperty("nodePath") final List<String> nodePath,
+                    @JsonProperty("children") final List<PathNode> children,
+                    @JsonProperty("constraints") final Map<String, Constraint> constraints,
+                    @JsonProperty("timesUsed") final Long timesUsed,
+                    @JsonProperty("timesChanged") final Long timesChanged,
+                    @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
+                    @JsonProperty("lastChangedTime") final NanoTime lastChangedTime) {
         this.uuid = uuid;
         this.name = name;
-        this.path = path;
-        this.targets = targets == null
+        this.nodePath = nodePath;
+        this.children = children == null
                 ? new ArrayList<>()
-                : new ArrayList<>(targets);
+                : new ArrayList<>(children);
         this.constraints = constraints;
+        this.timesUsed = Objects.requireNonNullElse(timesUsed, 0L);
+        this.timesChanged = Objects.requireNonNullElse(timesChanged, 0L);
+        this.lastUsedTime = lastUsedTime;
+        this.lastChangedTime = lastChangedTime;
+    }
+
+    /**
+     * A node no trace has reached yet, for a caller making one outside the learner.
+     */
+    public PathNode(final String uuid,
+                    final String name,
+                    final List<String> nodePath,
+                    final List<PathNode> children,
+                    final Map<String, Constraint> constraints) {
+        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null);
     }
 
     public PathNode(final String name,
-                    final List<String> path) {
+                    final List<String> nodePath) {
         this.uuid = UUID.randomUUID().toString();
         this.name = name;
-        this.path = path;
-        this.targets = new ArrayList<>();
+        this.nodePath = nodePath;
+        this.children = new ArrayList<>();
         this.constraints = null;
+        this.timesUsed = 0L;
+        this.timesChanged = 0L;
+        this.lastUsedTime = null;
+        this.lastChangedTime = null;
     }
 
     public PathNode(final String name) {
         this.uuid = UUID.randomUUID().toString();
         this.name = name;
-        this.path = Collections.singletonList(name);
-        this.targets = new ArrayList<>();
+        this.nodePath = Collections.singletonList(name);
+        this.children = new ArrayList<>();
         this.constraints = null;
+        this.timesUsed = 0L;
+        this.timesChanged = 0L;
+        this.lastUsedTime = null;
+        this.lastChangedTime = null;
+    }
+
+    /**
+     * How many spans have been folded into this node. Counted per span rather than per trace, so a
+     * trace carrying forty spans of this name adds forty — what a diagram weighs a node by is how much
+     * went through it, not how many traces mentioned it.
+     */
+    public long getTimesUsed() {
+        return timesUsed;
+    }
+
+    /**
+     * How many separate occasions have changed this node, over the whole of its life: each trace,
+     * each run of the narrowing and each user edit counts once. Counted the way the drawing counts,
+     * so the two agree: the trace that brought the pathway into being is left out, and so are the
+     * changes that say something was added or was absent.
+     *
+     * <p>Held so that the scale the drawing measures node sizes against is a walk of the model rather
+     * than a read of every change ever made, and so that a node not changed since the moment being
+     * drawn can be sized from itself. How much a node had changed <em>by a moment before its last
+     * change</em> is not this, and is not held: that is counted from the changes being undone, because
+     * one occasion can change a node many times and only the last of them coming off would lower
+     * this.
+     */
+    public long getTimesChanged() {
+        return timesChanged;
+    }
+
+    /**
+     * The last time a trace reached this node.
+     */
+    public NanoTime getLastUsedTime() {
+        return lastUsedTime;
+    }
+
+    /**
+     * When a trace, a run of the narrowing or a user edit last changed this node, counted the way
+     * {@link #getTimesChanged()} is. Null for a node nothing has changed, and for one read from a
+     * stored format with no room for it.
+     *
+     * <p>Held so the model can be drawn as it stands from itself alone. The stored changes say the same
+     * thing, but those older than the narrowing window are moved out to the weekly buckets, and a
+     * pathway quiet for longer than the window would otherwise have nothing to say how long ago each
+     * node changed.
+     */
+    public NanoTime getLastChangedTime() {
+        return lastChangedTime;
     }
 
     public String getUuid() {
@@ -84,18 +168,32 @@ public class PathNode {
         return name;
     }
 
-    public List<String> getPath() {
-        return path;
+    public List<String> getNodePath() {
+        return nodePath;
     }
 
-    public List<PathNodeSequence> getTargets() {
-        return targets;
+    /**
+     * The distinct things seen beneath this one, one for each name rather than one for each span. How
+     * many of a name a trace carried, and whether it carried any at all, are constraints on the child
+     * rather than a different set of children.
+     */
+    public List<PathNode> getChildren() {
+        return children;
     }
 
     public Map<String, Constraint> getConstraints() {
         return constraints;
     }
 
+    /**
+     * Two nodes are the same node when they carry the same uuid.
+     *
+     * <p>Not by name. A name is unique only among one node's children, so a model that commits in two
+     * places holds two nodes called Commit, and a pathway drawn from one of them is a different thing
+     * from the other: its own constraints, its own place, its own history. Telling them apart is what
+     * the uuid is for — it is how a path names a node, how a replay puts one back, and how a drawing
+     * follows one from frame to frame — and anything holding nodes by name makes those two one.
+     */
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
@@ -105,19 +203,19 @@ public class PathNode {
             return false;
         }
         final PathNode node = (PathNode) o;
-        return Objects.equals(name, node.name);
+        return Objects.equals(uuid, node.uuid);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hashCode(name);
+        return Objects.hashCode(uuid);
     }
 
     @Override
     public String toString() {
         final StringBuilder sb = new StringBuilder();
         int depth = 0;
-        for (final String part : path) {
+        for (final String part : NullSafe.list(nodePath)) {
             for (int i = 0; i < depth * 3; i++) {
                 sb.append(' ');
             }
@@ -140,9 +238,13 @@ public class PathNode {
 
         private String uuid;
         private String name;
-        private List<String> path;
-        private List<PathNodeSequence> targets;
+        private List<String> nodePath;
+        private List<PathNode> children;
         private Map<String, Constraint> constraints;
+        private long timesUsed;
+        private long timesChanged;
+        private NanoTime lastUsedTime;
+        private NanoTime lastChangedTime;
 
         public Builder() {
         }
@@ -150,9 +252,13 @@ public class PathNode {
         public Builder(final PathNode pathNode) {
             this.uuid = pathNode.uuid;
             this.name = pathNode.name;
-            this.path = pathNode.path;
-            this.targets = pathNode.targets;
+            this.nodePath = pathNode.nodePath;
+            this.children = pathNode.children;
             this.constraints = pathNode.constraints;
+            this.timesUsed = pathNode.timesUsed;
+            this.timesChanged = pathNode.timesChanged;
+            this.lastUsedTime = pathNode.lastUsedTime;
+            this.lastChangedTime = pathNode.lastChangedTime;
         }
 
         public Builder uuid(final String uuid) {
@@ -165,18 +271,38 @@ public class PathNode {
             return self();
         }
 
-        public Builder path(final List<String> path) {
-            this.path = path;
+        public Builder nodePath(final List<String> nodePath) {
+            this.nodePath = nodePath;
             return self();
         }
 
-        public Builder targets(final List<PathNodeSequence> targets) {
-            this.targets = targets;
+        public Builder children(final List<PathNode> children) {
+            this.children = children;
             return self();
         }
 
         public Builder constraints(final Map<String, Constraint> constraints) {
             this.constraints = constraints;
+            return self();
+        }
+
+        public Builder timesUsed(final long timesUsed) {
+            this.timesUsed = timesUsed;
+            return self();
+        }
+
+        public Builder timesChanged(final long timesChanged) {
+            this.timesChanged = timesChanged;
+            return self();
+        }
+
+        public Builder lastUsedTime(final NanoTime lastUsedTime) {
+            this.lastUsedTime = lastUsedTime;
+            return self();
+        }
+
+        public Builder lastChangedTime(final NanoTime lastChangedTime) {
+            this.lastChangedTime = lastChangedTime;
             return self();
         }
 
@@ -189,9 +315,13 @@ public class PathNode {
             return new PathNode(
                     uuid,
                     name,
-                    path,
-                    targets,
-                    constraints);
+                    nodePath,
+                    children,
+                    constraints,
+                    timesUsed,
+                    timesChanged,
+                    lastUsedTime,
+                    lastChangedTime);
         }
     }
 }

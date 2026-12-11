@@ -36,7 +36,6 @@ import stroom.planb.shared.StateType;
 import stroom.planb.shared.TraceSettings;
 import stroom.util.io.ByteSize;
 import stroom.util.shared.PageRequest;
-import stroom.util.shared.time.SimpleDuration;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +47,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -65,7 +65,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *
  * <p><b>The bucket dir is never renamed away.</b> Publication renames the data file <em>within</em> the
  * live bucket dir rather than swapping the dir itself, so there is no instant at which the bucket is
- * absent. That matters because {@code recoverOrphaned} only scans the {@code holding/} tree, so an
+ * absent. That matters because {@code recoverOrphaned} only scans the {@code shards/} tree, so an
  * interrupted dir swap under {@code archive/} would orphan the bucket permanently.
  *
  * <p>That repeated pushes for one date <em>merge</em> rather than overwrite is covered by
@@ -123,7 +123,7 @@ class TestPushArchive {
         publisher.pushArchive(doc, SHARD_INDEX, stagedBatch("batch2", TRACE_B));
 
         assertThat(listNames(bucketDir()))
-                .containsExactlyInAnyOrder(PlanBConstants.DATA_FILE_NAME, PlanBConstants.VERSION_FILE_NAME);
+                .containsExactlyInAnyOrder(PlanBConstants.DATA_ZST_FILE_NAME, PlanBConstants.VERSION_FILE_NAME);
     }
 
     // -----------------------------------------------------------------------
@@ -164,7 +164,7 @@ class TestPushArchive {
     void firstPush_writesDataAndVersion() throws IOException {
         publisher.pushArchive(doc, SHARD_INDEX, stagedBatch("batch1", TRACE_A));
 
-        assertThat(bucketDir().resolve(PlanBConstants.DATA_FILE_NAME)).exists();
+        assertThat(bucketDir().resolve(PlanBConstants.DATA_ZST_FILE_NAME)).exists();
         assertThat(bucketDir().resolve(PlanBConstants.VERSION_FILE_NAME)).exists();
         assertThat(archivedTraceIds()).containsExactly(TRACE_A);
     }
@@ -230,7 +230,7 @@ class TestPushArchive {
                 .isEqualTo(versionBefore);
         assertThat(archivedTraceIds()).containsExactly(TRACE_A);
         assertThat(listNames(bucketDir()))
-                .containsExactlyInAnyOrder(PlanBConstants.DATA_FILE_NAME, PlanBConstants.VERSION_FILE_NAME);
+                .containsExactlyInAnyOrder(PlanBConstants.DATA_ZST_FILE_NAME, PlanBConstants.VERSION_FILE_NAME);
     }
 
     // -----------------------------------------------------------------------
@@ -240,7 +240,7 @@ class TestPushArchive {
     /**
      * A JVM kill between the copy up and the rename orphans a bucket-sized temp file inside the live
      * bucket dir, and nothing else would ever clean it ({@code recoverOrphaned} scans only
-     * {@code holding/}, as does {@code SharedFileStoreCleaner}). The next push must sweep it.
+     * {@code shards/}, as does {@code SharedFileStoreCleaner}). The next push must sweep it.
      */
     @Test
     void push_sweepsOrphanedTempDataLeftByAnInterruptedPush() throws IOException {
@@ -254,7 +254,7 @@ class TestPushArchive {
 
         assertThat(orphan).doesNotExist();
         assertThat(listNames(bucketDir()))
-                .containsExactlyInAnyOrder(PlanBConstants.DATA_FILE_NAME, PlanBConstants.VERSION_FILE_NAME);
+                .containsExactlyInAnyOrder(PlanBConstants.DATA_ZST_FILE_NAME, PlanBConstants.VERSION_FILE_NAME);
         // The sweep must not disturb the data itself.
         assertThat(archivedTraceIds()).containsExactly(TRACE_A, TRACE_B);
     }
@@ -298,8 +298,8 @@ class TestPushArchive {
 
     private SharedFileStorePublisher newPublisher() {
         // pushArchive does not use NodeInfo, so null is fine here.
-        return new SharedFileStorePublisher(
-                null, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, new PlanBPaths(localState));
+        return new SharedFileStorePublisher(null, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, new PlanBPaths(localState),
+                Map.of());
     }
 
     private Path stagingDir() {
@@ -332,11 +332,16 @@ class TestPushArchive {
         return new StagedArchive(DAY_LABEL, dir);
     }
 
-    private List<String> archivedTraceIds() {
+    // A bucket is published compressed, so it is read the way the app reads one: copied down and
+    // decompressed into a fresh local directory, and opened there.
+    private List<String> archivedTraceIds() throws IOException {
+        final Path readBack = Files.createTempDirectory(tempDir, "read_back");
+        assertThat(publisher.copyArchiveDown(bucketDir(), readBack.resolve(PlanBConstants.DATA_FILE_NAME)))
+                .isTrue();
         try (final TraceDb archive = TraceDb.create(
-                bucketDir(), BYTE_BUFFERS, BYTE_BUFFER_FACTORY, doc, true)) {
+                readBack, BYTE_BUFFERS, BYTE_BUFFER_FACTORY, doc, true)) {
             final TracesResultPage page = archive.findTraces(new FindTraceCriteria(
-                    new PageRequest(0, 1000), null, null, SimpleDuration.ZERO));
+                    new PageRequest(0, 1000), null, null));
             return page.getValues().stream().map(TraceRoot::getTraceId).sorted().toList();
         }
     }
