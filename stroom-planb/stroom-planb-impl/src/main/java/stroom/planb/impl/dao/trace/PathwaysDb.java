@@ -59,6 +59,7 @@ public class PathwaysDb implements AutoCloseable {
     protected final SimpleDb mutations;
     protected final SimpleDb observedValues;
     protected final SimpleDb dayIndex;
+    protected final SimpleDb archivedDays;
 
     private PathwaysDb(final PlanBEnv env,
                        final ByteBuffers byteBuffers,
@@ -85,12 +86,17 @@ public class PathwaysDb implements AutoCloseable {
                 env,
                 env.openDbi("observed-values", DbiFlags.MDB_CREATE),
                 new PutFlags[]{});
-        // The one table an environment is allowed not to have. Only a writer creates it, so one
-        // written by a build without it opens here with no index rather than refusing to open at
-        // all - and no index reads as nothing marked, which is what it is.
-        dayIndex = readOnly
-                ? openIfPresent(env, "day-index")
-                : new SimpleDb(env, env.openDbi("day-index", DbiFlags.MDB_CREATE), new PutFlags[]{});
+        // The two tables an environment is allowed not to have. Only a writer creates them, so one
+        // written by a build without them opens here with neither rather than refusing to open at
+        // all - and a missing table reads as nothing recorded, which is what it is.
+        dayIndex = openOptional(env, "day-index", readOnly);
+        archivedDays = openOptional(env, "archived-days", readOnly);
+    }
+
+    private static SimpleDb openOptional(final PlanBEnv env, final String name, final boolean readOnly) {
+        return readOnly
+                ? openIfPresent(env, name)
+                : new SimpleDb(env, env.openDbi(name, DbiFlags.MDB_CREATE), new PutFlags[]{});
     }
 
     // Opening a table that is not there, read only, fails outright rather than giving an empty one
@@ -156,6 +162,14 @@ public class PathwaysDb implements AutoCloseable {
         return dayIndex;
     }
 
+    /// Holds, for each day a bucket has taken from the live shard, a fingerprint of the record it
+    /// took, so the same record handed over again is not counted twice. Only filled in buckets.
+    ///
+    /// @return null where this environment was opened read only and has no such table.
+    public SimpleDb getArchivedDays() {
+        return archivedDays;
+    }
+
     public LmdbWriter createWriter() {
         return env.createWriter();
     }
@@ -174,7 +188,8 @@ public class PathwaysDb implements AutoCloseable {
      *
      * @param readOnly whether to open for reading only. A writer makes every table it needs; a
      *                 reader takes the tables it finds, so one opened for reading may have no day
-     *                 index and answers {@link #getDayIndex()} with null.
+     *                 index or record of archived days, and answers {@link #getDayIndex()} or
+     *                 {@link #getArchivedDays()} with null.
      */
     public static PathwaysDb create(final Path path,
                                     final ByteBuffers byteBuffers,

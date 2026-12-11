@@ -18,10 +18,12 @@ package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
+import stroom.cluster.lock.api.ClusterLockService;
 import stroom.pathways.shared.ChangeRow;
 import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSet;
 import stroom.pathways.shared.ChangeSetPage;
+import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
@@ -35,6 +37,7 @@ import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.planb.impl.PlanBPaths;
 import stroom.planb.impl.dao.LmdbWriter;
@@ -45,6 +48,7 @@ import stroom.planb.impl.fs.SharedFileStorePublisher;
 import stroom.planb.shared.SharedFileStoreSettings;
 import stroom.planb.shared.StateType;
 import stroom.query.api.TimeRange;
+import stroom.security.api.SecurityContext;
 import stroom.util.io.SimplePathCreator;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.PageRequest;
@@ -69,7 +73,9 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -394,17 +400,83 @@ class TestReadingArchivedChanges {
         // nothing else exercises.
         apply(trace("a", 10));
 
-        final int tomorrow = (int) ((System.currentTimeMillis() + DAY_MS) / DAY_MS);
-        final PathwayNarrower narrower = new PathwayNarrower(
-                new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, BYTE_BUFFERS);
-        shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow,
-                (severity, message) -> {
-                }, bucketArchiver.forShard(doc, shard())));
+        narrow(bucketArchiver.forShard(doc, shard()));
 
-        final DayRecord record = onlyDayRecordIn(PathwayNarrower.weekOf(tomorrow - 1));
+        final DayRecord record = onlyDayRecordIn(todaysWeek());
         assertThat(record.nodes().keySet())
                 .as("what that day was given, read back out of the bucket")
                 .contains(List.of(OPERATION));
+    }
+
+    @Test
+    void aDayHandedOverAgainAfterAFailedPassIsCountedOnce() throws IOException {
+        // The bucket is published as soon as the archiver returns; the shard only at the end of the pass.
+        apply(trace("a", 10));
+        final DayRecord handedOver = onlyDayRecordOnShard();
+        final PathwayNarrower.ExpiredArchiver archiver = bucketArchiver.forShard(doc, shard());
+
+        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows) -> {
+            archiver.archive(dateLabel, dayRecords, logRows);
+            throw new IllegalStateException("Lost the shard after the bucket was published");
+        })).hasMessageContaining("Lost the shard");
+        narrow(archiver);
+
+        assertThat(counts(onlyDayRecordIn(todaysWeek())))
+                .as("the retry adds nothing to what the failed pass already put in the bucket")
+                .isEqualTo(counts(handedOver));
+    }
+
+    @Test
+    void aDifferentRecordForADayAlreadyInTheBucketIsAdded() throws IOException {
+        // What a lengthened window does: a day already in a bucket gets a fresh record on the shard.
+        apply(trace("a", 10));
+        final DayRecord first = onlyDayRecordOnShard();
+        narrow(bucketArchiver.forShard(doc, shard()));
+        apply(trace("b", 20));
+        final DayRecord second = onlyDayRecordOnShard();
+        narrow(bucketArchiver.forShard(doc, shard()));
+
+        assertThat(counts(onlyDayRecordIn(todaysWeek())))
+                .as("both records' counts are kept")
+                .isEqualTo(counts(DayRecord.merge(first, second)));
+    }
+
+    @Test
+    void anOldTraceFoldedIntoAHandedOverDayIsAdded() throws IOException {
+        apply(trace("a", 10));
+        final DayRecord handedOver = onlyDayRecordOnShard();
+        narrow(bucketArchiver.forShard(doc, shard()));
+
+        bucketArchiver.archive(doc, shard(), todaysWeek(),
+                Map.of(TraceProcessor.DayOfPathway.of(keyBytes(), today()), handedOver));
+
+        assertThat(counts(onlyDayRecordIn(todaysWeek())))
+                .as("the old-trace route is not checked against what the shard handed over")
+                .isEqualTo(counts(DayRecord.merge(handedOver, handedOver)));
+    }
+
+    @Test
+    void deletingAPathwayForgetsWhichOfItsDaysABucketTook() throws IOException {
+        apply(trace("a", 10));
+        narrow(bucketArchiver.forShard(doc, shard()));
+        assertThat(archivedDaysIn(todaysWeek()))
+                .as("the premise: the bucket remembers the day it took")
+                .isEqualTo(1);
+
+        final SecurityContext securityContext = mock(SecurityContext.class);
+        when(securityContext.hasDocumentPermission(any(), any())).thenReturn(true);
+        final ClusterLockService lockService = mock(ClusterLockService.class);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(lockService).lock(any(), any(Runnable.class));
+        final PathwaysStore store = mock(PathwaysStore.class);
+        when(store.readDocument(any())).thenReturn(doc);
+        final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
+        new PathwaysService(reader, store, shardStore, lockService, BYTE_BUFFERS, mutationLog, serde,
+                securityContext).deletePathway(new DeletePathway(doc.asDocRef(), OPERATION));
+
+        assertThat(archivedDaysIn(todaysWeek())).isZero();
     }
 
     @Test
@@ -776,14 +848,60 @@ class TestReadingArchivedChanges {
     // Fixture
     // -----------------------------------------------------------------------
     private DayRecord onlyDayRecordIn(final String week) throws IOException {
+        return shardStore.readBucket(doc, shard(), week, TestReadingArchivedChanges::onlyDayRecord)
+                .orElseThrow();
+    }
+
+    private DayRecord onlyDayRecordOnShard() throws IOException {
+        return shardStore.readShard(doc, shard(), TestReadingArchivedChanges::onlyDayRecord).orElseThrow();
+    }
+
+    private static DayRecord onlyDayRecord(final PathwaysDb db) {
         final List<DayRecord> found = new ArrayList<>();
-        shardStore.readBucket(doc, shard(), week, db -> {
-            db.getObservedValues().iterate((key, value) ->
-                    found.add(new PathwaySerde(BYTE_BUFFER_FACTORY).readObservedValues(value)));
-            return null;
-        });
+        db.getObservedValues().iterate((key, value) ->
+                found.add(new PathwaySerde(BYTE_BUFFER_FACTORY).readObservedValues(value)));
         assertThat(found).hasSize(1);
         return found.get(0);
+    }
+
+    private void narrow(final PathwayNarrower.ExpiredArchiver archiver) throws IOException {
+        final int tomorrow = (int) ((System.currentTimeMillis() + DAY_MS) / DAY_MS);
+        final PathwayNarrower narrower = new PathwayNarrower(
+                new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, BYTE_BUFFERS);
+        shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow,
+                (severity, message) -> {
+                }, archiver));
+    }
+
+    private static int today() {
+        return (int) (System.currentTimeMillis() / DAY_MS);
+    }
+
+    private static String todaysWeek() {
+        return PathwayNarrower.weekOf(today());
+    }
+
+    private static Map<String, Long> counts(final DayRecord record) {
+        final Map<String, Long> counts = new TreeMap<>();
+        record.nodes().forEach((path, node) -> counts.put("node " + path, node.timesUsed()));
+        final List<PathUse> paths = NullSafe.list(record.paths().getPaths());
+        for (int i = 0; i < paths.size(); i++) {
+            counts.put("path " + i, paths.get(i).getTimesUsed());
+        }
+        assertThat(counts.values())
+                .as("the fixture only says something if there is something to count")
+                .isNotEmpty()
+                .allSatisfy(count -> assertThat(count).isPositive());
+        return counts;
+    }
+
+    private int archivedDaysIn(final String week) throws IOException {
+        final int[] found = {0};
+        shardStore.readBucket(doc, shard(), week, db -> {
+            db.getArchivedDays().iterate((key, value) -> found[0]++);
+            return null;
+        });
+        return found[0];
     }
 
 

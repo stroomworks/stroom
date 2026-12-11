@@ -932,11 +932,13 @@ public class PathwaysService {
     }
 
     // Every row about one pathway other than its model: each change and usage reading, each day's
-    // record of what went through it, and the index of which of those days are in a bucket. A bucket
-    // has no index rows of its own, so there that delete finds nothing.
+    // record of what went through it, the index of which of those days are in a bucket, and the
+    // fingerprints of the days a bucket took. The day-index is filled only in the shard and
+    // archived-days only in buckets, so in each place one of those deletes finds nothing.
     private int removeHistory(final LmdbWriter writer, final PathwaysDb db, final byte[] pathwayKey) {
         int rows = mutationLog.removeAll(writer, db.getMutations(), pathwayKey);
         rows += db.getObservedValues().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
+        rows += db.getArchivedDays().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
         final boolean[] indexed = {false};
         withKey(pathwayKey, key -> indexed[0] = db.getDayIndex().delete(writer, key));
         return indexed[0]

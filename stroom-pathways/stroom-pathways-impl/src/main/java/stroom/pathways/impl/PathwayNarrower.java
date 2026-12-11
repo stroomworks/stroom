@@ -204,10 +204,12 @@ public class PathwayNarrower {
                             droppableRows.computeIfAbsent(week, w -> new ArrayList<>()).addAll(rows));
                 });
 
-                // Stored first, dropped second. A bucket merge is a union, so a failure between the
-                // two leaves the same records to be handed over again next time and nothing is lost.
-                // The other way round, a failure loses the only copy of a day nothing else can answer
-                // for.
+                // Stored first, dropped second. A failure between the two leaves the same records to
+                // be handed over again next time and nothing is lost; the other way round, it loses
+                // the only copy of a day nothing else can answer for. The bucket remembers a
+                // fingerprint of each day record it took, so the same record handed over again adds
+                // nothing. Accepted gap: if the window is lengthened and a new trace lands on that day
+                // before the retry, the record differs and its earlier part is counted twice.
                 Stream.concat(expiredDays.keySet().stream(), expiredRows.keySet().stream())
                         .distinct()
                         .forEach(week -> archiver.archive(week,
