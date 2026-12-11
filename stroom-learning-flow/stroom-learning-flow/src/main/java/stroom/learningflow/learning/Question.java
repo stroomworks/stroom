@@ -233,24 +233,29 @@ public sealed interface Question {
     /// @param language    What the translation is written as, e.g. "a mapping".
     /// @param translation The translation as it was written: the mapping, or the stylesheet.
     /// @param findings    What the checks said of the candidate, as the person approving it will read it.
+    /// @param earlier     The blocking objections a review of an earlier candidate of the session made, a
+    ///                    line each, which this one is asked whether the candidate answers; empty where no
+    ///                    earlier review failed one.
     /// @param feedback    What was wrong with the last reply to this review, if it could not be read.
     record Review(int review,
                   List<Shown> records,
                   String language,
                   String translation,
                   List<CheckFinding> findings,
+                  List<String> earlier,
                   List<StoredError> feedback) implements Question {
 
         public Review {
             records = List.copyOf(records);
             findings = List.copyOf(findings);
+            earlier = List.copyOf(earlier);
             feedback = List.copyOf(feedback);
         }
 
         /// @param reply What was wrong with the reply to this review.
         /// @return This review, asked again with what was wrong.
         public Review again(final List<StoredError> reply) {
-            return new Review(review, records, language, translation, findings, reply);
+            return new Review(review, records, language, translation, findings, earlier, reply);
         }
     }
 

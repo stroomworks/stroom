@@ -46,7 +46,8 @@ public enum Template implements HasDisplayValue {
     /// translation as it was written (`translation`, in `language`), what the checks said of it
     /// (`findings`), what was wrong with the last reply (`feedback`), and the element one record becomes
     /// (`targetRecord`).
-    REVIEW("Review question", "records", "language", "translation", "findings", "feedback", "targetRecord"),
+    REVIEW("Review question", "records", "language", "translation", "findings", "earlier", "feedback",
+            "targetRecord"),
     SPLIT_RULES("Split rules"),
     EXTRACTION_RULES("Extraction rules"),
     /// The target schema is a setting on the Learning Flow document, so its namespace, `xsi:schemaLocation`,

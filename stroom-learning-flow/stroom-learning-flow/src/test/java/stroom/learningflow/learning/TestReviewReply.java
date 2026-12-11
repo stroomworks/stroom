@@ -21,6 +21,7 @@ import stroom.learningflow.learning.ReviewReply.Read;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,6 +55,39 @@ class TestReviewReply {
         assertThat(reply.objections().get(0).line())
                 .isEqualTo("Record 1, event 2 (grouping), blocking: One SSH login written as two logons.");
         assertThat(reply.objections().get(1).line()).isEqualTo("Record 7 (lost): The record made no event.");
+    }
+
+    @Test
+    void anObjectionToTheWholeTranslationIsRecordZeroAndNamesTheRecordsShown() {
+        final Read read = ReviewReply.read("""
+                {"verdict": "fail", "summary": "Failures are lost.", "objections": [
+                  {"record": 0, "event": 0, "category": "outcome", "blocking": true, "records": [2, 1, 2, 3],
+                   "text": "No event says a logon failed."},
+                  {"record": 1, "event": 1, "category": "lost", "blocking": false, "records": [1, 7],
+                   "text": "The port is lost."}]}""", EVENTS);
+
+        final ReviewReply reply = read.reply();
+        assertThat(reply.dropped()).isZero();
+        assertThat(reply.objections())
+                .describedAs("only records shown are named, once each, and never the objection's own record")
+                .containsExactly(
+                        new Objection(0, 0, "outcome", true, "No event says a logon failed.", List.of(2, 1)),
+                        new Objection(1, 1, "lost", false, "The port is lost.", List.of(7)));
+        assertThat(reply.objections().get(0).line())
+                .isEqualTo("Whole translation (records 2, 1) (outcome), blocking: No event says a logon failed.");
+        assertThat(reply.objections().get(1).line())
+                .isEqualTo("Record 1, event 1 (also records 7) (lost): The port is lost.");
+    }
+
+    @Test
+    void anObjectionToTheWholeTranslationAboutOneOfItsEventsIsDropped() {
+        final Read read = ReviewReply.read("""
+                {"verdict": "fail", "objections": [
+                  {"record": 0, "event": 1, "category": "outcome", "blocking": true, "text": "no such event"}]}""",
+                EVENTS);
+
+        assertThat(read.reply().objections()).isEmpty();
+        assertThat(read.reply().dropped()).isEqualTo(1);
     }
 
     @Test

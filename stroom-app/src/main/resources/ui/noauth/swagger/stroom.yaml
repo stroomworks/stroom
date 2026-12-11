@@ -13131,6 +13131,7 @@ components:
           - LITERALS
           - MARKERS
           - UNSEEN
+          - GAPS
           - PERMITTED
           - PRESERVATION
           - FIDELITY
@@ -13169,6 +13170,7 @@ components:
           - LITERALS
           - MARKERS
           - UNSEEN
+          - GAPS
           - PERMITTED
           - PRESERVATION
           - FIDELITY
@@ -13215,6 +13217,7 @@ components:
           - LITERALS
           - MARKERS
           - UNSEEN
+          - GAPS
           - PERMITTED
           - PRESERVATION
           - FIDELITY
@@ -23944,6 +23947,7 @@ components:
           - LITERALS
           - MARKERS
           - UNSEEN
+          - GAPS
           - PERMITTED
           - PRESERVATION
           - FIDELITY
@@ -24609,6 +24613,7 @@ components:
           - LITERALS_SHORT
           - MARKERS_SHORT
           - UNSEEN_SHORT
+          - GAPS_SHORT
           - PERMITTED_SHORT
           - PRESERVATION_SHORT
           - FIDELITY_SHORT
@@ -25374,9 +25379,6 @@ components:
           afterDays:
             type: integer
             format: int32
-          beforeDays:
-            type: integer
-            format: int32
           timeField:
             type: string
     TokenError:
@@ -25607,6 +25609,7 @@ components:
           - LITERALS_SHORT
           - MARKERS_SHORT
           - UNSEEN_SHORT
+          - GAPS_SHORT
           - PERMITTED_SHORT
           - PRESERVATION_SHORT
           - FIDELITY_SHORT
@@ -25629,6 +25632,7 @@ components:
           - LITERALS
           - MARKERS
           - UNSEEN
+          - GAPS
           - PERMITTED
           - PRESERVATION
           - FIDELITY

@@ -35,10 +35,10 @@ import jakarta.validation.constraints.Min;
 public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig, HasDbConfig {
 
     // A backstop against runaway spending, not a budget: high enough that normal use never reaches it,
-    // low enough that a loop cannot spend without limit. Learning one feed from scratch cost about 550,000
-    // tokens over thirteen calls on the development instance, so this allows roughly eighteen complete
-    // learnings an hour across every document on the cluster.
-    private static final long DEFAULT_SPEND_TOKENS_PER_HOUR = 10_000_000L;
+    // low enough that a loop cannot spend without limit. A run of the thirteen scenario samples under three
+    // presets (39 sessions) spent about 14 million tokens in its first half hour (run LF12-10-B), past the
+    // earlier 10 million, so this allows about two such runs an hour across every document on the cluster.
+    private static final long DEFAULT_SPEND_TOKENS_PER_HOUR = 30_000_000L;
     private static final int DEFAULT_SPEND_CALLS_PER_HOUR = 1_000;
     // Four sessions at once is well within any paid tier of a model provider's rate limits, and turns a
     // queue of fifteen feeds from about twenty-five minutes into under ten.
@@ -145,10 +145,10 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
     @Min(1)
     @JsonProperty("deferredLearningBatchSize")
     @JsonPropertyDescription("How many attempts awaiting the model one pass of the Learning Flow Deferred "
-                             + "Learning job carries on. One attempt is one conversation, which may be minutes "
-                             + "of model time, so a pass is bounded and the job's schedule sets the rate. "
-                             + "At least one: a batch of none would leave every waiting stream unlearned, "
-                             + "silently.")
+                             + "Learning job takes on each time it looks for them. A pass looks again whenever "
+                             + "a place is free, for up to an hour, so an attempt that was not among the first "
+                             + "taken starts as soon as one finishes. At least one: a batch of none would "
+                             + "leave every waiting stream unlearned, silently.")
     public int getDeferredLearningBatchSize() {
         return deferredLearningBatchSize;
     }
@@ -163,7 +163,7 @@ public class LearningFlowConfig extends AbstractConfig implements IsStroomConfig
                              + "are waited out and retried. One carries them one after another. The spend "
                              + "ceilings stop new sessions opening, not running ones, so a ceiling can be "
                              + "overshot by this many sessions' budgets. Should be no more than "
-                             + "deferredLearningBatchSize, which bounds how many a pass takes on.")
+                             + "deferredLearningBatchSize, which bounds how many a pass takes on at each look.")
     public int getDeferredLearningConcurrency() {
         return deferredLearningConcurrency;
     }

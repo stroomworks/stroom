@@ -298,6 +298,18 @@ public final class StopReports {
                                 SuggestionAction.CHANGE_LIMITS)));
     }
 
+    /// Reports a relearning none of whose candidates cleared the stream and the records the translation in
+    /// use was accepted on. The translation in use goes on serving what it can.
+    ///
+    /// @param reason Why the last candidate was not taken.
+    /// @return The report.
+    public static StopReport relearningShort(final String reason) {
+        return new StopReport(StopCause.OTHER, null,
+                "No candidate of this relearning cleared the stream and the records the translation in use was "
+                + "accepted on, so the translation in use goes on serving.",
+                List.of(sentence(reason)), List.of());
+    }
+
     // ---- The document's setup ----
 
     /// Reports a document that allows no element type this node can learn with.

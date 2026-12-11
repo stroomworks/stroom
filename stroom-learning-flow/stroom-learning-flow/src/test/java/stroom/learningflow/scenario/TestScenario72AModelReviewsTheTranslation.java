@@ -219,10 +219,13 @@ class TestScenario72AModelReviewsTheTranslation {
     }
 
     @Test
-    void asAdviceAFailChangesNothing() {
+    void asAdviceAnObjectionOpensOneRevisionAndNeverHoldsTheCandidateBack() {
+        // Under advice a blocking objection opens one revision, whose review is shown what the first said; the
+        // second review's objection opens no other round, and neither holds the candidate from going live
         final Scenarios scenarios = new Scenarios();
-        final Script script = learning(scenarios, FOUR_FIELDS)
-                .expect(QuestionMatcher.review(1)).reply(OBJECTS);
+        final Script script = againAfterObjection(learning(scenarios, FOUR_FIELDS)
+                .expect(QuestionMatcher.review(1)).reply(OBJECTS))
+                .expect(QuestionMatcher.review(2)).reply(OBJECTS);
         final LearningFlowDoc automatic = document(CheckState.ADVICE).copy()
                 .promotionMode(PromotionMode.AUTOMATIC)
                 .build();
@@ -231,8 +234,13 @@ class TestScenario72AModelReviewsTheTranslation {
 
         script.verifyExhausted();
         assertThat(learned.decision())
-                .describedAs("advice never sends a candidate back, nor holds it from going live")
+                .describedAs("advice never holds a candidate from going live")
                 .isInstanceOf(Promoted.class);
+        assertThat(reviews(script)).last()
+                .satisfies(second -> assertThat(second.earlier())
+                        .describedAs("the second review is asked whether the first's objections are answered")
+                        .containsExactly("Record 1, event 1 (invented), blocking: Success is written as true, "
+                                         + "but the record states no outcome."));
         final Recorded session = session(scenarios, AttemptStatus.PROMOTED);
         final CheckFinding review = reviewFound(scenarios, session);
         assertThat(review.isMet()).isFalse();
@@ -523,10 +531,10 @@ class TestScenario72AModelReviewsTheTranslation {
     }
 
     @Test
-    void aCandidateTheGateObjectedToIsNotKeptWhenTheNextRoundFindsNoneBetter() {
-        // The review is a gate to be cleared, not a step: where the round its objection opened finds no
-        // candidate, the session stops as any round without one does, and the candidate it objected to is not
-        // written as a draft in its place
+    void aCandidateTheGateObjectedToWaitsForAPersonWhenItsRevisionFindsNoneBetter() {
+        // A revision after the review's objection is an edit of the reviewed candidate: where its candidates are
+        // spent it does not go to the exhaustion step, and the candidate the review objected to is the best the
+        // session has, so it is drafted for a person, with the objections and why it waits
         final Scenarios scenarios = new Scenarios();
         final LearningFlowDoc oneTry = document(CheckState.GATE).copy()
                 .flow(FlowExamples.flow(FlowExample.DIRECT))
@@ -536,17 +544,22 @@ class TestScenario72AModelReviewsTheTranslation {
         final Script script = learning(scenarios, FOUR_FIELDS)
                 .expect(QuestionMatcher.review(1)).reply(OBJECTS)
                 .expect(QuestionMatcher.configuration("XSLTFilter")
-                        .withFeedbackMentioning("a reviewing model objected to the candidate"))
-                .reply(Scenarios.fenced(BROKEN))
-                .expect(QuestionMatcher.admission("XSLTFilter")).reply(Scenarios.fenced(BROKEN));
+                        .withFeedbackMentioning("a reviewing model objected to the candidate")
+                        .withFeedbackMentioning("Make the smallest change to it"))
+                .reply(Scenarios.fenced(BROKEN));
 
         final StageRun learned = scenarios.process(script, oneTry, stream(1, lines(7))).learned();
 
         script.verifyExhausted();
-        assertThat(learned.decision()).isNotInstanceOf(Drafted.class).isNotInstanceOf(Promoted.class);
+        assertThat(learned.decision()).isInstanceOf(Drafted.class);
+        assertThat(((Drafted) learned.decision()).reason())
+                .contains("round 2 stopped without a candidate")
+                .contains("its best candidate, from round 1 of 2")
+                .contains("the reviewing model objected to it");
         assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER))
-                .describedAs("nothing was bound, the objected candidate included")
-                .isEmpty();
+                .describedAs("the objected candidate is a draft, never promoted")
+                .singleElement()
+                .satisfies(binding -> assertThat(binding.isDraft()).isTrue());
         assertThat(scenarios.attempts.forDocument(DOC, 10)).singleElement()
                 .satisfies(attempt -> assertThat(attempt.turns().stream()
                         .filter(turn -> turn.kind() == QuestionKind.REVIEW))
@@ -563,13 +576,15 @@ class TestScenario72AModelReviewsTheTranslation {
         scenarios.promotion().approve(drafted.doc(), ((Drafted) drafted.decision()).binding().getUuid(), null);
         scenarios.states.markForRelearning(Scenarios.LEARNER, DOC, "It misses the alarms: relearn it");
 
-        final Script relearn = learning(scenarios, FOUR_FIELDS_AND_ALARMS)
-                .expect(QuestionMatcher.review(1)).reply(OBJECTS);
+        // Advice opens one revision after a blocking objection, and its second review objects again
+        final Script relearn = againAfterObjection(learning(scenarios, FOUR_FIELDS_AND_ALARMS)
+                .expect(QuestionMatcher.review(1)).reply(OBJECTS))
+                .expect(QuestionMatcher.review(2)).reply(OBJECTS);
         final StageRun relearned = scenarios.process(relearn, doc, stream(2, linesWithAlarms(12))).learned();
 
         relearn.verifyExhausted();
         assertThat(relearned.decision()).isInstanceOf(Drafted.class);
-        assertThat(reviews(relearn)).singleElement()
+        assertThat(reviews(relearn)).hasSize(2).first()
                 .satisfies(review -> assertThat(review.records())
                         .describedAs("the sample's ten records; the two held out are of kinds it holds")
                         .hasSize(10));

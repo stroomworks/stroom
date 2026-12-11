@@ -127,6 +127,11 @@ public enum CheckPreset implements HasDisplayValue {
             // A gate except under Lenient: it holds a mapping to what its own tables declare, so a
             // stylesheet that does something else with a value the sample did not hold is wrong by
             // definition. It measures nothing for a translation learned as XSLT
+            // Advice in every preset: it lists what a translation leaves out or empty, which the approver and
+            // the model's review read, and scores only the share of records written as marked Unknowns, so that
+            // a draft with placeholders never shows 1.0 (runs LF12-10-A and LF12-10-B). Its other findings are
+            // heuristics, which must never refuse a translation
+            case GAPS -> CheckSetting.of(check, CheckState.ADVICE);
             case UNSEEN -> CheckSetting.of(check, this == LENIENT
                     ? CheckState.ADVICE
                     : CheckState.GATE);

@@ -201,7 +201,7 @@ class TestReviewMeasurement {
         final String shown = mapped
                 ? written
                 : EmbeddedMapping.json(written).orElse(written);
-        return new Review(1, records, language, shown, List.of(), List.of());
+        return new Review(1, records, language, shown, List.of(), List.of(), List.of());
     }
 
     // The report: each translation's verdict, objections and tokens, for grading against the faults found by

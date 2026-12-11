@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 26;
+    public static final int VERSION = 27;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -188,7 +188,8 @@ public final class Templates {
                 The Data item named ${marker} is what marks the event as a learned admission; without it an \
                 Unknown is refused, and with it the event is accepted and served. Admit only what cannot be \
                 translated. Every match that already translates a record must be kept exactly as it is, and \
-                every record the feedback shows as translating must still translate.
+                every record the feedback shows as translating must still translate. Never admit a header, a \
+                comment or any line that records nothing that happened: declare it skipped instead.
 
                 The element will receive this input:
                 ${input}
@@ -236,19 +237,27 @@ public final class Templates {
                 not object to either. But where the record's time does carry a year, or is a Unix time, the \
                 event's year must be that year: a translation that drops a year the record holds, so that \
                 Stroom supplies another, writes a false time.
-                ${feedback}
+                ${earlier}${feedback}
                 Reply with a single JSON object and nothing else, in this form:
                 {"verdict": "pass", "summary": "...", "objections": [{"record": 3, "event": 1, \
-                "category": "meaning", "blocking": true, "text": "..."}]}
+                "records": [5, 9], "category": "meaning", "blocking": true, "text": "..."}]}
 
                 - verdict is "pass" or "fail". Fail only where at least one objection is blocking.
                 - summary is for the person approving the translation: what it does well and what they \
                 should look at, in at most 300 characters.
-                - Each objection names a record shown above and one of its events, or event 0 where it is \
-                about the record as a whole, such as a record that made no event. Its category is one of \
-                meaning, lost, invented, outcome, grouping or other. It is blocking only where an event says \
-                something false or loses what the record says; a matter of style is not blocking. Its text \
-                says what is wrong in at most 300 characters.
+                - Give one objection for each fault, not one for each record it appears in. Name the first \
+                record shown above that has it, and one of its events, or event 0 where it is about the record \
+                as a whole, such as a record that made no event; list the other records it applies to in \
+                records. Where a fault is in the translation as a whole, such as a field no event keeps, name \
+                record 0 and list the records it shows in.
+                - Its category is one of meaning, lost, invented, outcome, grouping or other.
+                - An objection is blocking where an event says something false, or loses what the record says: \
+                who did it, what they did, to what, from where, when, or with what outcome. It is blocking too \
+                where one thing that happened is written as several events, where an event is written for \
+                something that did not happen, and where a record states a failure and its event does not \
+                say Success is false. A name, a style, or a value with no place of its own that is kept in a \
+                Data element is not blocking.
+                - Its text says what is wrong in at most 300 characters.
                 - Give at most 20 objections, the blocking ones first; any more are left out.
                 - Give no objections where you have none.""");
         BUILT_IN.put(Template.SPLIT_RULES, """

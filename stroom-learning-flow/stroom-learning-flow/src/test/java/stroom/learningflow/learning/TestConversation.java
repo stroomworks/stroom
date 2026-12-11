@@ -85,6 +85,11 @@ class TestConversation {
     private static final String FAILED_IS_A_LOGON = XSLT.replace("<xsl:otherwise>Logoff</xsl:otherwise>",
             "<xsl:when test=\"data[@name='what']/@value = 'failed'\">Logon</xsl:when>"
             + "<xsl:otherwise>Logoff</xsl:otherwise>");
+    /// A stylesheet that writes no event.
+    private static final String NO_EVENTS = """
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+              <xsl:template match="/"><Events xmlns="event-logging:3"/></xsl:template>
+            </xsl:stylesheet>""";
     /// The sample as the stage would build it: the stream's text plus its feed and type.
     private static final Sample SAMPLE = Sample.of(CSV.input(), "DOOR-ACCESS", "Raw Events");
 
@@ -96,6 +101,31 @@ class TestConversation {
         return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
                 Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE)),
                         List.of(new CompileScorer())), Clock.systemUTC());
+    }
+
+    /// A conversation whose transform must write one event per record, so a transform writing none falls short
+    /// on the yield gate with the same score each time.
+    private static Conversation yieldGated(final Advisor advisor) {
+        return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
+                                new CheckSetting(Check.YIELD, CheckState.GATE, 0.9, null)),
+                        List.of(new CompileScorer(), new YieldScorer())), Clock.systemUTC());
+    }
+
+    /// A flow whose transform has the given candidates and, when they are spent, goes to an exhaustion step of
+    /// one candidate.
+    private static LearningFlowDoc exhaustible(final int candidates) {
+        return policy().copy()
+                .flow(new LearningFlow(List.of(
+                        FlowStep.of(QuestionKind.CHAIN),
+                        FlowStep.builder(QuestionKind.CONFIGURE).role(ConfigureRole.PARSER).build(),
+                        FlowStep.builder(QuestionKind.CONFIGURE)
+                                .role(ConfigureRole.TRANSFORM)
+                                .candidates(candidates)
+                                .whenSpentGoTo("admit")
+                                .build(),
+                        FlowStep.builder(QuestionKind.ADMIT).candidates(1).build()), null, null))
+                .build();
     }
 
     private static LearningFlowDoc policy() {
@@ -669,6 +699,79 @@ class TestConversation {
 
         assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
         assertThat(model.questions()).describedAs("the chain, the parser and one transform").hasSize(3);
+    }
+
+    @Test
+    void aStepWhoseCandidatesFallShortAlikeThreeTimesStopsAskingAndGoesOnSpent() {
+        // Each transform writes no event, so each scores 0 on the yield gate: after three alike the step goes to
+        // the exhaustion step rather than asking for its other two candidates
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        final Outcome outcome = yieldGated(model).run(exhaustible(5), SAMPLE);
+
+        assertThat(outcome).isInstanceOf(Abandoned.class);
+        assertThat(model.questions())
+                .extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+        assertThat(Conversation.MOST_ALIKE).isEqualTo(3);
+    }
+
+    @Test
+    void aStepWhoseLastCandidateFallsShortAlikeAsksNoFewerThanItsLimit() {
+        // Three alike on the step's last candidate: the step was spent anyway
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        yieldGated(model).run(exhaustible(3), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void aRevisionWhoseCandidatesAreSpentStopsRatherThanWritingMarkedUnknowns() {
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        final Outcome outcome = yieldGated(model).noExhaustion(true).run(exhaustible(1), SAMPLE);
+
+        assertThat(outcome).isInstanceOf(Abandoned.class);
+        final Abandoned abandoned = (Abandoned) outcome;
+        assertThat(abandoned.exit()).isEqualTo(FlowExit.PARK);
+        assertThat(abandoned.report().getDetails())
+                .anyMatch(detail -> detail.contains("a revision does not go to the exhaustion step"));
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .describedAs("no admission question")
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE);
+    }
+
+    @Test
+    void aRoundContinuingAnExhaustionCandidateStartsAtTheExhaustionStepEvenWhenRevising() {
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        yieldGated(model).admitFirst(true).noExhaustion(true).run(exhaustible(5), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .describedAs("the transform is not asked; the admission is")
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
     }
 
     @Test

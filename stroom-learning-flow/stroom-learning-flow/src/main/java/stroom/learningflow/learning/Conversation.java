@@ -103,6 +103,9 @@ public final class Conversation {
 
     private static final ElementId CONVERSATION = new ElementId("Conversation");
     private static final Set<Check> SPLIT_CHECKS = EnumSet.of(Check.COVERAGE, Check.YIELD, Check.WHOLENESS);
+    /// How many candidates in a row may fall short alike (the same check, the same score) before a step stops
+    /// asking: in run LF12-10-A ten attempts in a row scored exactly 83% on yield, and twelve 0 on times.
+    static final int MOST_ALIKE = 3;
 
     private final Advisor advisor;
     private final Map<String, StepRunner> runners;
@@ -121,6 +124,13 @@ public final class Conversation {
     /// Whether a person sent the attempt to the exhaustion step. If so, the next transform question that
     /// would be put to the model is not asked, and the step's spent transition is taken instead.
     private boolean exhaustFirst;
+    /// Whether this round starts at the exhaustion step, because what it continues came from there. Unlike
+    /// [#exhaustFirst], this follows from the round before, so a replay decides it the same way and it applies
+    /// to a replayed walk as well.
+    private boolean admitFirst;
+    /// Whether the exhaustion step is closed to this round: a revision of a reviewed candidate, which is an
+    /// edit of it, stops when its candidates are spent rather than writing marked Unknowns.
+    private boolean noExhaustion;
     private Supplier<List<Given>> guidance = List::of;
     /// The guidance [#guidance] supplied for this walk, read when the walk begins.
     private List<Given> standing = List.of();
@@ -216,6 +226,32 @@ public final class Conversation {
     /// @return This conversation, to be run.
     public Conversation exhaustFirst(final boolean exhaust) {
         this.exhaustFirst = exhaust;
+        return this;
+    }
+
+    /// Starts this round at the exhaustion step rather than at the transform step: the first transform
+    /// question is not asked, and the step's spent transition is taken instead. It is for a round that
+    /// continues a candidate the exhaustion step wrote, whose marked Unknowns the transform step must refuse,
+    /// so that asking the transform step first would only spend its candidates before reaching the same step.
+    /// It is decided from the round before, which a replay re-derives, so it applies whether or not the walk
+    /// is being replayed. A flow whose transform step has no spent transition starts at the transform step.
+    ///
+    /// @param admit Whether to start at the exhaustion step.
+    /// @return This conversation, to be run.
+    public Conversation admitFirst(final boolean admit) {
+        this.admitFirst = admit;
+        return this;
+    }
+
+    /// Closes the exhaustion step to this round: where the transform step's candidates are spent, the round
+    /// stops rather than taking the step's spent transition. It is for a revision of a reviewed candidate,
+    /// which is an edit of that candidate; marked Unknowns would answer the review's objections by giving up
+    /// on the records it named.
+    ///
+    /// @param closed Whether the exhaustion step is closed.
+    /// @return This conversation, to be run.
+    public Conversation noExhaustion(final boolean closed) {
+        this.noExhaustion = closed;
         return this;
     }
 
@@ -490,7 +526,16 @@ public final class Conversation {
                 ? walk.opening
                 : walk.carried;
         walk.carried = List.of();
+        // How the last candidates fell short, and how many in a row did so alike
+        Judged last = null;
+        int alike = 0;
         for (int candidate = 1; candidate <= limit; candidate++) {
+            if (exhaustible && admitFirst && opensExhaustion(step)) {
+                // The round continues a candidate the exhaustion step wrote: it starts there. This happens
+                // only once, and whether or not the walk is replayed, since the round before decided it.
+                admitFirst = false;
+                return Visit.take(step.transitionOnSpent(), feedback);
+            }
             if (exhaustible && exhaustFirst && !advisor.replaying()) {
                 // A person sent the attempt to the exhaustion step: this candidate is not asked for, and the
                 // step goes where it would have gone with its candidates spent. This happens only once.
@@ -513,8 +558,40 @@ public final class Conversation {
                         : Visit.take(at, judged.feedback());
             }
             feedback = judged.feedback();
+            alike = last != null && fellShortAlike(last, judged)
+                    ? alike + 1
+                    : 1;
+            last = judged;
+            if (alike >= MOST_ALIKE && candidate < limit) {
+                // The same check has refused the same score several times in a row: the feedback is not
+                // moving the model, and the step's other candidates would most likely go the same way. The
+                // turns, each with its score, show a person why the step stopped early
+                break;
+            }
+        }
+        if (exhaustible && noExhaustion) {
+            // A revision of a reviewed candidate stops here rather than writing marked Unknowns; the session
+            // keeps the candidate that was reviewed
+            return Visit.abandon(StopCause.STEP_SPENT, "This round was revising a reviewed candidate, and a "
+                                                       + "revision does not go to the exhaustion step.",
+                    feedback, FlowExit.PARK);
         }
         return spent(step, feedback, spent, StopCause.STEP_SPENT);
+    }
+
+    // Whether two candidates fell short alike: the same outcome, decided by the same check at the same score.
+    // A refusal with no score (a reply in the wrong form) is not counted, since the next may be read
+    private static boolean fellShortAlike(final Judged one, final Judged other) {
+        return one.score() != null
+               && one.outcome() == other.outcome()
+               && one.score().equals(other.score());
+    }
+
+    // Whether a step's spent transition leads to another step of the flow, which is the exhaustion step in
+    // every flow that has one
+    private static boolean opensExhaustion(final FlowStep step) {
+        final Transition when = step.transitionOnSpent();
+        return when != null && !when.exits() && !Transition.END.equals(when.getGoTo());
     }
 
     // Decides where a step goes with its candidates spent: the transition on spent if there is one, or else

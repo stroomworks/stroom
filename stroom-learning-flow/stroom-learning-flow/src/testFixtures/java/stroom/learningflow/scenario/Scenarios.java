@@ -35,6 +35,7 @@ import stroom.learningflow.scoring.BusinessRulesScorer;
 import stroom.learningflow.scoring.CompileScorer;
 import stroom.learningflow.scoring.CompletenessScorer;
 import stroom.learningflow.scoring.ExtractionQualityScorer;
+import stroom.learningflow.scoring.GapsScorer;
 import stroom.learningflow.scoring.InputCoverageScorer;
 import stroom.learningflow.scoring.LiteralsScorer;
 import stroom.learningflow.scoring.MarkerScorer;
@@ -218,7 +219,7 @@ public final class Scenarios {
                 new CompletenessScorer(),
                 new YieldScorer(), NODE.schemaConformanceScorer(), new ExtractionQualityScorer(),
                 new BusinessRulesScorer(), new TimesScorer(), new LiteralsScorer(), new MarkerScorer(),
-                new UnseenValuesScorer());
+                new GapsScorer(), new UnseenValuesScorer());
     }
 
 

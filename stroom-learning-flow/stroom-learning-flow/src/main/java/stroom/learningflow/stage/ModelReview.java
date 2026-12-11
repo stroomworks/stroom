@@ -54,6 +54,7 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -106,12 +107,15 @@ final class ModelReview {
     /// @param judged  How it was judged over the whole stream.
     /// @param input   The stream it was learned from.
     /// @param review  Which review of the session this is, counting from 1.
+    /// @param earlier The blocking objections of the session's last review that failed a candidate, a line
+    ///                each, which this review is asked about; empty where none has.
     /// @return The question.
     static Review question(final LearningFlowDoc doc,
                            final Learned learned,
                            final Judged judged,
                            final Input input,
-                           final int review) {
+                           final int review,
+                           final List<String> earlier) {
         final RecordBoundary boundary = Learning.boundary(learned);
         final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
         final int sample = Corpus.records(learned.chain(), boundary,
@@ -143,7 +147,7 @@ final class ModelReview {
                         ? translation
                         : translation.substring(0, LONGEST_TRANSLATION) + "\n(cut after " + LONGEST_TRANSLATION
                           + " of " + translation.length() + " characters)",
-                Findings.of(judged.verdicts()), List.of());
+                Findings.of(judged.verdicts()), earlier, List.of());
     }
 
     /// Chooses the records a review shows: every record of the sample while the budget lasts, and at least
@@ -419,6 +423,43 @@ final class ModelReview {
         /// @return Whether the review is a gate and could not be done.
         boolean unread() {
             return judgement.setting().isGate() && couldNot != null;
+        }
+
+        /// @return Whether the review is only advice and failed the candidate, with a blocking objection kept.
+        boolean advises() {
+            return !judgement.setting().isGate() && reply != null && reply.fails();
+        }
+
+        /// @return How many blocking objections the review kept.
+        int blocking() {
+            return reply == null
+                    ? 0
+                    : reply.blocking().size();
+        }
+
+        /// @return The blocking objections, a line each, as the next review of the session is shown them.
+        List<String> objected() {
+            return reply == null
+                    ? List.of()
+                    : reply.blocking().stream().map(Objection::line).toList();
+        }
+
+        /// The records the blocking objections name, in the order they first name them: an objection's own
+        /// record, then the records it lists.
+        ///
+        /// @param most The most to return.
+        /// @return The records' numbers in the stream.
+        List<Integer> named(final int most) {
+            final Set<Integer> named = new LinkedHashSet<>();
+            for (final Objection objection : reply == null
+                    ? List.<Objection>of()
+                    : reply.blocking()) {
+                if (objection.record() > 0) {
+                    named.add(objection.record());
+                }
+                named.addAll(objection.records());
+            }
+            return named.stream().limit(most).toList();
         }
 
         /// What the next round opens with, after a gate failed it: the reviewer's blocking objections.

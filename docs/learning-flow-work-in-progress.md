@@ -12,7 +12,21 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 10 December 2026 (B).** Run LF12-10-B repeated LF12-10-A with the samples re-dated into the last 180
+> **Latest, 11 December 2026.** Items 5.2 to 5.6, 5.8 and 5.9 of LF12-10-B's report are built, not yet
+> committed or run on the development instance: see
+> [2026-12-11-learning-flow-run-fixes-plan.md](2026-12-11-learning-flow-run-fixes-plan.md), which records each
+> part, the decisions and what the plan review changed. A session keeps its best candidate across rounds and
+> drafts it rather than parking with nothing; a revision after the model's review is an edit, and the second
+> review is shown the first's objections; objections may be about the whole translation; a new advice check,
+> `GAPS`, says what a translation leaves out or empty and scores the share of records written as Unknowns; a
+> step stops after three candidates fall short alike; the deferred worker starts a waiting session whenever a
+> place frees; the default spend ceiling is 30 million tokens an hour. Built-ins version 27. Not done: 5.1
+> (times) and 5.7, and the model's temperature (5.8), which the model document cannot set and is the user's to
+> decide. Next: a run of the thirteen samples, three times (test protocol, part U).
+> The demo pack test (`TestDemoContentPack`) fails because `smart-pipelines-demo-v1.0.zip`, untracked, records
+> built-ins version 25; it was already stale before this work. Regenerate it with `GenerateDemoContentPack`.
+
+> **10 December 2026 (B).** Run LF12-10-B repeated LF12-10-A with the samples re-dated into the last 180
 > days and a "How Stroom handles times" paragraph in the review prompt (built-ins version 26): see
 > [2026-12-10-B-learning-report.md](2026-12-10-B-learning-report.md). The paragraph ended the false date
 > objections; the re-dating hid the forged-year fault rather than fixing it. Its section 5 updates LF12-10-A's.

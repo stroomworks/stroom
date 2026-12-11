@@ -62,6 +62,7 @@ final class LearningFlowFixture {
             CheckSetting.of(Check.LITERALS, CheckState.ADVICE),
             CheckSetting.of(Check.MARKERS, CheckState.ADVICE),
             CheckSetting.of(Check.UNSEEN, CheckState.GATE),
+            CheckSetting.of(Check.GAPS, CheckState.ADVICE),
             CheckSetting.of(Check.PERMITTED, CheckState.GATE),
             CheckSetting.of(Check.PRESERVATION, CheckState.GATE),
             CheckSetting.of(Check.FIDELITY, CheckState.GATE),

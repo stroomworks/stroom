@@ -33,6 +33,7 @@ import stroom.learningflow.shared.YieldBasis;
 import stroom.learningflow.shared.YieldParameters;
 import stroom.learningflow.stage.Attempts.Recorded;
 import stroom.learningflow.stage.Decision.Deferred;
+import stroom.learningflow.stage.Decision.Drafted;
 import stroom.learningflow.stage.Decision.Parked;
 import stroom.learningflow.stage.Decision.Promoted;
 import stroom.learningflow.stage.Input;
@@ -190,7 +191,7 @@ class TestScenariosScoring {
         assertThat(run.verdicts().get(1).judgements())
                 .extracting(judgement -> judgement.setting().getCheck())
                 .containsExactly(Check.COMPILE, Check.COMPLETENESS, Check.YIELD, Check.CONFORMANCE,
-                        Check.QUALITY, Check.RULES);
+                        Check.QUALITY, Check.RULES, Check.GAPS, Check.LITERALS, Check.PERMITTED);
         assertThat(run.verdicts().get(1).judgements())
                 .extracting(judgement -> judgement.score().value())
                 .containsOnly(1.0);
@@ -402,10 +403,10 @@ class TestScenariosScoring {
     }
 
     @Test
-    void scenario7ACandidateThatPassesAGateOnTheSampleButFailsItOverTheStreamIsParkedForAPerson() {
+    void scenario7ACandidateThatPassesAGateOnTheSampleButFailsItOverTheStreamWaitsForAPerson() {
         // Yield is a gate at 0.9. The model learns from the first five records; the sixth is held out. A
         // transform that drops only the sixth yields fully on the sample and five in six over the stream. The
-        // model's review is a gate too, and is never asked, since the candidate never clears the other gates
+        // model's review is a gate too
         final Scenarios scenarios = new Scenarios();
         final LearningFlowDoc doc = doc().copy()
                 .checks(Scenarios.withReview(doc().getChecks(), CheckState.GATE).stream()
@@ -423,26 +424,27 @@ class TestScenariosScoring {
         final Script script = scenarios.script(FOUR_FIELDS, XSLT)
                 .expect(QuestionMatcher.chain()).reply("DSParser -> XSLTFilter")
                 .expect(QuestionMatcher.configuration("DSParser")).reply(Scenarios.fenced(FOUR_FIELDS))
-                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(dropsTheLast));
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(dropsTheLast))
+                .expect(QuestionMatcher.review(1))
+                .reply("{\"verdict\": \"pass\", \"summary\": \"Each logon is one event.\", \"objections\": []}");
 
         final StageRun run = scenarios.process(script, doc, stream(1, CsvLines.lines(6))).learned();
 
         script.verifyExhausted();
-        assertThat(script.scripted()).hasSize(3);
-        assertThat(script.asked()).describedAs("no review of a candidate that failed a gate")
-                .noneMatch(Question.Review.class::isInstance);
-        // The candidate failed only on a record the model was not shown, which is not a feed nothing can serve,
-        // so the worker parks the session for a person rather than giving the learner up for good
-        assertThat(run.decision()).isInstanceOf(Parked.class);
-        assertThat(((Parked) run.decision()).reason())
+        // The candidate failed only a measure of the whole stream, with no record the model could be shown, so
+        // no other round could help. It passed on the sample, so rather than parking the session with nothing,
+        // it is reviewed and drafted for a person, saying why it waits; the learner is not given up
+        assertThat(run.decision()).isInstanceOf(Drafted.class);
+        assertThat(((Drafted) run.decision()).reason())
                 .contains("passed on the sample but failed the gate Yield")
-                .contains("Raise the sample size, then edit the translation turn and re-run");
+                .contains("its best candidate, from round 1 of 1")
+                .contains("over the whole stream it fails the gate Yield");
         assertThat(scenarios.states.reasonGivenUp(Scenarios.LEARNER)).isEmpty();
-        assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).isEmpty();
-        assertThat(scenarios.stores.pipelines.list()).describedAs("nothing written").isEmpty();
-        // The attempt keeps the scores that explain why it stopped
+        assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER)).singleElement()
+                .satisfies(binding -> assertThat(binding.isDraft()).isTrue());
+        // The attempt keeps the scores that explain why it waits
         final Recorded attempt = scenarios.attempts.forDocument(doc.getUuid(), 1).getFirst();
-        assertThat(attempt.status()).isEqualTo(AttemptStatus.PARKED);
+        assertThat(attempt.status()).isEqualTo(AttemptStatus.AWAITING_REVIEW);
         assertThat(attempt.review().evidence())
                 .filteredOn(result -> result.getCheck() == Check.YIELD)
                 .singleElement()
@@ -450,10 +452,5 @@ class TestScenariosScoring {
                     assertThat(yield.getState()).isEqualTo(CheckState.GATE);
                     assertThat(yield.isMet()).isFalse();
                 });
-        // Nothing is woken to error the stream: it waits for the parked session, as for any other park
-        assertThat(scenarios.wake.pipelines()).isEmpty();
-        final StageRun waiting = scenarios.stage(Script.of()).decide(doc, Scenarios.LEARNER,
-                stream(1, CsvLines.lines(6)));
-        assertThat(waiting.decision()).isInstanceOf(Deferred.class);
     }
 }
