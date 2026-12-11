@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 27;
+    public static final int VERSION = 28;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -243,8 +243,9 @@ public final class Templates {
                 "records": [5, 9], "category": "meaning", "blocking": true, "text": "..."}]}
 
                 - verdict is "pass" or "fail". Fail only where at least one objection is blocking.
-                - summary is for the person approving the translation: what it does well and what they \
-                should look at, in at most 300 characters.
+                - summary is for the person approving the translation, who reads it on its own: what it does \
+                well and what they should look at, in plain words, in at most 300 characters. Where an earlier \
+                review is shown above, say first what the revision fixed.
                 - Give one objection for each fault, not one for each record it appears in. Name the first \
                 record shown above that has it, and one of its events, or event 0 where it is about the record \
                 as a whole, such as a record that made no event; list the other records it applies to in \
@@ -257,7 +258,9 @@ public final class Templates {
                 something that did not happen, and where a record states a failure and its event does not \
                 say Success is false. A name, a style, or a value with no place of its own that is kept in a \
                 Data element is not blocking.
-                - Its text says what is wrong in at most 300 characters.
+                - Its text says what is wrong in plain words, in at most 300 characters, for a person who \
+                reads it on its own: what the event writes, and what the record holds that it should have \
+                written. Do not refer to an earlier review or objection; that person is not shown it.
                 - Give at most 20 objections, the blocking ones first; any more are left out.
                 - Give no objections where you have none.""");
         BUILT_IN.put(Template.SPLIT_RULES, """

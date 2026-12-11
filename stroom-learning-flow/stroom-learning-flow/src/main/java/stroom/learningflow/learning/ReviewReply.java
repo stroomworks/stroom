@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /// A model's reply to a [Question.Review], read: whether it passed the candidate, what it said to the person
 /// approving it, and its objections.
@@ -57,6 +56,9 @@ public record ReviewReply(boolean verdictFail,
     /// The categories an objection may have.
     public static final Set<String> CATEGORIES = Set.of("meaning", "lost", "invented", "outcome", "grouping",
             "other");
+    /// Each category in plain words, as a person approving the translation reads it; "other" says nothing.
+    static final Map<String, String> KINDS = Map.of("meaning", "wrong meaning", "lost", "detail lost",
+            "invented", "invented", "outcome", "outcome", "grouping", "grouping", "other", "");
     /// The most characters kept of the summary or of an objection's text.
     public static final int LONGEST = 300;
     /// The most objections kept.
@@ -251,23 +253,61 @@ public record ReviewReply(boolean verdictFail,
             this(record, event, category, blocking, text, List.of());
         }
 
-        /// @return The objection as one line, e.g. "Record 3, event 1 (meaning), blocking: …", or
-        ///         "Whole translation (records 6, 7) (lost), blocking: …".
+        /// The objection as one line, for a person or a model to read on its own: where it points, what kind of
+        /// fault it is, and what the model said, e.g. "Records 5, 11 and 20 (detail lost): …". Whether it is
+        /// blocking is left to whoever shows it.
+        ///
+        /// @return The line.
         public String line() {
-            final String about = record == WHOLE
-                    ? "Whole translation"
-                    : "Record " + record + (event == 0
-                            ? ""
-                            : ", event " + event);
-            final String also = records.isEmpty()
-                    ? ""
-                    : (record == WHOLE
-                            ? " (records "
-                            : " (also records ") + records.stream().map(String::valueOf)
-                              .collect(Collectors.joining(", ")) + ")";
-            return about + also + " (" + category + ")" + (blocking
-                    ? ", blocking"
-                    : "") + ": " + text;
+            final String about = about();
+            return Character.toUpperCase(about.charAt(0)) + about.substring(1) + ": " + text;
+        }
+
+        /// Where the objection points and what kind of fault it is, in plain words. An event is named only
+        /// where it is not a record's first, since most records make one event.
+        ///
+        /// @return E.g. "record 3, event 2 (wrong meaning)", "records 5, 11 and 20 (detail lost)" or "the
+        ///         whole translation, seen in records 6 and 7 (outcome)".
+        public String about() {
+            final String event = this.event > 1
+                    ? "event " + this.event
+                    : null;
+            final String where;
+            if (record == WHOLE) {
+                where = records.isEmpty()
+                        ? "the whole translation"
+                        : "the whole translation, seen in " + numbered(records);
+            } else if (records.isEmpty()) {
+                where = "record " + record + (event == null
+                        ? ""
+                        : ", " + event);
+            } else {
+                final List<String> named = new ArrayList<>();
+                named.add(record + (event == null
+                        ? ""
+                        : " (" + event + ")"));
+                records.forEach(each -> named.add(String.valueOf(each)));
+                where = "records " + listed(named);
+            }
+            final String kind = KINDS.getOrDefault(category, "");
+            return kind.isEmpty()
+                    ? where
+                    : where + " (" + kind + ")";
+        }
+
+        // "record 6" or "records 6 and 7"
+        private static String numbered(final List<Integer> numbers) {
+            return (numbers.size() == 1
+                    ? "record "
+                    : "records ") + listed(numbers.stream().map(String::valueOf).toList());
+        }
+
+        // "6", "6 and 7" or "6, 7 and 9"
+        private static String listed(final List<String> items) {
+            if (items.size() == 1) {
+                return items.get(0);
+            }
+            return String.join(", ", items.subList(0, items.size() - 1)) + " and " + items.get(items.size() - 1);
         }
     }
 

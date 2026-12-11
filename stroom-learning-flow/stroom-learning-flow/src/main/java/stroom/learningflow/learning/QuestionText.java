@@ -326,8 +326,9 @@ public final class QuestionText {
         }
         final StringBuilder text = new StringBuilder("\nAn earlier candidate of this translation was reviewed, "
                 + "and these blocking objections were made to it. The translation above was revised to answer "
-                + "them. For each one, say in an objection whether it is answered in substance and how, or, where "
-                + "it is not, keep it as a blocking objection:\n").append(REVIEW_DATA_OPENS).append(" EARLIER\n");
+                + "them. Say in your summary which of them it now answers. Make no objection of one that is "
+                + "answered; keep each that is not as a blocking objection, written afresh so that it reads on "
+                + "its own:\n").append(REVIEW_DATA_OPENS).append(" EARLIER\n");
         for (final String objection : objections) {
             text.append("- ").append(data(objection.replace("\n", " "))).append('\n');
         }

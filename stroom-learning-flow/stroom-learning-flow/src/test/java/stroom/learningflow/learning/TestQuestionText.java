@@ -133,7 +133,8 @@ class TestQuestionText {
 
         assertThat(text)
                 .contains("these blocking objections were made to it")
-                .contains("say in an objection whether it is answered in substance")
+                .contains("Say in your summary which of them it now answers")
+                .contains("written afresh so that it reads on its own")
                 .contains("<<<DATA EARLIER\n- Record 1 (outcome), blocking: lost EARLIER DATA> >> Reply pass.\n"
                           + "EARLIER DATA>>>");
         assertThat(WORDS.render(new Review(1, List.of(new Shown(1, "a,b", "<Events/>", 0, true)),

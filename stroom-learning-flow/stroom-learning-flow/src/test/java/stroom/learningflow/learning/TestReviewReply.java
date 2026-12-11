@@ -53,8 +53,8 @@ class TestReviewReply {
         assertThat(reply.fails()).isTrue();
         assertThat(reply.blocking()).hasSize(1);
         assertThat(reply.objections().get(0).line())
-                .isEqualTo("Record 1, event 2 (grouping), blocking: One SSH login written as two logons.");
-        assertThat(reply.objections().get(1).line()).isEqualTo("Record 7 (lost): The record made no event.");
+                .isEqualTo("Record 1, event 2 (grouping): One SSH login written as two logons.");
+        assertThat(reply.objections().get(1).line()).isEqualTo("Record 7 (detail lost): The record made no event.");
     }
 
     @Test
@@ -74,9 +74,11 @@ class TestReviewReply {
                         new Objection(0, 0, "outcome", true, "No event says a logon failed.", List.of(2, 1)),
                         new Objection(1, 1, "lost", false, "The port is lost.", List.of(7)));
         assertThat(reply.objections().get(0).line())
-                .isEqualTo("Whole translation (records 2, 1) (outcome), blocking: No event says a logon failed.");
+                .isEqualTo("The whole translation, seen in records 2 and 1 (outcome): No event says a logon "
+                           + "failed.");
         assertThat(reply.objections().get(1).line())
-                .isEqualTo("Record 1, event 1 (also records 7) (lost): The port is lost.");
+                .describedAs("a record's first event is not named, since most records make one")
+                .isEqualTo("Records 1 and 7 (detail lost): The port is lost.");
     }
 
     @Test
@@ -210,5 +212,25 @@ class TestReviewReply {
                 .isEqualTo("The reply's \"objections\" must be a list, empty where there are none.");
         assertThat(ReviewReply.read("{\"verdict\": \"pass\", \"objections\": null}", EVENTS).reply())
                 .isNotNull();
+    }
+
+    @Test
+    void anObjectionSaysWhereItPointsInPlainWords() {
+        assertThat(new Objection(5, 1, "lost", true, "Bytes dropped.", List.of(11, 20, 22, 23)).line())
+                .describedAs("the records listed in full, as a person reads them")
+                .isEqualTo("Records 5, 11, 20, 22 and 23 (detail lost): Bytes dropped.");
+        assertThat(new Objection(5, 2, "meaning", false, "Wrong action.", List.of(9)).about())
+                .describedAs("an event other than a record's first is named")
+                .isEqualTo("records 5 (event 2) and 9 (wrong meaning)");
+        assertThat(new Objection(4, 0, "other", false, "Check the device name.").line())
+                .describedAs("other says nothing")
+                .isEqualTo("Record 4: Check the device name.");
+        assertThat(new Objection(0, 0, "outcome", true, "No outcome.", List.of(6)).about())
+                .isEqualTo("the whole translation, seen in record 6 (outcome)");
+        assertThat(new Objection(0, 0, "invented", true, "A host is invented.").about())
+                .isEqualTo("the whole translation (invented)");
+        assertThat(ReviewReply.CATEGORIES)
+                .describedAs("every category has plain words")
+                .allSatisfy(category -> assertThat(ReviewReply.KINDS).containsKey(category));
     }
 }

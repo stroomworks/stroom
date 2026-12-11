@@ -103,7 +103,7 @@ class TestModelReview {
     @Test
     void aPassIsOneGatePassedWithWhatItSaidForTheApprover() {
         final Reviewed reviewed = ModelReview.reviewed(GATE,
-                new ReviewReply(false, "Reads well.", List.of(NOTES), 0, 0));
+                new ReviewReply(false, "Reads well.", List.of(NOTES), 0, 0), 1);
 
         final Judgement judgement = reviewed.judgement();
         assertThat(judgement.score().value()).isEqualTo(1.0);
@@ -111,9 +111,9 @@ class TestModelReview {
         assertThat(judgement.score().diagnostics())
                 .extracting(StoredError::getSeverity, StoredError::getMessage)
                 .containsExactly(
-                        tuple(Severity.INFO, "Reads well."),
+                        tuple(Severity.INFO, "Summary: Reads well."),
                         tuple(Severity.WARNING,
-                                "Record 4 (other): Check the device name."));
+                                "Not blocking, record 4: Check the device name."));
         assertThat(reviewed.objects()).isFalse();
         assertThat(reviewed.unread()).isFalse();
     }
@@ -121,7 +121,7 @@ class TestModelReview {
     @Test
     void aFailWithABlockingObjectionFailsTheGateAndOpensTheNextRound() {
         final Reviewed reviewed = ModelReview.reviewed(GATE,
-                new ReviewReply(true, "", List.of(BLOCKS, NOTES), 2, 0));
+                new ReviewReply(true, "", List.of(BLOCKS, NOTES), 2, 0), 1);
 
         assertThat(reviewed.judgement().score().value()).isZero();
         assertThat(reviewed.judgement().failedGate()).isTrue();
@@ -137,7 +137,7 @@ class TestModelReview {
                 .describedAs("only the blocking objections go back to the learner")
                 .containsExactly("Relearning, round 3: a reviewing model objected to the candidate. Its "
                                  + "objections follow; correct what they say is wrong, and keep what is right",
-                        "Record 3, event 1 (outcome), blocking: No outcome is written.");
+                        "Record 3 (outcome): No outcome is written.");
     }
 
     @Test
@@ -151,17 +151,17 @@ class TestModelReview {
         }
         objections.add(BLOCKS);
         final Reviewed reviewed = ModelReview.reviewed(GATE,
-                new ReviewReply(true, "The outcome is missing.", objections, 6, 5));
+                new ReviewReply(true, "The outcome is missing.", objections, 6, 5), 1);
 
         final List<String> said = reviewed.judgement().score().diagnostics().stream()
                 .map(StoredError::getMessage)
                 .toList();
-        assertThat(said.get(0)).isEqualTo("Record 3, event 1 (outcome), blocking: No outcome is written.");
-        assertThat(said.get(1)).isEqualTo("The outcome is missing.");
+        assertThat(said.get(0)).isEqualTo("Blocking, record 3 (outcome): No outcome is written.");
+        assertThat(said.get(1)).isEqualTo("Summary: The outcome is missing.");
         assertThat(Findings.of(List.of(Verdict.of(List.of(reviewed.judgement())))))
                 .singleElement()
                 .satisfies(finding -> assertThat(finding.getFindings()).first().asString()
-                        .contains("blocking"));
+                        .startsWith("Blocking"));
         assertThat(said).contains(
                 "1 objection was left out: it named a record or an event that was not shown, had no category, or "
                 + "said nothing.",
@@ -189,7 +189,7 @@ class TestModelReview {
 
     @Test
     void asAdviceAFailSendsNothingBack() {
-        final Reviewed reviewed = ModelReview.reviewed(ADVICE, new ReviewReply(true, "", List.of(BLOCKS), 0, 0));
+        final Reviewed reviewed = ModelReview.reviewed(ADVICE, new ReviewReply(true, "", List.of(BLOCKS), 0, 0), 1);
 
         assertThat(reviewed.judgement().metThreshold()).isFalse();
         assertThat(reviewed.judgement().failedGate()).isFalse();
@@ -218,7 +218,7 @@ class TestModelReview {
     void theReviewIsAddedToTheVerdictsWithoutChangingTheScoreOrTheRecordsThatFellShort() {
         final Judged judged = new Judged("<Events/>", List.of(Verdict.of(List.of())), 0.75, 7, null, List.of(),
                 Set.of(2));
-        final Reviewed reviewed = ModelReview.reviewed(GATE, new ReviewReply(true, "", List.of(BLOCKS), 0, 0));
+        final Reviewed reviewed = ModelReview.reviewed(GATE, new ReviewReply(true, "", List.of(BLOCKS), 0, 0), 1);
 
         final Judged withReview = judged.withReview(reviewed.judgement());
 
@@ -230,7 +230,25 @@ class TestModelReview {
         final List<CheckFinding> findings = Findings.of(withReview.verdicts());
         assertThat(findings).singleElement()
                 .satisfies(finding -> assertThat(finding.getFindings())
-                        .containsExactly("Record 3, event 1 (outcome), blocking: No outcome is written."));
+                        .containsExactly("Blocking, record 3 (outcome): No outcome is written."));
+    }
+
+    @Test
+    void eachLineSaysWhatItIsAndALaterReviewsSummarySaysWhichReviewItIs() {
+        final Reviewed second = ModelReview.reviewed(ADVICE,
+                new ReviewReply(true, "Fixed: the outcomes. Still open: the bytes.", List.of(BLOCKS, NOTES), 0, 0),
+                2);
+
+        assertThat(second.judgement().score().diagnostics())
+                .extracting(StoredError::getMessage)
+                .describedAs("what held it back, then the summary, then the rest")
+                .containsExactly("Blocking, record 3 (outcome): No outcome is written.",
+                        "Summary of review 2, of a revised translation: Fixed: the outcomes. Still open: the bytes.",
+                        "Not blocking, record 4: Check the device name.");
+        assertThat(ModelReview.summaryLabel(1)).isEqualTo("Summary: ");
+        assertThat(ModelReview.summaryLabel(0))
+                .describedAs("a review with no number is not called a later one")
+                .isEqualTo("Summary: ");
     }
 
     // Shows each record with a short output, as a candidate would that made one event of it

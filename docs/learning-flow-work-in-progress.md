@@ -25,9 +25,9 @@
 > decide. Runs LF12-11-A, B and C (the thirteen samples, three times) are graded in
 > `2026-12-11-learning-report.md`: quality is no better than LF12-10-B, run-to-run spread is large, and section 6
 > lists the next changes (stated failures as `Success` false, the flow faults behind 16 of 19 parks, the
-> three-alike stop comparing messages, schema help for the first answer). To look at later: the
-> model review's findings are hard to read, and the Learning Status tab's text cannot be selected (the plan's
-> last section).
+> three-alike stop comparing messages, schema help for the first answer). The model review's
+> findings now read on their own (labelled lines, plain record numbers, built-ins version 28). To look at later:
+> the Learning Status tab's text cannot be selected (the plan's last section).
 > The demo pack test (`TestDemoContentPack`) fails because `smart-pipelines-demo-v1.0.zip`, untracked, records
 > built-ins version 25; it was already stale before this work. Regenerate it with `GenerateDemoContentPack`.
 

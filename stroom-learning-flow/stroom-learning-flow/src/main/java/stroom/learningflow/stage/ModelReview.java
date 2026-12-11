@@ -83,6 +83,10 @@ final class ModelReview {
     static final String NOT_ASKED = "Not asked: ";
     /// Who a review that was not asked is recorded as answered by: Stroom, since nothing was put to the model.
     static final String NOT_ASKED_BY = "Stroom";
+    /// What a blocking objection starts with, as the person approving reads it, before where it points.
+    static final String BLOCKING = "Blocking, ";
+    /// What any other objection starts with, as the person approving reads it, before where it points.
+    static final String NOT_BLOCKING = "Not blocking, ";
 
     /// The most records outside the sample shown, one of each kind the sample did not hold.
     static final int MOST_BEYOND_SAMPLE = 10;
@@ -246,7 +250,7 @@ final class ModelReview {
                     scoreOf(read, setting), advisor.carried(guidance));
             recorder.turn(turn, exchange);
             if (read.reply() != null) {
-                return reviewed(setting, read.reply());
+                return reviewed(setting, read.reply(), question.review());
             }
             problem = read.problem();
             asked = question.again(List.of(new StoredError(Severity.ERROR, null, REVIEW, problem)));
@@ -309,25 +313,30 @@ final class ModelReview {
     /// What a review that was read said, as the check's judgement: a pass, unless the reply failed the
     /// candidate with a blocking objection that was kept. Each blocking objection is kept as an error, first,
     /// then the summary as information and each other objection as a warning, with a note of any objection
-    /// left out and why.
+    /// left out and why. Each line says what it is ("Blocking", "Summary", "Not blocking"), since the person
+    /// approving reads them as a list, and a summary of a later review says so, since it may speak of what
+    /// the revision fixed of an earlier review that person is not shown.
     ///
     /// @param setting The Learning Flow's setting of the check.
     /// @param reply   The reply, as it was read.
+    /// @param review  Which review of the session this is, counting from 1.
     /// @return The review.
-    static Reviewed reviewed(final CheckSetting setting, final ReviewReply reply) {
+    static Reviewed reviewed(final CheckSetting setting, final ReviewReply reply, final int review) {
         // The blocking objections come first, before even the summary: the approver is shown at most
         // Findings.MOST_FINDINGS lines, and these are the ones that held the candidate back. There are never
         // more of them than that, since a reply keeps at most ReviewReply.MOST_OBJECTIONS
         final List<StoredError> said = new ArrayList<>();
         for (final Objection objection : reply.blocking()) {
-            said.add(new StoredError(Severity.ERROR, null, REVIEW, objection.line()));
+            said.add(new StoredError(Severity.ERROR, null, REVIEW, BLOCKING + objection.about() + ": "
+                    + objection.text()));
         }
         if (!reply.summary().isEmpty()) {
-            said.add(new StoredError(Severity.INFO, null, REVIEW, reply.summary()));
+            said.add(new StoredError(Severity.INFO, null, REVIEW, summaryLabel(review) + reply.summary()));
         }
         for (final Objection objection : reply.objections()) {
             if (!objection.blocking()) {
-                said.add(new StoredError(Severity.WARNING, null, REVIEW, objection.line()));
+                said.add(new StoredError(Severity.WARNING, null, REVIEW, NOT_BLOCKING + objection.about() + ": "
+                        + objection.text()));
             }
         }
         final int unusable = reply.dropped() - reply.beyondCap();
@@ -347,6 +356,17 @@ final class ModelReview {
         return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, reply.fails()
                 ? 0.0
                 : 1.0, said)), reply, null);
+    }
+
+    /// What a review's summary starts with: "Summary: " for the session's first review, and for a later one
+    /// which review it is, e.g. "Summary of review 2, of a revised translation: ".
+    ///
+    /// @param review Which review of the session it is, counting from 1.
+    /// @return The label.
+    static String summaryLabel(final int review) {
+        return review <= 1
+                ? "Summary: "
+                : "Summary of review " + review + ", of a revised translation: ";
     }
 
     /// Whether a failure came from the model or the way to it, rather than from Stroom: a langchain4j failure,

@@ -163,6 +163,23 @@ A possible shape, not yet agreed:
 The fix would touch how `ReviewReply.Objection.line()` and the stored findings word a review, and the review
 prompt (asking the model to write plainly and not refer to a review the reader cannot see).
 
+**Done (11 December, built-ins version 28).** Each line the approver reads now says what it is, under the client's
+existing heading ("What the reviewing model said: it objected to the translation, as advice"):
+
+> Blocking, records 5, 11, 20, 22 and 23 (detail lost): Connection-only events keep only a success flag; …
+> Summary of review 2, of a revised translation: Fixed: … Still open: …
+> Not blocking, record 8 (wrong meaning): …
+
+- `ReviewReply.Objection.about()` gives the position in plain words: the records listed in full ("records 5, 11
+  and 20"), an event named only where it is not the record's first, "the whole translation" for record 0, and the
+  category as words (detail lost, wrong meaning, invented, outcome, grouping; "other" says nothing). `line()`, which
+  the model is shown in the next round and in the next review, uses the same words.
+- `ModelReview.reviewed` labels each stored line "Blocking", "Summary" or "Not blocking", in that order as before,
+  and a later review's summary says which review it is (`summaryLabel`).
+- The review prompt asks for objections and a summary in plain words that read on their own, with no reference to
+  an earlier review; a second review is asked to say in its summary which earlier objections are answered, and to
+  write any it keeps afresh, rather than to make an objection saying one is answered.
+
 **The Learning Status tab's text cannot be selected** (noticed 11 December, during run LF12-11-A). Stroom switches
 text selection off for the whole application (`user-select: none` on `html` and `body` in
 `stroom-app/src/main/resources/ui/css/base.css`), and pages whose text is meant to be copied switch it back on in

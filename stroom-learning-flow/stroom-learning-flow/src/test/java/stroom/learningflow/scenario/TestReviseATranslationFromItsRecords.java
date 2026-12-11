@@ -162,7 +162,7 @@ class TestReviseATranslationFromItsRecords {
                 .expect(QuestionMatcher.review(1)).reply(REVIEW_OBJECTS)
                 .expect(QuestionMatcher.configuration("XSLTFilter")
                         .withFeedbackMentioning("Revising, round 2: a reviewing model objected to the candidate")
-                        .withFeedbackMentioning("Record 2, event 1 (invented), blocking"))
+                        .withFeedbackMentioning("Record 2 (invented): "))
                 .reply(Scenarios.fenced(FIXED))
                 .expect(QuestionMatcher.review(2).withoutFeedback()).reply(REVIEW_PASSES);
         scenarios.stage(revising, scenarios.learnerBindings)

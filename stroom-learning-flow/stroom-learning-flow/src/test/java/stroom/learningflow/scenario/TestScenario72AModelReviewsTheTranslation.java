@@ -117,7 +117,7 @@ class TestScenario72AModelReviewsTheTranslation {
     private static Script againAfterObjection(final Script script) {
         return script.expect(QuestionMatcher.configuration("XSLTFilter")
                         .withFeedbackMentioning("a reviewing model objected to the candidate")
-                        .withFeedbackMentioning("Record 1, event 1 (invented), blocking: Success is written"))
+                        .withFeedbackMentioning("Record 1 (invented): Success is written"))
                 .reply(Scenarios.fenced(XSLT));
     }
 
@@ -185,8 +185,8 @@ class TestScenario72AModelReviewsTheTranslation {
         assertThat(review.isMet()).isTrue();
         assertThat(review.getState()).isEqualTo(CheckState.ADVICE);
         assertThat(review.getFindings()).containsExactly(
-                "Each logon is one Authenticate event with the right user.",
-                "Record 2, event 1 (other): The office is written as the device; check that is wanted.");
+                "Summary: Each logon is one Authenticate event with the right user.",
+                "Not blocking, record 2: The office is written as the device; check that is wanted.");
         final CheckResult scored = session.review().evidence().stream()
                 .filter(result -> result.getCheck() == Check.MODEL_REVIEW)
                 .findFirst()
@@ -239,17 +239,17 @@ class TestScenario72AModelReviewsTheTranslation {
         assertThat(reviews(script)).last()
                 .satisfies(second -> assertThat(second.earlier())
                         .describedAs("the second review is asked whether the first's objections are answered")
-                        .containsExactly("Record 1, event 1 (invented), blocking: Success is written as true, "
-                                         + "but the record states no outcome."));
+                        .containsExactly("Record 1 (invented): Success is written as true, but the record "
+                                         + "states no outcome."));
         final Recorded session = session(scenarios, AttemptStatus.PROMOTED);
         final CheckFinding review = reviewFound(scenarios, session);
         assertThat(review.isMet()).isFalse();
         assertThat(review.getFindings())
                 .describedAs("what held the candidate back first, then the summary")
                 .containsExactly(
-                        "Record 1, event 1 (invented), blocking: Success is written as true, but the record states "
-                        + "no outcome.",
-                        "The outcome is invented.");
+                        "Blocking, record 1 (invented): Success is written as true, but the record states no "
+                        + "outcome.",
+                        "Summary of review 2, of a revised translation: The outcome is invented.");
     }
 
     @Test
@@ -270,7 +270,9 @@ class TestScenario72AModelReviewsTheTranslation {
         assertThat(review.isMet())
                 .describedAs("the approver reads the last review, of the candidate in front of them (MR7)")
                 .isTrue();
-        assertThat(review.getFindings()).first().asString().startsWith("Each logon is one");
+        assertThat(review.getFindings()).first().asString()
+                .describedAs("a later review's summary says which review it is")
+                .startsWith("Summary of review 2, of a revised translation: Each logon is one");
         assertThat(session.turns().stream().filter(turn -> turn.kind() == QuestionKind.REVIEW))
                 .extracting(Turn::outcome)
                 .containsExactly(StepOutcome.REVIEW_FAILED, StepOutcome.PASSED);
@@ -595,7 +597,9 @@ class TestScenario72AModelReviewsTheTranslation {
                 .orElseThrow();
         final CheckFinding review = reviewFound(scenarios, session);
         assertThat(review.isMet()).isFalse();
-        assertThat(review.getFindings()).contains("The outcome is invented.");
+        assertThat(review.getFindings()).anySatisfy(finding -> assertThat(finding)
+                .startsWith("Summary")
+                .endsWith(": The outcome is invented."));
         assertThat(session.review().evidence())
                 .describedAs("how the draft was judged, not the translation in use that served the stream")
                 .allSatisfy(result -> assertThat(result.getFailing()).isZero());
