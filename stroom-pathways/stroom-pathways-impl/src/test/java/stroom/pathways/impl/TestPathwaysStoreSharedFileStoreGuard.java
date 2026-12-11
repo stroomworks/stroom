@@ -293,6 +293,27 @@ class TestPathwaysStoreSharedFileStoreGuard {
                 .isEqualTo(Map.of(shared, Set.of(UUID)));
     }
 
+    @Test
+    void housekeepingFailsWhenAListedDocumentCannotBeRead() {
+        when(store.list()).thenReturn(List.of(doc(4, shared).asDocRef()));
+        when(store.readDocument(any())).thenThrow(new RuntimeException("Error deserialising"));
+
+        assertThatThrownBy(() -> storeImpl.getLiveSharedPathData())
+                .as("an unreadable document must not be skipped as if it were not live")
+                .hasMessageContaining("deserialising");
+    }
+
+    @Test
+    void housekeepingFailsWhenAListedDocumentReadsAsNull() {
+        when(store.list()).thenReturn(List.of(doc(4, shared).asDocRef()));
+        when(store.readDocument(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> storeImpl.getLiveSharedPathData())
+                .as("a missing document must not be skipped as if it were not live")
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("Could not read listed pathways document");
+    }
+
     private void withoutEdit() {
         when(securityContext.hasDocumentPermission(any(), eq(DocumentPermission.EDIT))).thenReturn(false);
     }
