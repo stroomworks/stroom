@@ -16,9 +16,7 @@
 
 package stroom.pathways.client.view;
 
-/**
- * A duration in nanoseconds as a number and a unit, and back.
- */
+/// A duration in nanoseconds as a number and a unit, and back.
 final class DurationText {
 
     static final String[] UNITS = {"s", "ms", "µs", "ns"};
@@ -27,10 +25,8 @@ final class DurationText {
     private DurationText() {
     }
 
-    /**
-     * @return the duration in nanoseconds, or null where the text is empty or is not a number of zero
-     * or more. An unknown unit is read as nanoseconds.
-     */
+    /// @return the duration in nanoseconds, or null where the text is empty or is not a number of zero
+    /// or more. An unknown unit is read as nanoseconds.
     static Long parse(final String text, final String unit) {
         final String trimmed = text.trim();
         if (trimmed.isEmpty()) {
@@ -48,10 +44,8 @@ final class DurationText {
         return Math.round(value * NANOS[indexOf(unit)]);
     }
 
-    /**
-     * @return the largest unit the duration is at least one of, or nanoseconds where it is less than
-     * one of any.
-     */
+    /// @return the largest unit the duration is at least one of, or nanoseconds where it is less than
+    /// one of any.
     static String unitOf(final long nanos) {
         int index = NANOS.length - 1;
         for (int i = 0; i < NANOS.length; i++) {
@@ -63,10 +57,8 @@ final class DurationText {
         return UNITS[index];
     }
 
-    /**
-     * @return the duration in the unit given, as an exact decimal so that reading it back gives the
-     * same nanoseconds.
-     */
+    /// @return the duration in the unit given, as an exact decimal so that reading it back gives the
+    /// same nanoseconds.
     static String format(final long nanos, final String unit) {
         return decimal(nanos, NANOS[indexOf(unit)]);
     }

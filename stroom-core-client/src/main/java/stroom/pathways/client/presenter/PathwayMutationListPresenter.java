@@ -77,12 +77,10 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-/**
- * What each trace changed in the learnt model, newest first.
- *
- * <p>The model shows what a pathway ended up as; this shows how it got there — which trace taught it
- * what, and what each constraint held before it moved.
- */
+/// What each trace changed in the learnt model, newest first.
+///
+/// The model shows what a pathway ended up as; this shows how it got there — which trace taught it
+/// what, and what each constraint held before it moved.
 public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
 
     private static final PathwaysResource PATHWAYS_RESOURCE = GWT.create(PathwaysResource.class);
@@ -211,11 +209,9 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         dataProvider.addDataDisplay(dataGrid);
     }
 
-    /**
-     * The trace stores this pathway has learnt from, by position. A row names its store by position
-     * in this list rather than carrying a uuid of its own, and a row learnt from a store that has
-     * since been pointed elsewhere still names the one it came from.
-     */
+    /// The trace stores this pathway has learnt from, by position. A row names its store by position
+    /// in this list rather than carrying a uuid of its own, and a row learnt from a store that has
+    /// since been pointed elsewhere still names the one it came from.
     public void setSources(final List<String> sources) {
         this.sources = NullSafe.list(sources);
     }
@@ -235,20 +231,18 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
                 histogram.setSelectedTime(selectedMs())));
     }
 
-    /**
-     * Lists the changes made to one pathway over a range.
-     *
-     * <p>Asked again for the same pathway and range, the open sets, the filter and the row being
-     * looked at are kept. Over a different range the row is kept but the filter is not. A different
-     * pathway keeps nothing.
-     *
-     * @param docRef    the pathways document the pathway belongs to.
-     * @param name      the pathway.
-     * @param timeRange the range of changes to list, or null for all of them.
-     * @param placed    run once the row being looked at is settled: straight away where none is,
-     *                  otherwise once the reply shows whether the new list still holds it, or the
-     *                  request fails.
-     */
+    /// Lists the changes made to one pathway over a range.
+    ///
+    /// Asked again for the same pathway and range, the open sets, the filter and the row being
+    /// looked at are kept. Over a different range the row is kept but the filter is not. A different
+    /// pathway keeps nothing.
+    ///
+    /// @param docRef    the pathways document the pathway belongs to.
+    /// @param name      the pathway.
+    /// @param timeRange the range of changes to list, or null for all of them.
+    /// @param placed    run once the row being looked at is settled: straight away where none is,
+    ///                  otherwise once the reply shows whether the new list still holds it, or the
+    ///                  request fails.
     public void read(final DocRef docRef, final String name, final TimeRange timeRange, final Runnable placed) {
         final boolean samePathway = Objects.equals(this.docRef, docRef) && Objects.equals(this.name, name);
         final boolean sameRange = samePathway && Objects.equals(this.timeRange, timeRange);
@@ -500,22 +494,18 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         return NullSafe.get(getSelectedTime(), NanoTime::toEpochMillis);
     }
 
-    /**
-     * The row being looked at. Held onto by the view around this one so it knows when to redraw.
-     */
+    /// The row being looked at. Held onto by the view around this one so it knows when to redraw.
     public MultiSelectionModelImpl<MutationRow> getSelectionModel() {
         return selectionModel;
     }
 
-    /**
-     * Moves the selection on to the next set forward in time, so the model can be watched changing
-     * one step at a time. Starts at the oldest where nothing is selected yet.
-     *
-     * <p>A stop is a set, never one of the rows beneath it: one trace is one thing that happened to
-     * the model, and a day is one model, the whole of that day folded.
-     *
-     * @return whether there was another stop to move on to, or one is still being fetched.
-     */
+    /// Moves the selection on to the next set forward in time, so the model can be watched changing
+    /// one step at a time. Starts at the oldest where nothing is selected yet.
+    ///
+    /// A stop is a set, never one of the rows beneath it: one trace is one thing that happened to
+    /// the model, and a day is one model, the whole of that day folded.
+    ///
+    /// @return whether there was another stop to move on to, or one is still being fetched.
     public boolean selectNextStop() {
         if (fetchingSets) {
             return true;
@@ -615,19 +605,15 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         return doc.activeElement;
     }-*/;
 
-    /**
-     * When the selected row happened, or null where nothing is selected. What the model is being
-     * shown as at.
-     */
+    /// When the selected row happened, or null where nothing is selected. What the model is being
+    /// shown as at.
     public NanoTime getSelectedTime() {
         return NullSafe.get(selectionModel.getSelected(), MutationRow::getTime);
     }
 
-    /**
-     * The point in the history being looked at, or null where there is none. A set answers with the
-     * last change it made, so selecting one shows the model as that set left it. A day answers with
-     * none, because the days described this way came before the model did.
-     */
+    /// The point in the history being looked at, or null where there is none. A set answers with the
+    /// last change it made, so selecting one shows the model as that set left it. A day answers with
+    /// none, because the days described this way came before the model did.
     public Long getSelectedSequence() {
         final MutationRow selected = selectionModel.getSelected();
         return selected == null || selected.getSequence() == MutationRow.NO_SEQUENCE
@@ -635,23 +621,11 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
                 : selected.getSequence();
     }
 
-    /**
-     * Which changes the table is showing: all of them, or only those made to the node picked out on
-     * the drawing. There is no counterpart to the paths table's "avoiding" filter, because a change
-     * is made to one node and the changes that were not made to it are not about it at all.
-     */
-    public enum Filter {
-        OFF,
-        SELECTED_NODE
-    }
-
-    /**
-     * The node picked out on the drawing, which is what the filter works from.
-     *
-     * <p>Moving to another node takes the filter off rather than quietly aiming it somewhere else. A
-     * filter that re-aimed itself would change what the table was showing while the reader was reading
-     * it, and leave them no way of telling which node it had settled on.
-     */
+    /// The node picked out on the drawing, which is what the filter works from.
+    ///
+    /// Moving to another node takes the filter off rather than quietly aiming it somewhere else. A
+    /// filter that re-aimed itself would change what the table was showing while the reader was reading
+    /// it, and leave them no way of telling which node it had settled on.
     public void setSelectedNode(final PathNode node) {
         final String uuid = NullSafe.get(node, PathNode::getUuid);
         if (!Objects.equals(uuid, selectedNode)) {
@@ -662,11 +636,9 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         }
     }
 
-    /**
-     * Narrows the table and the plot over it, or stops narrowing them. Asked for from the drawing as
-     * well as from the button beside the table, so the button is brought into line with whatever was
-     * asked.
-     */
+    /// Narrows the table and the plot over it, or stops narrowing them. Asked for from the drawing as
+    /// well as from the button beside the table, so the button is brought into line with whatever was
+    /// asked.
     public void setFilter(final Filter filter) {
         final String was = node();
         this.filter = filter;
@@ -693,17 +665,13 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
                 : null;
     }
 
-    /**
-     * What right clicking a row's node offers, given the row. Supplied from outside because what it
-     * offers acts on the drawing and the model, which this table knows nothing of.
-     */
+    /// What right clicking a row's node offers, given the row. Supplied from outside because what it
+    /// offers acts on the drawing and the model, which this table knows nothing of.
     public void setNodeMenu(final Function<MutationRow, List<Item>> nodeMenu) {
         this.nodeMenu = nodeMenu;
     }
 
-    /**
-     * What right clicking a change's constraint offers, given the row the change is on.
-     */
+    /// What right clicking a change's constraint offers, given the row the change is on.
     public void setConstraintMenu(final Function<MutationRow, List<Item>> constraintMenu) {
         this.constraintMenu = constraintMenu;
     }
@@ -859,6 +827,14 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
             }
         };
         dataGrid.addResizableColumn(column, name, width);
+    }
+
+    /// Which changes the table is showing: all of them, or only those made to the node picked out on
+    /// the drawing. There is no counterpart to the paths table's "avoiding" filter, because a change
+    /// is made to one node and the changes that were not made to it are not about it at all.
+    public enum Filter {
+        OFF,
+        SELECTED_NODE
     }
 
 }

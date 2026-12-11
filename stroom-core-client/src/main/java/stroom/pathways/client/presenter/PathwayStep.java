@@ -30,14 +30,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
-/**
- * A painted pathway drawing on its way from where it stood to a {@link PathwayLayout}, with the
- * {@link PathwayMarks} put on it. Says where each node and line is at any moment, moved, faded and
- * recoloured along the css {@code ease} curve, and where each mark is.
- */
+/// A painted pathway drawing on its way from where it stood to a [PathwayLayout], with the
+/// [PathwayMarks] put on it. Says where each node and line is at any moment, moved, faded and
+/// recoloured along the css `ease` curve, and where each mark is.
 final class PathwayStep {
 
-    /** How long a step takes. */
+    /// How long a step takes.
     private static final int EASE_MILLIS = 600;
     private static final double[] EASE = {0.25, 0.1, 0.25, 1.0};
     private static final double[] EASE_OUT = {0, 0, 0.58, 1.0};
@@ -70,10 +68,8 @@ final class PathwayStep {
     private double zoom;
     private boolean unpainted;
 
-    /**
-     * The layout standing still from {@code now}, with its lines as wide as they are drawn at
-     * {@code zoom}, and the marks starting from {@code now}.
-     */
+    /// The layout standing still from `now`, with its lines as wide as they are drawn at
+    /// `zoom`, and the marks starting from `now`.
     PathwayStep(final PathwayLayout layout,
                 final PathwayMarks marks,
                 final double zoom,
@@ -136,11 +132,9 @@ final class PathwayStep {
         widestLine = widest;
     }
 
-    /**
-     * The step from wherever this one has got to at {@code now} to the layout given, or null where the
-     * layout does not hold the same nodes in the same order, or where one of the two is a walk and the
-     * other is not, in which case it has to be drawn afresh.
-     */
+    /// The step from wherever this one has got to at `now` to the layout given, or null where the
+    /// layout does not hold the same nodes in the same order, or where one of the two is a walk and the
+    /// other is not, in which case it has to be drawn afresh.
     PathwayStep next(final PathwayLayout layout, final PathwayMarks marks, final double now) {
         final List<PlacedNode> nodes = layout.nodes();
         final List<PlacedNode> was = this.layout.nodes();
@@ -155,17 +149,13 @@ final class PathwayStep {
         return new PathwayStep(layout, marks, zoom, now, this);
     }
 
-    /**
-     * The layout this step ends at.
-     */
+    /// The layout this step ends at.
     PathwayLayout layout() {
         return layout;
     }
 
-    /**
-     * Eases every line towards the width it is drawn at when shown scaled by {@code zoom}, or gives it
-     * that width at once where nothing of the step has been painted yet.
-     */
+    /// Eases every line towards the width it is drawn at when shown scaled by `zoom`, or gives it
+    /// that width at once where nothing of the step has been painted yet.
     void scale(final double zoom, final double now) {
         this.zoom = zoom;
         final List<PlacedLine> lines = layout.lines();
@@ -178,10 +168,8 @@ final class PathwayStep {
         unpainted = false;
     }
 
-    /**
-     * Ends every fade and recolouring where it was going, and puts the marks where they leave the
-     * drawing once they are over. The nodes carry on moving.
-     */
+    /// Ends every fade and recolouring where it was going, and puts the marks where they leave the
+    /// drawing once they are over. The nodes carry on moving.
     void settle() {
         marks = marks.settled();
         finish(opacity);
@@ -191,9 +179,7 @@ final class PathwayStep {
         finish(lineOpacity);
     }
 
-    /**
-     * Where the node at this place in the layout is at {@code now}, and how it looks.
-     */
+    /// Where the node at this place in the layout is at `now`, and how it looks.
     NodeNow node(final int i, final double now) {
         final PlacedNode node = layout.nodes().get(i);
         return new NodeNow(node,
@@ -205,10 +191,8 @@ final class PathwayStep {
                 marks.label(node.uuid(), now - start));
     }
 
-    /**
-     * Where the line at this place in the layout runs at {@code now}, which is between where the two
-     * nodes it joins are, and how wide and how faint it is.
-     */
+    /// Where the line at this place in the layout runs at `now`, which is between where the two
+    /// nodes it joins are, and how wide and how faint it is.
     LineNow line(final int i, final double now) {
         final PlacedLine line = layout.lines().get(i);
         final double[] from = spot(index.get(line.parent()), now);
@@ -222,11 +206,9 @@ final class PathwayStep {
                 lineOpacity[i].at(now)[0]);
     }
 
-    /**
-     * The walk line over the line at this place in the layout at {@code now}, running from the parent's
-     * end as far as it is drawn and never thinner than three units; or null where none of it is on
-     * show. It stands where the nodes end the step.
-     */
+    /// The walk line over the line at this place in the layout at `now`, running from the parent's
+    /// end as far as it is drawn and never thinner than three units; or null where none of it is on
+    /// show. It stands where the nodes end the step.
     LineNow walk(final int i, final double now) {
         final PlacedLine line = layout.lines().get(i);
         final Trail trail = marks.trail(line.child(), now - start);
@@ -244,17 +226,13 @@ final class PathwayStep {
                 trail.opacity());
     }
 
-    /**
-     * How wide the widest line, or walk line over one, is drawn once the step stands still.
-     */
+    /// How wide the widest line, or walk line over one, is drawn once the step stands still.
     double widest() {
         return Math.max(drawnWidth(widestLine), walkWidth(widestLine));
     }
 
-    /**
-     * Every badge on show at {@code now}, half way along the line it sits on where the nodes end the
-     * step, in the order they are painted: the first on each line, then the rest.
-     */
+    /// Every badge on show at `now`, half way along the line it sits on where the nodes end the
+    /// step, in the order they are painted: the first on each line, then the rest.
     List<BadgeNow> badges(final double now) {
         final List<BadgeNow> shown = new ArrayList<>();
         final List<BadgeNow> more = new ArrayList<>();
@@ -280,9 +258,7 @@ final class PathwayStep {
         return shown;
     }
 
-    /**
-     * The box of the node with this uuid at {@code now}, or null where the layout has no such node.
-     */
+    /// The box of the node with this uuid at `now`, or null where the layout has no such node.
     Box box(final String uuid, final double now) {
         final Integer i = index.get(uuid);
         return i == null
@@ -295,10 +271,8 @@ final class PathwayStep {
         return Box.around(spot[0], spot[1], spot[2]);
     }
 
-    /**
-     * The ring round the node at this place in the layout at {@code now}, starting further out round
-     * the selected node, or null where no ring round it is running.
-     */
+    /// The ring round the node at this place in the layout at `now`, starting further out round
+    /// the selected node, or null where no ring round it is running.
     Pulse pulse(final int i, final double now, final boolean selected) {
         final double along = marks.ring(layout.nodes().get(i).uuid(), now - start);
         if (along < 0) {
@@ -311,17 +285,13 @@ final class PathwayStep {
         return new Pulse(from + (PULSE_REACH * eased), 1 - eased);
     }
 
-    /**
-     * Whether anything is still moving, fading, recolouring or marked at {@code now}.
-     */
+    /// Whether anything is still moving, fading, recolouring or marked at `now`.
     boolean moving(final double now) {
         return !still(now) || marks.moving(now - start);
     }
 
-    /**
-     * Whether nothing but the marks can be changing at {@code now}: every node is where the step ends
-     * and nothing is fading, recolouring or changing width.
-     */
+    /// Whether nothing but the marks can be changing at `now`: every node is where the step ends
+    /// and nothing is fading, recolouring or changing width.
     boolean still(final double now) {
         return travel(now) >= 1
                && !running(opacity, now)
@@ -331,26 +301,20 @@ final class PathwayStep {
                && !running(lineOpacity, now);
     }
 
-    /**
-     * The places in the layout of the nodes whose marks change at any moment from {@code from} to
-     * {@code to}.
-     */
+    /// The places in the layout of the nodes whose marks change at any moment from `from` to
+    /// `to`.
     List<Integer> nodesMarked(final double from, final double to) {
         return places(marks.nodesChanging(from - start, to - start), index);
     }
 
-    /**
-     * The places in the layout of the lines whose walk lines or badges change at any moment from
-     * {@code from} to {@code to}.
-     */
+    /// The places in the layout of the lines whose walk lines or badges change at any moment from
+    /// `from` to `to`.
     List<Integer> linesMarked(final double from, final double to) {
         return places(marks.linesChanging(from - start, to - start), into);
     }
 
-    /**
-     * The topmost node whose box holds the point at {@code now}, or null where there is none. A node
-     * the step ends without is never hit.
-     */
+    /// The topmost node whose box holds the point at `now`, or null where there is none. A node
+    /// the step ends without is never hit.
     PlacedNode nodeAt(final double x, final double y, final double now) {
         final Set<String> round = marks.ringed();
         if (travel(now) >= 1) {
@@ -366,23 +330,17 @@ final class PathwayStep {
         return null;
     }
 
-    /**
-     * How far along the css curve {@code ease} a run is, {@code progress} of the way through it.
-     */
+    /// How far along the css curve `ease` a run is, `progress` of the way through it.
     static double ease(final double progress) {
         return bezier(EASE, progress);
     }
 
-    /**
-     * How far along the css curve {@code ease-out} a run is, {@code progress} of the way through it.
-     */
+    /// How far along the css curve `ease-out` a run is, `progress` of the way through it.
     static double easeOut(final double progress) {
         return bezier(EASE_OUT, progress);
     }
 
-    /**
-     * How far along the css curve {@code ease-in} a run is, {@code progress} of the way through it.
-     */
+    /// How far along the css curve `ease-in` a run is, `progress` of the way through it.
     static double easeIn(final double progress) {
         return bezier(EASE_IN, progress);
     }
@@ -463,9 +421,7 @@ final class PathwayStep {
         return false;
     }
 
-    /**
-     * The value {@code along} of the way from {@code from} to {@code to}.
-     */
+    /// The value `along` of the way from `from` to `to`.
     static double between(final double from, final double to, final double along) {
         return from + ((to - from) * along);
     }
@@ -523,10 +479,8 @@ final class PathwayStep {
                + (3 * point * point * (1 - second));
     }
 
-    /**
-     * A node at one moment: its box, how opaque it is, the colours of its dot and the ring round it,
-     * and how opaque the veil over it and the name beside it are.
-     */
+    /// A node at one moment: its box, how opaque it is, the colours of its dot and the ring round it,
+    /// and how opaque the veil over it and the name beside it are.
     record NodeNow(PlacedNode node,
                    Box box,
                    double opacity,
@@ -537,23 +491,17 @@ final class PathwayStep {
 
     }
 
-    /**
-     * A line at one moment: its two ends, how wide and how opaque it is.
-     */
+    /// A line at one moment: its two ends, how wide and how opaque it is.
     record LineNow(PlacedLine line, double x1, double y1, double x2, double y2, double width, double opacity) {
 
     }
 
-    /**
-     * A badge at one moment: the middle of it, what it says and how opaque it is.
-     */
+    /// A badge at one moment: the middle of it, what it says and how opaque it is.
     record BadgeNow(int x, int y, String text, double opacity) {
 
     }
 
-    /**
-     * The ring round a marked node at one moment: how far off the node's box it is, and how opaque.
-     */
+    /// The ring round a marked node at one moment: how far off the node's box it is, and how opaque.
     record Pulse(double offset, double alpha) {
 
     }

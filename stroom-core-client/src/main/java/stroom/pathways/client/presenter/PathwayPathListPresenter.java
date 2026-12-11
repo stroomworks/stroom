@@ -51,17 +51,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
-/**
- * The distinct paths traces have taken through one pathway, busiest first.
- *
- * <p>A path is the whole walk — every node the trace reached, in sequence, and which children each
- * one ran. The model shows what the pathway can do; this shows what it actually does, and how often.
- *
- * <p>Busiest first, and the trace count is the last column: what a reader follows across a row is
- * the path itself, and the count is what they land on. A path carrying one or two traces against
- * another's hundreds is usually a first-run lookup or a connection-pool event rather than something
- * the job does, which matters because locking down everything observed would bless them all for ever.
- */
+/// The distinct paths traces have taken through one pathway, busiest first.
+///
+/// A path is the whole walk — every node the trace reached, in sequence, and which children each
+/// one ran. The model shows what the pathway can do; this shows what it actually does, and how often.
+///
+/// Busiest first, and the trace count is the last column: what a reader follows across a row is
+/// the path itself, and the count is what they land on. A path carrying one or two traces against
+/// another's hundreds is usually a first-run lookup or a connection-pool event rather than something
+/// the job does, which matters because locking down everything observed would bless them all for ever.
 public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
 
     private static final int COUNT_COL = 90;
@@ -73,17 +71,6 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
     // over the node it is about.
     private static final String FILTER_ON_TITLE = "Show every path";
     private static final String FILTER_OFF_TITLE = "Right click a node on the drawing to filter";
-
-    /**
-     * Which paths the table is showing: all of them, only those that ran the node picked out on the
-     * drawing, or only those that did not. The last is how a reader asks what else a pathway does —
-     * the paths that avoid a node are the ones its presence hides.
-     */
-    public enum Filter {
-        OFF,
-        RUNNING_NODE,
-        AVOIDING_NODE
-    }
 
     private final DateTimeFormatter dateTimeFormatter;
     private final TraceNavigation traceNavigation;
@@ -157,13 +144,11 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         }));
     }
 
-    /**
-     * The node picked out on the drawing, which is what the filter works from.
-     *
-     * <p>Moving to another node takes the filter off rather than quietly aiming it somewhere else. A
-     * filter that re-aimed itself would change what the table was showing while the reader was reading
-     * it, and leave them no way of telling which node it had settled on.
-     */
+    /// The node picked out on the drawing, which is what the filter works from.
+    ///
+    /// Moving to another node takes the filter off rather than quietly aiming it somewhere else. A
+    /// filter that re-aimed itself would change what the table was showing while the reader was reading
+    /// it, and leave them no way of telling which node it had settled on.
     public void setSelectedNode(final PathNode node) {
         final String uuid = NullSafe.get(node, PathNode::getUuid);
         if (!Objects.equals(uuid, selectedNode)) {
@@ -174,52 +159,42 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         }
     }
 
-    /**
-     * The path being looked at. Held onto by the view around this one so it can pick the nodes out
-     * on the drawing.
-     */
+    /// The path being looked at. Held onto by the view around this one so it can pick the nodes out
+    /// on the drawing.
     public MultiSelectionModelImpl<PathUse> getSelectionModel() {
         return selectionModel;
     }
 
-    /**
-     * Which nodes the selected path ran, each named by its own path down from the root, so they can be
-     * picked out on the drawing. Empty where nothing is selected.
-     */
+    /// Which nodes the selected path ran, each named by its own path down from the root, so they can be
+    /// picked out on the drawing. Empty where nothing is selected.
     public List<List<List<String>>> getSelectedNodePaths() {
         return nodePathsIn(selectionModel.getSelected());
     }
 
-    /**
-     * Which run of work happening at the same time each moment of the selected path belongs to,
-     * numbered as the runs are reached throughout the path, and zero where the moment was not part of
-     * one. One entry per moment, so it reads alongside {@link #getSelectedNodePaths()}.
-     *
-     * <p>Runs are walked one after another rather than together, so a reader can follow one before the
-     * next begins. This is what says they were not a sequence.
-     */
+    /// Which run of work happening at the same time each moment of the selected path belongs to,
+    /// numbered as the runs are reached throughout the path, and zero where the moment was not part of
+    /// one. One entry per moment, so it reads alongside [#getSelectedNodePaths()].
+    ///
+    /// Runs are walked one after another rather than together, so a reader can follow one before the
+    /// next begins. This is what says they were not a sequence.
     public List<Integer> getSelectedRuns() {
         return shapes.runs(selectionModel.getSelected());
     }
 
-    /**
-     * When the line lit at each moment of the walk should go out, by moment. A moment inside a block
-     * of work that happened at the same time holds until the whole block is done, so the block fills
-     * in strand by strand and then clears in one, which is what says where it began and ended. Any
-     * other moment says -1, meaning go out as soon as the next one lights.
-     */
+    /// When the line lit at each moment of the walk should go out, by moment. A moment inside a block
+    /// of work that happened at the same time holds until the whole block is done, so the block fills
+    /// in strand by strand and then clears in one, which is what says where it began and ended. Any
+    /// other moment says -1, meaning go out as soon as the next one lights.
     public List<Integer> getSelectedHolds() {
         return shapes.holds(selectionModel.getSelected());
     }
 
-    /**
-     * Where each run of work that happened at the same time begins, as the node the walk arrives at
-     * first in that run, against which run it is and the moment it starts. By node uuid, because the
-     * line into a node is how the drawing finds the place to say it.
-     *
-     * <p>A node can open more than one run — two runs that began by doing the same thing — so a uuid
-     * can carry several, each at its own moment.
-     */
+    /// Where each run of work that happened at the same time begins, as the node the walk arrives at
+    /// first in that run, against which run it is and the moment it starts. By node uuid, because the
+    /// line into a node is how the drawing finds the place to say it.
+    ///
+    /// A node can open more than one run — two runs that began by doing the same thing — so a uuid
+    /// can carry several, each at its own moment.
     public Map<String, List<int[]>> getSelectedRunStarts() {
         return shapes.runStarts(selectionModel.getSelected());
     }
@@ -253,10 +228,8 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         return false;
     }
 
-    /**
-     * Shows the paths of one pathway. Given rather than fetched, for the reason the data provider
-     * gives above.
-     */
+    /// Shows the paths of one pathway. Given rather than fetched, for the reason the data provider
+    /// gives above.
     public void setData(final Pathway pathway) {
         // The same pathway again is a refresh or a new range, and its nodes keep their uuids. The node
         // the table is narrowed to is kept, and the narrowing with it, where the model still has that
@@ -310,19 +283,15 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         return false;
     }
 
-    /**
-     * The trace stores this pathway has learnt from, by position. A row names its store by position
-     * in this list rather than carrying a uuid of its own, and a row learnt from a store that has
-     * since been pointed elsewhere still names the one it came from.
-     */
+    /// The trace stores this pathway has learnt from, by position. A row names its store by position
+    /// in this list rather than carrying a uuid of its own, and a row learnt from a store that has
+    /// since been pointed elsewhere still names the one it came from.
     public void setSources(final List<String> sources) {
         this.sources = NullSafe.list(sources);
     }
 
-    /**
-     * Narrows the table, or stops narrowing it. Asked for from the drawing as well as from the button
-     * beside the table, so the button is brought into line with whatever was asked.
-     */
+    /// Narrows the table, or stops narrowing it. Asked for from the drawing as well as from the button
+    /// beside the table, so the button is brought into line with whatever was asked.
     public void setFilter(final Filter filter) {
         this.filter = filter;
         final boolean on = filter != Filter.OFF && selectedNode != null;
@@ -501,5 +470,14 @@ public class PathwayPathListPresenter extends MyPresenterWidget<PagerView> {
         // is clicked is the column.
         orders.put(column, order);
         return column;
+    }
+
+    /// Which paths the table is showing: all of them, only those that ran the node picked out on the
+    /// drawing, or only those that did not. The last is how a reader asks what else a pathway does —
+    /// the paths that avoid a node are the ones its presence hides.
+    public enum Filter {
+        OFF,
+        RUNNING_NODE,
+        AVOIDING_NODE
     }
 }

@@ -28,13 +28,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/**
- * The pathways open as tabs, one tab per pathway.
- *
- * <p>Held here rather than by whatever opened them, because a tab outlives the screen it was opened
- * from: closing the pathways document leaves its pathways open, and reopening it must not put a
- * second tab beside each of them.
- */
+/// The pathways open as tabs, one tab per pathway.
+///
+/// Held here rather than by whatever opened them, because a tab outlives the screen it was opened
+/// from: closing the pathways document leaves its pathways open, and reopening it must not put a
+/// second tab beside each of them.
 public class PathwayTabManager {
 
     private final ContentManager contentManager;
@@ -48,16 +46,14 @@ public class PathwayTabManager {
         this.presenterProvider = presenterProvider;
     }
 
-    /**
-     * Opens one pathway, or brings its tab to the front where it is open already. A pathway open a
-     * second time is not read again, so whatever the reader had set up on its tab is kept.
-     *
-     * @param first     where a new tab takes its first model from, or null for it to fetch its own.
-     *                  Unused where the tab is open already.
-     * @param opened    run once the tab is open and in front, or null.
-     * @param onChanged told whenever a change to this pathway's model sent from its tab lands, so a
-     *                  list showing it can be brought up to date. Kept only until the tab is closed.
-     */
+    /// Opens one pathway, or brings its tab to the front where it is open already. A pathway open a
+    /// second time is not read again, so whatever the reader had set up on its tab is kept.
+    ///
+    /// @param first     where a new tab takes its first model from, or null for it to fetch its own.
+    ///                  Unused where the tab is open already.
+    /// @param opened    run once the tab is open and in front, or null.
+    /// @param onChanged told whenever a change to this pathway's model sent from its tab lands, so a
+    ///                  list showing it can be brought up to date. Kept only until the tab is closed.
     public void open(final PathwaysDoc pathwaysDoc,
                      final String name,
                      final boolean readOnly,

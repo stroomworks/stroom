@@ -22,9 +22,7 @@ import com.google.gwt.user.client.ui.Composite;
 import com.google.gwt.user.client.ui.FlowPanel;
 import com.google.gwt.user.client.ui.TextBox;
 
-/**
- * A duration typed as a number and a unit, down to nanoseconds.
- */
+/// A duration typed as a number and a unit, down to nanoseconds.
 public class DurationBox extends Composite {
 
     private static final String DEFAULT_UNIT = "ms";
@@ -46,19 +44,15 @@ public class DurationBox extends Composite {
         initWidget(panel);
     }
 
-    /**
-     * @return the duration in nanoseconds, or null where nothing, or no number of zero or more, has
-     * been typed.
-     */
+    /// @return the duration in nanoseconds, or null where nothing, or no number of zero or more, has
+    /// been typed.
     public Long getNanos() {
         return DurationText.parse(number.getText(), unit.getValue());
     }
 
-    /**
-     * Shows the duration in the largest unit it is at least one of, as an exact decimal so that
-     * reading it back gives the same nanoseconds, or empty in milliseconds where it is null. Zero
-     * keeps the unit already shown.
-     */
+    /// Shows the duration in the largest unit it is at least one of, as an exact decimal so that
+    /// reading it back gives the same nanoseconds, or empty in milliseconds where it is null. Zero
+    /// keeps the unit already shown.
     public void setNanos(final Long nanos) {
         if (nanos == null) {
             number.setText("");
