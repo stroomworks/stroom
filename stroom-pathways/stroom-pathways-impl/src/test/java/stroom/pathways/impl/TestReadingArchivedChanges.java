@@ -442,6 +442,24 @@ class TestReadingArchivedChanges {
     }
 
     @Test
+    void aSeparateTraceOfTheSameShapeForADayAlreadyInTheBucketIsAdded() throws IOException {
+        apply(trace("a", 10));
+        final DayRecord first = onlyDayRecordOnShard();
+        narrow(bucketArchiver.forShard(doc, shard()));
+        apply(trace("c", 10));
+        final DayRecord second = onlyDayRecordOnShard();
+        assertThat(counts(second))
+                .as("the two traces give the same account of the day")
+                .isEqualTo(counts(first));
+
+        narrow(bucketArchiver.forShard(doc, shard()));
+
+        assertThat(counts(onlyDayRecordIn(todaysWeek())))
+                .as("a separate trace of the same shape is still added")
+                .isEqualTo(counts(DayRecord.merge(first, second)));
+    }
+
+    @Test
     void anOldTraceFoldedIntoAHandedOverDayIsAdded() throws IOException {
         apply(trace("a", 10));
         final DayRecord handedOver = onlyDayRecordOnShard();
