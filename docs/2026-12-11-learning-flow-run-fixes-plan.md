@@ -137,3 +137,40 @@ decide.
    runs and the job's next pass takes what arrives after.
 2. **The default spend ceiling is 30 million tokens an hour** (was 10 million). A full scenario run spends about
    14 million in its first half hour; the ceiling is a backstop against a loop, not a budget.
+
+## To look at later
+
+**The model review's findings are hard to read** (seen in run LF12-11-A, *APACHE_ACCESS Standard*, attempt 3271,
+on 11 December). That session had two reviews: the first objected three times, Standard's one revision answered
+two, and the second review kept one blocking objection. The approver sees only the second review, as two
+bullets: the objection, then the review's summary ("Fixed: … Still open: …"). They read as if they disagree, or
+come from different runs, because:
+
+1. **Nothing labels them**: neither says *Still blocking* or *Summary*, and the objection comes first.
+2. **The position is in the system's notation**: "Record 5, event 1 (also records 11, 20, 22, 23) (lost),
+   blocking:", with an internal category name.
+3. **They refer to a review the approver cannot see**: "Earlier outcome objection is answered in substance", with
+   nothing saying there were two reviews or what the first objected to.
+4. **The model's own wording is terse**: "Connection-only events keep only a Success flag".
+
+A possible shape, not yet agreed:
+
+> **The model's review (second of two)** — advice, did not pass
+> **Still blocking:** records 5, 11, 20, 22 and 23 (lost detail): connection-only events keep only a success
+> flag; the status codes, the OPTIONS request line, the CONNECT target and the bytes are dropped.
+> **Summary:** Fixed since the first review: … Still open: …
+
+The fix would touch how `ReviewReply.Objection.line()` and the stored findings word a review, and the review
+prompt (asking the model to write plainly and not refer to a review the reader cannot see).
+
+**The Learning Status tab's text cannot be selected** (noticed 11 December, during run LF12-11-A). Stroom switches
+text selection off for the whole application (`user-select: none` on `html` and `body` in
+`stroom-app/src/main/resources/ui/css/base.css`), and pages whose text is meant to be copied switch it back on in
+their own stylesheets (the code editor, Markdown content, annotation history, the welcome tab). None of the Learning
+Status tab's stylesheets do (`quality-tab.css`, `review-tab.css`, `learned-translation.css`,
+`stage-decision-pane.css`, `supervisor-prompt.css` and the rest), so its decision, reasons, check findings, the
+review's objections and the transcript cannot be selected or copied.
+
+To do: add `user-select: text` (with the `-webkit-` and `-moz-` forms, as `code-editor.css` has) to the classes that
+hold readable content, leaving headings, buttons and row controls as they are; then `gwtCompile`, and check in the
+workbench stories that clicking and selecting rows still work.
