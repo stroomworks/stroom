@@ -29,7 +29,10 @@
         Every Event says when (EventTime), where and by whom (EventSource) and what happened (EventDetail).
         EventDetail holds the record's TypeId and then exactly one branch saying what happened, with the
         branch's own elements below it. Write no placeholder such as Unknown for a value the record does not
-        hold: leave the path out. EventSource should name the User where the record has one.
+        hold: leave the path out. EventSource should name the User where the record has one. Where a
+        record says the action failed (a result, status or outcome of failed, denied, no or an error, an
+        HTTP status of 400 or more, a message such as "Failed password"), write false to the branch's
+        Outcome/Success: a failure written only in a Description, or no Success, says it succeeded.
     </lft:guidance>
 
     <lft:path name="EventSource/System/Name">The system the records come from.</lft:path>

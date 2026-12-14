@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 28;
+    public static final int VERSION = 29;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -256,7 +256,9 @@ public final class Templates {
                 who did it, what they did, to what, from where, when, or with what outcome. It is blocking too \
                 where one thing that happened is written as several events, where an event is written for \
                 something that did not happen, and where a record states a failure and its event does not \
-                say Success is false. A name, a style, or a value with no place of its own that is kept in a \
+                say Success is false: a failure written only in a Description, or no Outcome at all, reads as a \
+                success. Success is an element, <Success>false</Success>, never an attribute. A name, a \
+                style, or a value with no place of its own that is kept in a \
                 Data element is not blocking.
                 - Its text says what is wrong in plain words, in at most 300 characters, for a person who \
                 reads it on its own: what the event writes, and what the record holds that it should have \
@@ -396,7 +398,11 @@ public final class Templates {
             this list and no other: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, \
             Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. \
             Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold \
-            their own typed elements — a Description is a child of the branch's element, never the branch.""");
+            their own typed elements — a Description is a child of the branch's element, never the branch. \
+            Where a record says the action failed (a result, status or outcome of failed, denied, no or an \
+            error, an HTTP status of 400 or more, a message such as "Failed password"), its event's Outcome \
+            must hold <Success>false</Success>: Success is an element, not an attribute, and an event with no \
+            Success, or with the failure only in a Description, says the action succeeded.""");
         // A mapping is told where values go, not how the schema is built: Stroom writes the root, its
         // attributes and the order of the elements, so the stylesheet's rules on those are not repeated here
         BUILT_IN.put(Template.MAPPING_TARGET, """

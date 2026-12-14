@@ -31,7 +31,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Tests the gaps scorer: it scores only the share of records written as marked Unknowns, and says, without
-/// scoring, which fields reach no event, which failures no event carries, and which required elements are empty.
+/// scoring, which fields reach no event, which result fields no event decides, and which required elements are
+/// empty.
 class TestGapsScorer {
 
     private static final String RECORDS = """
@@ -91,24 +92,38 @@ class TestGapsScorer {
     }
 
     @Test
-    void aFailureNoEventCarriesIsSaid() {
+    void aResultFieldNoEventDecidesIsSaid() {
         final Score score = score(
-                records(record("user", "alice", "res", "success"), record("user", "bob", "res", "failed")),
-                events(event("alice", "success", true, "web01"), event("bob", "failed", true, "web01")))
+                records(record("user", "alice", "res", "success"), record("user", "bob", "res", "failure")),
+                events(undecided("alice"), undecided("bob")))
                 .orElseThrow();
 
-        assertThat(messages(score)).containsExactly("The field res says 1 record failed, but no event says "
-                                                    + "Success is false.");
+        assertThat(messages(score)).contains("The field res holds 2 different values (failure, success), but no "
+                                             + "event says whether its action succeeded. Where res says the "
+                                             + "action failed, write <Success>false</Success> in the event's "
+                                             + "Outcome.");
     }
 
     @Test
-    void aFailureAnEventCarriesIsNotSaid() {
+    void aResultFieldIsNotSoughtWhereTheEventsSayWhetherTheySucceeded() {
         final Score score = score(
-                records(record("user", "alice", "res", "success"), record("user", "bob", "res", "failed")),
-                events(event("alice", "success", true, "web01"), event("bob", "failed", false, "web01")))
+                records(record("user", "alice", "outcome", "granted"), record("user", "bob", "outcome", "denied")),
+                events(event("alice", null, true, "web01"), event("bob", null, false, "web01")))
                 .orElseThrow();
 
         assertThat(score.diagnostics()).isEmpty();
+    }
+
+    @Test
+    void aResultFieldIsSoughtWhereNoEventSaysWhetherItSucceeded() {
+        final Score score = score(
+                records(record("user", "alice", "outcome", "granted"), record("user", "bob", "outcome", "granted")),
+                events(undecided("alice"), undecided("bob")))
+                .orElseThrow();
+
+        assertThat(messages(score)).containsExactly("The field outcome appears in no event (2 of 2 records hold "
+                                                    + "it). Where it has no element of its own, keep it in a "
+                                                    + "Data element.");
     }
 
     @Test
@@ -200,6 +215,12 @@ class TestGapsScorer {
                        ? ""
                        : "<Description>" + result + "</Description>")
                + "</Outcome></Authenticate></EventDetail></Event>\n";
+    }
+
+    private static String undecided(final String user) {
+        return "<Event><EventSource><System><Name>web01</Name></System><User><Id>" + user
+               + "</Id></User></EventSource><EventDetail><Authenticate><Action>Logon</Action></Authenticate>"
+               + "</EventDetail></Event>\n";
     }
 
     private static String unknown(final String user, final String kind) {

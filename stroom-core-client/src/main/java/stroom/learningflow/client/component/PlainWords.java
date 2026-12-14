@@ -118,6 +118,8 @@ public final class PlainWords {
                 return "Unseen values became confident events";
             case UNSEEN_SHORT:
                 return "Unseen values not handled as declared";
+            case OUTCOMES_SHORT:
+                return "Failures written as successes";
             case GAPS_SHORT:
                 return "Records written as Unknowns";
             case PRESERVATION_SHORT:
@@ -162,6 +164,8 @@ public final class PlainWords {
                 return "Unseen values don't become confident events";
             case UNSEEN:
                 return "Unseen values are handled as the mapping declares";
+            case OUTCOMES:
+                return "Failures are written as failures";
             case GAPS:
                 return "Nothing left out or left empty";
             case WHOLENESS:
@@ -227,6 +231,8 @@ public final class PlainWords {
                 return "Handling values the sample did not hold";
             case UNSEEN:
                 return "Doing what the mapping declares for unseen values";
+            case OUTCOMES:
+                return "Writing failures as failures";
             case GAPS:
                 return "Leaving nothing out or empty";
             default:

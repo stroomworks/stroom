@@ -308,6 +308,19 @@ Most valuable first. Each names the evidence in the reviews.
 
 ### 6.1 Make a stated failure a failure (gate)
 
+> **Built 14 December 2026, not yet run on the development instance.** A new check, `OUTCOMES`, *Failures are
+> written as failures* (`OutcomesScorer`), is a gate in every preset at 1.0. It reads which records state a failure
+> from the records (`StatedFailures`): a result field (`res`, `result`, `outcome`, `success`, ...) holding a failure
+> word, `no` or `false`, with quotes stripped; a status field of 400 to 599; or any field beginning `Failed`,
+> `Denied`, ... or saying `authentication failure`, `Failed password`, `Audit Failure` and the like. Each such
+> record is run again on its own and its events must say `Success` false, so one failure elsewhere no longer
+> satisfies it. Gaps' outcome rule is gone; in its place Gaps says where a result field holds several values and
+> no event says `Success` at all, and no longer reports a result field as lost where the events carry `Success`.
+> The transform prompt (XSLT and mapping guidance) and the review prompt say that a description is not an outcome
+> and that `Success` is an element. Built-ins version 29. **Not done:** the inference of a failure from a field
+> whose values merely vary is advice in Gaps, not part of the gate, because it would refuse correct translations
+> of fields that are not outcomes.
+
 The commonest serious fault, in at least 16 of the 98 drafts.
 
 - **Prompts.** Say in the transform prompt and the review prompt that a description is not an outcome. `Success`

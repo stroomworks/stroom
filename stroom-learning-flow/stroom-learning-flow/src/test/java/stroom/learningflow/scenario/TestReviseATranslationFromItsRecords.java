@@ -51,12 +51,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TestReviseATranslationFromItsRecords {
 
     private static final String FEED = "DOOR-ACCESS";
-    private static final String XSLT = Scenarios.resource("csv-logon.xsl");
+    /// The draft's stylesheet: it writes a failed logon's failure, but as a logoff.
+    private static final String XSLT = Scenarios.resource("csv-logon.xsl").replace("</Authenticate>", """
+                    <xsl:if test="data[@name='what']/@value = 'failed'">
+                      <Outcome><Success>false</Success></Outcome>
+                    </xsl:if>
+                  </Authenticate>""");
     private static final Golden CSV = Scenarios.corpus("001_csv_with_header");
     private static final String FAILED = "2020-06-17T08:15:00.000Z,amy,office,failed";
     /// The record the person marks: the failed logon, which is the stream's seventh record.
     private static final int FAILED_RECORD = 7;
-    /// The stylesheet as the person wants it: a failed logon is a logon, not a logoff.
+    /// The stylesheet as the person wants it: a failed logon is a logon that failed, not a logoff.
     private static final String FIXED = XSLT.replace("""
                           <xsl:otherwise>Logoff</xsl:otherwise>""", """
                           <xsl:when test="data[@name='what']/@value = 'failed'">Logon</xsl:when>

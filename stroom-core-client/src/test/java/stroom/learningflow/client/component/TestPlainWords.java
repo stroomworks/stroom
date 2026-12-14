@@ -82,6 +82,8 @@ class TestPlainWords {
         expected.put(Check.LITERALS, "No data written into the translation");
         expected.put(Check.MARKERS, "Unseen values don't become confident events");
         expected.put(Check.UNSEEN, "Unseen values are handled as the mapping declares");
+        expected.put(Check.OUTCOMES, "Failures are written as failures");
+        expected.put(Check.GAPS, "Nothing left out or left empty");
         expected.put(Check.PERMITTED, "Uses only what it may");
         expected.put(Check.PRESERVATION, "Keeps what the targets need");
         expected.put(Check.FIDELITY, "Matches the agreed targets");

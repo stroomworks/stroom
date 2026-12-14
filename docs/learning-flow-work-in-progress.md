@@ -12,7 +12,24 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 11 December 2026.** Items 5.2 to 5.6, 5.8 and 5.9 of LF12-10-B's report are built, not yet
+> **Latest, 14 December 2026.** Section 6.1 of `2026-12-11-learning-report.md` is built, not committed or run on
+> the development instance: the `OUTCOMES` check, a gate in every preset, refuses a translation that writes a
+> record's stated failure as a success, judging each record on its own events. The report's 6.1 says what it
+> recognises as a failure and what moved out of Gaps. Built-ins version 29. Three scenario fixtures wrote failures
+> as successes: 65 and 68 now switch the check off (they are about record boundaries), and the revision scenario's
+> stylesheets write `Success` false. The client tests that had not been told about Gaps are updated too.
+>
+> **Run LF12-14-A (14 December, 09:23 to 09:34 UTC, built-ins 29, one run).** Thirteen samples × three presets,
+> set up as LF12-11: 30 drafted (12 / 9 / 9), 8 parked, 1 abandoned, 10.1M tokens. **No drafted record that says it
+> failed is written as a success: 0 of 209, in 0 of 15 drafts**, against 25 of 216 (4 drafts), 99 of 223 (7) and
+> 99 of 200 (6) in LF12-11-A, B and C. The count reads each draft's sample records beside their events, with a
+> failure rule on the raw line broader than the gate's, marked Unknowns left out. APACHE_ACCESS Lenient, wrong in
+> all three LF12-11 runs, is right. **The prompt did it, not the gate:** no turn fell short of `OUTCOMES`, and
+> every draft it judged passed it, so it neither refused nor wrongly refused anything. Gap seen: auditd's
+> `res=failed` sits inside the `msg` text, so the gate does not judge AUDITD (its drafts were right anyway); this
+> is 6.6's "read inside `key=value` strings".
+
+> **11 December 2026.** Items 5.2 to 5.6, 5.8 and 5.9 of LF12-10-B's report are built, not yet
 > committed or run on the development instance: see
 > [2026-12-11-learning-flow-run-fixes-plan.md](2026-12-11-learning-flow-run-fixes-plan.md), which records each
 > part, the decisions and what the plan review changed. A session keeps its best candidate across rounds and

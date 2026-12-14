@@ -38,9 +38,14 @@ public enum Check implements HasDisplayValue {
     LITERALS("literals", "No data written into the translation", true, 1.0, true),
     MARKERS("markers", "Unseen values don't become confident events", true, 1.0, false),
     UNSEEN("unseen", "Unseen values are handled as the mapping declares", true, 1.0, false),
+    /// Each record that says its action failed becomes an event that says `Success` is false. It scores the
+    /// share of such records whose events do, and judges each record on its own events where the candidate
+    /// can be run again.
+    OUTCOMES("outcomes", "Failures are written as failures", true, 1.0, false),
     /// What a translation leaves out or leaves empty, which no other check measures: the fields the parser
-    /// read whose values reach no event, records that state an outcome no event carries, required elements
-    /// written empty, and the share of records written as marked Unknowns, which is what it scores.
+    /// read whose values reach no event, a field that seems to state a result where no event says whether it
+    /// succeeded, required elements written empty, and the share of records written as marked Unknowns, which
+    /// is what it scores.
     GAPS("gaps", "Nothing left out or left empty", true, 1.0, false),
     PERMITTED("permitted", "Uses only what it may", true, null, false),
     PRESERVATION("preservation", "Preservation", false, null, false),

@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /// The gaps scorer: what a translation leaves out or leaves empty, which no other check measures. Each of
 /// these is something a model's review missed in runs LF12-10-A and LF12-10-B, and each is cheap to compute
@@ -49,8 +50,10 @@ import java.util.regex.Pattern;
 ///   e.g. "PROTO appears in no event (26 of 26 records)". A value appears where it is the text of an element
 ///   or an attribute of the output, or, for a value of several words, where most of its longer words do.
 ///   Values too short to tell apart, and times, which a translation always rewrites, are not looked for.
-/// - **Outcomes no event carries.** Where a field that states a result (such as `res`, `result`, `status` or
-///   `outcome`) says a record failed, some event must say `Success` is false.
+/// - **Results no event decides.** A field that seems to state a result (such as `res`, `result` or
+///   `outcome`) and holds different values, where no event says whether its action succeeded. The outcomes
+///   check ([OutcomesScorer]) is the gate for the failures it recognises; this says where a feed may write
+///   its failures in words that check does not know.
 /// - **Required elements written empty.** An event-logging `System/Name`, `System/Environment` or `Device`
 ///   with nothing in it.
 /// - **Records written as marked Unknowns**, and their kinds.
@@ -70,12 +73,10 @@ public final class GapsScorer implements Scorer {
     /// The most records whose fields are looked for in the output: enough to show which fields never reach
     /// an event, few enough that a long stream costs little.
     private static final int MOST_RECORDS = 200;
-    /// The name of a field that states a result.
-    private static final Pattern RESULT_FIELD = Pattern.compile(
-            "(?i)^(res|result|status|outcome|success|succeeded|disposition|action_?result|auth_?result)$");
-    /// A value that says a record failed.
-    private static final Pattern FAILURE = Pattern.compile(
-            "(?i)^(fail|failed|failure|denied|deny|rejected|reject|refused|error|invalid|unsuccessful|false)$");
+    /// The most values of a result field that a finding names.
+    private static final int MOST_VALUES = 4;
+    /// Where an event says whether its action succeeded.
+    private static final String DECIDED = "descendant::*[local-name() = 'Outcome']/*[local-name() = 'Success']";
     /// A value that is a time, which a translation rewrites rather than copies.
     private static final Pattern TIME = Pattern.compile(
             "(?i).*\\d{1,2}:\\d{2}.*|\\d{10}(\\.\\d+)?|\\d{13}|\\d{4}-\\d{2}-\\d{2}.*");
@@ -119,9 +120,14 @@ public final class GapsScorer implements Scorer {
                 .limit(MOST_RECORDS)
                 .map(record -> named(Leaves.fields(record.toString())))
                 .toList();
-        notKept(fields, new Written(written(output.get().root())), said);
-        if (TargetSchema.isEventLoggingOrNone(target)) {
-            outcomes(fields, output.get(), events, said);
+        final boolean eventLogging = TargetSchema.isEventLoggingOrNone(target);
+        final boolean decided = eventLogging
+                                && events.stream().anyMatch(event -> output.get().holds(event, DECIDED));
+        notKept(fields, new Written(written(output.get().root())), decided, said);
+        if (eventLogging) {
+            if (!decided) {
+                undecided(fields, said);
+            }
             empty(output.get(), events, said);
         }
         return Optional.of(new Score(type(), Math.max(0.0, 1.0 - placeholders), said));
@@ -156,14 +162,16 @@ public final class GapsScorer implements Scorer {
     }
 
     /// Says which fields the parser read have values that reach no event, the field reaching none in the
-    /// most records first.
+    /// most records first. A field that states a result is not looked for where the events say whether
+    /// their actions succeeded: its value has become `Success`, not been copied.
     private static void notKept(final List<Map<String, String>> records,
                                 final Written written,
+                                final boolean decided,
                                 final List<StoredError> said) {
         final Map<String, int[]> byField = new LinkedHashMap<>();
         for (final Map<String, String> record : records) {
             record.forEach((field, value) -> {
-                if (sought(value)) {
+                if (sought(value) && !(decided && StatedFailures.isResult(field))) {
                     final int[] counts = byField.computeIfAbsent(field, ignored -> new int[2]);
                     counts[0]++;
                     if (written.keeps(value)) {
@@ -188,32 +196,32 @@ public final class GapsScorer implements Scorer {
         }
     }
 
-    /// Says where a field that states a result says records failed, but no event says `Success` is false.
-    private static void outcomes(final List<Map<String, String>> records,
-                                 final OutputRecords output,
-                                 final List<XdmNode> events,
-                                 final List<StoredError> said) {
-        final Map<String, Integer> failures = new LinkedHashMap<>();
+    /// Says which fields that seem to state a result hold different values, where no event says whether its
+    /// action succeeded.
+    private static void undecided(final List<Map<String, String>> records, final List<StoredError> said) {
+        final Map<String, Set<String>> byField = new LinkedHashMap<>();
         for (final Map<String, String> record : records) {
             record.forEach((field, value) -> {
-                if (RESULT_FIELD.matcher(field).matches() && value != null
-                    && FAILURE.matcher(value.strip()).matches()) {
-                    failures.merge(field, 1, Integer::sum);
+                if (StatedFailures.isResult(field) && value != null) {
+                    final String unquoted = StatedFailures.unquoted(value);
+                    if (!unquoted.isEmpty()) {
+                        byField.computeIfAbsent(field, ignored -> new TreeSet<>()).add(unquoted);
+                    }
                 }
             });
         }
-        if (failures.isEmpty()) {
-            return;
-        }
-        final boolean saysFailed = events.stream().anyMatch(event -> output.holds(event,
-                "descendant::*[local-name() = 'Outcome']/*[local-name() = 'Success'][normalize-space(lower-case(.)) "
-                + "= 'false']"));
-        if (!saysFailed) {
-            failures.forEach((field, count) -> said.add(new StoredError(Severity.WARNING, null, GAPS,
-                    "The field " + field + " says " + count + (count == 1
-                            ? " record"
-                            : " records") + " failed, but no event says Success is false.")));
-        }
+        byField.forEach((field, values) -> {
+            if (values.size() >= 2) {
+                final String named = values.stream().limit(MOST_VALUES).collect(Collectors.joining(", "))
+                                     + (values.size() > MOST_VALUES
+                        ? ", …"
+                        : "");
+                said.add(new StoredError(Severity.WARNING, null, GAPS, "The field " + field + " holds "
+                        + values.size() + " different values (" + named + "), but no event says whether its "
+                        + "action succeeded. Where " + field + " says the action failed, write "
+                        + "<Success>false</Success> in the event's Outcome."));
+            }
+        });
     }
 
     /// Says which required elements are written empty, and in how many events.

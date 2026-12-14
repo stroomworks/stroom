@@ -127,6 +127,8 @@ public final class FlowWords {
                 return "a value the sample did not hold still becomes a confident event";
             case UNSEEN_SHORT:
                 return "a value the sample did not hold is not handled as the mapping declares";
+            case OUTCOMES_SHORT:
+                return "a record that says it failed becomes an event that says it succeeded";
             case GAPS_SHORT:
                 return "records are written as marked Unknowns";
             case PRESERVATION_SHORT:
