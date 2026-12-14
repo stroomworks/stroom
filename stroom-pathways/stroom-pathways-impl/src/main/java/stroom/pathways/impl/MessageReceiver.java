@@ -24,4 +24,3 @@ public interface MessageReceiver {
 
     void log(Severity severity, Supplier<String> message);
 }
-// gate test
