@@ -346,6 +346,18 @@ Sixteen of the nineteen sessions that did not draft.
 - **Make the chain question structural.** Allow at most one parser, and only first; say what to use for JSON lines.
   Send a run-only failure back to the chain question rather than on to the exhaustion step. Report truthfully
   which step failed (`StopReports.doing`). Six parks.
+> **Built 14 December 2026, the first two items, not yet run on the development instance.** (1) Where the
+> chain reads XML or JSON and the flow has no split step for that kind of input, the split question is asked
+> straight after the chain (`Conversation.splitAfter`); a stop there is reported as the split's. (2) The chain
+> question refuses a chain with a parser anywhere but first (`ChainReply.misplacedParser`), and its prompt says
+> JSON, one document or one object per line, is read by JSONParser alone. An element the model does not configure
+> that fails on its input, or a JSON parser that cannot read the sample, sends the run back to the chain question
+> once, told why, rather than on to the exhaustion step; a chain already tried is refused, and a second that fails
+> stops with "Couldn't run the chain …: JSONParser failed on its input." (`StopReports.unrunnable`). A step's own
+> rule for `run-failed` is still followed; its rule for when it is spent is not, for this. Built-ins version 30.
+> The last two items (coverage of a header, yield of a skip, and the epoch) are not done. Run LF12-14-B drafted
+> all four sessions these items aimed at, each writing one event per record; see the work-in-progress note.
+
 - **Coverage should count a header read as field names as read, and yield should count a declared `Skipped` record
   as accounted for.** Three parks.
 - **Exempt the epoch origin from the literals check**, or judge literals from the output rather than the

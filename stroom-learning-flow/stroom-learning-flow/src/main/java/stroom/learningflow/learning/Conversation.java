@@ -106,6 +106,9 @@ public final class Conversation {
     /// How many candidates in a row may fall short alike (the same check, the same score) before a step stops
     /// asking: in run LF12-10-A ten attempts in a row scored exactly 83% on yield, and twelve 0 on times.
     static final int MOST_ALIKE = 3;
+    /// The split question asked where the flow has none for the stream's kind of input: XML or JSON read with
+    /// no Data Splitter, where nothing else settles what one record is (runs LF12-11-A, B and C).
+    private static final FlowStep IMPLIED_SPLIT = FlowStep.of(QuestionKind.SPLIT);
 
     private final Advisor advisor;
     private final Map<String, StepRunner> runners;
@@ -476,7 +479,7 @@ public final class Conversation {
             return Visit.next();
         }
         return switch (step.getKind()) {
-            case CHAIN -> chain(step, allowed, walk);
+            case CHAIN -> splitAfter(chain(step, allowed, walk), walk);
             case SPLIT -> split(step, walk);
             case TARGET -> target(step, walk);
             case CONFIGURE -> configure(step, walk, false);
@@ -632,6 +635,34 @@ public final class Conversation {
                 : exiting.namedExit());
     }
 
+    // Decides where a step goes when an element the model does not configure fell short. Where it failed to
+    // run on its input and the step has no rule of its own for that, the chain is wrong for the stream, and
+    // asking for the next element again, or going on to the exhaustion step, cannot help: both run the same
+    // element on the same input. So the chain question is asked again, once, told why; a chain that fails
+    // again stops the run, reported as the chain that could not run. Where the chain was not asked, because
+    // only one element is allowed, it stops at once. Any other shortfall goes by the step's rules.
+    private Visit notRun(final FlowStep step, final Judged judged, final StepRunner runner, final Walk walk) {
+        final String reason = runner.elementType() + " failed on its input";
+        if (judged.outcome() != StepOutcome.RUN_FAILED || step.transitionOn(StepOutcome.RUN_FAILED) != null) {
+            return runOnly(step, judged, reason);
+        }
+        final List<String> chain = walk.chain;
+        final boolean asked = walk.policy.getAllowedElements().stream().filter(runners::containsKey).count() > 1;
+        if (!asked || !walk.unrunnable.isEmpty()) {
+            walk.unrunnable.add(chain);
+            return Visit.abandonWith(StopReports.unrunnable(chain, runner.elementType(), judged.feedback(),
+                    !asked), FlowExit.PARK, judged.feedback());
+        }
+        walk.unrunnable.add(chain);
+        final List<StoredError> feedback = new ArrayList<>();
+        feedback.add(new StoredError(Severity.ERROR, null, new ElementId(runner.elementId()), "The chain "
+                + String.join(" -> ", chain) + " cannot run on this stream: " + reason + ". Choose a chain "
+                + "whose first element reads the stream as it is written."));
+        feedback.addAll(judged.feedback());
+        return Visit.take(new Transition(StepOutcome.RUN_FAILED,
+                walk.policy.getFlow().getSteps().getFirst().effectiveId()), feedback);
+    }
+
     // Decides where a step goes once every unit of its work has passed: the next step, unless it says
     // `on passed`. A step of several units (a CONFIGURE over the whole chain, a TARGET over several kinds)
     // passes as a whole, not at its first unit.
@@ -656,8 +687,39 @@ public final class Conversation {
                + FlowWords.condition(rule.getOn()) + ", and the step's rule says to " + FlowWords.exit(step, rule);
     }
 
+    // Asks what one record is straight after the chain, where the chain reads XML or JSON and the flow has no
+    // split step for that kind of input. Without a boundary the checks take the document's root to hold the
+    // records, so yield counts one record however many there are, and a translation that writes the right
+    // number of events fails it on every answer. Text needs nothing here: writing the Data Splitter settles
+    // its records. A stop here is reported as the split's, not the chain's.
+    private Visit splitAfter(final Visit chosen, final Walk walk) {
+        if (chosen.kind() != Visit.Kind.NEXT || walk.kind == InputKind.TEXT || walk.split != null
+            || splitStepFor(walk)) {
+            return chosen;
+        }
+        final Visit split = split(IMPLIED_SPLIT, walk);
+        if (split.kind() != Visit.Kind.ABANDON || split.report() != null) {
+            return split;
+        }
+        final FlowExit exit = split.exit() == null
+                ? FlowExit.PARK
+                : split.exit();
+        return Visit.abandonWith(StopReports.ofStep(split.cause(), List.of(IMPLIED_SPLIT), 0, split.reason(),
+                split.feedback(), walk.transcript, exit, walk.sample), exit);
+    }
+
+    // Whether the flow has a split step that applies to the stream's kind of input.
+    private static boolean splitStepFor(final Walk walk) {
+        return walk.policy.getFlow().getSteps().stream()
+                .anyMatch(step -> step.getKind() == QuestionKind.SPLIT
+                                  && (step.getWhen() == StepGuard.ALWAYS
+                                      || step.getWhen().name().equals(walk.kind.name())));
+    }
+
     // Runs the chain step. With only one allowed element there is nothing to choose, so the question is not
-    // asked.
+    // asked. A chain holds at most one parser, and only first: a parser reads the stream and writes XML, so
+    // a second has XML to read, which it cannot (runs LF12-11-A, B and C chose DSParser -> JSONParser for JSON
+    // lines six times, and each failed when run). A chain that has already failed when run is refused too.
     private Visit chain(final FlowStep step, final List<String> allowed, final Walk walk) {
         if (allowed.size() == 1) {
             walk.chosen(allowed, runners);
@@ -669,6 +731,15 @@ public final class Conversation {
             final Optional<List<String>> chain = ChainReply.chain(reply, allowedSet);
             if (chain.isEmpty()) {
                 return Judged.refused("The reply was not a chain of allowed element types: " + allowed);
+            }
+            final Optional<String> misplaced = ChainReply.misplacedParser(chain.get(),
+                    type -> runners.get(type).parser());
+            if (misplaced.isPresent()) {
+                return Judged.refused(misplaced.get());
+            }
+            if (walk.unrunnable.contains(chain.get())) {
+                return Judged.refused("The chain " + String.join(" -> ", chain.get()) + " has already been tried "
+                                      + "and cannot run on this stream. Choose another");
             }
             walk.chosen(chain.get(), runners);
             return Judged.passed();
@@ -824,8 +895,8 @@ public final class Conversation {
                 return Visit.abandonWith(StopReports.oneDocumentTooLarge("JSON", Input.PREFIX_BYTES),
                         FlowExit.PARK);
             }
-            return runOnly(step, Judged.failed(parsed, false),
-                    first.elementType() + " cannot read the sample as JSON");
+            // The parser cannot read the stream, so the chain is wrong for it, as when an element fails later
+            return notRun(step, Judged.failed(parsed, false), first, walk);
         }
         return candidates(step, walk, (candidate, feedback) -> {
             final String reply = ask(walk, step, candidate,
@@ -999,7 +1070,7 @@ public final class Conversation {
                 walk.learn(index, judged.learned());
                 visit = judged.outcome() == StepOutcome.PASSED
                         ? Visit.next()
-                        : runOnly(step, judged, runner.elementType() + " failed on its input");
+                        : notRun(step, judged, runner, walk);
             } else if (configured.isEmpty()) {
                 // Nothing is asked for a run-only element, so it is run once and judged; feedback a
                 // transition carried here is left for the next question asked.
@@ -1013,7 +1084,7 @@ public final class Conversation {
                 walk.learn(index, judged.learned());
                 visit = judged.outcome() == StepOutcome.PASSED
                         ? Visit.next()
-                        : runOnly(step, judged, runner.elementType() + " failed on its input");
+                        : notRun(step, judged, runner, walk);
             } else {
                 // A parser must cut the split's records; a transform over XML input is told the record element
                 final boolean carriesSplit = runner.parser()
@@ -1533,7 +1604,12 @@ public final class Conversation {
         // An abandonment whose report the step wrote itself: a stop about the stream rather than about the
         // step's answers, which has its own wording and suggestions.
         static Visit abandonWith(final StopReport report, final FlowExit exit) {
-            return new Visit(Kind.ABANDON, null, report.getError(), List.of(), exit, StopCause.STEP_FAILED,
+            return abandonWith(report, exit, List.of());
+        }
+
+        // The same, keeping what the failure reported, so that it travels with the stop.
+        static Visit abandonWith(final StopReport report, final FlowExit exit, final List<StoredError> feedback) {
+            return new Visit(Kind.ABANDON, null, report.getError(), feedback, exit, StopCause.STEP_FAILED,
                     report);
         }
 
@@ -1552,6 +1628,8 @@ public final class Conversation {
         private final List<StoredError> opening;
         private final List<Exchange> transcript = new ArrayList<>();
         private final Set<String> taken = new HashSet<>();
+        /// The chains that failed when run on this stream, which the chain question refuses if chosen again.
+        private final Set<List<String>> unrunnable = new HashSet<>();
         private List<StoredError> carried = List.of();
         private List<String> chain;
         private InputKind kind;

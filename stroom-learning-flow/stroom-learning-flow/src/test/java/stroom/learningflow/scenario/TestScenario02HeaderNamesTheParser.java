@@ -85,6 +85,8 @@ class TestScenario02HeaderNamesTheParser {
                 .expect(QuestionMatcher.chain()
                         .allowing("DSParser", "JSONParser", "XSLTFilter"))
                 .reply("JSONParser -> XSLTFilter")
+                // JSON with no split step in the flow: what one record is is asked after the chain
+                .expect(QuestionMatcher.split().withoutFeedback()).reply("root")
                 .expect(QuestionMatcher.configuration("XSLTFilter").withoutFeedback()).reply(Scenarios.fenced(XSLT));
 
         final StageRun run = scenarios.process(script, doc(),
@@ -92,10 +94,13 @@ class TestScenario02HeaderNamesTheParser {
 
         assertThat(run.decision()).describedAs(run.decision().toString()).isInstanceOf(Promoted.class);
         script.verifyExhausted();
-        assertThat(script.asked()).hasSize(2);
-        // The transform question carried the parser's real output, not a description of it.
-        final Configuration transform = (Configuration) script.asked().get(1);
-        assertThat(transform.input()).startsWith("<?xml").contains("http://www.w3.org/2013/XSL/json");
+        assertThat(script.asked()).hasSize(3);
+        // The transform question carried the parser's real output, not a description of it: one record of it,
+        // now that what one record is has been settled
+        final Configuration transform = (Configuration) script.asked().get(2);
+        assertThat(transform.input()).startsWith("<map xmlns=\"http://www.w3.org/2013/XSL/json\"><map>")
+                .contains("<string key=\"user\">alice</string>")
+                .doesNotContain("bob");
         assertThat(run.output()).isEqualTo(EVENTS);
         assertThat(run.learner()).isEqualTo(Scenarios.LEARNER);
         // The fragment holds the parser with no document: its one property-bearing element is the transform.

@@ -12,7 +12,25 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 14 December 2026.** Section 6.1 of `2026-12-11-learning-report.md` is built, not committed or run on
+> **Latest, 14 December 2026 (later).** The first two items of 6.2 are built, not committed or run on the
+> development instance: XML and JSON read with no split step are asked what one record is, and a chain with a
+> misplaced parser, or one that cannot run, goes back to the chain question with a truthful stop report. The
+> report's 6.2 says what changed. Built-ins version 30. Scenario 02 and four conversation tests were changed to
+> the new behaviour; eleven tests are new.
+>
+> Run LF12-14-B (built-ins 30, 10:24–10:34 UTC, set up as LF12-14-A) drafted 38 of 39 (13/13/12) against
+> LF12-14-A's 30, for 9.7M tokens. The four sessions 6.2's first two items aimed at all drafted: RECORDS_JSONL
+> Lenient and Standard, RECORDS_JSON Strict and NESTED_ENTRIES Strict. Every JSON and XML session was asked what
+> one record is and answered rightly (`entry`, `events`, `root`), and every draft of those four samples writes one
+> event per record (24 of 24, 3 of 3, 15 of 15); LF12-14-A's RECORDS_JSON drafts saw one record and wrote 10
+> events from 24 objects. All three RECORDS_JSONL sessions chose JSONParser -> XSLTFilter, so the prompt did it:
+> no chain was refused and none failed to run, so the back-to-chain path and its report were not exercised.
+> The other four sessions that drafted this time (APACHE_ACCESS Standard, AUDITD_AUSEARCH Standard and Strict,
+> NESTED_AUDIT Standard) parked on conformance in LF12-14-A, 6.4's ground, so that gain is likely run-to-run
+> spread. The one stop is CSV_MIXED Strict on coverage, 92% against 95%, item 3 of 6.2. Failures are still
+> written as failures: 0 of 260 failing records written as successes, in 19 drafts.
+
+> **14 December 2026.** Section 6.1 of `2026-12-11-learning-report.md` is built, not committed or run on
 > the development instance: the `OUTCOMES` check, a gate in every preset, refuses a translation that writes a
 > record's stated failure as a success, judging each record on its own events. The report's 6.1 says what it
 > recognises as a failure and what moved out of Gaps. Built-ins version 29. Three scenario fixtures wrote failures

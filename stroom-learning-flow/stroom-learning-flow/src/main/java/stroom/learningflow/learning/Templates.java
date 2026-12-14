@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 29;
+    public static final int VERSION = 30;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -99,7 +99,9 @@ public final class Templates {
                 ${sample}
 
                 Raw text needs a parser first, to cut it into records; a stream that is already XML needs \
-                none, and the chain begins with the transform.
+                none, and the chain begins with the transform. JSON, whether one document or one object per \
+                line, is read by JSONParser alone, with no Data Splitter before it. A chain has at most one \
+                parser, and it comes first.
                 ${feedback}
                 Reply with the element names in order, joined by ->, for example "DSParser -> XSLTFilter" \
                 for text or "XSLTFilter" for XML, and nothing else.""");
