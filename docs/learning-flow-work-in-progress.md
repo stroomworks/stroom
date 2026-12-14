@@ -15,6 +15,10 @@
 > **Latest, 14 December 2026 (evening).** The last two items of 6.2 are built, not committed or run on the
 > development instance: coverage reads a header that names the fields, yield counts a declared skip up to one
 > record in ten, and the literals check lets the Unix epoch through. The report's 6.2 says what changed.
+> Committed as a1d9090106. Run LF12-14-C (CSV_MIXED only, three presets, 11:31–11:33 UTC, ~95k tokens) drafted
+> all three; Strict, abandoned on coverage (0.92 against 0.95) in LF12-14-A and B, scored coverage 1.0 on its
+> first parser, the usual header read into a variable that names the fields. No translation declared a skip
+> and the sample has no epoch times, so the yield and literals changes rest on their unit tests.
 
 > **14 December 2026 (later).** The first two items of 6.2 are built, not committed or run on the
 > development instance: XML and JSON read with no split step are asked what one record is, and a chain with a

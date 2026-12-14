@@ -371,6 +371,7 @@ Sixteen of the nineteen sessions that did not draft.
 > finds hard and pass. (4) The literals check lets `1970-01-01`, with or without a midnight time and a zero
 > offset, through (`LiteralsScorer.EPOCH`); any other date is still reported. No prompt text changed, so the
 > built-ins version stays 30.
+> Run LF12-14-C drafted CSV_MIXED in all three presets, Strict with coverage 1.0 on its first parser.
 
 Evidence: reviews 2, 4, 5 and 6.
 
