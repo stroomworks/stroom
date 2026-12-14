@@ -383,6 +383,12 @@ Evidence: reviews 2, 4, 5 and 6.
 Real loops still stop: their messages repeat word for word, at yield scores of 0.33 and 0.1. SYSLOG,
 AUDITD_AUSEARCH C and NESTED_AUDIT C would no longer be cut short.
 
+> **Built 14 December 2026, not yet run on the development instance.** `Conversation.fellShortAlike` now also
+> asks that the messages the model was told match word for word, and never counts a conformance score of 0. In
+> run LF12-14-B eight sessions were cut short after three conformance zeros and drafted from the exhaustion step
+> (SYSLOG Lenient and Standard, FIXED_WIDTH Strict, NESTED_AUDIT Standard, NESTED_ENTRIES Lenient, NETFILTER
+> Lenient and Standard, APACHE_ACCESS Lenient); they would now ask up to the step's limit.
+
 Evidence: reviews 1, 2 and 5.
 
 ### 6.4 Help the first answer pass the schema

@@ -12,7 +12,26 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 14 December 2026 (evening).** The last two items of 6.2 are built, not committed or run on the
+> **Latest, 14 December 2026 (6.3).** The three-alike stop now needs the same messages as well as the same
+> score, and never counts a conformance score of 0; built, not committed or run. Expect more transform tries,
+> and so more tokens, in sessions whose first answers fail the schema, and fewer drafts from the exhaustion
+> step. The report's 6.3 says what changed.
+>
+> Run LF12-14-D (all of 6.2 and 6.3, 12:00–12:14 UTC, set up as LF12-14-B) drafted 39 of 39, against B's 38,
+> for 10.0M tokens against 9.7M (Lenient 2.5M from 3.2M, Standard 3.3M from 3.1M, Strict 4.2M from 3.4M, Strict's
+> transform tries 78 from 53). Drafts whose last candidate came from the exhaustion step fell from 13 to 7, and
+> records written as marked Unknowns from 186 to 85 (SYSLOG Lenient 42 to 0, AUDITD Standard and Strict 14 to 0,
+> AUDITD_AUSEARCH Strict 24 to 0, APACHE_ACCESS Lenient 78 to 29). CSV_MIXED Strict drafted, every JSON and XML
+> draft still writes one event per record, and no failing record is written as a success (0 of 269, 21
+> drafts). Three drafts are worse than in B: NETFILTER Standard (36 of 66 records marked Unknown, 1.3M tokens,
+> five transforms short then the exhaustion step), APACHE_ACCESS Standard (6 Unknowns) and AUDITD_AUSEARCH
+> Standard (2 records marked Unexpected). Their answers differ each time, so none is a loop the three-alike rule
+> should have caught. NETFILTER Standard is worth a look: after its first round drafted from the exhaustion
+> step, its next two rounds began at the exhaustion step again (the round continues the exhaustion step's
+> candidate) and never went back to the transform, whereas B's second round did and passed. That rule predates
+> 6.3, so it may be spread, but it can keep a session on marked Unknowns for good.
+
+> **14 December 2026 (evening).** The last two items of 6.2 are built, not committed or run on the
 > development instance: coverage reads a header that names the fields, yield counts a declared skip up to one
 > record in ten, and the literals check lets the Unix epoch through. The report's 6.2 says what changed.
 > Committed as a1d9090106. Run LF12-14-C (CSV_MIXED only, three presets, 11:31–11:33 UTC, ~95k tokens) drafted

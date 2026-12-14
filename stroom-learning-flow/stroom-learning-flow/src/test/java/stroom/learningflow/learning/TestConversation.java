@@ -28,8 +28,11 @@ import stroom.learningflow.learning.Outcome.Learned;
 import stroom.learningflow.learning.Question.Chain;
 import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.scenario.Scenarios;
+import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.CompileScorer;
+import stroom.learningflow.scoring.Score;
 import stroom.learningflow.scoring.Scorecard;
+import stroom.learningflow.scoring.Scorer;
 import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
@@ -41,6 +44,7 @@ import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.shared.LearningFlow;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.QuestionKind;
+import stroom.learningflow.shared.ScorerParameters;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.Transition;
 import stroom.learningflow.transformation.StandInXsltStep;
@@ -59,6 +63,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -114,6 +120,48 @@ class TestConversation {
                 Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
                                 new CheckSetting(Check.YIELD, CheckState.GATE, 0.9, null)),
                         List.of(new CompileScorer(), new YieldScorer())), Clock.systemUTC());
+    }
+
+    /// A model that chooses the CSV chain and parser, then answers with the same stylesheet, numbered in a comment
+    /// so that each candidate differs, six times: five transform candidates and the exhaustion step.
+    private static CannedAdvisor numberedTransforms() {
+        return new CannedAdvisor(Stream.concat(
+                Stream.of("DSParser -> XSLTFilter", CannedAdvisor.fenced(CSV.configuration())),
+                IntStream.rangeClosed(1, 6).mapToObj(i -> CannedAdvisor.fenced(XSLT + "<!-- " + i + " -->"))
+        ).toArray(String[]::new));
+    }
+
+    /// A conversation whose transform is judged by a stand-in for one check, gated at 0.9, that scores every
+    /// candidate the same and says either the same words each time or words naming the candidate.
+    private static Conversation standInGated(final Advisor advisor,
+                                             final Check check,
+                                             final double score,
+                                             final boolean differently) {
+        final Scorer standIn = new Scorer() {
+            @Override
+            public Check type() {
+                return check;
+            }
+
+            @Override
+            public Optional<Score> score(final ScorerParameters parameters,
+                                         final Attempted step,
+                                         final TargetSchema target) {
+                if (step.parser()) {
+                    return Optional.empty();
+                }
+                final String fault = differently
+                        ? "Fault in " + step.configuration().strip().substring(step.configuration().strip()
+                        .lastIndexOf("<!--"))
+                        : "The same fault";
+                return Optional.of(new Score(check, score, List.of(new StoredError(Severity.ERROR, null,
+                        new ElementId("StandIn"), fault))));
+            }
+        };
+        return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
+                                new CheckSetting(check, CheckState.GATE, 0.9, null)),
+                        List.of(new CompileScorer(), standIn)), Clock.systemUTC());
     }
 
     /// A conversation over JSON whose transform must write one event per record, as Strict's yield gate asks.
@@ -845,6 +893,56 @@ class TestConversation {
         assertThat(model.questions()).extracting(Question::kindOf)
                 .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
                         QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void candidatesAtTheSameScoreWithDifferentFaultsAreNotAlike() {
+        // Each candidate scores 0.5, told a different fault each time: the model is still moving, so the step
+        // asks all five before going to the exhaustion step
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.YIELD, 0.5, true).run(exhaustible(5), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void candidatesAtTheSameScoreToldTheSameFaultAreAlike() {
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.YIELD, 0.5, false).run(exhaustible(5), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void conformanceScoresOfZeroAreNeverAlike() {
+        // Run LF12-11-C's NESTED_AUDIT Strict: three zeros, with 8, 7 and 11 schema errors, stopped the step,
+        // where in run LF12-10-B the fifth answer passed. Even told the same words, a zero only says no event
+        // is valid yet
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.CONFORMANCE, 0.0, false).run(exhaustible(5), SAMPLE);
+
+        // The parser and all five transforms
+        assertThat(model.questions()).extracting(Question::kindOf).filteredOn(kind -> kind == QuestionKind.CONFIGURE)
+                .hasSize(6);
+    }
+
+    @Test
+    void conformanceScoresAboveZeroToldTheSameFaultAreAlike() {
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.CONFORMANCE, 0.26, false).run(exhaustible(5), SAMPLE);
+
+        // The parser and three transforms
+        assertThat(model.questions()).extracting(Question::kindOf).filteredOn(kind -> kind == QuestionKind.CONFIGURE)
+                .hasSize(4);
     }
 
     @Test

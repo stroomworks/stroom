@@ -103,8 +103,9 @@ public final class Conversation {
 
     private static final ElementId CONVERSATION = new ElementId("Conversation");
     private static final Set<Check> SPLIT_CHECKS = EnumSet.of(Check.COVERAGE, Check.YIELD, Check.WHOLENESS);
-    /// How many candidates in a row may fall short alike (the same check, the same score) before a step stops
-    /// asking: in run LF12-10-A ten attempts in a row scored exactly 83% on yield, and twelve 0 on times.
+    /// How many candidates in a row may fall short alike (the same check, the same score, the same messages)
+    /// before a step stops asking: in run LF12-10-A ten attempts in a row scored exactly 83% on yield, and
+    /// twelve 0 on times.
     static final int MOST_ALIKE = 3;
     /// The split question asked where the flow has none for the stream's kind of input: XML or JSON read with
     /// no Data Splitter, where nothing else settles what one record is (runs LF12-11-A, B and C).
@@ -582,12 +583,23 @@ public final class Conversation {
         return spent(step, feedback, spent, StopCause.STEP_SPENT);
     }
 
-    // Whether two candidates fell short alike: the same outcome, decided by the same check at the same score.
-    // A refusal with no score (a reply in the wrong form) is not counted, since the next may be read
+    // Whether two candidates fell short alike: the same outcome, decided by the same check at the same score,
+    // told to the model in the same words. A model that is stuck repeats its fault, and the messages repeat word
+    // for word, as they did at yields of 0.33 and 0.1 in runs LF12-11-A, B and C; answers with different
+    // faults are still moving, though a score may not show it. A conformance score of 0 is never alike: it
+    // says only that no event is valid yet, which almost every first answer scores, and in those runs three
+    // zeros in a row came with 8, 7 and 11 schema errors and stopped sessions whose next answer passed. A
+    // refusal with no score (a reply in the wrong form) is not counted either, since the next may be read.
     private static boolean fellShortAlike(final Judged one, final Judged other) {
         return one.score() != null
                && one.outcome() == other.outcome()
-               && one.score().equals(other.score());
+               && one.score().equals(other.score())
+               && !(one.score().getCheck() == Check.CONFORMANCE && one.score().getScore() == 0.0)
+               && messages(one.feedback()).equals(messages(other.feedback()));
+    }
+
+    private static List<String> messages(final List<StoredError> feedback) {
+        return feedback.stream().map(StoredError::getMessage).toList();
     }
 
     // Whether a step's spent transition leads to another step of the flow, which is the exhaustion step in
