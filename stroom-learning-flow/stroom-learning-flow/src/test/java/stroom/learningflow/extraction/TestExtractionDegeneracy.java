@@ -101,11 +101,11 @@ class TestExtractionDegeneracy {
     }
 
     @Test
-    void theCoverageScoreIsTheCharacterShareAndTheDiagnosticNamesTheLines() {
-        // The coverage score is the share of input characters consumed. In the header case the golden
-        // configuration leaves the header line unconsumed: one line in seven, but only about a sixteenth of the
-        // characters. So the score is the character share, well above 0.9, while the diagnostic still reports
-        // the unconsumed line.
+    void aHeaderInNoRecordIsOneLineInSevenButASixteenthOfTheCharactersAndReadWhereItNamesTheFields() {
+        // Coverage by spans alone is the share of input characters consumed. In the header case the golden
+        // configuration leaves the header line in no record: one line in seven, but only about a sixteenth of
+        // the characters. The scorer also sees that the header names every field the records wrote, so it was
+        // read, and scores the whole input consumed.
         final Golden header = ExtractionCorpus.goldens().stream()
                 .filter(golden -> golden.stem().equals("001_csv_with_header"))
                 .findFirst()
@@ -118,9 +118,8 @@ class TestExtractionDegeneracy {
         assertThat(probe.coverage().lineRatio()).isLessThan(0.9);
         assertThat(probe.coverage().charRatio()).isGreaterThan(0.9);
         assertThat(score).isPresent();
-        assertThat(score.get().value()).isEqualTo(probe.coverage().charRatio());
-        assertThat(score.get().diagnostics()).hasSize(1);
-        assertThat(score.get().diagnostics().get(0).getMessage()).contains("Lines not consumed: 1");
+        assertThat(score.get().value()).isEqualTo(1.0);
+        assertThat(score.get().diagnostics()).isEmpty();
     }
 
     @Test

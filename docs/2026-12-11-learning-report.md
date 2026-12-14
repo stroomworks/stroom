@@ -363,6 +363,15 @@ Sixteen of the nineteen sessions that did not draft.
 - **Exempt the epoch origin from the literals check**, or judge literals from the output rather than the
   stylesheet. One park, and one draft that hid the constant.
 
+> **Built 14 December 2026, the last two items, not yet run on the development instance.** (3) Coverage counts as
+> read a line no record took whose every field is the name of a field the records wrote: a header read into a
+> variable that names the fields (`InputCoverage.namesRead`). A header that names only some is still unread.
+> Yield counts a declared skip as a record accounted for, up to one record in ten and always one
+> (`YieldScorer.accounted`): a header or trailer, not a share of the stream, so a translation cannot skip what it
+> finds hard and pass. (4) The literals check lets `1970-01-01`, with or without a midnight time and a zero
+> offset, through (`LiteralsScorer.EPOCH`); any other date is still reported. No prompt text changed, so the
+> built-ins version stays 30.
+
 Evidence: reviews 2, 4, 5 and 6.
 
 ### 6.3 Compare failure messages, not scores, in the three-alike stop (corrects the run-fixes plan)

@@ -12,7 +12,11 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 14 December 2026 (later).** The first two items of 6.2 are built, not committed or run on the
+> **Latest, 14 December 2026 (evening).** The last two items of 6.2 are built, not committed or run on the
+> development instance: coverage reads a header that names the fields, yield counts a declared skip up to one
+> record in ten, and the literals check lets the Unix epoch through. The report's 6.2 says what changed.
+
+> **14 December 2026 (later).** The first two items of 6.2 are built, not committed or run on the
 > development instance: XML and JSON read with no split step are asked what one record is, and a chain with a
 > misplaced parser, or one that cannot run, goes back to the chain question with a truthful stop report. The
 > report's 6.2 says what changed. Built-ins version 30. Scenario 02 and four conversation tests were changed to

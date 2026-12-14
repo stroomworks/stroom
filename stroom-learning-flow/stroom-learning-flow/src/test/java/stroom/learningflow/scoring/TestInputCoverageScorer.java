@@ -94,6 +94,56 @@ class TestInputCoverageScorer {
             </dataSplitter>
             """;
 
+    /// The splitter run LF12-14-B's CSV_MIXED Strict session wrote three times: the header read into a variable
+    /// whose groups name every field, then one record per data line. It scored 0.92 against Strict's 0.95 each
+    /// time, and the session was abandoned, though it read the whole file.
+    private static final String HEADER_NAMES_THE_FIELDS = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <dataSplitter xmlns="data-splitter:3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                          xsi:schemaLocation="data-splitter:3 file://data-splitter-v3.0.xsd" version="3.0">
+              <split delimiter="\\n" maxMatch="1">
+                <group>
+                  <regex pattern="^([^,]*),([^,]*),([^,]*),([^,]*)$">
+                    <var id="heading"/>
+                  </regex>
+                </group>
+              </split>
+              <split delimiter="\\n">
+                <group value="$1">
+                  <regex pattern="^(\\d[^,]*),([^,]*),([^,]*),([^,]*)$">
+                    <data name="$heading$1" value="$1"/>
+                    <data name="$heading$2" value="$2"/>
+                    <data name="$heading$3" value="$3"/>
+                    <data name="$heading$4" value="$4"/>
+                  </regex>
+                </group>
+              </split>
+            </dataSplitter>
+            """;
+
+    @Test
+    void aHeaderThatNamesOnlySomeOfTheFieldsIsNotConsumed() {
+        // The records name their first field from the header and leave the rest unnamed, so the header's other
+        // names were not read
+        final String firstNameOnly = HEADER_NAMES_THE_FIELDS
+                .replace("<data name=\"$heading$2\"", "<data name=\"col2\"")
+                .replace("<data name=\"$heading$3\"", "<data name=\"col3\"")
+                .replace("<data name=\"$heading$4\"", "<data name=\"col4\"");
+
+        final Score score = score(firstNameOnly, Scenarios.resource("csv-mixed.csv"));
+
+        assertThat(score.value()).isLessThan(1.0);
+        assertThat(messages(score)).singleElement().asString().endsWith("Lines not consumed: 1");
+    }
+
+    @Test
+    void aHeaderReadAsTheFieldsNamesIsConsumed() {
+        final Score score = score(HEADER_NAMES_THE_FIELDS, Scenarios.resource("csv-mixed.csv"));
+
+        assertThat(score.value()).isEqualTo(1.0);
+        assertThat(score.diagnostics()).isEmpty();
+    }
+
     @Test
     void aSplitterThatMergesLinesAndSkipsOneFallsBelowTheGate() {
         // LF18D-F: both drafts scored 0.984, coverage 0.936, though one record held every data line and jim's
@@ -102,20 +152,20 @@ class TestInputCoverageScorer {
 
         assertThat(score.value()).isLessThan(0.9);
         assertThat(messages(score))
-                .anySatisfy(message -> assertThat(message).contains("Lines not consumed: 1, 2"))
+                // The header names the fields the record wrote, so it was read; jim's line was not
+                .anySatisfy(message -> assertThat(message).endsWith("Lines not consumed: 2"))
                 .anySatisfy(message -> assertThat(message)
                         .contains("took lines 2 to 7 as one, writing dt, who, where, what once for each line")
                         .contains("Cut one record per line"));
     }
 
     @Test
-    void theSameFileSplitOneRecordPerLineMissesOnlyItsHeader() {
+    void theSameFileSplitOneRecordPerLineReadsItAll() {
         final Score score = score(ONE_PER_LINE, Scenarios.resource("csv-mixed.csv"));
 
-        // The header is read into a variable rather than a record, as before, and every data line is written
-        assertThat(score.value()).isGreaterThan(0.9);
-        assertThat(messages(score)).noneSatisfy(message -> assertThat(message).contains("as one"))
-                .allSatisfy(message -> assertThat(message).endsWith("Lines not consumed: 1"));
+        // The header is read into a variable that names every field, and every data line is written
+        assertThat(score.value()).isEqualTo(1.0);
+        assertThat(score.diagnostics()).isEmpty();
     }
 
     @Test

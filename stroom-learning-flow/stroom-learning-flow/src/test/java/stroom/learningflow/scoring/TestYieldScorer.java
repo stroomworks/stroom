@@ -101,10 +101,10 @@ class TestYieldScorer {
     }
 
     @Test
-    void aTranslationThatSkipsRecordsIsToldThatASkipIsNotAnEvent() {
-        // Yield counts events, and a declared skip is not one, so a translation that skips most records falls
-        // short. The model is told how many it skipped, and not to make up events for records that are not
-        // events, since the expected yield is a setting a person can lower.
+    void aTranslationThatSkipsMostRecordsIsToldSkipsCountOnlyUpToOneInTen() {
+        // Skips count up to one record in ten, and always one, so a translation that skips most records falls short.
+        // The model is told how many it skipped, and not to make up events for records that are not events,
+        // since the expected yield is a setting a person can lower.
         final String threeRecords = "<records xmlns=\"records:2\"><record/><record/><record/></records>";
         final String oneEventTwoSkips = "<Events xmlns=\"event-logging:3\"><Event/>"
                                         + "<Skipped xmlns=\"learningflow:skips\" reason=\"heartbeat\"/>"
@@ -113,17 +113,61 @@ class TestYieldScorer {
                 new Attempted("XSLTFilter", false, threeRecords, new StepResult(oneEventTwoSkips, List.of())),
                 null).orElseThrow();
 
-        assertThat(score.value()).isEqualTo(1.0 / 3);
+        // One event and one skip that counts, of three records
+        assertThat(score.value()).isEqualTo(2.0 / 3);
         assertThat(score.diagnostics()).singleElement().extracting(StoredError::getMessage).asString()
-                .startsWith("1 record(s) from 3 input record(s)")
-                .contains("2 record(s) were declared skipped, and a declared skip is not an event")
+                .startsWith("2 record(s) from 3 input record(s)")
+                .contains("2 record(s) were declared skipped, and skips count as accounted for only up to one "
+                          + "record in ten, here 1")
                 .contains("Do not make up events");
     }
 
     @Test
-    void theSkipWordsAreAddedOnlyWhereTooFewEventsCameOutAndSomeWereSkipped() {
-        assertThat(YieldScorer.skipped(true, 0)).describedAs("short, with nothing skipped").isEmpty();
-        assertThat(YieldScorer.skipped(false, 2)).describedAs("too many events, so skips are not why").isEmpty();
-        assertThat(YieldScorer.skipped(true, 2)).startsWith(". 2 record(s) were declared skipped");
+    void aHeaderDeclaredSkippedIsAccountedFor() {
+        // Run LF12-11's CSV_MIXED Strict: the header made a record and declared skipped, six events from the six
+        // data lines, refused by yield at 6 of 7
+        final String sevenRecords = "<records xmlns=\"records:2\">" + "<record/>".repeat(7) + "</records>";
+        final String sixEventsAndTheHeader = "<Events xmlns=\"event-logging:3\">"
+                                             + "<Skipped xmlns=\"learningflow:skips\" reason=\"the header\"/>"
+                                             + "<Event/>".repeat(6) + "</Events>";
+
+        final Score score = new YieldScorer().score(new YieldParameters(1.0, YieldBasis.RECORDS),
+                new Attempted("XSLTFilter", false, sevenRecords, new StepResult(sixEventsAndTheHeader, List.of())),
+                null).orElseThrow();
+
+        assertThat(score.value()).isEqualTo(1.0);
+        assertThat(score.diagnostics()).isEmpty();
+    }
+
+    @Test
+    void aTranslationThatSkipsEveryRecordFallsShort() {
+        final String twoSkips = "<Events xmlns=\"event-logging:3\">"
+                                + "<Skipped xmlns=\"learningflow:skips\" reason=\"heartbeat\"/>".repeat(2)
+                                + "</Events>";
+
+        final Score score = new YieldScorer().score(new YieldParameters(1.0, YieldBasis.RECORDS),
+                new Attempted("XSLTFilter", false, TWO_RECORDS, new StepResult(twoSkips, List.of())), null)
+                .orElseThrow();
+
+        // One of the two skips counts, so half the records are accounted for
+        assertThat(score.value()).isEqualTo(0.5);
+    }
+
+    @Test
+    void skipsCountUpToOneRecordInTenAndAlwaysOne() {
+        assertThat(YieldScorer.accounted(7, 1)).isEqualTo(1);
+        assertThat(YieldScorer.accounted(6, 3)).isEqualTo(1);
+        assertThat(YieldScorer.accounted(25, 3)).isEqualTo(2);
+        assertThat(YieldScorer.accounted(100, 4)).isEqualTo(4);
+        assertThat(YieldScorer.accounted(3, 0)).isZero();
+    }
+
+    @Test
+    void theSkipWordsAreAddedOnlyWhereTooFewCameOutAndSomeSkipsDidNotCount() {
+        assertThat(YieldScorer.skipped(true, 0, 0)).describedAs("short, with nothing skipped").isEmpty();
+        assertThat(YieldScorer.skipped(true, 1, 1)).describedAs("every skip counted, so skips are not why")
+                .isEmpty();
+        assertThat(YieldScorer.skipped(false, 2, 1)).describedAs("too many, so skips are not why").isEmpty();
+        assertThat(YieldScorer.skipped(true, 2, 1)).startsWith(". 2 record(s) were declared skipped");
     }
 }

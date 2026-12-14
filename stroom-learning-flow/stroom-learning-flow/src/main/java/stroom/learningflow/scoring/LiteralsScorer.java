@@ -63,6 +63,10 @@ public final class LiteralsScorer implements Scorer {
     private static final Pattern YEAR = Pattern.compile("(19|20)\\d{2}");
     /// A date or datetime beginning with a year, e.g. `2023-10-19T09:06:02.000Z`.
     private static final Pattern DATED = Pattern.compile("((19|20)\\d{2})-\\d{2}-\\d{2}.*");
+    /// The Unix epoch, from which a time in seconds or milliseconds is counted: a constant of the conversion,
+    /// not a value of this stream. Run LF12-11's sessions were refused for `xs:dateTime('1970-01-01T00:00:00Z')`
+    /// under Strict, and one passed only by hiding it as `substring('19700101', 1, 4)`.
+    private static final Pattern EPOCH = Pattern.compile("1970-01-01(T00:00(:00(\\.0+)?)?(Z|[+-]00:?00)?)?");
 
     /// The headers whose values a translation should read rather than hard-code: the ones that describe
     /// the stream rather than its content, and so differ between the streams one translation serves.
@@ -132,7 +136,7 @@ public final class LiteralsScorer implements Scorer {
                    + "another year would be dated wrongly: take the year from the stream with "
                    + "stroom:format-date(value, pattern).";
         }
-        if (DATED.matcher(trimmed).matches()) {
+        if (DATED.matcher(trimmed).matches() && !EPOCH.matcher(trimmed).matches()) {
             return "The translation writes the date " + trimmed + " into its output, so every event it "
                    + "makes carries that date: take it from the record with stroom:format-date.";
         }

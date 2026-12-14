@@ -416,9 +416,10 @@ class TestScenariosScoring {
                                 : setting)
                         .toList())
                 .build();
-        // The record is declared as skipped rather than dropped, so that yield is the only check that fails.
+        // The records are declared as skipped rather than dropped, so that yield is the only check that fails.
+        // One skip in the five records of the sample counts as accounted for; two in the stream's six do not.
         final String dropsTheLast = CsvLines.replacing(XSLT, "  <xsl:template match=\"record\">",
-                "  <xsl:template match=\"record[data[@name='who']/@value = 'user5']\">\n"
+                "  <xsl:template match=\"record[data[@name='who']/@value = ('user4', 'user5')]\">\n"
                 + SKIP + "  </xsl:template>\n\n"
                 + "  <xsl:template match=\"record\">");
         final Script script = scenarios.script(FOUR_FIELDS, XSLT)
