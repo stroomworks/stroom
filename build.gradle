@@ -331,6 +331,9 @@ subprojects {
             key.startsWith("test") || key.startsWith("bench") || key.startsWith("run")
         }
 
+        // Else home falls back to ~/.stroom, which only exists if a test that was not cached made it.
+        systemProperty 'stroom.home', 'build/stroom-home'
+
         // Set heap size for the test JVM(s) as we were running out of heap on GH Actions
         //maxHeapSize = (8 / Runtime.runtime.availableProcessors().intdiv(2)) + "G"
 

@@ -5,86 +5,11 @@
     height: 100%;
 }
 
-.pathway-curves {
-    position: absolute;
-    left: 0;
-    top: 0;
-    padding: 5px;
-}
-
-.pathway-nodes {
-    position: absolute;
-    left: 0;
-    top: 0;
-    padding: 5px;
-}
-
-.pathway-curves svg {
-
-}
-
-.pathway-curves svg path {
-    stroke: white;
-    fill: transparent;
-}
-
-.pathway-terminal {
-    color: red;
-}
-
-.pathway-node {
-    display: flex;
-    gap: 4px;
-    white-space: nowrap;
-    height: 22px;
-}
-
-.pathway-nodeName {
-    padding: 4px;
-    margin: -4px;
-    height: 24px;
-    cursor: pointer;
-}
-
-.pathway-nodeName--selected {
-    background-color: var(--navigation__background-color--selected);
-    color: var(--navigation__text-color--selected);
-    box-shadow: var(--row__box-shadow--selected--focussed);
-}
-
-.pathway-targets-outer {
-    display: flex;
-    padding-left: 20px;
-    gap: 4px;
-}
-
-.pathway-targets-inner {
-    /*padding-left: 20px;*/
-}
-
-.pathway-target-outer {
-    display: flex;
-}
-
-.pathway-target-inner {
-    padding-left: 20px;
-}
-
-.pathway-target {
-    display: flex;
-    gap: 4px;
-    padding-left: 20px;
-}
-
-.pathway-targetName {
-    opacity: 0;
-}
-
-.pathway-constraints {
-    padding: 5px;
-    overflow: auto;
-    width: 100%;
-    height: 100%;
+/* Which of the paths and the changes is on show. Held off the table below it so the two read as a
+   bar over a panel rather than as one block. Said here because the rule that used to say it applied
+   only inside a dialog, which is not where this is shown any more. */
+.pathway-tabs {
+    margin-bottom: var(--control__gap--vertical);
 }
 
 .pathway-spans {
@@ -285,7 +210,7 @@
 .grid-lines {
     position: absolute;
     top: 0;
-    left: 400px;
+    left: 400px;              /* base; overridden by an inline left when the column is resized */
     right: 50px;
     bottom: 0;
     background-image:
@@ -396,6 +321,20 @@
     background-color: rgba(255, 140, 66, 0.4);
 }
 
+/* Drag handle on the right edge of the service and operation column; its left is set inline. */
+.operations-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: ew-resize;
+    z-index: 1;
+}
+
+.operations-resize:hover {
+    background-color: rgba(255, 140, 66, 0.4);
+}
+
 .span-info-header {
     flex: 0 0 auto;
     position: relative;       /* anchors the absolutely-positioned close button */
@@ -471,6 +410,15 @@
     border-top: 1px solid var(--border-color);
 }
 
+.span-info-event {
+    font-weight: 500;
+    margin: 8px 0 2px;
+}
+
+.span-info-event-rows {
+    padding-left: 12px;
+}
+
 .operation-item {
     display: flex;
     align-items: center;
@@ -484,7 +432,7 @@
 .operation-content {
     display: flex;
     align-items: center;
-    width: 400px;
+    width: 400px;             /* base; overridden by an inline width when resized */
     position: relative;
     flex-shrink: 0;
 }
@@ -591,6 +539,15 @@
 
 /* Wrapper contributed to the doc tab's save-toolbar row (via HasToolbar); flex-grow fills the
    width right of the save buttons and pushes the TimeRangeSelector to the right edge. */
+/* The far end of the pathway tab's toolbar, level with Save, for the date being shown. */
+.pathway-toolbar-right {
+    display: flex;
+    flex-grow: 1;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 0 5px;
+}
+
 .traces-toolbar {
     display: flex;
     flex-grow: 1;
@@ -607,6 +564,21 @@
 .trace-row--error .dataGridCell,
 .trace-row--error .dataGridCell * {
     color: var(--text-color--red);
+}
+
+/* The Changes table's Applied Time heading, saying the rows are ordered by it, newest first. The
+   grid draws its own mark only on a heading it will also let the reader click, and this order cannot
+   be changed: the only order that means anything here is the one the changes were made in. So the
+   icon is written beside the name, laid out the way the grid lays out a sortable heading but without
+   the pointer cursor and the hover underline that would offer a click there is nothing behind. */
+.pathway-sorted-header {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.pathway-sorted-header .svgIcon {
+    opacity: 0.7;
 }
 
 /* ---- Trace histogram ---- */
@@ -672,8 +644,58 @@
     background-color: rgba(144, 202, 249, 1);
 }
 
+/* A bar covering a whole day, where the change history does not reach and the model for that day is
+   folded out of its records instead. Hatched because it counts something else: a change bar counts
+   the traces that taught the model in minutes or hours, and this counts what moved between one day
+   and the day before. The two are scaled separately and must never be read against each other. */
+.histogram-bar--day {
+    background-color: transparent;
+    background-image: repeating-linear-gradient(
+        45deg,
+        rgba(100, 181, 246, 0.95) 0 2px,
+        transparent 2px 5px
+    );
+    border-left: 1px solid rgba(100, 181, 246, 0.95);
+    border-right: 1px solid rgba(100, 181, 246, 0.95);
+}
+
+.histogram-bar--day:hover {
+    background-color: transparent;
+    background-image: repeating-linear-gradient(
+        45deg,
+        rgba(144, 202, 249, 1) 0 2px,
+        transparent 2px 5px
+    );
+}
+
+/* Where the row being looked at falls. A line across the bars rather than a bar painted differently,
+   so it says the moment itself rather than the slice the moment landed in, and so it slides from one
+   row to the next instead of jumping a bar at a time.
+
+   Drawn in the text colour, which means it follows the theme and stands against the blue of the bars
+   either way round. Not in the way of a click on the bars underneath. */
+.histogram-marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    /* Half its own width, so it stands on the moment rather than beside it. */
+    margin-left: -1.5px;
+    background-color: currentColor;
+    pointer-events: none;
+    transition: left 0.15s ease;
+}
+
 .histogram-plot--min .histogram-bar {
     cursor: default;
+}
+
+/* Where the bars can be dragged across to walk the model through its history. Said on the strip as a
+   whole so the bars and the gaps between them read the same way — the whole plot is the handle, not
+   just whatever happens to be under the pointer. */
+.trace-histogram--scrub .histogram-plot,
+.trace-histogram--scrub .histogram-bar {
+    cursor: ew-resize;
 }
 
 .histogram-hint {
@@ -684,4 +706,288 @@
     justify-content: center;
     color: #888;
     font-size: 13px;
+}
+
+/* Dragged to move around and scaled with the wheel, the way a map is. Selecting text while dragging
+ * would leave the drawing highlighted blue behind the pointer, so it is turned off over the graph.
+ *
+ * No bars down the side and along the bottom. The box still scrolls — dragging and zooming both work
+ * by scrolling it — but a bar says how far there is to go, and on this there always is: the drawing
+ * is given a view's worth of room to spare on every side so that it can be moved about however far
+ * it is zoomed out. Bars over that measure the room rather than the drawing, and they are not what
+ * anyone reaches for here. */
+.pathway-graph {
+    cursor: grab;
+    user-select: none;
+    scrollbar-width: none;
+}
+
+.pathway-graph::-webkit-scrollbar {
+    display: none;
+}
+
+.pathway-dragging .pathway-graph {
+    cursor: grabbing;
+}
+
+/* The buttons stay pointers: they are there to be clicked. */
+.pathway-graph .pathway-graph-control {
+    cursor: pointer;
+}
+
+/* The canvas a drawing is painted on, held over the scrolling box rather than inside it, so it stays
+ * over the view while the box scrolls; PathwayCanvas paints what the scroll has brought into view. */
+.pathway-graph-surface {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+}
+
+.pathway-dragging .pathway-graph-surface {
+    cursor: grabbing;
+}
+
+/* After the drag rule, so a node keeps its pointer while the drawing is dragged. */
+.pathway-graph-surface.pathway-graph-surface--node {
+    cursor: pointer;
+}
+
+/* What the colours mean, over the bottom left of the panel — behind a button, because it says
+ * something that only needs reading once. Outside the drawing, so scrolling and zooming leave it
+ * where it is. */
+.pathway-graph-key-panel {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.pathway-graph-key {
+    display: none;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background-color: var(--app__background-color, rgba(28, 28, 33, 0.85));
+    font-size: 11px;
+    pointer-events: none;
+}
+
+.pathway-graph-key.pathway-graph-key--shown {
+    display: block;
+}
+
+.pathway-graph-key-title {
+    font-weight: bold;
+    margin-bottom: 4px;
+}
+
+/* A row of the key: a dot the size of a small node beside what it means. */
+.pathway-graph-key-scale {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 2px;
+}
+
+/* Drawn the way a node is, ring and all, so the key shows what it is standing for. */
+.pathway-graph-key-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin: 2px 4px 2px 2px;
+}
+
+.pathway-graph-key-end {
+    opacity: 0.8;
+}
+
+.pathway-graph-key-note {
+    margin-top: 4px;
+    opacity: 0.7;
+}
+
+/* The drawing's own buttons: zoom over the bottom right the way a map puts them, and the one that
+ * opens the key over the bottom left. Outside the drawing, so they stay put while it is scrolled and
+ * are not scaled along with it. */
+.pathway-graph-zoom {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 2;
+}
+
+.pathway-graph-controls {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.pathway-graph-control {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    font-size: 16px;
+    line-height: 1;
+    background-color: var(--app__background-color, rgba(28, 28, 33, 0.85));
+}
+
+.pathway-graph-control:hover {
+    background-color: var(--navigation__background-color--hover, rgba(255, 255, 255, 0.12));
+}
+
+.pathway-graph-control + .pathway-graph-control {
+    border-top: 1px solid var(--border-color);
+}
+
+/* The constraints the change being looked at moved, marked in the red that says a node has just
+   changed. Steady rather than pulsing, because a row is read and text that moves is harder to read
+   than a circle that does. Translucent so the selected row still shows through it. */
+.constraint-row--changed .dataGridCell {
+    background-color: rgba(232, 84, 63, 0.16);
+}
+
+.constraint-row--changed .dataGridCell:first-child {
+    box-shadow: inset 3px 0 0 0 rgb(232, 84, 63);
+}
+
+/* The drawing and what sits beside it, below the list of pathways. Held off the list above so the two
+   read as separate panels rather than as one that happens to have a line across it. Border box, so
+   the split panel inside still fills what is left rather than overflowing by the size of the gap. */
+.pathways-lower {
+    box-sizing: border-box;
+    padding-top: var(--control__gap--vertical);
+    /* Held off the left edge so the headings below do not start hard against it. The grid above insets
+       its column headings by --row__padding--horizontal, which on its own is too little to read as a
+       margin, so this uses the wider of the two spacings the theme defines. */
+    padding-left: var(--control__gap--horizontal);
+}
+
+/* Wherever the drawing sits beside a panel of its own, the heading over one is a form label and the
+   heading over the other is a tab, and the two leave different amounts of room beneath them. Levelled
+   here so both panels start at the same height — otherwise one reads as sitting slightly lower than
+   the other for no reason. Used by the pathways document and by a pathway opened on its own. */
+.pathway-headings .form-group-label-container,
+.pathway-headings .pathway-tabs {
+    margin-bottom: var(--control__gap--vertical);
+}
+
+/* The difference between the two is exactly the pixel of padding .linkTabBar puts above itself, which
+   the form label has not got. Given to the label rather than taken off the tabs, because that pixel is
+   the tab bar's own business and nothing here should decide it is wrong. */
+.pathway-headings .form-group-label-container {
+    padding-top: 1px;
+}
+
+/* The constraint dialog's value editors. A duration is a number with its unit beside it. */
+.constraint-duration {
+    display: flex;
+    gap: var(--control__gap--horizontal);
+    align-items: center;
+}
+
+.constraint-duration-number {
+    width: 10em;
+}
+
+.constraint-duration-unit {
+    width: 6em;
+}
+
+/* The minimum and maximum of a range, each labelled, on one line. */
+.constraint-range {
+    display: flex;
+    gap: var(--control__gap--horizontal);
+    align-items: center;
+    margin-bottom: 4px;
+}
+
+/* The Minimum and Maximum labels share one width so the two rows' boxes line up under each other. */
+.constraint-duration-range .constraint-range > .gwt-Label {
+    flex: none;
+    width: 5em;
+}
+
+/* The values of a set as a bordered list, one row per value with its remove button on the same row. */
+.constraint-set-items {
+    max-height: 12em;
+    overflow-y: auto;
+    margin-bottom: 6px;
+    border: 1px solid var(--control__border-color);
+    border-radius: 4px;
+}
+
+.constraint-set-items:empty {
+    display: none;
+}
+
+.constraint-set-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 2px 2px 10px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.constraint-set-item:last-child {
+    border-bottom: none;
+}
+
+.constraint-set-item:hover {
+    background-color: rgba(128, 128, 128, 0.15);
+}
+
+.constraint-set-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.constraint-set-add {
+    display: flex;
+    gap: var(--control__gap--horizontal);
+    align-items: center;
+}
+
+/* One line high like a text box; a text area so that values pasted one per line keep their line breaks. */
+.gwt-TextArea.constraint-set-input {
+    flex-grow: 1;
+    height: 2.1rem;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* The true and false choices of a boolean, side by side with room between them. */
+.constraint-boolean {
+    display: flex;
+    gap: 20px;
+}
+
+.constraint-boolean .gwt-RadioButton {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.constraint-boolean .gwt-RadioButton label {
+    position: relative;
+    top: 2px;
+}
+
+/* What is wrong with the value entered, which keeps the dialog open until it is put right. */
+.constraint-edit-error {
+    color: var(--error);
+    margin-top: 4px;
 }

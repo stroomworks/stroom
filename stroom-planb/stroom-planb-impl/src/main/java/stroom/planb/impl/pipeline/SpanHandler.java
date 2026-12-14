@@ -83,18 +83,46 @@ public class SpanHandler extends DefaultHandler {
             events = new ArrayList<>();
         } else if (localName.equalsIgnoreCase("links")) {
             links = new ArrayList<>();
-        } else if (localName.equalsIgnoreCase("spanEvent")) {
+        } else if (localName.equalsIgnoreCase("event")) {
             spanEventBuilder = SpanEvent.builder();
-        } else if (localName.equalsIgnoreCase("spanLink")) {
+        } else if (localName.equalsIgnoreCase("link")) {
             spanLinkBuilder = SpanLink.builder();
         }
     }
 
     @Override
     public void endElement(final String uri, final String localName, final String qName) {
-        if (spanEventBuilder != null) {
+        if (!keyValueBuilderStack.empty()) {
+            // Deal with key value pairs.
+            if (!currentValueConsumerStack.empty()) {
+                final Consumer<AnyValue> consumer = currentValueConsumerStack.peek();
+                if (localName.equalsIgnoreCase("stringValue")) {
+                    consumer.accept(AnyValue.stringValue(contentBuffer.toString()));
+                } else if (localName.equalsIgnoreCase("boolValue")) {
+                    consumer.accept(AnyValue.boolValue(getBoolean(contentBuffer.toString())));
+                } else if (localName.equalsIgnoreCase("intValue")) {
+                    consumer.accept(AnyValue.intValue(getLong(contentBuffer.toString())));
+                } else if (localName.equalsIgnoreCase("doubleValue")) {
+                    consumer.accept(AnyValue.doubleValue(getDouble(contentBuffer.toString())));
+                } else if (localName.equalsIgnoreCase("arrayValue")) {
+                    currentValueConsumerStack.pop();
+                } else if (localName.equalsIgnoreCase("kvlistValue")) {
+                    currentKeyValueConsumerStack.pop();
+                } else if (localName.equalsIgnoreCase("bytesValue")) {
+                    consumer.accept(AnyValue.bytesValue(contentBuffer.toString()));
+                }
+            }
+
+            if (localName.equalsIgnoreCase("key")) {
+                keyValueBuilderStack.peek().key(contentBuffer.toString());
+            } else if (localName.equalsIgnoreCase("keyValue")) {
+                final KeyValue keyValue = keyValueBuilderStack.pop().build();
+                currentKeyValueConsumerStack.peek().accept(keyValue);
+            }
+
+        } else if (spanEventBuilder != null) {
             // Deal with span event.
-            if (localName.equalsIgnoreCase("spanEvent")) {
+            if (localName.equalsIgnoreCase("event")) {
                 events.add(spanEventBuilder.build());
                 spanEventBuilder = null;
             } else if (localName.equalsIgnoreCase("timeUnixNano")) {
@@ -109,7 +137,7 @@ public class SpanHandler extends DefaultHandler {
 
         } else if (spanLinkBuilder != null) {
             // Deal with span link.
-            if (localName.equalsIgnoreCase("spanLink")) {
+            if (localName.equalsIgnoreCase("link")) {
                 links.add(spanLinkBuilder.build());
                 spanLinkBuilder = null;
             } else if (localName.equalsIgnoreCase("traceId")) {
@@ -133,36 +161,6 @@ public class SpanHandler extends DefaultHandler {
             } else if (localName.equalsIgnoreCase("status")) {
                 spanBuilder.status(spanStatusBuilder.build());
                 spanStatusBuilder = null;
-            }
-
-        } else if (!currentKeyValueConsumerStack.isEmpty()) {
-            // Deal with key value pairs.
-            if (!currentValueConsumerStack.empty()) {
-                final Consumer<AnyValue> consumer = currentValueConsumerStack.peek();
-                if (localName.equalsIgnoreCase("stringValue")) {
-                    consumer.accept(AnyValue.stringValue(contentBuffer.toString()));
-                } else if (localName.equalsIgnoreCase("boolValue")) {
-                    consumer.accept(AnyValue.boolValue(getBoolean(contentBuffer.toString())));
-                } else if (localName.equalsIgnoreCase("intValue")) {
-                    consumer.accept(AnyValue.intValue(getInt(contentBuffer.toString())));
-                } else if (localName.equalsIgnoreCase("doubleValue")) {
-                    consumer.accept(AnyValue.doubleValue(getDouble(contentBuffer.toString())));
-                } else if (localName.equalsIgnoreCase("arrayValue")) {
-                    currentValueConsumerStack.pop();
-                } else if (localName.equalsIgnoreCase("kvlistValue")) {
-                    currentKeyValueConsumerStack.pop();
-                } else if (localName.equalsIgnoreCase("bytesValue")) {
-                    consumer.accept(AnyValue.bytesValue(contentBuffer.toString()));
-                }
-            }
-
-            if (!keyValueBuilderStack.empty()) {
-                if (localName.equalsIgnoreCase("key")) {
-                    keyValueBuilderStack.peek().key(contentBuffer.toString());
-                } else if (localName.equalsIgnoreCase("keyValue")) {
-                    final KeyValue keyValue = keyValueBuilderStack.pop().build();
-                    currentKeyValueConsumerStack.peek().accept(keyValue);
-                }
             }
 
         } else {
@@ -207,6 +205,13 @@ public class SpanHandler extends DefaultHandler {
     private int getInt(final String string) {
         if (!NullSafe.isEmptyString(string)) {
             return Integer.parseInt(string);
+        }
+        return 0;
+    }
+
+    private long getLong(final String string) {
+        if (!NullSafe.isEmptyString(string)) {
+            return Long.parseLong(string);
         }
         return 0;
     }

@@ -123,6 +123,8 @@ clean {
 tasks.register('generateConfigFiles', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "stroom.proxy.dist.GenerateProxyDistributionConfig"
+    // The zip config sets no home folder, and reading it back to check it needs one.
+    systemProperty 'stroom.home', 'build/stroom-home'
 }
 
 // Copy all the files needed by the stroom-proxy docker build into stroom-app/proxy-docker/build

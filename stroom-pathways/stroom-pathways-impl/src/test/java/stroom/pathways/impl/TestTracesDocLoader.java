@@ -29,10 +29,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -52,6 +55,7 @@ class TestTracesDocLoader {
     @Mock
     private DocumentActionHandler<TracesDoc> handler;
 
+    private final AtomicBoolean insideElevatedBlock = new AtomicBoolean();
     private Map<DocumentTypeName, DocumentActionHandler> handlers;
     private TracesDocLoader loader;
 
@@ -61,7 +65,23 @@ class TestTracesDocLoader {
         handlers = new HashMap<>();
         handlers.put(new DocumentTypeName(TracesDoc.TYPE), handler);
         final Provider<Map<DocumentTypeName, DocumentActionHandler>> handlersProvider = () -> handlers;
+        // Runs the supplier as the processing user, who holds every permission, so a USE check made
+        // inside the block instead of as the caller would wrongly pass.
+        when(securityContext.useAsReadResult(Mockito.<Supplier<Object>>any()))
+                .thenAnswer(invocation -> {
+                    insideElevatedBlock.set(true);
+                    try {
+                        return invocation.getArgument(0, Supplier.class).get();
+                    } finally {
+                        insideElevatedBlock.set(false);
+                    }
+                });
         loader = new TracesDocLoader(handlersProvider, securityContext);
+    }
+
+    private void givenCallerHasUsePermission(final boolean callerHasUse) {
+        when(securityContext.hasDocumentPermission(any(), any()))
+                .thenAnswer(invocation -> insideElevatedBlock.get() || callerHasUse);
     }
 
     private static TracesDoc tracesDoc() {
@@ -84,14 +104,15 @@ class TestTracesDocLoader {
     @Test
     void nullDocRefReturnsNull() {
         assertThat(loader.getPlanBDoc(null)).isNull();
-        verifyNoInteractions(securityContext, handler);
+        verifyNoInteractions(handler);
+        verify(securityContext, never()).hasDocumentPermission(any(), any());
     }
 
     @Test
     void returnsDocumentWhenUserHasUsePermission() {
         final TracesDoc doc = tracesDoc();
         when(handler.readDocument(any())).thenReturn(doc);
-        when(securityContext.hasDocumentPermission(any(), any())).thenReturn(true);
+        givenCallerHasUsePermission(true);
 
         assertThat(loader.getPlanBDoc(requestedDocRef())).isSameAs(doc);
     }
@@ -100,7 +121,7 @@ class TestTracesDocLoader {
     void checksUsePermissionAgainstTheLoadedDocument() {
         final TracesDoc doc = tracesDoc();
         when(handler.readDocument(any())).thenReturn(doc);
-        when(securityContext.hasDocumentPermission(any(), any())).thenReturn(true);
+        givenCallerHasUsePermission(true);
 
         loader.getPlanBDoc(requestedDocRef());
 
@@ -119,7 +140,7 @@ class TestTracesDocLoader {
     @Test
     void refusesWhenUserLacksUsePermission() {
         when(handler.readDocument(any())).thenReturn(tracesDoc());
-        when(securityContext.hasDocumentPermission(any(), any())).thenReturn(false);
+        givenCallerHasUsePermission(false);
 
         assertThatThrownBy(() -> loader.getPlanBDoc(requestedDocRef()))
                 .isInstanceOf(PermissionException.class);
@@ -132,7 +153,7 @@ class TestTracesDocLoader {
     @Test
     void refusalIsNotReportedAsAReadFailure() {
         when(handler.readDocument(any())).thenReturn(tracesDoc());
-        when(securityContext.hasDocumentPermission(any(), any())).thenReturn(false);
+        givenCallerHasUsePermission(false);
 
         assertThatThrownBy(() -> loader.getPlanBDoc(requestedDocRef()))
                 .isInstanceOf(PermissionException.class)

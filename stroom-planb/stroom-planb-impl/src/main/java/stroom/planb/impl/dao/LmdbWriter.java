@@ -23,6 +23,8 @@ import org.lmdbjava.Env;
 import org.lmdbjava.Txn;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
@@ -35,7 +37,12 @@ public class LmdbWriter implements AutoCloseable {
     private final Consumer<Txn<ByteBuffer>> commitListener;
     private final ReentrantLock writeTxnLock;
     private Txn<ByteBuffer> writeTxn;
+    private final Deque<Txn<ByteBuffer>> nested = new ArrayDeque<>();
+    private int depth;
     private int changeCount = 0;
+    private boolean deferring;
+    private Runnable beforeCommit = () -> {
+    };
 
     public LmdbWriter(final Env<ByteBuffer> env,
                       final ReentrantLock dbCommitLock,
@@ -58,18 +65,91 @@ public class LmdbWriter implements AutoCloseable {
      * {@link #abort()} — those close it, and a later use of the stale reference fails with
      * {@code Txn$NotReadyException}. A loop that commits per item must therefore call this again on
      * each iteration rather than hoisting it.</p>
+     *
+     * <p>Inside {@link #withoutCommitting(Runnable)} this is a txn nested in the write txn, which
+     * ends with that call and must not be held past it.</p>
      */
     public Txn<ByteBuffer> getWriteTxn() {
         if (writeTxn == null) {
             writeTxn = env.txnWrite();
         }
-        return writeTxn;
+        while (nested.size() < depth) {
+            nested.push(env.txn(innermost()));
+        }
+        return innermost();
+    }
+
+    private Txn<ByteBuffer> innermost() {
+        return nested.isEmpty()
+                ? writeTxn
+                : nested.peek();
     }
 
     public void tryCommit() {
         incrementChangeCount();
-        if (shouldCommit()) {
+        if (!deferring && shouldCommit()) {
             commit();
+        }
+    }
+
+    /**
+     * Work to do inside every commit, before the transaction lands.
+     *
+     * <p>For a caller holding records that only mean anything beside the rows it has already
+     * written. Asking it to write them at each point a commit might follow does not cover the
+     * commits it does not make itself - the one inside {@link #close()}, or one the writer takes
+     * when another part of the same job crosses the threshold. Here it is covered wherever the
+     * commit comes from.
+     *
+     * <p>Runs with commits held off, so the rows it writes do not ask for one and come back round.
+     */
+    public void beforeCommit(final Runnable work) {
+        beforeCommit = work;
+    }
+
+    /**
+     * Runs {@code work} as one unit: everything it writes is kept, or, if it throws, none of it is,
+     * and no commit lands part way through it.
+     *
+     * <p>A commit otherwise lands wherever the change count happens to pass its threshold, which is
+     * between any two rows. Where a caller writes several rows that only mean anything together,
+     * that leaves half of them on disk. The work writes into a txn nested in the write txn: when it
+     * returns, its rows join the write txn and wait for the next {@link #tryCommit()} or for the
+     * caller's own commit; when it throws, its rows are discarded and the exception passed on, and
+     * the writer carries on holding the rows it held when the call began.
+     *
+     * <p>Nesting is allowed. An inner call that throws discards only its own rows, and the outermost
+     * call is the one that lifts the hold on commits.
+     */
+    public void withoutCommitting(final Runnable work) {
+        deferred(() -> {
+            depth++;
+            final int count = changeCount;
+            try {
+                work.run();
+                if (nested.size() == depth) {
+                    nested.peek().commit();
+                }
+            } catch (final Throwable e) {
+                changeCount = count;
+                throw e;
+            } finally {
+                final boolean opened = nested.size() == depth;
+                depth--;
+                if (opened) {
+                    nested.pop().close();
+                }
+            }
+        });
+    }
+
+    private void deferred(final Runnable work) {
+        final boolean was = deferring;
+        deferring = true;
+        try {
+            work.run();
+        } finally {
+            deferring = was;
         }
     }
 
@@ -91,8 +171,12 @@ public class LmdbWriter implements AutoCloseable {
      * <p>Every record buffered since the last commit is lost, so the count is logged rather than
      * discarded silently. The writer stays usable: the next {@link #getWriteTxn()} opens a fresh
      * txn, so one rejected record does not stop the rest of the stream being written.
+     *
+     * @throws IllegalStateException if called inside {@link #withoutCommitting(Runnable)}, leaving
+     * every txn as it was.
      */
     public void abort() {
+        outsideWork("abort");
         dbCommitLock.lock();
         try {
             if (changeCount > 0) {
@@ -112,10 +196,18 @@ public class LmdbWriter implements AutoCloseable {
         }
     }
 
+    /**
+     * Commits the write txn, running the {@link #beforeCommit(Runnable)} work first.
+     *
+     * @throws IllegalStateException if called inside {@link #withoutCommitting(Runnable)}, leaving
+     * every txn as it was.
+     */
     public void commit() {
+        outsideWork("commit");
         dbCommitLock.lock();
         try {
             if (writeTxn != null) {
+                deferred(beforeCommit);
                 try {
                     commitListener.accept(writeTxn);
                     writeTxn.commit();
@@ -134,8 +226,21 @@ public class LmdbWriter implements AutoCloseable {
         }
     }
 
+    private void outsideWork(final String action) {
+        if (depth > 0) {
+            throw new IllegalStateException("Cannot " + action + " inside withoutCommitting");
+        }
+    }
+
+    /**
+     * Commits the write txn and lets the next writer in.
+     *
+     * @throws IllegalStateException if called inside {@link #withoutCommitting(Runnable)}, leaving
+     * every txn as it was and this writer still holding the write lock.
+     */
     @Override
     public void close() {
+        outsideWork("close");
         try {
             commit();
         } finally {

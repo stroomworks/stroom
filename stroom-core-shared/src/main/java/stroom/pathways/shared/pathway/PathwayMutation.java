@@ -1,0 +1,273 @@
+/*
+ * Copyright 2026 Crown Copyright
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package stroom.pathways.shared.pathway;
+
+import stroom.pathways.shared.otel.trace.NanoTime;
+
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * One change a trace made to a learnt model, kept so the model's growth can be replayed rather than
+ * only seen as it ended up.
+ *
+ * <p>Enough to redo or undo the change on its own: where in the model it happened, what it was before
+ * and what it became. There is no separate field for the value's type because a
+ * {@link ConstraintValue} already carries it.
+ */
+@JsonInclude(Include.NON_NULL)
+public class PathwayMutation implements HistoryRow {
+
+    public static final String FIELD_TIME = "Applied Time";
+    public static final String FIELD_TRACE_TIME = "Trace Time";
+    public static final String FIELD_TYPE = "Change";
+    public static final String FIELD_PATH = "Node";
+    public static final String FIELD_CONSTRAINT = "Constraint";
+    public static final String FIELD_OLD_VALUE = "Was";
+    public static final String FIELD_NEW_VALUE = "Now";
+    public static final String FIELD_TRACE_ID = "Trace";
+    public static final String FIELD_SPAN_ID = "Span";
+
+    /**
+     * Where this sits in its pathway's history, counting from one. Ordering and addressing both use
+     * this rather than the time, which can tie within a batch and can step backwards with the clock.
+     */
+    @JsonProperty
+    private final long sequence;
+    @JsonProperty
+    private final NanoTime time;
+    /**
+     * When the trace itself ran, as against {@link #time}, which is when the model learnt from it.
+     *
+     * <p>A trace is queued and picked up later, so the two differ by however long it waited — minutes
+     * while the consumer keeps up, and as long as processing is stopped for when it does not. Held
+     * beside the applied time rather than instead of it: the list is ordered by the order things were
+     * learnt, and replay depends on that order, so what a row shows has to stay the applied time.
+     */
+    @JsonProperty
+    private final NanoTime traceTime;
+    /**
+     * Which trace store the trace came from, as a position in the source list on {@link Paths}, or
+     * -1 where it arrived without one. Recorded rather than looked up: a store can later be pointed
+     * at a different pathways document, and what it already taught this one stays behind.
+     */
+    @JsonProperty
+    private final int source;
+    @JsonProperty
+    private final String traceId;
+    @JsonProperty
+    private final String spanId;
+    /** The node this happened to, named from the root down. Empty for the pathway itself. */
+    @JsonProperty
+    private final List<String> nodePath;
+    /**
+     * The node this happened to. Kept so a replay puts a node back with the identity it had, rather
+     * than a fresh one that makes every frame look like the whole tree was replaced.
+     */
+    @JsonProperty
+    private final String nodeUuid;
+    /** Which constraint changed, or null where the change was to the node rather than a constraint. */
+    @JsonProperty
+    private final String constraint;
+    @JsonProperty
+    private final MutationType type;
+    /**
+     * Whether the constraint is optional once this change has been made. A value changing never moves
+     * it, but a constraint can be born optional, and a replay has no way to work that out.
+     */
+    @JsonProperty
+    private final boolean optional;
+    /** What the constraint held before, or null where it held nothing. */
+    @JsonProperty
+    private final ConstraintValue oldValue;
+    /** What it holds now, or null where the change added no value. */
+    @JsonProperty
+    private final ConstraintValue newValue;
+
+    @JsonCreator
+    public PathwayMutation(@JsonProperty("sequence") final Long sequence,
+                           @JsonProperty("time") final NanoTime time,
+                           @JsonProperty("traceTime") final NanoTime traceTime,
+                           @JsonProperty("source") final Integer source,
+                           @JsonProperty("traceId") final String traceId,
+                           @JsonProperty("spanId") final String spanId,
+                           @JsonProperty("nodePath") final List<String> nodePath,
+                           @JsonProperty("nodeUuid") final String nodeUuid,
+                           @JsonProperty("constraint") final String constraint,
+                           @JsonProperty("type") final MutationType type,
+                           @JsonProperty("optional") final Boolean optional,
+                           @JsonProperty("oldValue") final ConstraintValue oldValue,
+                           @JsonProperty("newValue") final ConstraintValue newValue) {
+        this.sequence = Objects.requireNonNullElse(sequence, 0L);
+        this.nodeUuid = nodeUuid;
+        this.time = time;
+        this.traceTime = traceTime;
+        this.source = Objects.requireNonNullElse(source, 0);
+        this.traceId = traceId;
+        this.spanId = spanId;
+        this.nodePath = nodePath;
+        this.constraint = constraint;
+        this.type = type;
+        this.optional = Objects.requireNonNullElse(optional, false);
+        this.oldValue = oldValue;
+        this.newValue = newValue;
+    }
+
+    /**
+     * What ties a change to the thing that made it.
+     *
+     * <p>A trace writes everything it taught the model in one go, so its id names the group. The
+     * narrowing has no trace to name, and naming none would put every change it has ever made under
+     * one name: opening one run would open them all, and picking one out would pick out the lot.
+     * Every change a single run makes to a pathway is stamped with the same instant, so that names it
+     * instead. A user's edits are grouped the same way, one group per save, because each save stamps
+     * all of its rows with one instant.
+     */
+    public static String groupOf(final PathwayMutation mutation) {
+        if (mutation.getTraceId() != null) {
+            return mutation.getTraceId();
+        }
+        final NanoTime time = mutation.getTime();
+        return "narrowed:" + (time == null
+                ? null
+                : time.toEpochNanos());
+    }
+
+    /**
+     * The same change, numbered and attributed. Used when writing, where both its place in the
+     * pathway's history and the store its trace came from are known.
+     */
+    public PathwayMutation withSequence(final long sequence, final int source) {
+        return new PathwayMutation(sequence, time, traceTime, source, traceId, spanId, nodePath,
+                nodeUuid, constraint, type, optional, oldValue, newValue);
+    }
+
+    public long getSequence() {
+        return sequence;
+    }
+
+    public NanoTime getTraceTime() {
+        return traceTime;
+    }
+
+    /**
+     * Where the trace came from, as a position in the source list on {@link Paths}, or -1 where it
+     * arrived without one.
+     */
+    public int getSource() {
+        return source;
+    }
+
+    public NanoTime getTime() {
+        return time;
+    }
+
+    @Override
+    public String getNodeUuid() {
+        return nodeUuid;
+    }
+
+    @Override
+    public String getTraceId() {
+        return traceId;
+    }
+
+    @Override
+    public String getSpanId() {
+        return spanId;
+    }
+
+    @Override
+    public List<String> getNodePath() {
+        return nodePath;
+    }
+
+    @Override
+    public String getConstraint() {
+        return constraint;
+    }
+
+
+    @JsonIgnore
+    @Override
+    public String getTypeDisplayValue() {
+        return type == null
+                ? null
+                : type.getDisplayValue();
+    }
+
+    public MutationType getType() {
+        return type;
+    }
+
+    public boolean isOptional() {
+        return optional;
+    }
+
+    @Override
+    public ConstraintValue getOldValue() {
+        return oldValue;
+    }
+
+    @Override
+    public ConstraintValue getNewValue() {
+        return newValue;
+    }
+
+    @Override
+    public boolean equals(final Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        final PathwayMutation that = (PathwayMutation) o;
+        return sequence == that.sequence
+               && Objects.equals(nodeUuid, that.nodeUuid)
+               && Objects.equals(time, that.time)
+               && Objects.equals(traceTime, that.traceTime)
+               && source == that.source
+               && Objects.equals(traceId, that.traceId)
+               && Objects.equals(spanId, that.spanId)
+               && Objects.equals(nodePath, that.nodePath)
+               && Objects.equals(constraint, that.constraint)
+               && type == that.type
+               && optional == that.optional
+               && Objects.equals(oldValue, that.oldValue)
+               && Objects.equals(newValue, that.newValue);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(sequence, time, traceTime, source, traceId, spanId, nodePath, nodeUuid,
+                constraint, type, optional, oldValue, newValue);
+    }
+
+    @Override
+    public String toString() {
+        return sequence + " " + type + " " + nodePath + (constraint == null
+                ? ""
+                : " " + constraint) + " " + oldValue + " -> " + newValue;
+    }
+}
