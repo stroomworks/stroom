@@ -100,6 +100,11 @@ public final class PathwayLockDisplay {
     /**
      * The hover text for a lock button, naming what it locks, how much, and whether part of it is
      * already locked higher up.
+     *
+     * @param state   how much of the level is locked, from its own locks and those above.
+     * @param flagged whether part of what the level governs is already locked higher up.
+     * @param what    the name of what the button locks, put at the start of the text.
+     * @return the hover text.
      */
     public static String title(final State state, final boolean flagged, final String what) {
         final String base = switch (state) {

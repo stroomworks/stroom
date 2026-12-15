@@ -843,9 +843,8 @@ public class PathwaysService {
                     node.getUuid(), constraintName, MutationType.CONSTRAINT_OPTIONAL_EDITED,
                     constraint.isOptional(), constraint.getValue(), constraint.getValue()));
         }
-        constraints.put(constraintName, held == null
-                ? new Constraint(constraintName, constraint.getValue(), constraint.isOptional())
-                : held.copy().value(constraint.getValue()).optional(constraint.isOptional()).build());
+        constraints.put(constraintName,
+                Constraint.rebuilt(held, constraintName, constraint.getValue(), constraint.isOptional()));
     }
 
     private static void constraintRows(final PathNode was,

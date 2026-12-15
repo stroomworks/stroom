@@ -125,9 +125,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20)));
         narrow(tempDir, day(1));
 
-        final List<PathwayMutation> narrowed = mutations(tempDir).stream()
-                .filter(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()))
-                .toList();
+        final List<PathwayMutation> narrowed = narrowings(tempDir);
 
         assertThat(narrowed).hasSize(1);
         assertThat(narrowed.getFirst().getConstraint()).isEqualTo("duration");
@@ -915,15 +913,57 @@ class TestPathwayNarrowing {
     }
 
     @Test
-    void aConstraintKeepsItsLockWhenItIsNarrowed(@TempDir final Path tempDir) {
+    void aConstraintLockedAgainstChangeIsNotNarrowed(@TempDir final Path tempDir) {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
         locksSet(tempDir, onlyPathway(tempDir).getRoot().getUuid(), "duration", MUTATION_LOCKED);
 
         narrow(tempDir, day(1));
 
         final Constraint duration = onlyPathway(tempDir).getRoot().getConstraints().get("duration");
-        assertThat(duration.getValue()).isEqualTo(new NanoTimeRange(millis(20), millis(25)));
+        assertThat(duration.getValue()).isEqualTo(new NanoTimeRange(millis(20), millis(900)));
         assertThat(duration.getLocks()).isEqualTo(MUTATION_LOCKED);
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    @Test
+    void aConstraintUnderALockedNodeIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(timed(0, 20, 50, "Ping"), timed(1, 20, 1, "Ping"), timed(2, 20, 2, "Ping")));
+        final Map<String, Constraint> before = child(tempDir, "Ping").getConstraints();
+        locksSet(tempDir, onlyPathway(tempDir).getRoot().getUuid(), null, MUTATION_LOCKED);
+
+        narrow(tempDir, day(1));
+
+        assertThat(child(tempDir, "Ping").getConstraints())
+                .as("the root's lock reaches every node below it")
+                .isEqualTo(before);
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    @Test
+    void aConstraintInALockedPathwayIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+        locksSet(tempDir, null, null, MUTATION_LOCKED);
+
+        narrow(tempDir, day(1));
+
+        assertThat(duration(tempDir)).isEqualTo(new NanoTimeRange(millis(20), millis(900)));
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    @Test
+    void aConstraintInALockedDocumentIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+
+        narrow(tempDir, day(1), MUTATION_LOCKED, quiet(), PathwayNarrower.ExpiredArchiver.DISCARD);
+
+        assertThat(duration(tempDir)).isEqualTo(new NanoTimeRange(millis(20), millis(900)));
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    private static List<PathwayMutation> narrowings(final Path dir) {
+        return mutations(dir).stream()
+                .filter(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()))
+                .toList();
     }
 
     @Test
@@ -1329,8 +1369,16 @@ class TestPathwayNarrowing {
                                   final int oldestDay,
                                   final MessageReceiver messages,
                                   final PathwayNarrower.ExpiredArchiver archiver) {
+        return narrow(dir, oldestDay, doc().getLocks(), messages, archiver);
+    }
+
+    private static boolean narrow(final Path dir,
+                                  final int oldestDay,
+                                  final PathwayLocks docLocks,
+                                  final MessageReceiver messages,
+                                  final PathwayNarrower.ExpiredArchiver archiver) {
         return new PathwayNarrower(serde(), mutationLog(), BYTE_BUFFERS)
-                .narrow(dir, oldestDay, messages, archiver);
+                .narrow(dir, oldestDay, docLocks, messages, archiver);
     }
 
     // Applies each trace as the processor would, so the model and the day by day account are built the

@@ -488,11 +488,8 @@ public class TraceProcessor {
             final PathNode pathNode = nodeMutator.process(trace, pathKey, pathway.getRoot(),
                     messageReceiver, doc, pathway.getLocks());
             if (pathNode == null) {
-                // The document does not allow a pathway to be created and there was none, so there is
-                // no model to write. The attempt is still kept: a pathway refused at its root is exactly
-                // what a violation is for. No path was interned, so the source is not known here.
-                violationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getViolations(),
-                        mutationLog.currentSequence(writer, pathwaysDb, keyBytes), -1);
+                // The locks do not allow a model to be created and there was none, so nothing is
+                // written: no model, and no violation, as there is no model for it to belong to.
                 return;
             }
 

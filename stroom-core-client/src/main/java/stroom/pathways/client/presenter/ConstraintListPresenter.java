@@ -69,8 +69,8 @@ public class ConstraintListPresenter
 
     private PathNode pathNode;
     private Map<String, Constraint> constraints;
-    // Everything above this node in the chain, already combined: the document and the pathway. A lock
-    // here is shown weaker, or greyed, where these already deny what it locks.
+    // Everything above this node, already combined: the document, the pathway and every node above it.
+    // A lock here is shown weaker, or greyed, where these already deny what it locks.
     private PathwayLocks ancestorLocks;
     private Set<String> changed = Collections.emptySet();
 

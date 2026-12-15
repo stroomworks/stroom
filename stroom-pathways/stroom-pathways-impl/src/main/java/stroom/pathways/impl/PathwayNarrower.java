@@ -41,6 +41,7 @@ import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.planb.impl.dao.LmdbWriter;
@@ -165,10 +166,11 @@ public class PathwayNarrower {
     }
 
     // Returns whether anything changed, which is what decides whether the shard is worth pushing back.
-    // Not private so that what it does to a shard can be tested without a cluster lock and a document
-    // store standing behind it.
+    // Not private, and handed the document's locks rather than finding the document, so that what it
+    // does to a shard can be tested without a cluster lock and a document store standing behind it.
     boolean narrow(final Path localDir,
                    final int oldestDay,
+                   final PathwayLocks docLocks,
                    final MessageReceiver messages,
                    final ExpiredArchiver archiver) {
         boolean changed = false;
@@ -228,7 +230,8 @@ public class PathwayNarrower {
                 for (int i = 0; i < keys.size(); i++) {
                     final byte[] key = keys.get(i);
                     changed |= narrowPathway(writer, pathwaysDb, key, pathways.get(i),
-                            byPathway.getOrDefault(asText(key), Window.NOTHING), oldestDay, messages);
+                            byPathway.getOrDefault(asText(key), Window.NOTHING), oldestDay, docLocks,
+                            messages);
                 }
 
                 // Forgetting is still a change to the shard. Were it not said so, a pass that only
@@ -247,6 +250,7 @@ public class PathwayNarrower {
                                    final Pathway pathway,
                                    final Window window,
                                    final int oldestDay,
+                                   final PathwayLocks docLocks,
                                    final MessageReceiver messages) {
         if (window.values().isEmpty()) {
             // Nothing has been seen in the window. Narrowing to nothing would say this pathway admits
@@ -262,7 +266,8 @@ public class PathwayNarrower {
         final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
         final List<PathwayMutation> mutations = new ArrayList<>();
         final List<PathNode> gone = new ArrayList<>();
-        PathNode narrowedRoot = narrowNode(pathway.getRoot(), window, now, mutations, gone);
+        final EffectiveLocks locks = EffectiveLocks.of(docLocks).and(pathway.getLocks());
+        PathNode narrowedRoot = narrowNode(pathway.getRoot(), window, locks, now, mutations, gone);
         for (final PathNode node : gone) {
             narrowedRoot = MutationLog.delete(narrowedRoot, node, MutationType.NODE_RETIRED, now, mutations);
         }
@@ -518,19 +523,25 @@ public class PathwayNarrower {
 
     // Every node of a model, narrowed to what the window still covers. A constraint the window says
     // nothing about is left alone: no values were given to it lately, which is a node that has gone
-    // quiet rather than a constraint that should stop allowing what it allows.
+    // quiet rather than a constraint that should stop allowing what it allows. Nor is one whose
+    // changes are locked, at any level from the document down to the constraint itself.
     private static PathNode narrowNode(final PathNode node,
                                        final Window window,
+                                       final EffectiveLocks inherited,
                                        final NanoTime time,
                                        final List<PathwayMutation> mutations,
                                        final List<PathNode> gone) {
         if (node == null) {
             return null;
         }
+        final EffectiveLocks locks = inherited.and(node.getLocks());
         final Map<String, ConstraintValue> seen = window.values().get(node.getNodePath());
         final Map<String, Constraint> constraints = new LinkedHashMap<>(NullSafe.map(node.getConstraints()));
         if (seen != null) {
             constraints.replaceAll((name, constraint) -> {
+                if (!locks.and(constraint.getLocks()).constraintMutation()) {
+                    return constraint;
+                }
                 final ConstraintValue narrowed = narrowedTo(constraint.getValue(), seen.get(name));
                 if (narrowed == null) {
                     return constraint;
@@ -548,7 +559,7 @@ public class PathwayNarrower {
                 gone.add(child);
                 children.add(child);
             } else {
-                children.add(narrowNode(child, window, time, mutations, gone));
+                children.add(narrowNode(child, window, locks, time, mutations, gone));
             }
         }
 

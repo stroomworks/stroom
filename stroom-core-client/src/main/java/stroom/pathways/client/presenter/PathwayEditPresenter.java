@@ -1152,8 +1152,6 @@ public class PathwayEditPresenter
             return;
         }
         listedPath = path;
-        // A node answers only to the document and the pathway above it, never to other nodes in the
-        // tree, so the locks above it are those two combined.
         constraintListPresenter.setData(node,
                 held
                         ? constraints
@@ -1161,7 +1159,18 @@ public class PathwayEditPresenter
                 readOnly,
                 !readOnly && latest(),
                 selectedConstraints(path),
-                PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks)));
+                locksAbove(node));
+    }
+
+    // From the drawing, which holds the node on show; the pathway field is not updated by showPosition.
+    private PathwayLocks locksAbove(final PathNode node) {
+        PathwayLocks above = PathwayLockDisplay.combine(docLocks, NullSafe.get(pathway, Pathway::getLocks));
+        final List<String> path = NullSafe.list(pathOf(node));
+        for (int i = 1; i < path.size(); i++) {
+            final PathNode ancestor = pathwayTreePresenter.findNode(path.subList(0, i));
+            above = PathwayLockDisplay.combine(above, NullSafe.get(ancestor, PathNode::getLocks));
+        }
+        return above;
     }
 
     private static List<String> pathOf(final PathNode node) {

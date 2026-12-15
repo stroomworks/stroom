@@ -359,17 +359,11 @@ class TestPathwayLocks {
     }
 
     @Test
-    void aRefusedPathwayRootIsRecordedAsAViolation() {
+    void aRefusedPathwayRootRecordsNoViolation() {
         final NodeMutatorImpl mutator = mutator();
         mutator.process(trace("GET", "A"), key(), null, quiet(), doc(locks(false, true, true)), null);
 
-        assertThat(mutator.getViolations())
-                .hasSize(1)
-                .first()
-                .satisfies(v -> {
-                    assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.NODE_DISCOVERY);
-                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.PATHWAY_ADDED);
-                });
+        assertThat(mutator.getViolations()).isEmpty();
     }
 
     @Test

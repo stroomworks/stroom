@@ -281,10 +281,9 @@ public class NodeMutatorImpl {
 
         // The root coming into being is the discovery of a node, so it answers to the same lock a new
         // child does. There is no node of its own to consult yet, so only what is above it is checked.
+        // Unlike a refused child it is not kept as a violation: there is no model for it to belong to.
         if (pathNode == null && !locks.nodeDiscovery()) {
             messages.log(Severity.ERROR, () -> "Invalid path: " + pathKey);
-            recordViolation(List.of(root.getName()), null, null, MutationType.PATHWAY_ADDED, false, null,
-                    null, DeniedLock.NODE_DISCOVERY);
             return pathNode;
         }
 
@@ -1059,7 +1058,7 @@ public class NodeMutatorImpl {
             recordMutation(pathNode, MutationType.CONSTRAINT_IGNORED, name, optional,
                     NullSafe.get(was, Constraint::getValue), new AnyTypeValue());
         }
-        constraints.put(name, rebuild(was, name, new AnyTypeValue(), optional));
+        constraints.put(name, Constraint.rebuilt(was, name, new AnyTypeValue(), optional));
     }
 
     // Records the constraint, noticing whether it is really different from the one already there.
@@ -1077,17 +1076,7 @@ public class NodeMutatorImpl {
             recordMutation(pathNode, widening(existing.getValue(), value), name, optional,
                     existing.getValue(), value);
         }
-        constraints.put(name, rebuild(existing, name, value, optional));
-    }
-
-    // Built from the constraint already held where there is one, so its locks stay with it.
-    private static Constraint rebuild(final Constraint held,
-                                      final String name,
-                                      final ConstraintValue value,
-                                      final boolean optional) {
-        return held == null
-                ? new Constraint(name, value, optional)
-                : held.copy().value(value).optional(optional).build();
+        constraints.put(name, Constraint.rebuilt(existing, name, value, optional));
     }
 
     // How a constraint loosened, worked out from the pair of values rather than passed down from the
@@ -1685,43 +1674,5 @@ public class NodeMutatorImpl {
     private interface DenialSink {
 
         void refused(MutationType attemptedType);
-    }
-
-    /**
-     * The locks as they stand at one point in the document &rarr; pathway &rarr; node &rarr; constraint
-     * chain. The pathway's, the node's and the constraint's own locks are anded together; the
-     * document's are held apart, because a node this trace has just brought in may still learn its
-     * constraints when only the document forbids constraint discovery.
-     */
-    private record EffectiveLocks(PathwayLocks doc,
-                                  boolean nodes,
-                                  boolean constraints,
-                                  boolean mutation) {
-
-        private static EffectiveLocks of(final PathwayLocks doc) {
-            return new EffectiveLocks(doc, true, true, true);
-        }
-
-        private EffectiveLocks and(final PathwayLocks locks) {
-            if (locks == null) {
-                return this;
-            }
-            return new EffectiveLocks(doc,
-                    nodes && locks.isAllowNodeDiscovery(),
-                    constraints && locks.isAllowConstraintDiscovery(),
-                    mutation && locks.isAllowConstraintMutation());
-        }
-
-        private boolean nodeDiscovery() {
-            return nodes && doc.isAllowNodeDiscovery();
-        }
-
-        private boolean constraintDiscovery(final boolean arriving) {
-            return constraints && (arriving || doc.isAllowConstraintDiscovery());
-        }
-
-        private boolean constraintMutation() {
-            return mutation && doc.isAllowConstraintMutation();
-        }
     }
 }

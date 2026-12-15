@@ -40,6 +40,7 @@ import stroom.pathways.shared.pathway.DeniedLock;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathUse;
+import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayViolation;
@@ -502,6 +503,28 @@ class TestReadingArchivedChanges {
         assertThat(violations()).isEmpty();
     }
 
+    @Test
+    void aTraceRefusedAPathwayLeavesNoViolations() throws IOException {
+        doc = doc.copy().locks(PathwayLocks.builder().allowNodeDiscovery(false).build()).build();
+        apply(trace("a", 10));
+
+        assertThat(violations()).isEmpty();
+    }
+
+    @Test
+    void aTraceRefusedAPathwayWithOnlyANameLeavesNoViolations() throws IOException {
+        apply(trace("a", 10), today() + 1);
+        assertThat(Pathway.hasModel(reader.fetchPathway(doc, OPERATION).orElseThrow()))
+                .as("the premise: a trace from before the window leaves a row holding only the name")
+                .isFalse();
+
+        doc = doc.copy().locks(PathwayLocks.builder().allowNodeDiscovery(false).build()).build();
+        apply(trace("b", 10));
+
+        assertThat(violations()).isEmpty();
+        assertThat(Pathway.hasModel(reader.fetchPathway(doc, OPERATION).orElseThrow())).isFalse();
+    }
+
     private List<PathwayViolation> violations() {
         return reader.findViolations(doc, new FindPathwayViolationCriteria(new PageRequest(0, 100), List.of(),
                 doc.asDocRef(), OPERATION)).getValues();
@@ -912,7 +935,7 @@ class TestReadingArchivedChanges {
         final int tomorrow = (int) ((System.currentTimeMillis() + DAY_MS) / DAY_MS);
         final PathwayNarrower narrower = new PathwayNarrower(
                 new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, BYTE_BUFFERS);
-        shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow,
+        shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow, doc.getLocks(),
                 (severity, message) -> {
                 }, archiver));
     }
@@ -1061,8 +1084,11 @@ class TestReadingArchivedChanges {
         });
     }
 
-    // Applies one trace through the shard store, as a hold does: copied down, applied, pushed back.
     private void apply(final Trace trace) throws IOException {
+        apply(trace, TraceLoader.WITHIN_THE_WINDOW);
+    }
+
+    private void apply(final Trace trace, final int oldestDayInWindow) throws IOException {
         shardStore.withShard(doc, shard(), localDir -> {
             try (final PathwaysDb db = PathwaysDb.create(localDir, BYTE_BUFFERS, false);
                     final LmdbWriter writer = db.createWriter()) {
@@ -1076,8 +1102,9 @@ class TestReadingArchivedChanges {
                         new IgnoredSpans(List.of()));
                 processor.processTrace(writer, db, idBytes(trace), id -> Optional.of(trace), doc,
                         (severity, message) -> {
-                        }, null, TraceLoader.WITHIN_THE_WINDOW);
+                        }, null, oldestDayInWindow);
                 processor.writeObservedValues(writer, db);
+                processor.writeNames(writer, db);
                 writer.commit();
             }
             return true;

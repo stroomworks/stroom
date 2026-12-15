@@ -485,8 +485,7 @@ public class MutationLog {
     /**
      * The sequence this pathway's history has reached, i.e. the number of the last change made to it, or
      * 0 where it has none. Read on the batch's own transaction, so it counts changes earlier traces in
-     * the same batch made. The trace processor stamps a refused change with it, as the model version the
-     * change was refused against.
+     * the same batch made.
      */
     long currentSequence(final LmdbWriter writer,
                          final PathwaysDb pathwaysDb,

@@ -20,10 +20,8 @@ import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.node.api.NodeInfo;
 import stroom.pathways.shared.FindPathwayCriteria;
-import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaySummary;
-import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathNode;
@@ -316,13 +314,13 @@ class TestShardedPathwayReader {
                     env.openDbi(table, DbiFlags.MDB_CREATE);
                 }
             }
-            return true;
+            try (final PathwaysDb db = PathwaysDb.create(localDir, BYTE_BUFFERS, true)) {
+                assertThat(new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY))
+                        .read(db.getViolations(), name.getBytes(StandardCharsets.UTF_8)))
+                        .isEmpty();
+            }
+            return false;
         });
-
-        final PathwayViolationResultPage page = reader.findViolations(doc,
-                new FindPathwayViolationCriteria(new PageRequest(0, 10), List.of(), doc.asDocRef(), name));
-
-        assertThat(page.getValues()).isEmpty();
     }
 
     private int shardOf(final String name) {

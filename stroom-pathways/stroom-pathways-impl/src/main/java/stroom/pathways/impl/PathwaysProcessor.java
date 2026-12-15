@@ -285,6 +285,7 @@ public class PathwaysProcessor implements MergeStrategy {
         final List<String> lines = new ArrayList<>();
         final boolean changed = pathwayNarrower.narrow(localDir,
                 PathwayNarrower.oldestDayInWindow(doc, Instant.now()),
+                doc.getLocks(),
                 (severity, message) -> lines.add(message.get()),
                 bucketArchiver.forShard(doc, shardIndex));
         if (!lines.isEmpty()) {

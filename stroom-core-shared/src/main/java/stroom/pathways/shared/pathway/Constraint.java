@@ -52,6 +52,25 @@ public class Constraint {
         this(name, value, optional, null);
     }
 
+    /**
+     * A constraint with the given value and optional flag, built from the one held where there is one so
+     * that its locks are kept.
+     *
+     * @param held     the constraint held now, or null where there is none.
+     * @param name     the constraint's name, used only where nothing is held.
+     * @param value    the value the constraint is to have.
+     * @param optional whether the constraint is to be optional.
+     * @return the constraint with the given value and flag.
+     */
+    public static Constraint rebuilt(final Constraint held,
+                                     final String name,
+                                     final ConstraintValue value,
+                                     final boolean optional) {
+        return held == null
+                ? new Constraint(name, value, optional)
+                : held.copy().value(value).optional(optional).build();
+    }
+
     public String getName() {
         return name;
     }

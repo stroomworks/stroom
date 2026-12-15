@@ -151,10 +151,10 @@ public final class PathwayReplay {
             constraints.remove(name);
         } else if (MutationType.CONSTRAINT_OPTIONAL.equals(mutation.getType())) {
             // Only the flag moved, and only one way.
-            constraints.put(name, rebuilt(existing, name, mutation.getOldValue(), false));
+            constraints.put(name, Constraint.rebuilt(existing, name, mutation.getOldValue(), false));
         } else {
             // A value changing never moves the flag, so the node keeps the one it has.
-            constraints.put(name, rebuilt(existing, name, mutation.getOldValue(),
+            constraints.put(name, Constraint.rebuilt(existing, name, mutation.getOldValue(),
                     existing != null && existing.isOptional()));
         }
         return node.copy().constraints(constraints).build();
@@ -165,17 +165,7 @@ public final class PathwayReplay {
         // constraint was born optional rather than made so later.
         final Constraint existing = NullSafe.map(node.getConstraints()).get(mutation.getConstraint());
         return withConstraint(node, mutation.getConstraint(),
-                rebuilt(existing, mutation.getConstraint(), mutation.getNewValue(), mutation.isOptional()));
-    }
-
-    // Built from the constraint the node holds where there is one, so its locks stay with it.
-    private static Constraint rebuilt(final Constraint existing,
-                                      final String name,
-                                      final ConstraintValue value,
-                                      final boolean optional) {
-        return existing == null
-                ? new Constraint(name, value, optional)
-                : existing.copy().value(value).optional(optional).build();
+                Constraint.rebuilt(existing, mutation.getConstraint(), mutation.getNewValue(), mutation.isOptional()));
     }
 
     // The node with one constraint set, or taken off where the constraint given is null.
@@ -197,7 +187,7 @@ public final class PathwayReplay {
                 ? mutation.getNewValue()
                 : existing.getValue();
         return withConstraint(node, mutation.getConstraint(),
-                rebuilt(existing, mutation.getConstraint(), value, optional));
+                Constraint.rebuilt(existing, mutation.getConstraint(), value, optional));
     }
 
     private static boolean adds(final MutationType type) {
