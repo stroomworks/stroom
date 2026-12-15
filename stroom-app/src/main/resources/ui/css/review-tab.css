@@ -84,6 +84,10 @@
     padding: 10px 14px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
+    /* Can be selected and copied, which Stroom switches off for the whole application (base.css) */
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    user-select: text;
 }
 
 .review-tab__mapping-head {
