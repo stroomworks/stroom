@@ -41,7 +41,55 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 30;
+    public static final int VERSION = 31;
+
+    /// The event a stylesheet for event-logging is shown, after the passage on the target's structure. Nearly
+    /// every first stylesheet failed the schema in runs LF12-11 and LF12-14: half of them wrote their events in
+    /// no namespace, which fails each record on its first element and leaves the rest of it unchecked, and the
+    /// rest put Client where Generator goes, gave System no Environment or IPAddress children of its own. Each
+    /// mistake cost a turn. The example shows the namespace declared once, on the stylesheet, and each element in
+    /// the schema's order; each … is for the model to fill from the record. It is valid in event-logging 3.0.0
+    /// and 4.1.0, as `TestEventSkeleton` checks.
+    public static final String EVENT_SKELETON = "\n\n" + """
+            Declare xmlns="event-logging:3" on the xsl:stylesheet element, so that every element written, in \
+            every template, is in that namespace: an element in no namespace fails the schema, and nothing \
+            inside it is checked. For example, for records that are logons, each event is written like this, \
+            every element in this order; replace each … with what the record holds, leave out an optional \
+            element the record has nothing for, and choose the EventDetail branch that fits what happened. \
+            IPAddress, HostName, Port and Id hold text only.
+            ```xml
+            <xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                xmlns="event-logging:3" xmlns:stroom="stroom"
+                xpath-default-namespace="records:2" exclude-result-prefixes="stroom">
+              <xsl:template match="record">
+                <Event>
+                  <EventTime>
+                    <TimeCreated><xsl:value-of select="stroom:format-date(data[@name='time']/@value, \
+            'yyyy-MM-dd HH:mm:ss', $zone)"/></TimeCreated>
+                  </EventTime>
+                  <EventSource>
+                    <System><Name>…</Name><Environment>…</Environment></System>
+                    <Generator>…</Generator>
+                    <Device><HostName><xsl:value-of select="data[@name='host']/@value"/></HostName></Device>
+                    <Client><IPAddress><xsl:value-of select="data[@name='ip']/@value"/></IPAddress></Client>
+                    <User><Id><xsl:value-of select="data[@name='user']/@value"/></Id></User>
+                  </EventSource>
+                  <EventDetail>
+                    <TypeId>…</TypeId>
+                    <Description>…</Description>
+                    <Authenticate>
+                      <Action>Logon</Action>
+                      <User><Id><xsl:value-of select="data[@name='user']/@value"/></Id></User>
+                      <xsl:if test="data[@name='result']/@value = 'failed'">
+                        <Outcome><Success>false</Success></Outcome>
+                      </xsl:if>
+                    </Authenticate>
+                  </EventDetail>
+                </Event>
+              </xsl:template>
+            </xsl:stylesheet>
+            ```
+            """;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -262,6 +310,11 @@ public final class Templates {
                 success. Success is an element, <Success>false</Success>, never an attribute. A name, a \
                 style, or a value with no place of its own that is kept in a \
                 Data element is not blocking.
+                - Every event has already been validated against the schema. Do not object to where an \
+                element is or what it is called on the schema's grounds, and do not ask for an element to be \
+                removed for being out of place: one the schema requires (in event-logging, System's \
+                Environment, or EventSource's Generator and Device) would then fail it. Object to what an \
+                element holds.
                 - Its text says what is wrong in plain words, in at most 300 characters, for a person who \
                 reads it on its own: what the event writes, and what the record holds that it should have \
                 written. Do not refer to an earlier review or objection; that person is not shown it.
@@ -471,7 +524,7 @@ public final class Templates {
         BUILT_IN.put(Template.TRANSFORMATION_RULES, """
             ${readingRule} ${targetNamespace} events: <${targetRoot} xmlns="${targetNamespace}" \
             xsi:schemaLocation="${targetSchemaLocation}" Version="${targetVersion}"> ${targetStructure} \
-            Element order is enforced everywhere. Write every datetime as an ISO 8601 instant in UTC with \
+            Element order is enforced everywhere.${skeleton} Write every datetime as an ISO 8601 instant in UTC with \
             milliseconds, e.g. 2026-11-11T09:18:19.000Z. ${timeRule}\
             Every field the input carries should land in a typed element. ${untypedRule}\
             Every record must be accounted for: produce ${aTargetRecord} for each one. ${recordsRule}""");

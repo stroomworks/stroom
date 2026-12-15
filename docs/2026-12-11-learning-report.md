@@ -401,6 +401,20 @@ The first transform answer failed conformance in nearly every session, at a cost
   C Strict each failed on one such mistake.
 - **Give the reviewer the same information**, so it stops advising the removal of required elements.
 
+> **Built 14 December 2026, not yet run on the development instance.** A replay of run LF12-14-D's first
+> stylesheets found why the schema's hints did not help: the scorer kept only each record's first error. SYSLOG
+> and APACHE_ACCESS wrote their events in no namespace, one error a record that leaves the rest unchecked; with
+> the namespace right, each record had four to six faults (System without Environment, Client where Generator
+> goes, IPAddress with elements of its own, Description out of place), and the model was shown one a turn.
+> (1) The stylesheet prompt for event-logging now ends its structure passage with an example event
+> (`Templates.EVENT_SKELETON`): the namespace declared on the stylesheet, each element in the schema's order,
+> a failure written as `<Success>false</Success>`; it validates in 3.0.0 and 4.1.0 (`TestEventSkeleton`).
+> (2) The conformance feedback gives every fault of every record, each once with the records it is in, those in
+> most records first, up to eight, after a line saying how many records fail with how many faults; an element
+> given children where it holds a value is said to hold a value only. (3) The review prompt says the events
+> already validate, so the reviewer objects to what an element holds, not to its place, and never asks for a
+> required element to go. Built-ins version 31.
+
 Evidence: reviews 2, 3, 4 and 5.
 
 ### 6.5 Tell the approver what they are looking at

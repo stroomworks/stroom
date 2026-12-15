@@ -12,7 +12,25 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 14 December 2026 (6.3).** The three-alike stop now needs the same messages as well as the same
+> **Latest, 14 December 2026 (6.4).** Built, not committed or run: an example event in the stylesheet prompt,
+> every schema fault of every record in the conformance feedback (it kept only the first), and the reviewer
+> told the events already validate. Built-ins version 31. The report's 6.4 says what the replay found and what
+> changed. 6.3 is committed as f2ca434a8a.
+>
+> Run LF12-14-E (built-ins 31, 12:45–12:56 UTC, set up as LF12-14-D) drafted 39 of 39 for 6.7M tokens against
+> D's 10.0M (Lenient 1.7M from 2.5M, Standard 1.9M from 3.3M, Strict 3.1M from 4.2M), in 3.5 minutes a session
+> on average against 6.9. First answers still mostly fail the schema (27 of 39, as in D), but the next converge:
+> 18 sessions had a passing transform by their second try, against 6 in D; conformance shortfalls fell from 134
+> of 229 transform turns to 78 of 162. Only 2 sessions used the exhaustion step (D 10) and no draft ended on it
+> (D 7), and no record is written as a marked Unknown (D 85) or Unexpected (D 2). No failing record is written as
+> a success (0 of 275, 21 drafts) and the JSON and XML drafts still write one event per record. No draft copied
+> the example's … or its test of a result. Two drafts to look at: AUDITD Standard declares its four CWD lines
+> skipped as context for an execve (47 events from 51 records; the yield allowance of one skip in ten lets
+> it pass, and the lines are the parser's to join, as the report says under "AUDITD needs its lines joined"), and AUDITD_AUSEARCH Lenient,
+> with no review, writes one event per line of a multi-line record in four records (69 events from 51), where
+> D's wrote one per record.
+
+> **14 December 2026 (6.3).** The three-alike stop now needs the same messages as well as the same
 > score, and never counts a conformance score of 0; built, not committed or run. Expect more transform tries,
 > and so more tokens, in sessions whose first answers fail the schema, and fewer drafts from the exhaustion
 > step. The report's 6.3 says what changed.

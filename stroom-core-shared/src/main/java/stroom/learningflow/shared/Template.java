@@ -59,7 +59,7 @@ public enum Template implements HasDisplayValue {
     /// what is written for a record that is not an event or holds an unseen code (`recordsRule`).
     TRANSFORMATION_RULES("Transformation rules",
             "targetNamespace", "targetSchemaLocation", "targetVersion", "targetRoot", "targetStructure",
-            "aTargetRecord", "untypedRule", "readingRule", "timeRule", "recordsRule"),
+            "aTargetRecord", "untypedRule", "readingRule", "timeRule", "recordsRule", "skeleton"),
     /// A description of what a document in the target schema contains. The built-in text, written by hand,
     /// describes event-logging; for any other schema the description is generated from the XSD. A Learning
     /// Flow document can override it to describe its own schema in its own words.

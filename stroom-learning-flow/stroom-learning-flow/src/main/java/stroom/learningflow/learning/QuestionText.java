@@ -512,6 +512,7 @@ public final class QuestionText {
                         ? MAPPING_RECORDS
                         : STYLESHEET_RECORDS),
                 Map.entry("targetStructure", structure()),
+                Map.entry("skeleton", skeleton(template, mapped)),
                 Map.entry("aTargetRecord", aTargetRecord()),
                 Map.entry("untypedRule", untypedRule()),
                 Map.entry("targetNamespace", target == null
@@ -526,6 +527,15 @@ public final class QuestionText {
                 Map.entry("targetRoot", target == null || target.rootElement() == null
                         ? "Events"
                         : target.rootElement())));
+    }
+
+    // The example event a stylesheet for event-logging is shown. A mapping writes no elements, another schema's
+    // events look nothing like it, and a flow that describes its target in its own words has said what it wants.
+    private String skeleton(final Template template, final boolean mapped) {
+        return template == Template.TRANSFORMATION_RULES && !mapped && TargetSchema.isEventLoggingOrNone(target)
+               && !templates.overrides(Template.TARGET_STRUCTURE)
+                ? Templates.EVENT_SKELETON
+                : "";
     }
 
     // Renders what a mapping is told of its target: the target's own guidance and the paths it may write,

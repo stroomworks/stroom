@@ -45,6 +45,7 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -56,17 +57,20 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /// The schema conformance scorer, a gate in every preset: the proportion of records that validate against
 /// the document's target schema (or, where it names none, the `EVENTS` schema group). Records are judged
 /// individually, as `SchemaFilterSplit` judges them: the output is split one top-level element at a time
 /// into Stroom's own `SchemaFilter`.
 ///
-/// The feedback is the first failing records' messages, as Stroom formats them for people, e.g. "Invalid
-/// content was found starting with element 'EventDetail'. One of '{EventSource}' is expected.". These are
-/// followed by what the schema says the element in question may contain ([ContentModels]), because a
-/// validator names one missing child at a time, and a model told only that would fix the content one
-/// child per candidate. It applies to a step that transformed records into records; a parser's records
+/// The feedback is every fault the validator found, as Stroom formats them for people, e.g. "Invalid
+/// content was found starting with element 'EventDetail'. One of '{EventSource}' is expected.", each said
+/// once with the records it was found in. It is preceded by what the schema says the elements in question
+/// may contain ([ContentModels]), because a validator names one missing child at a time, and a model told
+/// only that would fix the content one child per candidate. Each record's faults are all given, not only its
+/// first: run LF12-14-D's first stylesheets had four to six faults a record, and a model shown one a turn
+/// fixed one a turn. It applies to a step that transformed records into records; a parser's records
 /// follow the input's structure and are judged by the stream-level scorers.
 ///
 /// The schema filter is pipeline-scoped on a node and reports through the pipeline's error receiver,
@@ -80,7 +84,15 @@ public final class SchemaConformanceScorer implements Scorer {
     /// naming no target schema is judged against.
     static final String EVENTS_GROUP = "EVENTS";
     private static final ElementId CONFORMANCE = new ElementId("SchemaConformance");
-    private static final int RECORDS_SHOWN = 5;
+    /// How many different faults are listed; the rest are counted.
+    private static final int FAULTS_SHOWN = 8;
+    /// How many of a fault's records are named; the rest are counted.
+    private static final int RECORDS_NAMED = 3;
+    /// How long a fault's message may be: a pattern facet's message quotes the whole pattern.
+    private static final int LONGEST_MESSAGE = 300;
+    // A value a message quotes, which differs from record to record where the fault does not
+    private static final Pattern QUOTED_VALUE = Pattern.compile("(?i)(value )'[^']*'|'[^']*'( is not a valid value)");
+    private static final Pattern SIMPLE = Pattern.compile("Element '([^']+)' is a simple type");
 
     private static final Pattern INCOMPLETE = Pattern.compile("The content of element '([^']+)' is not complete");
     private static final Pattern UNEXPECTED = Pattern.compile(
@@ -159,20 +171,20 @@ public final class SchemaConformanceScorer implements Scorer {
         final int passing = Math.max(0, counter.records - errors.failing.size());
         final int failing = total - passing;
         final List<StoredError> diagnostics = new ArrayList<>();
+        final List<Fault> faults = faults(errors.failing);
         // The schema's description goes first, because it lets the model fix all the missing children in
         // one attempt instead of one per candidate.
-        if (!errors.failing.isEmpty()) {
-            diagnostics.addAll(hints(constraint(target), errors.failing.values()));
+        if (!faults.isEmpty()) {
+            diagnostics.addAll(hints(constraint(target), faults.stream().map(Fault::message).toList()));
+            diagnostics.add(new StoredError(Severity.WARNING, null, CONFORMANCE, failing + " of " + total
+                    + " record(s) do not validate, with " + faults.size() + " different fault(s). Fix them all at "
+                    + "once: each is listed with the records it is in."));
         }
-        int shown = 0;
-        for (final Map.Entry<Integer, String> failure : errors.failing.entrySet()) {
-            if (shown++ == RECORDS_SHOWN) {
-                diagnostics.add(new StoredError(Severity.WARNING, null, CONFORMANCE,
-                        (failing - RECORDS_SHOWN) + " more record(s) did not validate"));
-                break;
-            }
+        faults.stream().limit(FAULTS_SHOWN).forEach(fault -> diagnostics.add(new StoredError(Severity.WARNING,
+                null, CONFORMANCE, fault.where() + ": " + fault.message())));
+        if (faults.size() > FAULTS_SHOWN) {
             diagnostics.add(new StoredError(Severity.WARNING, null, CONFORMANCE,
-                    "Record " + failure.getKey() + ": " + failure.getValue()));
+                    (faults.size() - FAULTS_SHOWN) + " more different fault(s) are not shown"));
         }
         // The validator counts records from one; the output's records are indexed from zero. An error
         // raised before any record began (e.g. the validator failing to start) is keyed zero and names no
@@ -212,9 +224,15 @@ public final class SchemaConformanceScorer implements Scorer {
     private List<StoredError> hints(final FindXMLSchemaCriteria constraint, final Collection<String> messages) {
         final Set<String> texts = new LinkedHashSet<>();
         final Set<String> misplaced = new LinkedHashSet<>();
+        final Set<String> simple = new LinkedHashSet<>();
         try {
             final ContentModels models = contentModels.computeIfAbsent(key(constraint), ignored -> load(constraint));
             for (final String message : messages) {
+                final Matcher holdsText = SIMPLE.matcher(message);
+                if (holdsText.find()) {
+                    simple.add(local(holdsText.group(1)) + " holds a value only: write the value directly inside "
+                               + "it, with no elements of its own");
+                }
                 final Matcher incomplete = INCOMPLETE.matcher(message);
                 if (incomplete.find()) {
                     texts.addAll(models.describe(local(incomplete.group(1))));
@@ -248,6 +266,7 @@ public final class SchemaConformanceScorer implements Scorer {
         }
         final List<StoredError> hints = new ArrayList<>();
         misplaced.forEach(text -> hints.add(new StoredError(Severity.WARNING, null, CONFORMANCE, text)));
+        simple.forEach(text -> hints.add(new StoredError(Severity.WARNING, null, CONFORMANCE, text)));
         for (final String text : texts.stream().limit(HINTS_SHOWN).toList()) {
             hints.add(new StoredError(Severity.WARNING, null, CONFORMANCE, "The schema says: " + text
                                                                             + ". Add every required child at once, "
@@ -257,6 +276,28 @@ public final class SchemaConformanceScorer implements Scorer {
             hints.add(new StoredError(Severity.INFO, null, CONFORMANCE, "Notation: " + ContentModels.legend()));
         }
         return hints;
+    }
+
+    /// Gathers the records' faults: each different message once, in the order first found, with the records it
+    /// was found in. Messages that differ only in the value they quote are one fault.
+    ///
+    /// @param failing Each failing record's messages, by the validator's one-based record number.
+    /// @return The faults, those found in most records first.
+    static List<Fault> faults(final Map<Integer, List<String>> failing) {
+        final Map<String, Fault> faults = new LinkedHashMap<>();
+        failing.forEach((record, messages) -> messages.forEach(message -> faults
+                .computeIfAbsent(QUOTED_VALUE.matcher(message).replaceAll("$1'…'$2"),
+                        ignored -> new Fault(shortened(message), new ArrayList<>()))
+                .records().add(record)));
+        return faults.values().stream()
+                .sorted(Comparator.comparingInt((Fault fault) -> fault.records().size()).reversed())
+                .toList();
+    }
+
+    private static String shortened(final String message) {
+        return message.length() <= LONGEST_MESSAGE
+                ? message
+                : message.substring(0, LONGEST_MESSAGE) + "…";
     }
 
     /// The key the content models are cached under: a group, or one schema version's namespace and system
@@ -305,7 +346,7 @@ public final class SchemaConformanceScorer implements Scorer {
     /// Records the first error at or above `ERROR` for each record that raised one, by record number.
     private static final class RecordErrors implements ErrorReceiver {
 
-        private final Map<Integer, String> failing = new LinkedHashMap<>();
+        private final Map<Integer, List<String>> failing = new LinkedHashMap<>();
         private int current;
 
         @Override
@@ -316,8 +357,36 @@ public final class SchemaConformanceScorer implements Scorer {
                         final ErrorType errorType,
                         final Throwable e) {
             if (severity.greaterThanOrEqual(Severity.ERROR)) {
-                failing.putIfAbsent(current, message);
+                final List<String> messages = failing.computeIfAbsent(current, ignored -> new ArrayList<>());
+                if (!messages.contains(message)) {
+                    messages.add(message);
+                }
             }
+        }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// One fault the validator found, and the records it was found in.
+    ///
+    /// @param message The message, as the first record that has it gave it.
+    /// @param records The records, by the validator's one-based number.
+    record Fault(String message, List<Integer> records) {
+
+        /// Names the records the fault is in: the first few, and how many more.
+        ///
+        /// @return E.g. "Record 4" or "Records 1, 2, 3 and 39 more".
+        String where() {
+            final String named = records.stream().limit(RECORDS_NAMED).map(String::valueOf)
+                    .collect(Collectors.joining(", "));
+            if (records.size() == 1) {
+                return "Record " + named;
+            }
+            return "Records " + named + (records.size() > RECORDS_NAMED
+                    ? " and " + (records.size() - RECORDS_NAMED) + " more"
+                    : "");
         }
     }
 }
