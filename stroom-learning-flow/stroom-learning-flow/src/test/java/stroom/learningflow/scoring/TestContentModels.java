@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// Tests the content-model hints, which describe an element's allowed content to the model, against the real
 /// event-logging 3.0.0 schema.
@@ -139,5 +140,117 @@ class TestContentModels {
             assertThat(declared.values()).containsExactly("north", "south");
             assertThat(declared.documentation()).isEqualTo("Where it was seen. Grid first.");
         });
+    }
+
+    @Test
+    void whatARecordHoldsIsListedInSchemaOrderAndSaysWhatEachIs() {
+        final List<ContentModels.Child> children = MODELS.childrenAt(List.of("Event"), List.of());
+
+        assertThat(children).extracting(ContentModels.Child::name)
+                .containsSubsequence("EventTime", "EventSource", "EventDetail");
+        assertThat(child(children, "EventTime")).satisfies(eventTime -> {
+            assertThat(eventTime.holds()).isTrue();
+            assertThat(eventTime.text()).isFalse();
+            assertThat(eventTime.attribute()).isFalse();
+        });
+    }
+
+    @Test
+    void aTimeIsTextThatIsADateAndTime() {
+        final List<ContentModels.Child> children = MODELS.childrenAt(List.of("Event"), List.of("EventTime"));
+
+        assertThat(child(children, "TimeCreated")).satisfies(created -> {
+            assertThat(created.text()).isTrue();
+            assertThat(created.dateTime()).isTrue();
+            assertThat(created.holds()).isFalse();
+        });
+    }
+
+    @Test
+    void whatIsListedAtAPathFollowsThePath() {
+        final List<ContentModels.Child> authenticate = MODELS.childrenAt(List.of("Event"),
+                List.of("EventDetail", "Authenticate"));
+
+        assertThat(child(authenticate, "Action")).satisfies(action -> {
+            assertThat(action.text()).isTrue();
+            assertThat(action.holds()).isFalse();
+            assertThat(action.dateTime()).isFalse();
+        });
+        assertThat(child(authenticate, "User").holds()).isTrue();
+        assertThat(MODELS.childrenAt(List.of("Event"), List.of("EventDetail", "Process")))
+                .extracting(ContentModels.Child::name)
+                .doesNotContain("LogonType");
+    }
+
+    @Test
+    void attributesComeAfterElementsThroughTypesAndGroups() {
+        final ContentModels models = new ContentModels(List.of("""
+                <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:s="urn:s:1" targetNamespace="urn:s:1">
+                  <xs:attribute name="Seen" type="xs:dateTime"/>
+                  <xs:attributeGroup name="Ids">
+                    <xs:attribute name="Id" type="xs:string"/>
+                  </xs:attributeGroup>
+                  <xs:complexType name="Base">
+                    <xs:sequence><xs:element name="Where" type="xs:string"/></xs:sequence>
+                    <xs:attributeGroup ref="s:Ids"/>
+                  </xs:complexType>
+                  <xs:element name="Record">
+                    <xs:complexType>
+                      <xs:complexContent>
+                        <xs:extension base="s:Base">
+                          <xs:sequence>
+                            <xs:element name="Note">
+                              <xs:complexType>
+                                <xs:simpleContent>
+                                  <xs:extension base="xs:string">
+                                    <xs:attribute name="Lang" type="xs:string"/>
+                                  </xs:extension>
+                                </xs:simpleContent>
+                              </xs:complexType>
+                            </xs:element>
+                            <xs:element name="Marker"><xs:complexType/></xs:element>
+                          </xs:sequence>
+                          <xs:attribute ref="s:Seen"/>
+                        </xs:extension>
+                      </xs:complexContent>
+                    </xs:complexType>
+                  </xs:element>
+                </xs:schema>"""));
+
+        final List<ContentModels.Child> children = models.childrenAt(List.of("Record"), List.of());
+
+        assertThat(children).extracting(ContentModels.Child::name, ContentModels.Child::attribute)
+                .containsExactly(
+                        tuple("Where", false),
+                        tuple("Note", false),
+                        tuple("Marker", false),
+                        tuple("Id", true),
+                        tuple("Seen", true));
+        assertThat(child(children, "Seen").dateTime()).isTrue();
+        assertThat(child(children, "Note")).satisfies(note -> {
+            assertThat(note.text()).isTrue();
+            assertThat(note.holds()).isTrue();
+        });
+        assertThat(child(children, "Marker")).satisfies(marker -> {
+            assertThat(marker.text()).isFalse();
+            assertThat(marker.holds()).isFalse();
+        });
+        assertThat(models.childrenAt(List.of("Record"), List.of("Note")))
+                .extracting(ContentModels.Child::name)
+                .containsExactly("Lang");
+    }
+
+    @Test
+    void aPathTheSchemaDoesNotHaveOrThatEndsAtAnAttributeHoldsNothing() {
+        assertThat(MODELS.childrenAt(List.of("Event"), List.of("EventDetail", "Process", "Logon"))).isEmpty();
+        assertThat(MODELS.childrenAt(List.of("NoSuchElement"), List.of())).isEmpty();
+        assertThat(MODELS.childrenAt(List.of("Event"), List.of("EventSource", "@Name"))).isEmpty();
+    }
+
+    private static ContentModels.Child child(final List<ContentModels.Child> children, final String name) {
+        return children.stream()
+                .filter(child -> child.name().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(name + " is not listed among " + children));
     }
 }

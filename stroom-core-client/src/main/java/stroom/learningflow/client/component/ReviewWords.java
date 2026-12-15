@@ -61,18 +61,7 @@ public final class ReviewWords {
         if (stream == null) {
             return "";
         }
-        final ReviewStreamRole role = stream.getRole();
-        if (role == null) {
-            return "Stream " + stream.getStreamId();
-        }
-        switch (role) {
-            case LEARNED_FROM:
-                return "Stream " + stream.getStreamId() + ", which it learned from";
-            case WAITING:
-                return "Stream " + stream.getStreamId() + ", which waits for it";
-            default:
-                return "Stream " + stream.getStreamId() + ", which it translated";
-        }
+        return "Stream " + stream.getStreamId() + role(stream);
     }
 
     /// Says how many mappings are listed and how many records they came from, and that only the start of the
@@ -271,5 +260,21 @@ public final class ReviewWords {
                 ? "record "
                 : "records ")
                + PlainWords.list(sorted);
+    }
+
+    // How a stream bears on the translation, after its id
+    private static String role(final ReviewStream stream) {
+        final ReviewStreamRole role = stream.getRole();
+        if (role == null) {
+            return "";
+        }
+        switch (role) {
+            case LEARNED_FROM:
+                return ", which it learned from";
+            case WAITING:
+                return ", which waits for it";
+            default:
+                return ", which it translated";
+        }
     }
 }

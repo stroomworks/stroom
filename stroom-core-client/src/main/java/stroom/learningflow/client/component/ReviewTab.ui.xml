@@ -1,5 +1,6 @@
 <!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
-<!-- A Smart Pipeline's Review tab (review-tab.css): which element, translation and stream; then what the translation
+<!-- A Smart Pipeline's Review tab (review-tab.css): which element, translation and stream, where there is a
+     choice; then what the translation
      learned from the stream, one row per mapping, filtered and sorted, a tick against each to mark it wrong; the
      mapping selected, its records one at a time as they arrived beside what each became; and a note to the AI, sent
      with examples of the mappings marked; or why nothing can be shown -->
@@ -14,7 +15,7 @@
              xmlns:q="urn:import:stroom.widget.quickfilter.client"
              xmlns:tx="urn:import:stroom.widget.text.client">
     <g:FlowPanel styleName="max review-tab">
-        <g:FlowPanel styleName="review-tab__choosers">
+        <g:FlowPanel ui:field="choosers" styleName="review-tab__choosers">
             <g:FlowPanel ui:field="elementChooser" styleName="review-tab__chooser" visible="false">
                 <form:FormGroup identity="learningFlowReviewElement" label="Smart Pipeline element"
                                 helpText="This pipeline has more than one Smart Pipeline element. Each learns its own translation, reviewed on its own.">

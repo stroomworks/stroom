@@ -19,8 +19,6 @@ package stroom.learningflow.client.component;
 
 import stroom.widget.form.client.InputChecks;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.Function;
 
 /// Converts a Learning Flow document's scoring values to the text shown in form fields, and back again. It is
@@ -46,29 +44,6 @@ public final class ScoreValues {
     /// @return The percentage as a fraction, e.g. 0.8 for 80.
     public static double fromPercent(final int percent) {
         return percent / (double) PERCENT;
-    }
-
-    /// @param items The items, or null for none.
-    /// @return The items, one per line.
-    public static String toLines(final List<String> items) {
-        return items == null
-                ? ""
-                : String.join("\n", items);
-    }
-
-    /// @param text Text with one item per line, or null.
-    /// @return The items, trimmed, with blank lines dropped; never null.
-    public static List<String> fromLines(final String text) {
-        final List<String> lines = new ArrayList<>();
-        if (text != null) {
-            for (final String line : text.split("\n")) {
-                final String trimmed = line.trim();
-                if (!trimmed.isEmpty()) {
-                    lines.add(trimmed);
-                }
-            }
-        }
-        return lines;
     }
 
     /// @param number A number.

@@ -17,6 +17,7 @@
 package stroom.learningflow.client.component;
 
 import stroom.alert.client.event.AlertEvent;
+import stroom.docref.DocRef;
 import stroom.learningflow.shared.BusinessRulesParameters;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
@@ -41,39 +42,58 @@ import java.util.function.Consumer;
 /// Shows the dialog ([CheckEditor]) that edits one of a Learning Flow's quality checks: whether it is Off,
 /// Advice or a Gate, its threshold if it has one, and the settings specific to that check. Every check always
 /// has a setting, so the dialog edits a given check rather than choosing one, and the check's name is its
-/// caption. A business rules check's assertions are edited in a list with its own controller
-/// ([XPathAssertionListController]).
+/// caption. An extraction quality check's required fields and a business rules check's assertions are each
+/// edited in a list with its own controller ([RequiredFieldListController], [XPathAssertionListController]).
+/// A path is chosen from the Learning Flow's target schema ([SchemaPathPickerController]) rather than typed.
 public class CheckEditorController extends Controller {
 
     private final CheckEditor view;
+    private final RequiredFieldListController requiredFieldList;
     private final XPathAssertionListController assertionList;
+    private final Provider<SchemaPathPickerController> pickerProvider;
     private Check check;
+    private DocRef targetSchema;
 
     /// Created by GIN.
     ///
-    /// @param eventBus              The application's event bus.
-    /// @param view                  The dialog's content.
-    /// @param assertionListProvider Creates the controller for a business rules check's assertions.
+    /// @param eventBus                  The application's event bus.
+    /// @param view                      The dialog's content.
+    /// @param requiredFieldListProvider Creates the controller for an extraction quality check's required
+    ///                                  fields.
+    /// @param assertionListProvider     Creates the controller for a business rules check's assertions.
+    /// @param pickerProvider            Creates the dialog that chooses a path from the target schema.
     @Inject
     public CheckEditorController(final EventBus eventBus,
-                                         final CheckEditor view,
-                                         final Provider<XPathAssertionListController> assertionListProvider) {
+                                 final CheckEditor view,
+                                 final Provider<RequiredFieldListController> requiredFieldListProvider,
+                                 final Provider<XPathAssertionListController> assertionListProvider,
+                                 final Provider<SchemaPathPickerController> pickerProvider) {
         super(eventBus);
         this.view = view;
+        this.pickerProvider = pickerProvider;
         initWidget(view);
+        requiredFieldList = make(requiredFieldListProvider).attach(view.getRequiredFields());
         assertionList = make(assertionListProvider).attach(view.getAssertions());
+        view.setOnChooseTimeField(() -> pickerProvider.get().pick(this, targetSchema, view.getTimeField(),
+                SchemaPathKind.DATE_TIME, view::setTimeField));
         watch(Contexts.READ_ONLY, view::setReadOnly);
     }
 
     /// Shows the editor as a dialog, owned by `opener` until it is closed. If a field holds an invalid value,
     /// OK shows an error and leaves the dialog open; otherwise it passes the edited setting to `onOk`.
     ///
-    /// @param opener  The screen that opens the dialog.
-    /// @param setting The check's current setting.
-    /// @param onOk    Called with the edited setting when OK is pressed.
+    /// @param opener       The screen that opens the dialog.
+    /// @param setting      The check's current setting.
+    /// @param targetSchema The Learning Flow's target schema, which a check's paths are chosen from; null
+    ///                     where it has none, when they are typed.
+    /// @param onOk         Called with the edited setting when OK is pressed.
     public void edit(final HasControllerNode opener,
                      final CheckSetting setting,
+                     final DocRef targetSchema,
                      final Consumer<CheckSetting> onOk) {
+        this.targetSchema = targetSchema;
+        requiredFieldList.setTargetSchema(targetSchema);
+        assertionList.setTargetSchema(targetSchema);
         read(setting);
         ControllerDialog.showOnce(opener, this)
                 .popupType(PopupType.OK_CANCEL_DIALOG)
@@ -112,7 +132,7 @@ public class CheckEditorController extends Controller {
             view.setBasis(yield.getBasis());
         } else if (parameters instanceof final ExtractionQualityParameters quality) {
             view.setAllowUnknownEventDetail(quality.isAllowUnknownEventDetail());
-            view.setRequiredFields(quality.getRequiredFields());
+            requiredFieldList.read(quality.getRequiredFields());
         } else if (parameters instanceof final TimesParameters times) {
             view.setTimes(times.getAfterDays(), times.getTimeField());
         } else if (parameters instanceof final BusinessRulesParameters rules) {
@@ -125,7 +145,7 @@ public class CheckEditorController extends Controller {
         return switch (check) {
             case YIELD -> new YieldParameters(view.getExpectedRatio(), view.getBasis());
             case QUALITY -> new ExtractionQualityParameters(
-                    view.isAllowUnknownEventDetail(), view.getRequiredFields());
+                    view.isAllowUnknownEventDetail(), requiredFieldList.write());
             case RULES -> new BusinessRulesParameters(assertionList.write(), view.isIncludeTransformMessages());
             case TIMES -> new TimesParameters(view.getAfterDays(), view.getTimeField());
             default -> null;

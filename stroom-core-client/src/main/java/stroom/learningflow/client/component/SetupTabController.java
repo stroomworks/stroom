@@ -108,6 +108,7 @@ public class SetupTabController extends Controller {
         targetSchemaSelection.setIncludedTypes(XmlSchemaDoc.TYPE);
         targetSchemaSelection.setRequiredPermissions(DocumentPermission.USE);
         this.checkList = own(checkList).attach(view.getCheckList());
+        this.checkList.setTargetSchema(targetSchemaSelection::getSelectedEntityReference);
         this.approach = own(approach).attach(view.getApproach(), view.getSharedTexts());
 
         own(modelSelection.addSelectionListener(docRef -> changed()));

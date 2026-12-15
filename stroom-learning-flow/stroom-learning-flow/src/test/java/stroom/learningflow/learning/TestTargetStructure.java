@@ -18,6 +18,7 @@ package stroom.learningflow.learning;
 
 import stroom.docref.DocRef;
 import stroom.learningflow.extraction.NodeFixture;
+import stroom.learningflow.scoring.ContentModels;
 import stroom.learningflow.shared.LearningFlow;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.Template;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// Tests `TargetStructure`, which describes a target schema that is not event-logging to the model from its
 /// own XSD.
@@ -139,6 +141,34 @@ class TestTargetStructure {
         assertThat(text)
                 .contains("read the ringing scheme's note first")
                 .doesNotContain("Sightings contains, in order");
+    }
+
+    @Test
+    void aPathIsChosenFromTheRecordALevelAtATime() {
+        assertThat(TargetStructure.recordElements(SIGHTINGS)).containsExactly("Sighting");
+        assertThat(TargetStructure.childrenAt(SIGHTINGS, List.of()))
+                .extracting(ContentModels.Child::name, ContentModels.Child::text, ContentModels.Child::dateTime)
+                .startsWith(tuple("When", true, true), tuple("Where", false, false));
+        assertThat(TargetStructure.childrenAt(SIGHTINGS, List.of("Where")))
+                .extracting(ContentModels.Child::name)
+                .containsExactly("Grid", "Habitat");
+    }
+
+    @Test
+    void anEventLoggingRecordIsAnEventWhateverElseItsRootHolds() {
+        final TargetSchema eventLogging = schema(TargetSchema.EVENT_LOGGING, "file://event-logging-v3.0.0.xsd",
+                "3.0.0", "Events", NodeFixture.eventLoggingSchema());
+
+        assertThat(TargetStructure.recordElements(eventLogging)).containsExactly("Event");
+        assertThat(TargetStructure.childrenAt(eventLogging, List.of("EventTime")))
+                .extracting(ContentModels.Child::name)
+                .contains("TimeCreated");
+    }
+
+    @Test
+    void aSchemaWithNoTextOffersNothing() {
+        assertThat(TargetStructure.childrenAt(schema("urn:none", "file://none.xsd", null, null, null), List.of()))
+                .isEmpty();
     }
 
     private static TargetSchema schema(final String namespace,

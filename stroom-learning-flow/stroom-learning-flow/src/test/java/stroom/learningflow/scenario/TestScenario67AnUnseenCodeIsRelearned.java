@@ -27,10 +27,12 @@ import stroom.learningflow.shared.TransformLanguage;
 import stroom.learningflow.stage.Attempts.Recorded;
 import stroom.learningflow.stage.Decision.Bound;
 import stroom.learningflow.stage.Decision.Promoted;
+import stroom.learningflow.stage.Decision.Sentinel;
 import stroom.learningflow.stage.Deferrals.Deferral;
 import stroom.learningflow.stage.Input;
 import stroom.learningflow.stage.Stage;
 import stroom.learningflow.stage.StageRun;
+import stroom.pipeline.errorhandler.ProcessException;
 import stroom.processor.api.DeferTaskException;
 
 import org.junit.jupiter.api.Test;
@@ -125,6 +127,65 @@ class TestScenario67AnUnseenCodeIsRelearned {
         assertThat(served.clear()).isTrue();
         assertThat(served.records()).isEqualTo(30);
         assertThat(sink.text()).contains("<Action>ChangePassword</Action>").doesNotContain("Unexpected");
+    }
+
+    /// A person stopped learning while the translation was in use. A stream it falls short on is errored with
+    /// their reason rather than held: nothing waits for it, no session is opened and the learner isn't
+    /// marked to learn again.
+    @Test
+    void aStreamTheTranslationFallsShortOnErrorsOnceLearningIsStopped() {
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc();
+        scenarios.documents.put(doc);
+        final Binding learned = learn(scenarios, doc, MAPPING);
+        scenarios.supervisorActions().giveUp(doc, Scenarios.LEARNER, "The feed is retired", "jo");
+        final Script silent = Script.of();
+        final Input stream = new Input(2L, FEED, "Raw Events", Map.of(), NEW_ACTION, "pipeline-1");
+        scenarios.inputs.put(stream);
+
+        final StageRun bound = task(scenarios, silent).decide(doc, Scenarios.LEARNER, stream);
+        assertThat(bound.decision()).describedAs("what serves goes on serving").isInstanceOf(Bound.class);
+        assertThatThrownBy(() -> task(scenarios, silent).stream(doc, Scenarios.LEARNER, learned, stream,
+                new TextSink()))
+                .isInstanceOf(ProcessException.class)
+                .isNotInstanceOf(DeferTaskException.class)
+                .hasMessageContaining("Given up by jo: The feed is retired");
+        assertThat(scenarios.deferrals.of(Scenarios.LEARNER, 2L)).describedAs("nothing waits").isEmpty();
+        assertThat(scenarios.states.relearnReason(Scenarios.LEARNER)).isEmpty();
+        assertThat(scenarios.attempts.forDocument(doc.getUuid(), 10))
+                .describedAs("no session opened")
+                .noneMatch(attempt -> attempt.status() == AttemptStatus.AWAITING_MODEL);
+        assertThat(silent.asked()).isEmpty();
+    }
+
+    /// A stream the translation fell short on was held before a person stopped learning. Stopping learning
+    /// wakes it, and it is errored with their reason rather than held again behind another session.
+    @Test
+    void aStreamHeldBeforeLearningIsStoppedErrorsWhenItIsTriedAgain() {
+        final Scenarios scenarios = new Scenarios();
+        final LearningFlowDoc doc = doc();
+        scenarios.documents.put(doc);
+        final Binding learned = learn(scenarios, doc, MAPPING);
+        final Script silent = Script.of();
+        final Input stream = new Input(2L, FEED, "Raw Events", Map.of(), NEW_ACTION, "pipeline-1");
+        scenarios.inputs.put(stream);
+        assertThatThrownBy(() -> task(scenarios, silent).stream(doc, Scenarios.LEARNER, learned, stream,
+                new TextSink()))
+                .isInstanceOf(DeferTaskException.class);
+        assertThat(scenarios.deferrals.of(Scenarios.LEARNER, 2L)).isPresent();
+        // The session opened for it is closed by the worker once learning is stopped
+        scenarios.supervisorActions().giveUp(doc, Scenarios.LEARNER, "The feed is retired", "jo");
+        scenarios.worker(silent).advance(10);
+
+        final StageRun again = task(scenarios, silent).decide(doc, Scenarios.LEARNER, stream);
+
+        assertThat(again.decision()).describedAs(again.decision().toString()).isInstanceOf(Sentinel.class);
+        assertThat(((Sentinel) again.decision()).reason()).contains("Given up by jo: The feed is retired");
+        assertThat(scenarios.deferrals.of(Scenarios.LEARNER, 2L)).describedAs("nothing waits").isEmpty();
+        assertThat(scenarios.attempts.forDocument(doc.getUuid(), 10))
+                .describedAs("no session opened")
+                .noneMatch(attempt -> attempt.status() == AttemptStatus.AWAITING_MODEL);
+        assertThat(silent.asked()).isEmpty();
     }
 
     @Test

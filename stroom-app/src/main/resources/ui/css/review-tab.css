@@ -31,8 +31,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0 16px;
-    padding: 10px 12px 2px;
-    border-bottom: 1px solid var(--border-color);
+    padding: 10px 16px 0;
 }
 
 .review-tab__chooser {

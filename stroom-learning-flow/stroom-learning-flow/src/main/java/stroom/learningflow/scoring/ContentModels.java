@@ -26,9 +26,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,6 +60,10 @@ public final class ContentModels {
     private final Map<String, List<Element>> elements = new HashMap<>();
     private final Map<String, Element> complexTypes = new HashMap<>();
     private final Map<String, Element> groups = new HashMap<>();
+    /// Each attribute group, by name, so that a reference to one can be followed to its attributes.
+    private final Map<String, Element> attributeGroups = new HashMap<>();
+    /// Each global attribute, by name, so that a reference to one can be followed to its declaration.
+    private final Map<String, Element> globalAttributes = new HashMap<>();
     /// Each named simple type, so that a type restricting a built-in one can be traced back to it.
     private final Map<String, Element> simpleTypes = new HashMap<>();
     /// The values of every named simple type that is an enumeration.
@@ -186,27 +192,7 @@ public final class ContentModels {
     ///              root itself.
     /// @return What is declared there, or empty where the schema declares no such path.
     public Optional<Declared> declaredAt(final String root, final List<String> steps) {
-        List<Element> current = elements.getOrDefault(root, List.of());
-        for (final String step : steps) {
-            final List<Element> next = new ArrayList<>();
-            for (final Element declaration : current) {
-                final List<Particle> named = new ArrayList<>();
-                namedParticles(particles(declaration), named);
-                for (final Particle particle : named) {
-                    if (step.equals(particle.name())) {
-                        for (final Element resolved : resolve(particle.declaration())) {
-                            if (!next.contains(resolved)) {
-                                next.add(resolved);
-                            }
-                        }
-                    }
-                }
-            }
-            if (next.isEmpty()) {
-                return Optional.empty();
-            }
-            current = next;
-        }
+        final List<Element> current = declarationsAt(List.of(root), steps);
         if (current.isEmpty()) {
             return Optional.empty();
         }
@@ -229,6 +215,196 @@ public final class ContentModels {
                 types.stream().allMatch("dateTime"::equals),
                 types.stream().allMatch("boolean"::equals),
                 documentation));
+    }
+
+    /// Lists what the element at one path may hold: its child elements, in the order the schema declares them,
+    /// then its attributes. Each says whether it holds text, whether it holds elements or attributes of its
+    /// own, and whether its text is a date and time, so that someone choosing a path can be offered only what
+    /// the schema allows there, a level at a time. The path is followed as [#declaredAt] follows it; where a
+    /// step matches several declarations, what they allow is put together.
+    ///
+    /// @param roots The local names of the elements a path may start from, e.g. `[Event]`. A path starts
+    ///              from whichever of them the record is.
+    /// @param steps The path's steps below the root, e.g. `[EventDetail, Authenticate]`. Empty for what a
+    ///              root itself holds.
+    /// @return What may be there, each name once; empty where the schema declares no such path, the path
+    ///         ends at an attribute, or the element holds nothing.
+    public List<Child> childrenAt(final Collection<String> roots, final List<String> steps) {
+        if (steps.stream().anyMatch(step -> step.startsWith("@"))) {
+            return List.of();
+        }
+        final Map<String, List<Element>> children = new LinkedHashMap<>();
+        final Map<String, List<Element>> attributes = new LinkedHashMap<>();
+        for (final String root : roots) {
+            for (final Element declaration : declarationsAt(List.of(root), steps)) {
+                final List<Particle> named = new ArrayList<>();
+                namedParticles(particles(declaration), named);
+                for (final Particle particle : named) {
+                    final List<Element> declared = children.computeIfAbsent(particle.name(),
+                            k -> new ArrayList<>());
+                    resolve(particle.declaration()).stream()
+                            .filter(resolved -> !declared.contains(resolved))
+                            .forEach(declared::add);
+                }
+                for (final Element attribute : attributesOf(declaration)) {
+                    attributes.computeIfAbsent(attribute.getAttribute("name"), k -> new ArrayList<>())
+                            .add(attribute);
+                }
+            }
+        }
+        final List<Child> listed = new ArrayList<>();
+        children.forEach((name, declarations) -> {
+            if (!declarations.isEmpty()) {
+                listed.add(new Child(name,
+                        false,
+                        declarations.stream().anyMatch(this::holdsText),
+                        declarations.stream()
+                                .anyMatch(declaration -> !particles(declaration).isEmpty()
+                                                         || !attributesOf(declaration).isEmpty()),
+                        declarations.stream().allMatch(this::isDateTime),
+                        firstDocumentation(declarations)));
+            }
+        });
+        attributes.forEach((name, declarations) -> listed.add(new Child(name,
+                true,
+                true,
+                false,
+                declarations.stream().allMatch(this::isDateTime),
+                firstDocumentation(declarations))));
+        return List.copyOf(listed);
+    }
+
+    // The declarations a path leads to from its roots, following each step through the declarations the
+    // step before led to
+    private List<Element> declarationsAt(final Collection<String> roots, final List<String> steps) {
+        List<Element> current = new ArrayList<>();
+        for (final String root : roots) {
+            current.addAll(elements.getOrDefault(root, List.of()));
+        }
+        for (final String step : steps) {
+            final List<Element> next = new ArrayList<>();
+            for (final Element declaration : current) {
+                final List<Particle> named = new ArrayList<>();
+                namedParticles(particles(declaration), named);
+                for (final Particle particle : named) {
+                    if (step.equals(particle.name())) {
+                        for (final Element resolved : resolve(particle.declaration())) {
+                            if (!next.contains(resolved)) {
+                                next.add(resolved);
+                            }
+                        }
+                    }
+                }
+            }
+            if (next.isEmpty()) {
+                return List.of();
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    // Whether an element or attribute declaration's text may be anything at all: a simple type, named or
+    // inline, an element of no type (any type), or a complex type that is mixed or has simple content
+    private boolean holdsText(final Element declaration) {
+        if (declaration.hasAttribute("type")) {
+            final Element complexType = complexTypes.get(local(declaration.getAttribute("type")));
+            return complexType == null || complexHoldsText(complexType, 0);
+        }
+        final Element complexType = firstChild(declaration, "complexType");
+        return complexType == null || complexHoldsText(complexType, 0);
+    }
+
+    private boolean complexHoldsText(final Element complexType, final int depth) {
+        if ("true".equals(complexType.getAttribute("mixed")) || firstChild(complexType, "simpleContent") != null) {
+            return true;
+        }
+        final Element complexContent = firstChild(complexType, "complexContent");
+        if (complexContent == null) {
+            return false;
+        }
+        if ("true".equals(complexContent.getAttribute("mixed"))) {
+            return true;
+        }
+        final Element extension = firstChild(complexContent, "extension");
+        final Element base = extension == null
+                ? null
+                : complexTypes.get(local(extension.getAttribute("base")));
+        return base != null && depth < MAX_DEPTH && complexHoldsText(base, depth + 1);
+    }
+
+    // Whether a declaration's text is a date and time: its type, named or inline, comes down to xs:dateTime
+    private boolean isDateTime(final Element declaration) {
+        if (declaration.hasAttribute("type")) {
+            return "dateTime".equals(builtIn(local(declaration.getAttribute("type"))));
+        }
+        final Element simpleType = firstChild(declaration, "simpleType");
+        final Element restriction = simpleType == null
+                ? null
+                : firstChild(simpleType, "restriction");
+        return restriction != null && "dateTime".equals(builtIn(local(restriction.getAttribute("base"))));
+    }
+
+    // The attributes an element declaration allows, through its complex type, the types that type extends,
+    // and the attribute groups they refer to; a reference is followed to its global declaration, and an
+    // attribute that is prohibited is left out
+    private List<Element> attributesOf(final Element declaration) {
+        final Element complexType = declaration.hasAttribute("type")
+                ? complexTypes.get(local(declaration.getAttribute("type")))
+                : firstChild(declaration, "complexType");
+        final List<Element> attributes = new ArrayList<>();
+        if (complexType != null) {
+            collectAttributes(complexType, attributes, 0);
+        }
+        return attributes;
+    }
+
+    private void collectAttributes(final Element container, final List<Element> into, final int depth) {
+        if (depth > MAX_DEPTH) {
+            return;
+        }
+        final NodeList children = container.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (!(children.item(i) instanceof final Element child) || !XS.equals(child.getNamespaceURI())) {
+                continue;
+            }
+            switch (child.getLocalName()) {
+                case "attribute" -> {
+                    final Element attribute = child.hasAttribute("ref")
+                            ? globalAttributes.get(local(child.getAttribute("ref")))
+                            : child;
+                    if (attribute != null && attribute.hasAttribute("name")
+                        && !"prohibited".equals(child.getAttribute("use"))) {
+                        into.add(attribute);
+                    }
+                }
+                case "attributeGroup" -> {
+                    final Element group = attributeGroups.get(local(child.getAttribute("ref")));
+                    if (group != null) {
+                        collectAttributes(group, into, depth + 1);
+                    }
+                }
+                case "simpleContent", "complexContent" -> collectAttributes(child, into, depth);
+                case "extension" -> {
+                    final Element base = complexTypes.get(local(child.getAttribute("base")));
+                    if (base != null) {
+                        collectAttributes(base, into, depth + 1);
+                    }
+                    collectAttributes(child, into, depth);
+                }
+                case "restriction" -> collectAttributes(child, into, depth);
+                default -> {
+                }
+            }
+        }
+    }
+
+    private static String firstDocumentation(final List<Element> declarations) {
+        return declarations.stream()
+                .map(ContentModels::documentationOf)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
     }
 
     // Adds every named particle, including the options of a choice and the parts of a run, but not the
@@ -541,6 +717,16 @@ public final class ContentModels {
                             groups.put(child.getAttribute("name"), child);
                         }
                     }
+                    case "attributeGroup" -> {
+                        if (child.hasAttribute("name")) {
+                            attributeGroups.put(child.getAttribute("name"), child);
+                        }
+                    }
+                    case "attribute" -> {
+                        if (child.hasAttribute("name") && "schema".equals(node.getLocalName())) {
+                            globalAttributes.put(child.getAttribute("name"), child);
+                        }
+                    }
                     case "simpleType" -> {
                         if (child.hasAttribute("name")) {
                             simpleTypes.put(child.getAttribute("name"), child);
@@ -820,6 +1006,24 @@ public final class ContentModels {
                             : "");
             return body + count;
         }
+    }
+
+    /// One thing an element may hold, as [#childrenAt] lists it.
+    ///
+    /// @param name          Its local name, without the `@` an attribute's step in a path begins with.
+    /// @param attribute     Whether it is an attribute rather than an element.
+    /// @param text          Whether it may hold text, so that a path may end at it.
+    /// @param holds         Whether it may hold elements or attributes of its own, so that a path may go on
+    ///                      through it.
+    /// @param dateTime      Whether its text is a date and time.
+    /// @param documentation The text of its `xs:documentation`, or null where it has none.
+    public record Child(String name,
+                        boolean attribute,
+                        boolean text,
+                        boolean holds,
+                        boolean dateTime,
+                        String documentation) {
+
     }
 
     /// What a schema declares for the element at one path.

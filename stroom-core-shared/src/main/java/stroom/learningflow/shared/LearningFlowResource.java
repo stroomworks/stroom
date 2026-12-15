@@ -29,6 +29,7 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import org.fusesource.restygwt.client.DirectRestService;
 
@@ -83,6 +84,20 @@ public interface LearningFlowResource
             summary = "What a Learning Flow's Setup tab says about a target schema",
             operationId = "fetchLearningFlowTargetSchema")
     TargetSchemaSummary targetSchema(@PathParam("uuid") String uuid);
+
+    /// Fetches what a target schema allows at one path within a record, so that a check's path can be chosen
+    /// from the schema a level at a time rather than typed. The caller needs USE permission on the schema.
+    ///
+    /// @param uuid The `XMLSchema` document's UUID.
+    /// @param path The path's steps below the record, joined with `/`, e.g. `EventDetail/Authenticate`; empty
+    ///             or null for what a record itself holds.
+    /// @return What may be there, or null where the schema can't be read.
+    @GET
+    @Path("/targetSchema/{uuid}/children")
+    @Operation(
+            summary = "What a Learning Flow's target schema allows at a path within a record",
+            operationId = "fetchLearningFlowTargetSchemaChildren")
+    TargetSchemaLevel targetSchemaChildren(@PathParam("uuid") String uuid, @QueryParam("path") String path);
 
     /// @param uuid The Learning Flow's uuid, which must be the document's.
     /// @param doc  The Learning Flow as it should be.

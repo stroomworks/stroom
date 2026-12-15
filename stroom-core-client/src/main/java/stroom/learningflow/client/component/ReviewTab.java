@@ -69,6 +69,8 @@ public class ReviewTab extends Component {
     private static final Binder BINDER = GWT.create(Binder.class);
 
     @UiField
+    FlowPanel choosers;
+    @UiField
     FlowPanel elementChooser;
     @UiField
     SelectionBox<PipelineAiElement> element;
@@ -165,11 +167,12 @@ public class ReviewTab extends Component {
         element.addItems(elements);
         element.setValue(chosen);
         elementChooser.setVisible(elements.size() > 1);
+        showChoosers();
     }
 
     /// Shows the translations and streams that may be chosen and which are chosen, and the mappings listed with
-    /// the one the server showed the records of selected. Where the page was refused, the reason is shown in
-    /// place of the mappings, below whatever may still be chosen.
+    /// the one the server showed the records of selected. A choice of one isn't offered. Where the page was
+    /// refused, the reason is shown in place of the mappings, below whatever may still be chosen.
     ///
     /// @param page The page the server returned.
     public void showPage(final RecordReviewPage page) {
@@ -180,7 +183,7 @@ public class ReviewTab extends Component {
                 .filter(offered -> offered.getBindingUuid().equals(page.getBindingUuid()))
                 .findFirst()
                 .orElse(null));
-        translationChooser.setVisible(!translations.isEmpty());
+        translationChooser.setVisible(translations.size() > 1);
         final List<ReviewStream> streams = NullSafe.list(page.getStreams());
         stream.clear();
         stream.addItems(streams);
@@ -188,7 +191,8 @@ public class ReviewTab extends Component {
                 .filter(offered -> page.getStreamId() != null && offered.getStreamId() == page.getStreamId())
                 .findFirst()
                 .orElse(null));
-        streamChooser.setVisible(!streams.isEmpty());
+        streamChooser.setVisible(streams.size() > 1);
+        showChoosers();
         draft = translation.getValue() != null && translation.getValue().isDraft();
         if (page.getRefusal() != null) {
             showNothing(page.getRefusal());
@@ -343,6 +347,13 @@ public class ReviewTab extends Component {
     }
 
     // Says which mappings are marked, and enables sending them where there is something to send
+    // Hides the row of choices where none is offered, so that it leaves no gap
+    private void showChoosers() {
+        choosers.setVisible(elementChooser.isVisible()
+                            || translationChooser.isVisible()
+                            || streamChooser.isVisible());
+    }
+
     private void showMarked() {
         final Collection<ReviewedMapping> markedMappings = ticked.values();
         marked.setText(ReviewWords.marked(markedMappings));

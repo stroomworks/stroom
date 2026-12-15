@@ -89,6 +89,7 @@ import stroom.learningflow.transformation.AiXsltAllowList;
 import stroom.learningflow.transformation.LearnedStylesheetCheck;
 import stroom.learningflow.transformation.XsltStep;
 import stroom.meta.shared.MetaFields;
+import stroom.pipeline.errorhandler.ProcessException;
 import stroom.pipeline.xml.event.EventList;
 import stroom.processor.api.DeferTaskException;
 import stroom.util.shared.DocPath;
@@ -651,7 +652,9 @@ public final class Stage {
     /// whatever the downstream wrote for the earlier records is discarded. The stream is also deferred if
     /// an element of the fragment stopped the run with a fatal error (a learned stylesheet stops so on a
     /// record that matches two of its template rules at the same priority, see `TemplateTies`), and if the
-    /// parser did not account for all of its input.
+    /// parser did not account for all of its input. Where a person has given the learner up, nothing is
+    /// relearned, so in each of these cases a [ProcessException] with their reason is thrown instead and the
+    /// stream errors.
     ///
     /// A stream that clears in full is served: its deferral row is removed, the learner's rolling score is
     /// updated, and the output is recorded against the binding that produced it, with this run's score.
@@ -685,7 +688,7 @@ public final class Stage {
                     Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null)),
                     Judged.shortOf(served, short_), reason, stamp(binding),
                             1);
-            throw new DeferTaskException(((Deferred) deferred.decision()).reason());
+            throw notServed(deferred);
         }
         // A run that stopped on a fatal error would otherwise be recorded as served, with the events written
         // before the error and none after. It is checked before the input, because a stopped run never read
@@ -695,7 +698,7 @@ public final class Stage {
             final StageRun deferred = session(doc, learner, binding, input,
                     Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null)),
                     Judged.stoppedAt(served, stop), stop.reason(), stamp(binding), 1);
-            throw new DeferTaskException(((Deferred) deferred.decision()).reason());
+            throw notServed(deferred);
         }
         // The output is only half of it. A record the parser could not read becomes no event, so no check
         // would judge it and the stream would be recorded as clean (the fault described in
@@ -706,7 +709,7 @@ public final class Stage {
                     Scorecard.of(doc.getChecks(), scorers, targetSchemas.of(doc).orElse(null)),
                     Judged.lostFrom(served, lost.get()), lost.get(),
                     stamp(binding), served.lost());
-            throw new DeferTaskException(((Deferred) deferred.decision()).reason());
+            throw notServed(deferred);
         }
         deferrals.released(learner, input.id());
         if (served.records() > 0) {
@@ -721,6 +724,18 @@ public final class Stage {
         outputs.emitted(input.id(), input.pipeline(), producedBy(doc, binding, served),
                 served.records(), served.skipped());
         return served;
+    }
+
+    /// What ends a serving run that fell short, by what [#session] decided for its stream: a deferral, so that
+    /// the task ends deferred and what the downstream wrote is discarded, or, for a learner a person has given
+    /// up, a processing error with their reason, so that the stream errors as one nothing serves does.
+    private static RuntimeException notServed(final StageRun decided) {
+        return switch (decided.decision()) {
+            case final Deferred deferred -> new DeferTaskException(deferred.reason());
+            case final Sentinel sentinel -> ProcessException.create(sentinel.reason());
+            default -> new IllegalStateException("A stream that fell short is deferred or refused: "
+                                                 + decided.decision());
+        };
     }
 
     private static Produced producedBy(final LearningFlowDoc doc, final Binding binding) {
@@ -748,7 +763,8 @@ public final class Stage {
     /// Defers a stream that a binding failed to serve, to wait for the binding to be relearned. The deferral
     /// row is written against the transform in force, the learner is marked for relearning with the reason,
     /// and a session is opened and left for the worker if none holds the claim. One session learns for the
-    /// learner, and every waiting stream is tried again when it promotes.
+    /// learner, and every waiting stream is tried again when it promotes. A learner a person has given up is
+    /// not relearned, so the stream is refused with their reason instead ([Sentinel]), and nothing waits.
     ///
     /// @param judged The stream as the binding's fragment judged it, or null if the stamp meant it was not
     ///               run.
@@ -777,6 +793,14 @@ public final class Stage {
         if (awaiting.isPresent()) {
             return deferred(doc, learner, input, stamp, failingRecords, reason,
                     reason + " (Awaiting review: draft binding " + awaiting.get() + ")");
+        }
+        // A learner a person has stopped learns no more, so nothing would come of holding the stream: it
+        // errors with their reason, as a stream that nothing serves does in decide, and the learner isn't
+        // marked to learn again, which would open a session only for the worker to close it.
+        final Optional<String> givenUp = states.reasonGivenUp(learner);
+        if (givenUp.isPresent()) {
+            deferrals.released(learner, input.id());
+            return StageRun.refused(doc, learner, "Given up: " + givenUp.get());
         }
         // A stream that has been relearned for and deferred again several times, against the same
         // translation, is not going to be fixed by asking the model once more. The corpus's no-worse rule

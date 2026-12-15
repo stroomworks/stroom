@@ -59,6 +59,12 @@ public final class PipelineReviewStories {
             "bindingUuid": "d-1",
             "streams": [{"streamId": 101, "role": "LEARNED_FROM"}, {"streamId": 102, "role": "WAITING"}],
             "streamId": 101""";
+    // Only the translation in use, over the one stream it has translated lately: no choice of either
+    private static final String NO_CHOICE = """
+            "translations": [{"bindingUuid": "b-2", "draft": false}],
+            "bindingUuid": "b-2",
+            "streams": [{"streamId": 205, "role": "TRANSLATED"}],
+            "streamId": 205""";
     // A denied connection the draft wrote as an opened one, which the AI never saw: the riskiest, so first
     private static final String DENY = """
             {"key": "k-deny", "outcome": "EVENT", "typeId": "FW-DENY", "schemaAction": "Network / Open",
@@ -97,6 +103,9 @@ public final class PipelineReviewStories {
     private static final String NOT_SEEN = page("[" + DENY + "]", "k-deny", RECORD_2, 0, 1);
     // Sorted by records, the most first
     private static final String BY_RECORDS = page("[" + ALLOW + ", " + DENY + ", " + HEADER + "]", "k-deny",
+            RECORD_2, 0, 1);
+    // The mappings, where there is no choice of translation or stream
+    private static final String ONLY_ONE = page(NO_CHOICE, "[" + DENY + ", " + ALLOW + ", " + HEADER + "]", "k-deny",
             RECORD_2, 0, 1);
     // Refused, as to someone who may not view data
     private static final String REFUSED = """
@@ -226,6 +235,16 @@ public final class PipelineReviewStories {
                     play.expect(tab.queryByLabelText("Note to the AI")).not().toBeVisible();
                     DocEditors.expectNoProblems(play);
                 })
+                // Only one translation and one stream: neither is offered as a choice
+                .story("NoChoice", context -> render(context, false, RestReply.json(ONLY_ONE)))
+                .withPlay(play -> {
+                    final Play tab = openTab(play);
+                    play.expect(tab.findByText("3 mappings from 4 records.")).toBeVisible();
+                    play.expect(tab.queryByLabelText("Translation")).not().toBeVisible();
+                    play.expect(tab.queryByLabelText("Stream")).not().toBeVisible();
+                    play.expect(tab.getByRole("grid", "Mappings")).toBeVisible();
+                    DocEditors.expectNoProblems(play);
+                })
                 // Why nothing is shown, in place of the mappings, and nothing is alerted
                 .story("Refused", context -> render(context, false, RestReply.json(REFUSED)))
                 .withPlay(play -> {
@@ -243,7 +262,17 @@ public final class PipelineReviewStories {
                                final String record,
                                final int offset,
                                final int shown) {
-        return "{" + CHOICES + ", \"mappings\": " + mappings + ", \"mappingKey\": \"" + mappingKey + "\", "
+        return page(CHOICES, mappings, mappingKey, record, offset, shown);
+    }
+
+    // A reply offering the choices given, listing the mappings given, with a record of the one shown
+    private static String page(final String choices,
+                               final String mappings,
+                               final String mappingKey,
+                               final String record,
+                               final int offset,
+                               final int shown) {
+        return "{" + choices + ", \"mappings\": " + mappings + ", \"mappingKey\": \"" + mappingKey + "\", "
                + "\"records\": [" + record + "], \"offset\": " + offset + ", \"shown\": " + shown + ", "
                + "\"total\": 4, \"complete\": true}";
     }

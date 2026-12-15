@@ -5394,6 +5394,29 @@ paths:
       summary: What a Learning Flow's Setup tab says about a target schema
       tags:
       - Learning Flow
+  /learningFlow/v1/targetSchema/{uuid}/children:
+    get:
+      operationId: fetchLearningFlowTargetSchemaChildren
+      parameters:
+      - in: path
+        name: uuid
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: path
+        schema:
+          type: string
+      responses:
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TargetSchemaLevel"
+          description: default response
+      summary: What a Learning Flow's target schema allows at a path within a record
+      tags:
+      - Learning Flow
   /learningFlow/v1/templates:
     get:
       operationId: fetchLearningFlowTemplates
@@ -5992,8 +6015,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/RecordReviewPage"
           description: default response
-      summary: Show a stream's records beside what a learner's translation made of
-        each
+      summary: "Show what a learner's translation made of a stream's records, grouped\
+        \ by mapping"
       tags:
       - Learning Flow Supervisor
   /learningFlowSupervisor/v1/pipelines/{pipelineUuid}/elements/{elementId}/relearn:
@@ -21585,6 +21608,14 @@ components:
           type: string
         complete:
           type: boolean
+        filterError:
+          type: string
+        mappingKey:
+          type: string
+        mappings:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReviewedMapping"
         offset:
           type: integer
           format: int32
@@ -21616,15 +21647,16 @@ components:
       properties:
         bindingUuid:
           type: string
-        filter:
+        mappingKey:
           type: string
-          enum:
-          - ALL
-          - NOT_SEEN_BY_AI
-          - NO_EVENT
-          - FELL_SHORT
         pageRequest:
           $ref: "#/components/schemas/PageRequest"
+        quickFilter:
+          type: string
+        sortList:
+          type: array
+          items:
+            $ref: "#/components/schemas/CriteriaFieldSort"
         streamId:
           type: integer
           format: int64
@@ -22618,6 +22650,45 @@ components:
           type: string
         draft:
           type: boolean
+    ReviewedMapping:
+      type: object
+      properties:
+        eventOutcome:
+          type: string
+        examples:
+          type: array
+          items:
+            type: integer
+            format: int32
+        fellShort:
+          type: integer
+          format: int32
+        key:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - EVENT
+          - EVENTS
+          - SKIPPED
+          - UNKNOWN
+          - NOTHING
+        reason:
+          type: string
+        records:
+          type: integer
+          format: int32
+        schemaAction:
+          type: string
+        seenByAi:
+          type: integer
+          format: int32
+        shortfalls:
+          type: array
+          items:
+            type: string
+        typeId:
+          type: string
     ReviewedRecord:
       type: object
       properties:
@@ -24968,6 +25039,32 @@ components:
           type: string
         tagValue:
           $ref: "#/components/schemas/Val"
+    TargetSchemaLevel:
+      type: object
+      properties:
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/TargetSchemaNode"
+        records:
+          type: array
+          items:
+            type: string
+    TargetSchemaNode:
+      type: object
+      properties:
+        attribute:
+          type: boolean
+        dateTime:
+          type: boolean
+        documentation:
+          type: string
+        holds:
+          type: boolean
+        name:
+          type: string
+        text:
+          type: boolean
     TargetSchemaSummary:
       type: object
       properties:
