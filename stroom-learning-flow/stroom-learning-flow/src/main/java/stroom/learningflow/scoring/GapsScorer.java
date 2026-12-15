@@ -19,6 +19,7 @@ package stroom.learningflow.scoring;
 import stroom.learningflow.learning.TargetSchema;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.ScorerParameters;
+import stroom.learningflow.transformation.StreamFacts;
 import stroom.util.shared.ElementId;
 import stroom.util.shared.Severity;
 import stroom.util.shared.StoredError;
@@ -54,9 +55,17 @@ import java.util.stream.Collectors;
 ///   `outcome`) and holds different values, where no event says whether its action succeeded. The outcomes
 ///   check ([OutcomesScorer]) is the gate for the failures it recognises; this says where a feed may write
 ///   its failures in words that check does not know.
-/// - **Required elements written empty.** An event-logging `System/Name`, `System/Environment` or `Device`
-///   with nothing in it.
+/// - **Required elements written empty.** An event-logging `System/Name` or `Device` with nothing in it.
+/// - **An environment nothing states.** No record states an environment; a stream may, in its `Environment`
+///   header. An event-logging `System/Environment` that holds a value neither the stream nor a record states
+///   is invented: run LF12-11's drafts wrote the feed name, `version 2` or `Production` there, because this
+///   check said of an empty one "give it a value". An empty one is said only where the stream does name an
+///   environment.
 /// - **Records written as marked Unknowns**, and their kinds.
+///
+/// Where no record boundary is settled and the whole document is read as one record, the events are counted
+/// rather than the records, which said "3 of 1 records" in run LF12-11, and each field's values are all looked
+/// for, not only the first.
 ///
 /// Only the last is scored, as one less the share of records written that way, so that a translation with
 /// placeholders never shows 1.0. The rest are heuristics: they are said, as warnings, for the approver and the
@@ -86,9 +95,15 @@ public final class GapsScorer implements Scorer {
     /// Where an event-logging event keeps what every event must name: a system, its environment, a device.
     private static final List<String> REQUIRED = List.of(
             "*[local-name() = 'EventSource']/*[local-name() = 'System']/*[local-name() = 'Name']",
-            "*[local-name() = 'EventSource']/*[local-name() = 'System']/*[local-name() = 'Environment']",
             "*[local-name() = 'EventSource']/*[local-name() = 'Device']");
-    private static final List<String> REQUIRED_NAMES = List.of("System/Name", "System/Environment", "Device");
+    private static final List<String> REQUIRED_NAMES = List.of("System/Name", "Device");
+    /// Where an event-logging event keeps its system's environment.
+    private static final String ENVIRONMENT =
+            "*[local-name() = 'EventSource']/*[local-name() = 'System']/*[local-name() = 'Environment']";
+    /// The stream's header that states its environment, which `stroom:meta` reads.
+    private static final String ENVIRONMENT_HEADER = "Environment";
+    /// How a translation reads the stream's environment.
+    private static final String READ_ENVIRONMENT = "stroom:meta('" + ENVIRONMENT_HEADER + "')";
 
     @Override
     public Check type() {
@@ -114,30 +129,39 @@ public final class GapsScorer implements Scorer {
         if (records.isEmpty()) {
             return Optional.empty();
         }
+        // With no boundary settled, a document is read as one record, so a count of records says nothing; the
+        // events are counted instead
+        final boolean whole = step.boundary() == null && records.size() == 1 && events.size() > 1;
         final List<StoredError> said = new ArrayList<>();
-        final double placeholders = placeholders(output.get(), events, records.size(), said);
-        final List<Map<String, String>> fields = records.stream()
+        final double placeholders = placeholders(output.get(), events, whole
+                ? events.size()
+                : records.size(), whole
+                ? "events"
+                : "records", said);
+        final List<Map<String, List<String>>> fields = records.stream()
                 .limit(MOST_RECORDS)
-                .map(record -> named(Leaves.fields(record.toString())))
+                .map(record -> everyValue(Leaves.fields(record.toString())))
                 .toList();
         final boolean eventLogging = TargetSchema.isEventLoggingOrNone(target);
         final boolean decided = eventLogging
                                 && events.stream().anyMatch(event -> output.get().holds(event, DECIDED));
-        notKept(fields, new Written(written(output.get().root())), decided, said);
+        notKept(fields, new Written(written(output.get().root())), decided, whole, said);
         if (eventLogging) {
             if (!decided) {
                 undecided(fields, said);
             }
             empty(output.get(), events, said);
+            environment(output.get(), events, fields, step.facts(), said);
         }
         return Optional.of(new Score(type(), Math.max(0.0, 1.0 - placeholders), said));
     }
 
     /// Counts the events written as marked Unknowns, says how many and of which kinds, and returns their share
-    /// of the records.
+    /// of the records, or of the events where the records cannot be counted.
     private static double placeholders(final OutputRecords output,
                                        final List<XdmNode> events,
                                        final int records,
+                                       final String counted,
                                        final List<StoredError> said) {
         final List<XdmNode> admitted = events.stream()
                 .filter(event -> Admission.admits(output, event))
@@ -153,8 +177,8 @@ public final class GapsScorer implements Scorer {
                 kinds.add(kind);
             }
         }
-        said.add(new StoredError(Severity.WARNING, null, GAPS, admitted.size() + " of " + records
-                + " records are written as marked Unknowns" + (kinds.isEmpty()
+        said.add(new StoredError(Severity.WARNING, null, GAPS, admitted.size() + " of " + records + " "
+                + counted + " are written as marked Unknowns" + (kinds.isEmpty()
                 ? ""
                 : ", of the kinds " + String.join(", ", kinds))
                 + ": each is a placeholder, not a translation."));
@@ -163,18 +187,21 @@ public final class GapsScorer implements Scorer {
 
     /// Says which fields the parser read have values that reach no event, the field reaching none in the
     /// most records first. A field that states a result is not looked for where the events say whether
-    /// their actions succeeded: its value has become `Success`, not been copied.
-    private static void notKept(final List<Map<String, String>> records,
+    /// their actions succeeded: its value has become `Success`, not been copied. A record that holds a field
+    /// more than once keeps it where any of its values reaches an event.
+    private static void notKept(final List<Map<String, List<String>>> records,
                                 final Written written,
                                 final boolean decided,
+                                final boolean whole,
                                 final List<StoredError> said) {
         final Map<String, int[]> byField = new LinkedHashMap<>();
-        for (final Map<String, String> record : records) {
-            record.forEach((field, value) -> {
-                if (sought(value) && !(decided && StatedFailures.isResult(field))) {
+        for (final Map<String, List<String>> record : records) {
+            record.forEach((field, values) -> {
+                final List<String> sought = values.stream().filter(GapsScorer::sought).toList();
+                if (!sought.isEmpty() && !(decided && StatedFailures.isResult(field))) {
                     final int[] counts = byField.computeIfAbsent(field, ignored -> new int[2]);
                     counts[0]++;
-                    if (written.keeps(value)) {
+                    if (sought.stream().anyMatch(written::keeps)) {
                         counts[1]++;
                     }
                 }
@@ -186,9 +213,11 @@ public final class GapsScorer implements Scorer {
                 .toList();
         for (int i = 0; i < Math.min(MOST_FIELDS, lost.size()); i++) {
             final Map.Entry<String, int[]> field = lost.get(i);
+            final String held = whole
+                    ? ""
+                    : " (" + field.getValue()[0] + " of " + records.size() + " records hold it)";
             said.add(new StoredError(Severity.WARNING, null, GAPS, "The field " + field.getKey() + " appears in no "
-                    + "event (" + field.getValue()[0] + " of " + records.size() + " records hold it). Where it has "
-                    + "no element of its own, keep it in a Data element."));
+                    + "event" + held + ". Where it has no element of its own, keep it in a Data element."));
         }
         if (lost.size() > MOST_FIELDS) {
             said.add(new StoredError(Severity.WARNING, null, GAPS, (lost.size() - MOST_FIELDS)
@@ -198,14 +227,18 @@ public final class GapsScorer implements Scorer {
 
     /// Says which fields that seem to state a result hold different values, where no event says whether its
     /// action succeeded.
-    private static void undecided(final List<Map<String, String>> records, final List<StoredError> said) {
+    private static void undecided(final List<Map<String, List<String>>> records, final List<StoredError> said) {
         final Map<String, Set<String>> byField = new LinkedHashMap<>();
-        for (final Map<String, String> record : records) {
-            record.forEach((field, value) -> {
-                if (StatedFailures.isResult(field) && value != null) {
-                    final String unquoted = StatedFailures.unquoted(value);
-                    if (!unquoted.isEmpty()) {
-                        byField.computeIfAbsent(field, ignored -> new TreeSet<>()).add(unquoted);
+        for (final Map<String, List<String>> record : records) {
+            record.forEach((field, values) -> {
+                if (StatedFailures.isResult(field)) {
+                    for (final String value : values) {
+                        final String unquoted = value == null
+                                ? ""
+                                : StatedFailures.unquoted(value);
+                        if (!unquoted.isEmpty()) {
+                            byField.computeIfAbsent(field, ignored -> new TreeSet<>()).add(unquoted);
+                        }
                     }
                 }
             });
@@ -238,6 +271,60 @@ public final class GapsScorer implements Scorer {
         }
     }
 
+    /// Says where the events' environment is not the one the stream states: a value written that neither the
+    /// stream nor a record states, which is invented, or an empty one where the stream names an environment.
+    /// Where the stream names none and no record holds one, an empty environment is right and nothing is said.
+    private static void environment(final OutputRecords output,
+                                    final List<XdmNode> events,
+                                    final List<Map<String, List<String>>> records,
+                                    final StreamFacts facts,
+                                    final List<StoredError> said) {
+        final String header = facts == null
+                ? null
+                : facts.attribute(ENVIRONMENT_HEADER);
+        final String stated = header == null || header.isBlank()
+                ? null
+                : header.strip();
+        int empty = 0;
+        final Map<String, Integer> written = new LinkedHashMap<>();
+        for (final XdmNode event : events) {
+            if (output.holds(event, ENVIRONMENT)) {
+                final String value = output.evaluate(event, "normalize-space(" + ENVIRONMENT + "[1])")
+                        .toString();
+                if (value.isEmpty()) {
+                    empty++;
+                } else {
+                    written.merge(value, 1, Integer::sum);
+                }
+            }
+        }
+        if (stated != null && empty > 0) {
+            said.add(new StoredError(Severity.WARNING, null, GAPS, "System/Environment is empty in " + empty
+                    + " of " + events.size() + " events, but this stream's environment is \"" + stated
+                    + "\": read it with " + READ_ENVIRONMENT + "."));
+        }
+        written.forEach((value, count) -> {
+            if (!value.equalsIgnoreCase(stated == null
+                    ? ""
+                    : stated) && !held(records, value)) {
+                said.add(new StoredError(Severity.WARNING, null, GAPS, "System/Environment is \"" + value
+                        + "\" in " + count + " of " + events.size() + " events, which neither the stream nor a "
+                        + "record states. Read it with " + READ_ENVIRONMENT + (stated == null
+                        ? ", which is empty for this stream, and leave it empty where the stream names none: "
+                          + "never the feed name, a version or a guess."
+                        : ", which is \"" + stated + "\" for this stream.")));
+            }
+        });
+    }
+
+    /// Whether any record holds a value, whole.
+    private static boolean held(final List<Map<String, List<String>>> records, final String value) {
+        return records.stream()
+                .flatMap(record -> record.values().stream())
+                .flatMap(List::stream)
+                .anyMatch(held -> held != null && held.strip().equalsIgnoreCase(value));
+    }
+
     /// Every text and attribute value of the output, normalised, a line each, for looking values up in.
     private static String written(final XdmNode root) {
         final StringBuilder written = new StringBuilder("\n");
@@ -262,9 +349,26 @@ public final class GapsScorer implements Scorer {
 
     /// A record's fields by name rather than path: the name a `name` or `key` attribute gives it, or else the
     /// element or attribute holding the value. Where two fields share a name the first is kept.
+    ///
+    /// @param fields Each leaf's path and value.
+    /// @return Each name's first value.
     static Map<String, String> named(final Map<String, String> fields) {
         final Map<String, String> named = new LinkedHashMap<>();
         fields.forEach((path, value) -> named.putIfAbsent(nameOf(path), value));
+        return named;
+    }
+
+    /// A record's fields by name rather than path, as [#named] gives them, with every value of a name that
+    /// several fields share, in order: a document read as one record holds each field once for every item in
+    /// it, and run LF12-11's check, which kept only the first, never saw the one `failure` among
+    /// RECORDS_JSON's logins.
+    ///
+    /// @param fields Each leaf's path and value.
+    /// @return Each name's values.
+    static Map<String, List<String>> everyValue(final Map<String, String> fields) {
+        final Map<String, List<String>> named = new LinkedHashMap<>();
+        fields.forEach((path, value) -> named.computeIfAbsent(nameOf(path), ignored -> new ArrayList<>())
+                .add(value));
         return named;
     }
 

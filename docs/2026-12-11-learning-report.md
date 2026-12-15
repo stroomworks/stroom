@@ -483,6 +483,33 @@ Evidence: reviews 1, 2 and 3.
 
 Evidence: reviews 3, 5 and 6.
 
+> **Items 4 and 5 built 15 December 2026, run as LF12-15-C.** Items 1 to 3 are still to do.
+>
+> - **Counts with no boundary (item 4).** Where no boundary is settled and the whole document is read as one
+>   record, Gaps now counts events, not records: "1 of 3 events are written as marked Unknowns", and a lost field
+>   is said without "(1 of 1 records hold it)". Each field's values are all read, not only the first, so a
+>   `failure` among many `success` values is seen. Run LF12-15-B's RECORDS_JSON and NESTED feeds all settled a
+>   boundary (12 records for 12 events), so no current sample shows the fault; it remains possible for a
+>   document that fits in the sample with no Data Splitter. The outcomes check, which reads only the first value
+>   too, is not changed.
+> - **Environment (item 5).** Gaps no longer says "System/Environment is empty: give it a value". No record states
+>   an environment; a stream may, in its `Environment` header, which `stroom:meta('Environment')` reads. So Gaps
+>   now says where an event's environment is one neither the stream nor any record states ("…which neither the
+>   stream nor a record states. Read it with stroom:meta('Environment'), which is empty for this stream, and leave
+>   it empty where the stream names none: never the feed name, a version or a guess"), and says an empty one only
+>   where the stream does name an environment. That catches the feed names and `version 2` that LF12-11's drafts
+>   wrote, which Gaps passed. The stylesheet rules, the event-logging guidance and the mapping example (which
+>   wrote `'Production'`) now say the same, so the built-in template version is now 32.
+>
+> **Run LF12-15-C** (11:15–11:40 UTC, set up as LF12-15-A) drafted 39 of 39 for 7.3M tokens. Every one of the 39
+> stylesheets reads `Environment` with `stroom:meta('Environment')`, six through a variable, and as these streams
+> carry no Environment header, every event leaves it empty. In LF12-15-B, the run before, 22 of 39 drafts wrote
+> something there: the feed name in nine, the folder name `LF12-15-B` in one, `version 2`, `Raw Events`, `Security`,
+> `Firewall`, `DocVault`, and `TSO`, `BATCH` and `CICS` (a column of the record). Gaps had no Environment finding
+> to make, which is right. No Gaps count was made against a whole document read as one record. The lines fixed
+> after LF12-15-B now read as meant: AUDITD_AUSEARCH Lenient "it falls short on Input coverage (0.999)", with no
+> false Unexpected count.
+
 ### 6.7 Already known, and confirmed again
 
 - **AUDITD needs its lines joined in the parser.** No stylesheet can join them. The reviewer now blocks on the

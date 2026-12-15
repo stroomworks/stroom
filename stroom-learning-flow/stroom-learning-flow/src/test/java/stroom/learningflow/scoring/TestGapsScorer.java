@@ -19,11 +19,13 @@ package stroom.learningflow.scoring;
 import stroom.learningflow.learning.StepResult;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.LearnedUnknown;
+import stroom.learningflow.transformation.StreamFacts;
 import stroom.learningflow.transformation.XsltStep;
 import stroom.util.shared.StoredError;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -160,6 +162,102 @@ class TestGapsScorer {
     }
 
     @Test
+    void everyValueOfAFieldHeldMoreThanOnceIsKept() {
+        final Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("map/array/map[1]/string[@key='outcome']/text()", "success");
+        fields.put("map/array/map[2]/string[@key='outcome']/text()", "failure");
+
+        assertThat(GapsScorer.everyValue(fields))
+                .containsExactly(Map.entry("outcome", List.of("success", "failure")));
+        assertThat(GapsScorer.named(fields)).containsExactly(Map.entry("outcome", "success"));
+    }
+
+    @Test
+    void aDocumentReadAsOneRecordIsCountedInEvents() {
+        // LF12-11's RECORDS_JSON had no boundary, so the whole document was one record, and Gaps said "3 of 1
+        // records are written as marked Unknowns" and "1 of 1 records hold it"
+        final Score score = score(
+                records(record("user", "alice", "user", "bob", "user", "carol", "proto", "TCP")),
+                events(event("alice", null, true, "web01"), event("bob", null, true, "web01"),
+                        unknown("carol", "LOGOUT")))
+                .orElseThrow();
+
+        assertThat(score.value()).isEqualTo(1.0 - 1.0 / 3);
+        assertThat(messages(score)).containsExactly(
+                "1 of 3 events are written as marked Unknowns, of the kinds LOGOUT: each is a placeholder, not a "
+                + "translation.",
+                "The field proto appears in no event. Where it has no element of its own, keep it in a Data "
+                + "element.");
+    }
+
+    @Test
+    void aResultHeldByAnyItemOfADocumentReadAsOneRecordIsSeen() {
+        // Keeping only the first value of each name, LF12-11's check never saw the one failure among
+        // RECORDS_JSON's logins, and missed the draft that wrote it as a success
+        final Score score = score(
+                records(record("user", "alice", "outcome", "success", "user", "bob", "outcome", "failure")),
+                events(undecided("alice"), undecided("bob")))
+                .orElseThrow();
+
+        assertThat(messages(score)).contains("The field outcome holds 2 different values (failure, success), but "
+                                             + "no event says whether its action succeeded. Where outcome says "
+                                             + "the action failed, write <Success>false</Success> in the event's "
+                                             + "Outcome.");
+    }
+
+    @Test
+    void anEmptyEnvironmentIsRightWhereTheStreamNamesNone() {
+        // LF12-11's drafts read "System/Environment is empty: give it a value", and those that obeyed wrote the
+        // feed name, version 2 or Production
+        final Score score = score(records(record("user", "alice")),
+                events(placed("alice", "")), StreamFacts.none())
+                .orElseThrow();
+
+        assertThat(messages(score)).isEmpty();
+    }
+
+    @Test
+    void anEnvironmentNeitherTheStreamNorARecordStatesIsSaidToBeInvented() {
+        final Score score = score(records(record("user", "alice"), record("user", "bob")),
+                events(placed("alice", "LF12-11-A-NESTED_AUDIT-EVENTS"),
+                        placed("bob", "LF12-11-A-NESTED_AUDIT-EVENTS")),
+                StreamFacts.none())
+                .orElseThrow();
+
+        assertThat(messages(score)).containsExactly("System/Environment is \"LF12-11-A-NESTED_AUDIT-EVENTS\" in 2 "
+                + "of 2 events, which neither the stream nor a record states. Read it with "
+                + "stroom:meta('Environment'), which is empty for this stream, and leave it empty where the stream "
+                + "names none: never the feed name, a version or a guess.");
+    }
+
+    @Test
+    void anEnvironmentARecordStatesIsNotSaid() {
+        final Score score = score(records(record("user", "alice", "env", "staging")),
+                events(placed("alice", "Staging")), StreamFacts.none())
+                .orElseThrow();
+
+        assertThat(messages(score)).isEmpty();
+    }
+
+    @Test
+    void theStreamsEnvironmentIsAskedForWhereItIsLeftEmptyOrAnotherIsWritten() {
+        final StreamFacts production = new StreamFacts(1L, "FEED", "Raw Events", null,
+                Map.of("Environment", "Production"));
+
+        assertThat(messages(score(records(record("user", "alice")), events(placed("alice", "Production")),
+                production).orElseThrow())).isEmpty();
+        assertThat(messages(score(records(record("user", "alice")), events(placed("alice", "")),
+                production).orElseThrow()))
+                .containsExactly("System/Environment is empty in 1 of 1 events, but this stream's environment is "
+                                 + "\"Production\": read it with stroom:meta('Environment').");
+        assertThat(messages(score(records(record("user", "alice")), events(placed("alice", "version 2")),
+                production).orElseThrow()))
+                .containsExactly("System/Environment is \"version 2\" in 1 of 1 events, which neither the stream "
+                                 + "nor a record states. Read it with stroom:meta('Environment'), which is "
+                                 + "\"Production\" for this stream.");
+    }
+
+    @Test
     void aValueIsSoughtOnlyWhenItIsLongEnoughAndNotATime() {
         assertThat(GapsScorer.sought("TCP")).isTrue();
         assertThat(GapsScorer.sought("ok")).isFalse();
@@ -181,8 +279,12 @@ class TestGapsScorer {
     }
 
     private static Optional<Score> score(final String records, final String events) {
+        return score(records, events, null);
+    }
+
+    private static Optional<Score> score(final String records, final String events, final StreamFacts facts) {
         final Attempted step = new Attempted(XsltStep.ELEMENT_TYPE, false, records,
-                new StepResult(events, List.of()), null, null, null, null);
+                new StepResult(events, List.of()), null, null, facts, null);
         return new GapsScorer().score(null, step, null);
     }
 
@@ -215,6 +317,12 @@ class TestGapsScorer {
                        ? ""
                        : "<Description>" + result + "</Description>")
                + "</Outcome></Authenticate></EventDetail></Event>\n";
+    }
+
+    private static String placed(final String user, final String environment) {
+        return "<Event><EventSource><System><Name>web01</Name><Environment>" + environment
+               + "</Environment></System><User><Id>" + user + "</Id></User></EventSource><EventDetail>"
+               + "<Authenticate><Outcome><Success>true</Success></Outcome></Authenticate></EventDetail></Event>\n";
     }
 
     private static String undecided(final String user) {
