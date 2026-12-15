@@ -108,36 +108,36 @@ public class PathwayViolation {
     private final long number;
 
     @JsonCreator
-    public PathwayViolation(@JsonProperty("sequence") final long sequence,
+    public PathwayViolation(@JsonProperty("sequence") final Long sequence,
                             @JsonProperty("time") final NanoTime time,
                             @JsonProperty("traceTime") final NanoTime traceTime,
-                            @JsonProperty("source") final int source,
+                            @JsonProperty("source") final Integer source,
                             @JsonProperty("traceId") final String traceId,
                             @JsonProperty("spanId") final String spanId,
                             @JsonProperty("nodePath") final List<String> nodePath,
                             @JsonProperty("nodeUuid") final String nodeUuid,
                             @JsonProperty("constraint") final String constraint,
                             @JsonProperty("attemptedType") final MutationType attemptedType,
-                            @JsonProperty("optional") final boolean optional,
+                            @JsonProperty("optional") final Boolean optional,
                             @JsonProperty("currentValue") final ConstraintValue currentValue,
                             @JsonProperty("attemptedValue") final ConstraintValue attemptedValue,
                             @JsonProperty("deniedLock") final DeniedLock deniedLock,
-                            @JsonProperty("number") final long number) {
-        this.sequence = sequence;
+                            @JsonProperty("number") final Long number) {
+        this.sequence = Objects.requireNonNullElse(sequence, 0L);
         this.time = time;
         this.traceTime = traceTime;
-        this.source = source;
+        this.source = Objects.requireNonNullElse(source, -1);
         this.traceId = traceId;
         this.spanId = spanId;
         this.nodePath = nodePath;
         this.nodeUuid = nodeUuid;
         this.constraint = constraint;
         this.attemptedType = attemptedType;
-        this.optional = optional;
+        this.optional = Objects.requireNonNullElse(optional, false);
         this.currentValue = currentValue;
         this.attemptedValue = attemptedValue;
         this.deniedLock = deniedLock;
-        this.number = number;
+        this.number = Objects.requireNonNullElse(number, 0L);
     }
 
     /**
