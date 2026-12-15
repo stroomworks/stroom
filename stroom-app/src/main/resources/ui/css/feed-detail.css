@@ -138,6 +138,7 @@
 }
 
 .feed-detail__report-heading {
+    margin-top: 12px;
     font-size: var(--font-size-12);
     font-weight: 600;
     text-transform: uppercase;
