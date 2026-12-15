@@ -291,8 +291,8 @@ public class ShardedPathwayReader {
     /**
      * The changes a lock refused on one learnt pathway within the range, up to the violation number
      * {@code upTo} and on the node filtered on, newest first unless the criteria sort them otherwise,
-     * with the plot over every one in the range counted over that node. Only that pathway's shard is
-     * opened and only its own run of keys is walked.
+     * with the plot over every one in the range counted over that node. Only that pathway's shard and
+     * the week buckets the range touches are opened, and only its own run of keys is walked in each.
      */
     public PathwayViolationResultPage findViolations(final PathwaysDoc doc,
                                                      final FindPathwayViolationCriteria criteria) {
@@ -304,14 +304,20 @@ public class ShardedPathwayReader {
         }
 
         final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
-        final List<PathwayViolation> violations = new ArrayList<>();
+        final byte[] keyBytes = name.getBytes(StandardCharsets.UTF_8);
+        final List<PathwayViolation> live = new ArrayList<>();
         readShard(doc, shard, db -> {
-            violations.addAll(violationLog.read(db.getViolations(), name.getBytes(StandardCharsets.UTF_8)));
+            live.addAll(violationLog.read(db.getViolations(), keyBytes));
             return null;
         });
 
-        final long limit = upTo(violations, PathwayViolation::getNumber, criteria.getUpTo());
         final TimeFilter window = TraceHistograms.resolveTimeFilter(criteria.getTimeRange());
+        final List<PathwayViolation> archived = new ArrayList<>();
+        eachWeekIn(doc, shard, window, db -> archived.addAll(violationLog.read(db.getViolations(), keyBytes)));
+
+        final List<PathwayViolation> violations =
+                new ArrayList<>(joined(live, archived, PathwayViolation::getNumber));
+        final long limit = upTo(violations, PathwayViolation::getNumber, criteria.getUpTo());
         if (window != null) {
             violations.removeIf(violation -> outside(violation.getTime(), window));
         }
@@ -389,14 +395,7 @@ public class ShardedPathwayReader {
         // covers both. Only the weeks the range touches are opened; a range left open touches them
         // all, which is what asking for every change there has ever been costs.
         final List<SetChange> archived = new ArrayList<>();
-        eachWeekIn(doc, shard,
-                window == null
-                        ? 0L
-                        : window.getFrom(),
-                window == null
-                        ? System.currentTimeMillis()
-                        : window.getTo(),
-                db -> archived.addAll(mutationLog.readSets(db.getMutations(), keyBytes)));
+        eachWeekIn(doc, shard, window, db -> archived.addAll(mutationLog.readSets(db.getMutations(), keyBytes)));
 
         final List<SetChange> changes = new ArrayList<>(joined(live, archived, SetChange::sequence));
         final long limit = upTo(changes, SetChange::sequence, upTo);
@@ -1273,6 +1272,20 @@ public class ShardedPathwayReader {
         final List<PathwayUsage> allUsage = joinedUsage(usage, archivedUsage);
         usage.clear();
         usage.addAll(allUsage);
+    }
+
+    private void eachWeekIn(final PathwaysDoc doc,
+                            final int shard,
+                            final TimeFilter window,
+                            final Consumer<PathwaysDb> work) {
+        eachWeekIn(doc, shard,
+                window == null
+                        ? 0L
+                        : window.getFrom(),
+                window == null
+                        ? System.currentTimeMillis()
+                        : window.getTo(),
+                work);
     }
 
     /**

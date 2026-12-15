@@ -133,7 +133,7 @@ public class MutationLog {
         }
 
         writeUsage(writer, db, pathwayKey, sequence, firstMutation.getTime(), root, history);
-        recordHighest(writer, db, pathwayKey, sequence);
+        recordHighest(byteBuffers, writer, db, pathwayKey, HIGHEST_MARKER, sequence);
     }
 
     /**
@@ -508,14 +508,20 @@ public class MutationLog {
                 key -> key == null
                         ? 0L
                         : key.getLong(key.limit() - Long.BYTES));
-        return Math.max(lastHere, highest(writer, db, pathwayKey));
+        return Math.max(lastHere, highest(byteBuffers, writer, db, pathwayKey, HIGHEST_MARKER));
     }
 
-    // Zero where there is none, which is both a pathway nothing has changed yet and a shard written
-    // before this row existed. Either way the last change row still here is the better answer.
-    private long highest(final LmdbWriter writer, final SimpleDb db, final byte[] pathwayKey) {
+    /**
+     * The highest number a pathway's rows under {@code marker} have ever been given, kept in a row of
+     * its own, or zero where there is no such row.
+     */
+    static long highest(final ByteBuffers byteBuffers,
+                        final LmdbWriter writer,
+                        final SimpleDb db,
+                        final byte[] pathwayKey,
+                        final byte marker) {
         final long[] highest = {0L};
-        byteBuffers.useBytes(markedKey(pathwayKey, HIGHEST_MARKER, 0L),
+        byteBuffers.useBytes(markedKey(pathwayKey, marker, 0L),
                 (Consumer<ByteBuffer>) keyByteBuffer -> db.get(writer.getWriteTxn(), keyByteBuffer,
                         value -> {
                             if (value != null) {
@@ -526,14 +532,17 @@ public class MutationLog {
         return highest[0];
     }
 
-    // One row per pathway, written over each time. Kept beside the changes rather than in the counts
-    // row because it has to be there whether or not the counts moved, and it must outlive every
-    // change row the narrowing takes away.
-    private void recordHighest(final LmdbWriter writer,
-                               final SimpleDb db,
-                               final byte[] pathwayKey,
-                               final long sequence) {
-        byteBuffers.useBytes(markedKey(pathwayKey, HIGHEST_MARKER, 0L),
+    /**
+     * Writes the row {@link #highest} reads, one per pathway under {@code marker}, written over each
+     * time, so it outlives every numbered row the narrowing takes away.
+     */
+    static void recordHighest(final ByteBuffers byteBuffers,
+                              final LmdbWriter writer,
+                              final SimpleDb db,
+                              final byte[] pathwayKey,
+                              final byte marker,
+                              final long sequence) {
+        byteBuffers.useBytes(markedKey(pathwayKey, marker, 0L),
                 (Consumer<ByteBuffer>) keyByteBuffer ->
                         byteBuffers.useLong(sequence, (Consumer<ByteBuffer>) valueByteBuffer ->
                                 db.insert(writer, keyByteBuffer, valueByteBuffer)));
@@ -772,7 +781,7 @@ public class MutationLog {
                 (Consumer<ByteBuffer>) keyByteBuffer -> db.delete(writer, keyByteBuffer)));
     }
 
-    private static byte[] copyOf(final ByteBuffer buffer) {
+    static byte[] copyOf(final ByteBuffer buffer) {
         final byte[] bytes = new byte[buffer.remaining()];
         buffer.duplicate().get(bytes);
         return bytes;

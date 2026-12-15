@@ -32,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,6 +46,7 @@ class TestViolationLog {
     private static final ByteBufferFactoryImpl BYTE_BUFFER_FACTORY = new ByteBufferFactoryImpl();
     private static final ByteBuffers BYTE_BUFFERS = new ByteBuffers(BYTE_BUFFER_FACTORY);
     private static final byte[] KEY = "GET /orders".getBytes(StandardCharsets.UTF_8);
+    private static final long DAY_MS = TraceProcessor.MILLIS_PER_DAY;
 
     @Test
     void violationsAreStoredInOrderAndStamped(@TempDir final Path dir) {
@@ -109,9 +111,69 @@ class TestViolationLog {
     }
 
     @Test
+    void removeAllForgetsTheHighestNumberToo(@TempDir final Path dir) {
+        append(dir, violation(MutationType.NODE_ADDED, null, null, null, DeniedLock.NODE_DISCOVERY));
+        moveOut(dir, 1);
+
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
+                final LmdbWriter writer = db.createWriter()) {
+            assertThat(log().removeAll(writer, db.getViolations(), KEY))
+                    .as("only the row keeping the highest number is left to remove")
+                    .isEqualTo(1);
+            writer.commit();
+        }
+        append(dir, violation(MutationType.NODE_ADDED, null, null, null, DeniedLock.NODE_DISCOVERY));
+
+        assertThat(read(dir))
+                .as("a pathway made again under the same name numbers from the start")
+                .extracting(PathwayViolation::getNumber)
+                .containsExactly(1L);
+    }
+
+    @Test
+    void aViolationInTheWindowStaysWhileAnOlderOneMovesOut(@TempDir final Path dir) {
+        append(dir, violationAt(NanoTime.ofMillis(10)));
+        append(dir, violationAt(NanoTime.ofMillis(5 * DAY_MS)));
+
+        final Map<String, List<MutationLog.Row>> moved = moveOut(dir, 1);
+
+        assertThat(moved).as("only the older one leaves").hasSize(1);
+        assertThat(moved.values().iterator().next()).hasSize(1);
+        assertThat(read(dir)).extracting(PathwayViolation::getNumber).containsExactly(2L);
+    }
+
+    @Test
+    void aViolationWithNoTimeStays(@TempDir final Path dir) {
+        append(dir, violationAt(null));
+
+        assertThat(moveOut(dir, Integer.MAX_VALUE)).isEmpty();
+        assertThat(read(dir)).hasSize(1);
+    }
+
+    @Test
+    void numberingStaysAboveAHigherNumberThatLeftFirst(@TempDir final Path dir) {
+        append(dir, violationAt(NanoTime.ofMillis(5 * DAY_MS)));
+        append(dir, violationAt(NanoTime.ofMillis(10)));
+        moveOut(dir, 1);
+        assertThat(read(dir))
+                .as("the premise: the higher number tried earlier left first, the lower one is still here")
+                .extracting(PathwayViolation::getNumber)
+                .containsExactly(1L);
+
+        moveOut(dir, 10);
+        append(dir, violationAt(NanoTime.ofMillis(20 * DAY_MS)));
+
+        assertThat(read(dir))
+                .as("numbered above both of the ones that moved out")
+                .extracting(PathwayViolation::getNumber)
+                .containsExactly(3L);
+    }
+
+    @Test
     void noTableHoldsNoViolations() {
         assertThat(log().read(null, KEY)).isEmpty();
         assertThat(log().removeAll(null, null, KEY)).isZero();
+        assertThat(log().expired(null, null, KEY, 1, PathwayNarrower::weekOf)).isEmpty();
     }
 
     @Test
@@ -156,6 +218,18 @@ class TestViolationLog {
         }
     }
 
+    private static Map<String, List<MutationLog.Row>> moveOut(final Path dir, final int oldestDay) {
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
+                final LmdbWriter writer = db.createWriter()) {
+            final Map<String, List<MutationLog.Row>> moved =
+                    log().expired(writer, db.getViolations(), KEY, oldestDay, PathwayNarrower::weekOf);
+            final MutationLog mutationLog = new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY));
+            moved.values().forEach(rows -> mutationLog.drop(writer, db.getViolations(), rows));
+            writer.commit();
+            return moved;
+        }
+    }
+
     private static List<PathwayViolation> read(final Path dir) {
         return read(dir, KEY);
     }
@@ -164,6 +238,11 @@ class TestViolationLog {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, true)) {
             return log().read(db.getViolations(), key);
         }
+    }
+
+    private static PathwayViolation violationAt(final NanoTime time) {
+        return new PathwayViolation(0L, time, time, -1, "trace-abc", "span-1", List.of("GET /orders"),
+                "node-uuid", null, MutationType.NODE_ADDED, false, null, null, DeniedLock.NODE_DISCOVERY, 0L);
     }
 
     private static PathwayViolation violation(final MutationType attemptedType,

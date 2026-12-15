@@ -285,9 +285,9 @@ public class PathwaysService {
         });
     }
 
-    // Everything the live shard holds about this pathway: what it learnt, its violations and all of its
-    // history. Said to have changed the shard only where something was actually taken out, so a
-    // pathway that was not there does not have the model written back for nothing.
+    // Everything the live shard holds about this pathway: what it learnt and all of its history,
+    // violations included. Said to have changed the shard only where something was actually taken
+    // out, so a pathway that was not there does not have the model written back for nothing.
     private boolean removeFromShard(final Path localDir,
                                     final String docUuid,
                                     final String name,
@@ -298,13 +298,12 @@ public class PathwaysService {
                 final boolean[] went = {false};
                 withKey(pathwayKey, key -> went[0] = db.getPathways().delete(writer, key));
                 final int history = removeHistory(writer, db, pathwayKey);
-                final int violations = violationLog.removeAll(writer, db.getViolations(), pathwayKey);
                 writer.commit();
                 removed.set(went[0]);
                 LOGGER.info(() -> LogUtil.message(
-                        "Removed pathway {} in document {}: {} model, {} history row(s), {} violation row(s)",
-                        name, docUuid, went[0] ? "1" : "0", history, violations));
-                return went[0] || history > 0 || violations > 0;
+                        "Removed pathway {} in document {}: {} model, {} history row(s)",
+                        name, docUuid, went[0] ? "1" : "0", history));
+                return went[0] || history > 0;
             }
         }
     }
@@ -1049,12 +1048,13 @@ public class PathwaysService {
         return result;
     }
 
-    // Every row about one pathway other than its model: each change and usage reading, each day's
-    // record of what went through it, the index of which of those days are in a bucket, and the
+    // Every row about one pathway other than its model: each change, usage reading and violation, each
+    // day's record of what went through it, the index of which of those days are in a bucket, and the
     // fingerprints of the days a bucket took. The day-index is filled only in the shard and
     // archived-days only in buckets, so in each place one of those deletes finds nothing.
     private int removeHistory(final LmdbWriter writer, final PathwaysDb db, final byte[] pathwayKey) {
         int rows = mutationLog.removeAll(writer, db.getMutations(), pathwayKey);
+        rows += violationLog.removeAll(writer, db.getViolations(), pathwayKey);
         rows += db.getObservedValues().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
         rows += db.getArchivedDays().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
         final boolean[] indexed = {false};

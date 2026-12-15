@@ -183,6 +183,7 @@ class TestPathwaysProcessor {
                 new PathwaySerde(BYTE_BUFFER_FACTORY),
                 new PathwayNarrower(new PathwaySerde(BYTE_BUFFER_FACTORY),
                         new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                        new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
                         BYTE_BUFFERS),
                 new BucketArchiver(shardStore, BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
                 BYTE_BUFFERS, BYTE_BUFFER_FACTORY,

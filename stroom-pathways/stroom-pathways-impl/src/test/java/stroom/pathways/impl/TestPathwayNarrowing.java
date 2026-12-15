@@ -1182,7 +1182,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
 
         final Map<String, Integer> handedOver = new LinkedHashMap<>();
-        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 handedOver.merge(dateLabel, dayRecords.size(), Integer::sum));
 
         assertThat(handedOver.values().stream().mapToInt(Integer::intValue).sum())
@@ -1198,12 +1198,12 @@ class TestPathwayNarrowing {
         // failure has to leave the shard as it was and let the next pass try again.
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
 
-        assertThatThrownBy(() -> narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) -> {
+        assertThatThrownBy(() -> narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows, violationRows) -> {
             throw new IllegalStateException("the shared store is unreachable");
         })).isInstanceOf(IllegalStateException.class);
 
         final Map<String, Integer> handedOver = new LinkedHashMap<>();
-        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 handedOver.merge(dateLabel, dayRecords.size(), Integer::sum));
         assertThat(handedOver.values().stream().mapToInt(Integer::intValue).sum())
                 .as("still there to be handed over on the next pass")
@@ -1221,7 +1221,7 @@ class TestPathwayNarrowing {
         // of them to have fallen out.
         final Map<String, Integer> logRowsByWeek = new LinkedHashMap<>();
         final Map<String, Integer> dayRecordsByWeek = new LinkedHashMap<>();
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) -> {
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) -> {
             logRowsByWeek.merge(dateLabel, logRows.size(), Integer::sum);
             dayRecordsByWeek.merge(dateLabel, dayRecords.size(), Integer::sum);
         });
@@ -1252,7 +1252,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
         final List<PathwayUsage> before = usage(tempDir);
 
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) -> {
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) -> {
         });
 
         assertThat(before).as("there were readings to split").isNotEmpty();
@@ -1271,7 +1271,7 @@ class TestPathwayNarrowing {
         final int everyNode = before.get(before.size() - 1).getNodes().size();
 
         final List<PathwaySerde.StoredUsage> handedOver = new ArrayList<>();
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 logRows.forEach(row -> {
                     if (isUsage(row)) {
                         handedOver.add(readUsage(row));
@@ -1294,7 +1294,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
 
         final List<MutationLog.Row> handedOver = new ArrayList<>();
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 handedOver.addAll(logRows));
 
         assertThat(handedOver).as("something was handed over").isNotEmpty();
@@ -1377,7 +1377,7 @@ class TestPathwayNarrowing {
                                   final PathwayLocks docLocks,
                                   final MessageReceiver messages,
                                   final PathwayNarrower.ExpiredArchiver archiver) {
-        return new PathwayNarrower(serde(), mutationLog(), BYTE_BUFFERS)
+        return new PathwayNarrower(serde(), mutationLog(), new ViolationLog(BYTE_BUFFERS, serde()), BYTE_BUFFERS)
                 .narrow(dir, oldestDay, docLocks, messages, archiver);
     }
 

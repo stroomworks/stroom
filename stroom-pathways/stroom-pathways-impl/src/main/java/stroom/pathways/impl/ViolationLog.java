@@ -17,6 +17,8 @@
 package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBuffers;
+import stroom.pathways.impl.MutationLog.Row;
+import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
@@ -27,8 +29,11 @@ import jakarta.inject.Singleton;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 
 /**
  * The record of every change a trace tried to make to a model that a lock refused, in the order they
@@ -46,6 +51,7 @@ public class ViolationLog {
     // Ends the pathway's part of a key, so one pathway's name being the start of another's does not
     // put the second pathway's rows inside the first's prefix.
     private static final byte VIOLATION_MARKER = 0;
+    private static final byte HIGHEST_MARKER = 1;
 
     private final ByteBuffers byteBuffers;
     private final PathwaySerde pathwaySerde;
@@ -100,24 +106,61 @@ public class ViolationLog {
     }
 
     /**
-     * Every violation this table holds for one pathway. A shard with no violations table holds none.
+     * Every violation this table holds for one pathway, and the row keeping the highest number they
+     * were given. A shard with no violations table holds none.
      *
      * @return how many rows went.
      */
     int removeAll(final LmdbWriter writer, final SimpleDb db, final byte[] pathwayKey) {
         return db == null
                 ? 0
-                : db.deletePrefixed(writer, prefixOf(pathwayKey));
+                : db.deletePrefixed(writer, prefixOf(pathwayKey))
+                  + db.deletePrefixed(writer, MutationLog.prefixOf(pathwayKey, HIGHEST_MARKER));
     }
 
-    // Where this pathway's violations got to, taken from the last key rather than kept anywhere. Read on
-    // the batch's own transaction, so it counts on from what earlier traces in the same batch wrote.
-    private static long lastKey(final LmdbWriter writer,
-                                final SimpleDb db,
-                                final byte[] pathwayKey) {
-        return db.lastPrefixed(writer.getWriteTxn(), prefixOf(pathwayKey), key -> key == null
+    /**
+     * One pathway's violations that the window has passed, grouped by the week they were tried in.
+     * Nothing is deleted here; the caller stores them and then drops the same rows. Where any leave,
+     * the highest number the pathway has given a violation is kept, so numbering carries on above them.
+     * A shard with no violations table has none.
+     */
+    Map<String, List<Row>> expired(final LmdbWriter writer,
+                                   final SimpleDb db,
+                                   final byte[] pathwayKey,
+                                   final int oldestDay,
+                                   final IntFunction<String> weekOfDay) {
+        final Map<String, List<Row>> byWeek = new LinkedHashMap<>();
+        if (db == null) {
+            return byWeek;
+        }
+        db.iteratePrefix(writer.getWriteTxn(), prefixOf(pathwayKey), (key, value) -> {
+            // Taken before the row is read. Reading it walks the buffer to its end.
+            final Row row = new Row(MutationLog.copyOf(key), MutationLog.copyOf(value));
+            final NanoTime tried = pathwaySerde.readViolation(value).getTime();
+            if (tried != null) {
+                final int day = (int) (tried.toEpochMillis() / TraceProcessor.MILLIS_PER_DAY);
+                if (day < oldestDay) {
+                    byWeek.computeIfAbsent(weekOfDay.apply(day), week -> new ArrayList<>()).add(row);
+                }
+            }
+        });
+        if (!byWeek.isEmpty()) {
+            MutationLog.recordHighest(byteBuffers, writer, db, pathwayKey, HIGHEST_MARKER,
+                    lastKey(writer, db, pathwayKey));
+        }
+        return byWeek;
+    }
+
+    // Where this pathway's violations got to: the last row still here, or the highest number kept
+    // when rows were moved out, whichever is greater. Read on the batch's own transaction, so it counts
+    // on from what earlier traces in the same batch wrote.
+    private long lastKey(final LmdbWriter writer,
+                         final SimpleDb db,
+                         final byte[] pathwayKey) {
+        final long lastHere = db.lastPrefixed(writer.getWriteTxn(), prefixOf(pathwayKey), key -> key == null
                 ? 0L
                 : numberOf(key));
+        return Math.max(lastHere, MutationLog.highest(byteBuffers, writer, db, pathwayKey, HIGHEST_MARKER));
     }
 
     private static long numberOf(final ByteBuffer key) {

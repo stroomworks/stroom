@@ -110,6 +110,7 @@ class TestReadingArchivedChanges {
     private PathwaysShardStore shardStore;
     private ShardedPathwayReader reader;
     private MutationLog mutationLog;
+    private ViolationLog violationLog;
     private BucketArchiver bucketArchiver;
 
     @BeforeEach
@@ -131,7 +132,8 @@ class TestReadingArchivedChanges {
                 new SimplePathCreator(() -> tempDir.resolve("local"), () -> tempDir.resolve("temp")));
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
         mutationLog = new MutationLog(BYTE_BUFFERS, serde);
-        reader = new ShardedPathwayReader(shardStore, serde, mutationLog, new ViolationLog(BYTE_BUFFERS, serde));
+        violationLog = new ViolationLog(BYTE_BUFFERS, serde);
+        reader = new ShardedPathwayReader(shardStore, serde, mutationLog, violationLog);
         bucketArchiver = new BucketArchiver(shardStore, BYTE_BUFFERS, serde);
     }
 
@@ -419,8 +421,8 @@ class TestReadingArchivedChanges {
         final DayRecord handedOver = onlyDayRecordOnShard();
         final PathwayNarrower.ExpiredArchiver archiver = bucketArchiver.forShard(doc, shard());
 
-        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows) -> {
-            archiver.archive(dateLabel, dayRecords, logRows);
+        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows, violationRows) -> {
+            archiver.archive(dateLabel, dayRecords, logRows, violationRows);
             throw new IllegalStateException("Lost the shard after the bucket was published");
         })).hasMessageContaining("Lost the shard");
         narrow(archiver);
@@ -504,6 +506,89 @@ class TestReadingArchivedChanges {
         deletePathway();
 
         assertThat(violations()).isEmpty();
+    }
+
+    @Test
+    void aViolationTheWindowHasPassedMovesToItsWeekAndIsStillListed() throws IOException {
+        refuseAWidening();
+        final List<PathwayViolation> before = violations();
+        assertThat(before).as("the premise: the lock refused something").isNotEmpty();
+
+        narrow(bucketArchiver.forShard(doc, shard()));
+
+        assertThat(liveViolations()).as("the live shard no longer holds them").isEmpty();
+        assertThat(violationsIn(todaysWeek()))
+                .extracting(PathwayViolation::getNumber)
+                .containsExactlyInAnyOrderElementsOf(before.stream().map(PathwayViolation::getNumber).toList());
+        final long refusedAt = before.get(0).getTime().toEpochMillis();
+        assertThat(violations(new TimeRange("Test", iso(refusedAt), iso(refusedAt)), null, null).getValues())
+                .as("a range holding the refusal reads it out of the bucket")
+                .extracting(PathwayViolation::getNumber)
+                .containsExactlyInAnyOrderElementsOf(before.stream().map(PathwayViolation::getNumber).toList());
+    }
+
+    @Test
+    void aViolationAfterArchivingIsNumberedPastTheArchivedOnes() throws IOException {
+        refuseAWidening();
+        final long highestArchived = violations().stream()
+                .mapToLong(PathwayViolation::getNumber)
+                .max()
+                .orElseThrow();
+
+        narrow(bucketArchiver.forShard(doc, shard()));
+        assertThat(liveViolations()).isEmpty();
+        apply(trace("c", 1900));
+
+        assertThat(liveViolations())
+                .as("the premise: the later trace was refused too")
+                .isNotEmpty()
+                .allSatisfy(v -> assertThat(v.getNumber()).isGreaterThan(highestArchived));
+    }
+
+    @Test
+    void aViolationInBothTheBucketAndTheShardIsListedOnce() throws IOException {
+        refuseAWidening();
+        final List<PathwayViolation> before = violations();
+        final PathwayNarrower.ExpiredArchiver archiver = bucketArchiver.forShard(doc, shard());
+
+        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows, violationRows) -> {
+            archiver.archive(dateLabel, dayRecords, logRows, violationRows);
+            throw new IllegalStateException("Lost the shard after the bucket was published");
+        })).hasMessageContaining("Lost the shard");
+        assertThat(violationsIn(todaysWeek())).as("the premise: the bucket took them").isNotEmpty();
+        assertThat(liveViolations()).as("the premise: and the shard still has them").isNotEmpty();
+
+        assertThat(violations())
+                .extracting(PathwayViolation::getNumber)
+                .containsExactlyInAnyOrderElementsOf(before.stream().map(PathwayViolation::getNumber).toList());
+    }
+
+    @Test
+    void deletingAPathwayRemovesItsArchivedViolations() throws IOException {
+        refuseAWidening();
+        narrow(bucketArchiver.forShard(doc, shard()));
+        assertThat(violationsIn(todaysWeek())).as("the premise: the bucket holds them").isNotEmpty();
+
+        deletePathway();
+
+        assertThat(violationsIn(todaysWeek())).isEmpty();
+        assertThat(violations()).isEmpty();
+    }
+
+    private void refuseAWidening() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+    }
+
+    private List<PathwayViolation> liveViolations() throws IOException {
+        return shardStore.readShard(doc, shard(), db -> violationLog.read(db.getViolations(), keyBytes()))
+                .orElseThrow();
+    }
+
+    private List<PathwayViolation> violationsIn(final String week) throws IOException {
+        return shardStore.readBucket(doc, shard(), week, db -> violationLog.read(db.getViolations(), keyBytes()))
+                .orElseThrow();
     }
 
     @Test
@@ -1087,7 +1172,7 @@ class TestReadingArchivedChanges {
     private void narrow(final PathwayNarrower.ExpiredArchiver archiver) throws IOException {
         final int tomorrow = (int) ((System.currentTimeMillis() + DAY_MS) / DAY_MS);
         final PathwayNarrower narrower = new PathwayNarrower(
-                new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, BYTE_BUFFERS);
+                new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, violationLog, BYTE_BUFFERS);
         shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow, doc.getLocks(),
                 (severity, message) -> {
                 }, archiver));
@@ -1147,7 +1232,7 @@ class TestReadingArchivedChanges {
                 mutationLog.expired(writer, db.getMutations(), keyBytes(), tomorrow,
                                 PathwayNarrower::weekOf)
                         .toStore()
-                        .forEach((week, rows) -> archiver.archive(week, List.of(), rows));
+                        .forEach((week, rows) -> archiver.archive(week, List.of(), rows, List.of()));
                 writer.commit();
             }
             return true;
@@ -1228,7 +1313,7 @@ class TestReadingArchivedChanges {
                     final LmdbWriter writer = db.createWriter()) {
                 final MutationLog.Expired expired = mutationLog.expired(
                         writer, db.getMutations(), keyBytes(), tomorrow, PathwayNarrower::weekOf);
-                expired.toStore().forEach((week, rows) -> archiver.archive(week, List.of(), rows));
+                expired.toStore().forEach((week, rows) -> archiver.archive(week, List.of(), rows, List.of()));
                 expired.toDrop().values()
                         .forEach(rows -> mutationLog.drop(writer, db.getMutations(), rows));
                 writer.commit();
