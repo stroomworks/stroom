@@ -36,7 +36,10 @@
     </lft:guidance>
 
     <lft:path name="EventSource/System/Name">The system the records come from.</lft:path>
-    <lft:path name="EventSource/System/Environment">Its environment, e.g. Production.</lft:path>
+    <lft:path name="EventSource/System/Environment">
+        Its environment, which no record states: the stream's, read with stroom:meta('Environment'), and empty
+        where the stream names none. Never the feed name, a version or a guess.
+    </lft:path>
     <lft:path name="EventSource/Generator">The program or log that wrote the record.</lft:path>
     <lft:path name="EventSource/Device">
         The device the event's generator runs on: the host that wrote the record, or where the record names no

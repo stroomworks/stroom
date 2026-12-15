@@ -12,7 +12,32 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 15 December 2026 (6.7, AUDITD).** Built, committed as dcc07875fc and run as LF12-15-A (below): a blocking "grouping" objection from
+> **Latest, 15 December 2026 (6.6, item 3).** Built, not committed or run: Gaps names the lost fields past the
+> first eight instead of counting them. Compared offline over LF12-15-A–C's 117 drafts with a harness in the
+> session scratchpad (`gapcmp/GapsCompare.java` and `diff.py`; it may not survive the session): 21 drafts change,
+> each only by naming what it counted. The harness is there to try item 1 (whole-value matching) the same way.
+
+> **15 December 2026 (6.6, items 4 and 5).** Built, not committed, run as LF12-15-C (39 of 39 drafted,
+> 7.3M tokens): all 39 stylesheets read Environment with stroom:meta('Environment'), against 22 of 39 in
+> LF12-15-B that wrote the feed name or another guess. Gaps counts events, not
+> records, where a whole document is read as one record, and reads every value of a repeated field. It no longer
+> says "give it a value" of an empty Environment: it says where an Environment is written that neither the stream
+> (its Environment header) nor a record states, and an empty one only where the stream names one. The stylesheet
+> rules, the event-logging guidance and the mapping example now say to read it with stroom:meta('Environment');
+> built-in template version 32. Tested with plain `java` (1,253 of 1,255; the 2 failures are the stale demo
+> pack, which now also carries version 31) and checkstyle by hand.
+
+> **15 December 2026 (6.5).** Built, not committed or run: the line a draft waits with now says what
+> the approver should know first (not worth approving where mostly placeholders, how many placeholders, a failed
+> review even as advice, Unexpected records apart from lost ones, each check below 1). The report's 6.5 says what
+> it says and in what order. Tested with plain `java` and checkstyle run by hand, not Gradle, as Stroom was running.
+> Run LF12-15-B (09:50–10:05 UTC) drafted 39 of 39 for 8.0M tokens; every check a draft did not meet is in its
+> line, and the 30 lines that say only "scored 1.0" hide none. It found two faults, fixed since and not yet run:
+> Unexpected markers counted as records where completeness was met, and "scores below 1" said of a check that
+> does not count towards the score. The Completeness finding no longer says records marked Unexpected "are in
+> the sample", which approvers read of records beyond it. Stroom needs rebuilding to show the fixed wording.
+
+> **15 December 2026 (6.7, AUDITD).** Built, committed as dcc07875fc and run as LF12-15-A (below): a blocking "grouping" objection from
 > the review that names two records or more, each of which made one event or none, sends the next round to the
 > parser rather than the stylesheet, with how to join lines that share a value (a Data Splitter back-reference).
 > Raw text only. The report's 6.7 says why and what LF12-14-E showed. 6.4 is committed as 42bc6ecab3. The

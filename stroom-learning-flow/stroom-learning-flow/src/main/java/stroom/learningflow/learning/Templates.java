@@ -41,7 +41,7 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 31;
+    public static final int VERSION = 32;
 
     /// The event a stylesheet for event-logging is shown, after the passage on the target's structure. Nearly
     /// every first stylesheet failed the schema in runs LF12-11 and LF12-14: half of them wrote their events in
@@ -115,7 +115,7 @@ public final class Templates {
               "time": { "from": "data[@name='when']/@value" },
               "output": {
                 "EventSource/System/Name": "'Remote access'",
-                "EventSource/System/Environment": "'Production'",
+                "EventSource/System/Environment": "stroom:meta('Environment')",
                 "EventSource/Generator": "'VPN gateway log'",
                 "EventSource/Device/Name": "data[@name='gateway']/@value",
                 "EventSource/User/Id": "$who",
@@ -445,6 +445,8 @@ public final class Templates {
             EventTime/TimeCreated, EventSource and EventDetail, in that order. EventSource needs System (Name, \
             Environment), Generator and Device: the device the event's generator runs on, the host that wrote \
             the record, or where the record names no such host, the terminal or workstation it was recorded at. \
+            System's Environment is the stream's, read with stroom:meta('Environment'), and empty where the \
+            stream names none: never the feed name, a version or a guess. \
             The device a user or program connected from is Client, never Device: its host name, IP address and \
             port go there. Write no placeholder such as Unknown for a value the record does not hold, and put a \
             place (a site, a building, a room) in Device/Location, not in a host name. EventSource should name \
