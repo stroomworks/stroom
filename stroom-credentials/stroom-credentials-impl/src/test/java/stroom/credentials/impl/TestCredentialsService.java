@@ -19,6 +19,7 @@ package stroom.credentials.impl;
 import stroom.ai.shared.KeyStoreType;
 import stroom.credentials.api.StoredSecret;
 import stroom.credentials.shared.AccessTokenSecret;
+import stroom.credentials.shared.AwsKeySecret;
 import stroom.credentials.shared.Credential;
 import stroom.credentials.shared.CredentialType;
 import stroom.credentials.shared.KeyStoreFileSecret;
@@ -32,6 +33,10 @@ import stroom.security.api.DocumentPermissionService;
 import stroom.security.api.SecurityContext;
 import stroom.security.shared.AppPermission;
 import stroom.security.shared.DocumentPermission;
+import stroom.util.entityevent.EntityAction;
+import stroom.util.entityevent.EntityEvent;
+import stroom.util.entityevent.EntityEventBatch;
+import stroom.util.entityevent.EntityEventBus;
 import stroom.util.io.PathCreator;
 import stroom.util.shared.PermissionException;
 import stroom.util.shared.ResourceKey;
@@ -52,6 +57,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -83,6 +89,7 @@ class TestCredentialsService {
 
     private CredentialsService credentialsService;
     private CredentialsConfig credentialsConfig = new CredentialsConfig();
+    private final List<EntityEvent> events = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -94,7 +101,8 @@ class TestCredentialsService {
                 () -> resourceStore,
                 pathCreator,
                 credentialsConfigProvider,
-                new KeyStoreFilePathChecker(pathCreator, credentialsConfigProvider));
+                new KeyStoreFilePathChecker(pathCreator, credentialsConfigProvider),
+                () -> new RecordingEntityEventBus(events));
         // Lenient as getKeyStore() is used internally so doesn't check the app permission
         lenient().when(securityContext.hasAppPermission(AppPermission.CREDENTIALS)).thenReturn(true);
     }
@@ -109,6 +117,99 @@ class TestCredentialsService {
                 .isInstanceOf(IllegalArgumentException.class);
 
         verify(credentialsDao, never()).putStoredSecret(any(), anyBoolean());
+        assertThat(events).isEmpty();
+    }
+
+    /// Nothing can have been built from a new credential, and a CREATE would make every node
+    /// rebuild its explorer tree.
+    @Test
+    void testCreatingACredentialFiresNoEvent() {
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(null);
+        when(securityContext.getUserIdentityForAudit()).thenReturn("creator");
+
+        credentialsService.storeCredentials(new PutCredentialRequest(
+                createCredential("aws", CredentialType.AWS_KEY, null),
+                new AwsKeySecret("AKIAEXAMPLE", "secret")));
+
+        verify(credentialsDao).putStoredSecret(any(), anyBoolean());
+        assertThat(events).isEmpty();
+    }
+
+    /// Documents name the credential they use, so a rename must tell listeners the old name.
+    @Test
+    void testRenamingACredentialFiresAnUpdateEventWithTheOldName() {
+        allowEdit();
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(createStoredCredential());
+        when(credentialsDao.updateCredential(any())).thenReturn(true);
+
+        credentialsService.storeCredentials(new PutCredentialRequest(
+                createCredential("new name", CredentialType.USERNAME_PASSWORD, null),
+                null));
+
+        assertThat(events).singleElement().satisfies(event -> {
+            assertThat(event.getAction()).isEqualTo(EntityAction.UPDATE);
+            assertThat(event.getDocRef().getName()).isEqualTo("new name");
+            assertThat(DocRef.equalsAll(
+                    event.getDocRef(), new DocRef(Credential.TYPE, UUID, "new name"))).isTrue();
+            assertThat(DocRef.equalsAll(
+                    event.getOldDocRef(), new DocRef(Credential.TYPE, UUID, "a credential"))).isTrue();
+        });
+    }
+
+    /// An update that keeps the name still gives the old doc ref, so a listener compares the names.
+    @Test
+    void testUpdatingTheExpiryFiresAnUpdateEventWithTheSameName() {
+        allowEdit();
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(createStoredCredential());
+        when(credentialsDao.updateCredential(any())).thenReturn(true);
+
+        credentialsService.storeCredentials(new PutCredentialRequest(
+                createCredential("a credential", CredentialType.USERNAME_PASSWORD, 5_000L),
+                null));
+
+        assertThat(events).singleElement().satisfies(event -> {
+            assertThat(event.getAction()).isEqualTo(EntityAction.UPDATE);
+            assertThat(event.getDocRef().getName()).isEqualTo("a credential");
+            assertThat(event.getOldDocRef().getName()).isEqualTo("a credential");
+        });
+    }
+
+    @Test
+    void testDeletingACredentialFiresAnUpdateEventWithItsName() {
+        when(securityContext.hasDocumentPermission(any(DocRef.class), eq(DocumentPermission.DELETE)))
+                .thenReturn(true);
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(createStoredCredential());
+
+        credentialsService.deleteCredentialsAndSecret(UUID);
+
+        verify(credentialsDao).deleteCredentialsAndSecret(UUID);
+        assertThat(events).singleElement().satisfies(event -> {
+            // Not DELETE, which would rebuild the explorer tree on every node.
+            assertThat(event.getAction()).isEqualTo(EntityAction.UPDATE);
+            assertThat(DocRef.equalsAll(
+                    event.getDocRef(), new DocRef(Credential.TYPE, UUID, "a credential"))).isTrue();
+            assertThat(event.getOldDocRef()).isNull();
+        });
+    }
+
+    @Test
+    void testDeletingAMissingCredentialFiresNoEvent() {
+        when(securityContext.hasDocumentPermission(any(DocRef.class), eq(DocumentPermission.DELETE)))
+                .thenReturn(true);
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(null);
+
+        credentialsService.deleteCredentialsAndSecret(UUID);
+
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void testDeleteWithoutPermissionFiresNoEvent() {
+        assertThatThrownBy(() -> credentialsService.deleteCredentialsAndSecret(UUID))
+                .isInstanceOf(PermissionException.class);
+
+        verify(credentialsDao, never()).deleteCredentialsAndSecret(any());
+        assertThat(events).isEmpty();
     }
 
     @Test
@@ -121,6 +222,31 @@ class TestCredentialsService {
                 .isInstanceOf(IllegalArgumentException.class);
 
         verify(credentialsDao, never()).putStoredSecret(any(), anyBoolean());
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void testAwsKeySecretMustBeStoredAsAnAwsKeyCredential() {
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(null);
+
+        assertThatThrownBy(() -> credentialsService.storeCredentials(new PutCredentialRequest(
+                createCredential("a credential", CredentialType.USERNAME_PASSWORD, null),
+                new AwsKeySecret("AKIAEXAMPLE", "secret"))))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verify(credentialsDao, never()).putStoredSecret(any(), anyBoolean());
+    }
+
+    @Test
+    void testAwsKeyCredentialIsStored() {
+        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(null);
+        when(securityContext.getUserIdentityForAudit()).thenReturn("creator");
+
+        credentialsService.storeCredentials(new PutCredentialRequest(
+                createCredential("aws", CredentialType.AWS_KEY, null),
+                new AwsKeySecret("AKIAEXAMPLE", "secret")));
+
+        verify(credentialsDao).putStoredSecret(any(), anyBoolean());
     }
 
     /// gh-5815: changing the name or expiry of existing credentials must not need the secret
@@ -177,6 +303,7 @@ class TestCredentialsService {
                 null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("not found");
+        assertThat(events).isEmpty();
     }
 
     @Test
@@ -190,6 +317,7 @@ class TestCredentialsService {
                 .isInstanceOf(IllegalArgumentException.class);
 
         verify(credentialsDao, never()).updateCredential(any());
+        assertThat(events).isEmpty();
     }
 
     @Test
@@ -202,6 +330,7 @@ class TestCredentialsService {
                 .isInstanceOf(PermissionException.class);
 
         verify(credentialsDao, never()).updateCredential(any());
+        assertThat(events).isEmpty();
     }
 
     /// A new credential with the name of an existing one must be rejected, not stored over the
@@ -219,6 +348,7 @@ class TestCredentialsService {
 
         verify(credentialsDao, never()).putStoredSecret(any(), anyBoolean());
         verify(documentPermissionService, never()).setPermission(any(), any(), any());
+        assertThat(events).isEmpty();
     }
 
     @Test
@@ -234,6 +364,7 @@ class TestCredentialsService {
                 .hasMessageContaining("already exist");
 
         verify(credentialsDao, never()).updateCredential(any());
+        assertThat(events).isEmpty();
     }
 
     @Test
@@ -254,7 +385,6 @@ class TestCredentialsService {
     @NullAndEmptySource
     @ValueSource(strings = {"  "})
     void testBlankNameIsRejected(final String name) {
-        when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(null);
 
         assertThatThrownBy(() -> credentialsService.storeCredentials(new PutCredentialRequest(
                 createCredential(name, CredentialType.USERNAME_PASSWORD, null),
@@ -262,21 +392,23 @@ class TestCredentialsService {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("name");
 
-        verify(credentialsDao, never()).putStoredSecret(any(), anyBoolean());
+        verify(credentialsDao, never())
+                .putStoredSecret(any(), anyBoolean());
     }
 
     @Test
     void testReplaceSecret() {
         allowEdit();
+        final StoredSecret storedSecret = createStoredSecret();
         when(securityContext.getUserIdentityForAudit()).thenReturn("editor");
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(createStoredSecret());
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid())).thenReturn(storedSecret);
         when(credentialsDao.updateSecret(any())).thenReturn(true);
         final Credential afterUpdate = createStoredCredential();
         when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(afterUpdate);
         final UsernamePasswordSecret newSecret = new UsernamePasswordSecret("user", "new password");
 
         final Credential result = credentialsService.replaceSecret(
-                new ReplaceSecretRequest(UUID, newSecret, 3_000L));
+                new ReplaceSecretRequest(storedSecret.credential(), newSecret, 3_000L));
 
         final ArgumentCaptor<StoredSecret> stored = ArgumentCaptor.forClass(StoredSecret.class);
         verify(credentialsDao).updateSecret(stored.capture());
@@ -294,67 +426,86 @@ class TestCredentialsService {
                 .isEqualTo(3_000L);
         assertThat(result)
                 .isSameAs(afterUpdate);
+        assertThat(events).singleElement().satisfies(event -> {
+            assertThat(event.getAction()).isEqualTo(EntityAction.UPDATE);
+            assertThat(DocRef.equalsAll(event.getDocRef(), afterUpdate.asDocRef())).isTrue();
+            assertThat(event.getOldDocRef()).isNull();
+        });
     }
 
     @Test
     void testReplaceSecretWithoutASecretIsRejected() {
-        allowEdit();
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(createStoredSecret());
-
-        assertThatThrownBy(() -> credentialsService.replaceSecret(new ReplaceSecretRequest(UUID, null, null)))
-                .isInstanceOf(IllegalArgumentException.class);
+        final StoredSecret storedSecret = createStoredSecret();
+        assertThatThrownBy(() -> credentialsService.replaceSecret(
+                new ReplaceSecretRequest(
+                        storedSecret.credential(),
+                        null,
+                        null)))
+                .isInstanceOf(NullPointerException.class);
 
         verify(credentialsDao, never()).updateSecret(any());
+        assertThat(events).isEmpty();
     }
 
     @Test
     void testReplaceSecretWithTheWrongSecretTypeIsRejected() {
         allowEdit();
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(createStoredSecret());
+        final StoredSecret storedSecret = createStoredSecret();
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid()))
+                .thenReturn(storedSecret);
 
         assertThatThrownBy(() -> credentialsService.replaceSecret(new ReplaceSecretRequest(
-                UUID,
+                storedSecret.credential(),
                 new AccessTokenSecret("token"),
                 null)))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        verify(credentialsDao, never()).updateSecret(any());
+        verify(credentialsDao, never())
+                .updateSecret(any());
+        assertThat(events).isEmpty();
     }
 
     @Test
     void testReplaceSecretOfMissingCredentialIsRejected() {
         allowEdit();
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(null);
+        final StoredSecret storedSecret = createStoredSecret();
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid()))
+                .thenReturn(null);
 
         assertThatThrownBy(() -> credentialsService.replaceSecret(new ReplaceSecretRequest(
-                UUID,
+                storedSecret.credential(),
                 new UsernamePasswordSecret("user", "password"),
                 null)))
                 .isInstanceOf(IllegalArgumentException.class);
 
         verify(credentialsDao, never()).updateSecret(any());
+        assertThat(events).isEmpty();
     }
 
     @Test
     void testReplaceSecretOfACredentialDeletedMeanwhileIsRejected() {
         allowEdit();
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(createStoredSecret());
+        final StoredSecret storedSecret = createStoredSecret();
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid()))
+                .thenReturn(storedSecret);
         when(credentialsDao.updateSecret(any())).thenReturn(false);
 
         assertThatThrownBy(() -> credentialsService.replaceSecret(new ReplaceSecretRequest(
-                UUID,
+                storedSecret.credential(),
                 new UsernamePasswordSecret("user", "password"),
                 null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("not found");
+        assertThat(events).isEmpty();
     }
 
     /// Without permission the same error must be given whether or not the credential exists,
     /// so it can't be used to find out which credentials exist.
     @Test
     void testReplaceSecretWithoutEditPermissionIsRejectedBeforeLookup() {
+        final StoredSecret storedSecret = createStoredSecret();
         assertThatThrownBy(() -> credentialsService.replaceSecret(new ReplaceSecretRequest(
-                UUID,
+                storedSecret.credential(),
                 new UsernamePasswordSecret("user", "password"),
                 null)))
                 .isInstanceOf(PermissionException.class);
@@ -362,6 +513,7 @@ class TestCredentialsService {
         verify(credentialsDao, never()).getStoredSecretByUuid(any());
         verify(credentialsDao, never()).getCredentialByUuid(any());
         verify(credentialsDao, never()).updateSecret(any());
+        assertThat(events).isEmpty();
     }
 
     /// The replaced key store must not stay in the key store cache.
@@ -380,11 +532,14 @@ class TestCredentialsService {
         final Path otherCachedFile = cacheDir.resolve("other-uuid.p12");
         writeKeyStore(otherCachedFile, password);
 
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(new StoredSecret(
+        final StoredSecret storedSecret = new StoredSecret(
                 createStoredCredential(CredentialType.KEY_STORE, KeyStoreType.PKCS12),
                 oldSecret,
-                Files.readAllBytes(oldCachedFile)));
-        when(credentialsDao.updateSecret(any())).thenReturn(true);
+                Files.readAllBytes(oldCachedFile));
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid()))
+                .thenReturn(storedSecret);
+        when(credentialsDao.updateSecret(any()))
+                .thenReturn(true);
 
         // The new key store, as uploaded
         final ResourceKey resourceKey = new ResourceKey("upload-key", "new.p12");
@@ -392,7 +547,8 @@ class TestCredentialsService {
         writeKeyStore(upload, password);
         when(resourceStore.getTempFile(resourceKey)).thenReturn(upload);
 
-        credentialsService.replaceSecret(new ReplaceSecretRequest(UUID,
+        credentialsService.replaceSecret(new ReplaceSecretRequest(
+                storedSecret.credential(),
                 new KeyStoreSecret("new-uuid", KeyStoreType.PKCS12, password, resourceKey),
                 null));
 
@@ -414,7 +570,9 @@ class TestCredentialsService {
         when(credentialsDao.getCredentialByUuid(UUID)).thenReturn(null);
 
         credentialsService.storeCredentials(new PutCredentialRequest(
-                createCredential("file creds", CredentialType.KEY_STORE_FILE, null),
+                createCredential("file creds",
+                        CredentialType.KEY_STORE_FILE,
+                        null),
                 new KeyStoreFileSecret(KeyStoreType.PKCS12, keyStoreFile.toString(), "changeit")));
 
         final ArgumentCaptor<StoredSecret> stored = ArgumentCaptor.forClass(StoredSecret.class);
@@ -478,13 +636,16 @@ class TestCredentialsService {
         final Path newKeyStoreFile = keyStoreFile.resolveSibling("new.p12");
         writeKeyStore(newKeyStoreFile, "changeit2");
         allowEdit();
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(new StoredSecret(
+        final StoredSecret storedSecret = new StoredSecret(
                 createStoredCredential(CredentialType.KEY_STORE_FILE, KeyStoreType.PKCS12),
                 new KeyStoreFileSecret(KeyStoreType.PKCS12, keyStoreFile.toString(), "changeit"),
-                null));
+                null);
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid()))
+                .thenReturn(storedSecret);
         when(credentialsDao.updateSecret(any())).thenReturn(true);
 
-        credentialsService.replaceSecret(new ReplaceSecretRequest(UUID,
+        credentialsService.replaceSecret(new ReplaceSecretRequest(
+                storedSecret.credential(),
                 new KeyStoreFileSecret(KeyStoreType.PKCS12, newKeyStoreFile.toString(), "changeit2"),
                 null));
 
@@ -560,25 +721,31 @@ class TestCredentialsService {
         final Path keyStoreFile = createAllowedKeyStoreFile(tempDir, "changeit");
         allowEdit();
         final Credential existing = createStoredCredential(CredentialType.KEY_STORE_FILE, KeyStoreType.PKCS12);
-        when(credentialsDao.getStoredSecretByUuid(UUID)).thenReturn(new StoredSecret(
+        final StoredSecret storedSecret = new StoredSecret(
                 existing,
                 new KeyStoreFileSecret(KeyStoreType.PKCS12, keyStoreFile.toString(), "old"),
-                null));
-        // The file is already used, but by these credentials
-        when(credentialsDao.findCredentials(any(), any())).thenReturn(ResultPage.createUnboundedList(List.of(
-                new Credential(UUID,
-                        existing.getName(),
-                        null,
-                        null,
-                        null,
-                        null,
-                        CredentialType.KEY_STORE_FILE,
-                        KeyStoreType.PKCS12,
-                        keyStoreFile.toString(),
-                        null))));
-        when(credentialsDao.updateSecret(any())).thenReturn(true);
+                null);
+        when(credentialsDao.getStoredSecretByUuid(storedSecret.uuid()))
+                .thenReturn(storedSecret);
 
-        credentialsService.replaceSecret(new ReplaceSecretRequest(UUID,
+        // The file is already used, but by these credentials
+        when(credentialsDao.findCredentials(any(), any()))
+                .thenReturn(ResultPage.createUnboundedList(List.of(
+                        new Credential(storedSecret.uuid(),
+                                existing.getName(),
+                                null,
+                                null,
+                                null,
+                                null,
+                                CredentialType.KEY_STORE_FILE,
+                                KeyStoreType.PKCS12,
+                                keyStoreFile.toString(),
+                                null))));
+        when(credentialsDao.updateSecret(any()))
+                .thenReturn(true);
+
+        credentialsService.replaceSecret(new ReplaceSecretRequest(
+                storedSecret.credential(),
                 new KeyStoreFileSecret(KeyStoreType.PKCS12, keyStoreFile.toString(), "changeit"),
                 null));
 
@@ -591,7 +758,7 @@ class TestCredentialsService {
     void testGetKeyStoreOfAKeyStoreFileCredentialUsesTheFileWhereItIs(@TempDir final Path tempDir)
             throws Exception {
         final Path keyStoreFile = createAllowedKeyStoreFile(tempDir, "changeit");
-        when(securityContext.hasDocumentPermission(any(DocRef.class), eq(DocumentPermission.VIEW)))
+        when(securityContext.hasDocumentPermission(any(DocRef.class), eq(DocumentPermission.USE)))
                 .thenReturn(true);
         when(credentialsDao.getStoredSecretByName("file creds")).thenReturn(new StoredSecret(
                 createStoredCredential(CredentialType.KEY_STORE_FILE, KeyStoreType.PKCS12),
@@ -616,7 +783,7 @@ class TestCredentialsService {
             throws Exception {
         final Path keyStoreFile = createAllowedKeyStoreFile(tempDir, "changeit");
         credentialsConfig = new CredentialsConfig();
-        when(securityContext.hasDocumentPermission(any(DocRef.class), eq(DocumentPermission.VIEW)))
+        when(securityContext.hasDocumentPermission(any(DocRef.class), eq(DocumentPermission.USE)))
                 .thenReturn(true);
         when(credentialsDao.getStoredSecretByName("file creds")).thenReturn(new StoredSecret(
                 createStoredCredential(CredentialType.KEY_STORE_FILE, KeyStoreType.PKCS12),
@@ -691,7 +858,8 @@ class TestCredentialsService {
 
     private Credential createStoredCredential(final CredentialType credentialType,
                                               final KeyStoreType keyStoreType) {
-        return new Credential(UUID,
+        return new Credential(
+                UUID,
                 "a credential",
                 1_000L,
                 1_000L,
@@ -709,7 +877,8 @@ class TestCredentialsService {
     }
 
     private Credential createOtherCredential(final String name) {
-        return new Credential("another-uuid",
+        return new Credential(
+                "another-uuid",
                 name,
                 1_000L,
                 1_000L,
@@ -718,5 +887,23 @@ class TestCredentialsService {
                 CredentialType.USERNAME_PASSWORD,
                 null,
                 null);
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    // Records the events fired.
+    private record RecordingEntityEventBus(List<EntityEvent> events) implements EntityEventBus {
+
+        @Override
+        public void fire(final EntityEvent event) {
+            events.add(event);
+        }
+
+        @Override
+        public void fire(final EntityEventBatch eventBatch) {
+            events.addAll(eventBatch.getEntityEvents());
+        }
     }
 }

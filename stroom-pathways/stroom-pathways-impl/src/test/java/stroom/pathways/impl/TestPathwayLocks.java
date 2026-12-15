@@ -75,7 +75,8 @@ class TestPathwayLocks {
 
 
     // --------------------------------------------------------------------------------
-    // Direct locks: each permission, set false at the document, stops just its own operation.
+    // Direct locks: each permission, set false at the document or the pathway, stops just its own
+    // operation.
     // --------------------------------------------------------------------------------
 
 
@@ -117,9 +118,10 @@ class TestPathwayLocks {
         final NodeMutatorImpl mutator = mutator();
 
         // Nodes may be discovered but constraints may not, so the pathway and its node appear with
-        // nothing learnt about them.
+        // nothing learnt about them. Set on the pathway, because the document's discovery lock lets a
+        // node the trace has just brought in learn its constraints.
         final PathNode result = mutator.process(
-                trace("GET", "A"), key(), null, rec, doc(locks(true, false, true)), null);
+                trace("GET", "A"), key(), null, rec, doc(), locks(true, false, true));
 
         assertThat(result).isNotNull();
         assertThat(result.getConstraints())
@@ -133,13 +135,13 @@ class TestPathwayLocks {
 
     @Test
     void allowingNodeDiscoveryButBlockingBothConstraintLocksLearnsNodesWithNoConstraints() {
-        // The exact reported setup: a document that lets nodes be discovered but refuses both to discover
-        // a constraint and to mutate one. The nodes should appear carrying nothing.
+        // A pathway that lets nodes be discovered but refuses both to discover a constraint and to
+        // mutate one. The nodes should appear carrying nothing.
         final Recorder rec = new Recorder();
         final NodeMutatorImpl mutator = mutator();
 
         final PathNode result = mutator.process(
-                trace("GET", "A"), key(), null, rec, doc(locks(true, false, false)), null);
+                trace("GET", "A"), key(), null, rec, doc(), locks(true, false, false));
 
         assertThat(result)
                 .as("node discovery is allowed, so the root is made")
@@ -188,7 +190,7 @@ class TestPathwayLocks {
         assertThat(types(mutator))
                 .as("the required -> optional change is a mutation, so a locked model refuses it")
                 .doesNotContain(MutationType.CONSTRAINT_OPTIONAL);
-        assertThat(rec.errors()).anyMatch(m -> m.contains("Attribute required"));
+        assertThat(rec.errors()).anyMatch(m -> m.contains("Constraint required"));
     }
 
 
@@ -373,7 +375,7 @@ class TestPathwayLocks {
     @Test
     void aRefusedConstraintIsRecordedAsADiscoveryViolation() {
         final NodeMutatorImpl mutator = mutator();
-        mutator.process(trace("GET", "A"), key(), null, quiet(), doc(locks(true, false, true)), null);
+        mutator.process(trace("GET", "A"), key(), null, quiet(), doc(), locks(true, false, true));
 
         assertThat(violationsFor(mutator, METHOD))
                 .anySatisfy(v -> {
@@ -428,6 +430,63 @@ class TestPathwayLocks {
         assertThat(mutator.getViolations())
                 .as("only the refused child is a violation")
                 .allSatisfy(v -> assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.NODE_DISCOVERY));
+    }
+
+
+    // --------------------------------------------------------------------------------
+    // Arriving nodes: a node the trace has just brought in may learn its constraints where only the
+    // document forbids constraint discovery, but not where the pathway or a node above it does.
+    // --------------------------------------------------------------------------------
+
+
+    @Test
+    void aDocumentConstraintDiscoveryLockLetsAnArrivingNodeLearn() {
+        final PathNode result = mutator().process(
+                trace("GET", "A"), key(), null, quiet(), doc(locks(true, false, true)), null);
+
+        assertThat(constraintValue(result, METHOD))
+                .as("the root came in with this trace, so it learns what the trace carried")
+                .isEqualTo(new StringValue("GET"));
+    }
+
+    @Test
+    void aDocumentConstraintDiscoveryLockStopsAKnownNodeLearning() {
+        final PathNode root = learn(trace(null, "A"));
+
+        final Recorder rec = new Recorder();
+        final PathNode result = mutator().process(
+                trace("GET", "A"), key(), root, rec, doc(locks(true, false, true)), null);
+
+        assertThat(result.getConstraints()).doesNotContainKey(METHOD);
+        assertThat(rec.errors()).anyMatch(m -> m.contains("Constraint not found"));
+    }
+
+    @Test
+    void aNodeConstraintDiscoveryLockStopsAnArrivingChildLearning() {
+        final PathNode learnt = learn(trace("GET", "A"));
+        final PathNode root = withNodeLocks(learnt, OPERATION, locks(true, false, true));
+
+        final PathNode result = mutator().process(
+                trace("GET", "A", "B"), key(), root, quiet(), doc(), null);
+
+        assertThat(childNames(result))
+                .as("node discovery is allowed, so the child arrives")
+                .contains("B");
+        assertThat(child(result, "B").getConstraints())
+                .as("but the lock on the node above it holds, arriving or not")
+                .isNullOrEmpty();
+    }
+
+    @Test
+    void aConstraintKeepsItsLockThroughATrace() {
+        final PathNode learnt = learn(trace("GET", 1, "A"));
+        final PathNode root = withConstraintLock(learnt, OPERATION, METHOD, false);
+
+        final PathNode result = mutator().process(
+                trace("GET", 999, "A"), key(), root, quiet(), doc(), null);
+
+        assertThat(constraint(result, METHOD).getLocks())
+                .isEqualTo(PathwayLocks.builder().allowConstraintMutation(false).build());
     }
 
 

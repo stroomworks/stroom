@@ -29,16 +29,14 @@ import com.google.inject.Singleton;
 
 import java.util.List;
 
-/**
- * Opens a traces store on one trace.
- *
- * <p>The paths and changes tables both name the trace that taught the model something, and the next
- * question is what that trace did. This opens the store that trace came from, with the time range
- * set around when it ran and the quick filter set to its id.
- *
- * <p>Opening a document takes a {@link DocRef} and nothing else, so the trace to show is held here
- * until the store that opens asks for it.
- */
+/// Opens a traces store on one trace.
+///
+/// The paths and changes tables both name the trace that taught the model something, and the next
+/// question is what that trace did. This opens the store that trace came from, with the time range
+/// set around when it ran and the quick filter set to its id.
+///
+/// Opening a document takes a [DocRef] and nothing else, so the trace to show is held here
+/// until the store that opens asks for it.
 @Singleton
 public class TraceNavigation {
 
@@ -52,12 +50,10 @@ public class TraceNavigation {
     // it is set and read within a single open.
     private TraceToShow traceToShow;
 
-    /**
-     * The menu for a trace id. Empty where the row names no trace store, no trace id or no time to
-     * open it at, because there is then nowhere to send the reader.
-     *
-     * @param ranMs when the trace ran, which the model holds alongside when it learnt from the trace.
-     */
+    /// The menu for a trace id. Empty where the row names no trace store, no trace id or no time to
+    /// open it at, because there is then nowhere to send the reader.
+    ///
+    /// @param ranMs when the trace ran, which the model holds alongside when it learnt from the trace.
     public List<Item> getMenuItems(final HasHandlers handlers,
                                    final String tracesDocUuid,
                                    final String traceId,
@@ -106,9 +102,7 @@ public class TraceNavigation {
                 .fire();
     }
 
-    /**
-     * One trace, the store it is in and the window to show it in.
-     */
+    /// One trace, the store it is in and the window to show it in.
     public record TraceToShow(DocRef tracesDocRef, String traceId, long fromMs, long toMs) {
 
     }

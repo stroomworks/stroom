@@ -75,15 +75,35 @@ public enum MutationType implements HasDisplayValue, HasPrimitiveValue {
      */
     PATH_DROPPED("Path Dropped", 15),
     /**
-     * A node stopped being part of the work, because no trace within the window carried it. The node
-     * is kept, not removed — paths name nodes by position and a replay puts them back by uuid.
+     * A node deleted from the model because no trace within the window carried it. Its constraints are
+     * removed by rows of their own just before it, so undoing these puts it back by uuid as it was.
      */
     NODE_RETIRED("Node Retired", 16),
     /**
-     * A node that had stopped being part of the work is part of it again. The same node as before, so
-     * what it was and how it was used are still its own.
+     * A deleted node a user rolled back, put back with its old uuid. Handled exactly as
+     * {@link #NODE_ADDED}; its constraints follow in rows of their own.
      */
-    NODE_REVIVED("Node Revived", 17);
+    NODE_RESTORED("Node Restored", 17),
+    /**
+     * A constraint taken off a node, by a user or because the node is being deleted. Holds the value
+     * and the optional flag it had, so a replay can put both back.
+     */
+    CONSTRAINT_REMOVED("Constraint Removed", 18),
+    /**
+     * A node a user deleted from the model, or that a rollback replaced. Handled exactly as
+     * {@link #NODE_RETIRED}; it is a separate type only so the history says a user did it.
+     */
+    NODE_REMOVED("Node Removed", 19),
+    /**
+     * A constraint whose value a user set, or that a user added. Holds the value before (null when
+     * added) and after, and the optional flag the constraint has after the edit.
+     */
+    CONSTRAINT_EDITED("Constraint Edited", 20),
+    /**
+     * A constraint whose optional flag a user changed. Holds the new flag, and the constraint's value
+     * after the edit as both the old and the new value.
+     */
+    CONSTRAINT_OPTIONAL_EDITED("Optional Edited", 21);
 
     public static final PrimitiveValueConverter<MutationType> PRIMITIVE_VALUE_CONVERTER =
             PrimitiveValueConverter.create(MutationType.class, MutationType.values());

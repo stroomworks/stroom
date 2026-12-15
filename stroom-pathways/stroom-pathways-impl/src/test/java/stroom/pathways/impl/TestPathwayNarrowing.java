@@ -26,19 +26,30 @@ import stroom.pathways.shared.otel.trace.NanoDuration;
 import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
+import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.ConstraintValue;
+import stroom.pathways.shared.pathway.DoubleRange;
+import stroom.pathways.shared.pathway.IntegerRange;
 import stroom.pathways.shared.pathway.IntegerSet;
+import stroom.pathways.shared.pathway.LongRange;
+import stroom.pathways.shared.pathway.MutationCounts;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
+import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
+import stroom.pathways.shared.pathway.Regex;
+import stroom.pathways.shared.pathway.StringSet;
+import stroom.pathways.shared.pathway.StringValue;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
+import stroom.util.shared.EntityServiceException;
+import stroom.util.shared.NullSafe;
 import stroom.util.shared.time.SimpleDuration;
 import stroom.util.shared.time.TimeUnit;
 
@@ -50,6 +61,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -81,6 +93,14 @@ class TestPathwayNarrowing {
     private static final String OPERATION = "ProcessorTaskCreatorJob.run";
     private static final long DAY_MS = 86_400_000L;
     private static final long BASE = 1_700_000_000_000L / DAY_MS * DAY_MS;
+    private static final PathwayLocks ALL_LOCKED = PathwayLocks.builder()
+            .allowNodeDiscovery(false)
+            .allowConstraintDiscovery(false)
+            .allowConstraintMutation(false)
+            .build();
+    private static final PathwayLocks MUTATION_LOCKED = PathwayLocks.builder()
+            .allowConstraintMutation(false)
+            .build();
 
     @Test
     void anOutlierThatHasFallenOutOfTheWindowIsNoLongerAllowedFor(@TempDir final Path tempDir) {
@@ -183,18 +203,21 @@ class TestPathwayNarrowing {
     }
 
     @Test
-    void aNodeNothingCarriesAnyMoreIsRetiredRatherThanRemoved(@TempDir final Path tempDir) {
+    void aNodeNothingCarriesAnyMoreIsDeleted(@TempDir final Path tempDir) {
         applied(tempDir, List.of(withChildren(0, "Ping", "Commit"), withChildren(1, "Ping"),
                 withChildren(2, "Ping")));
+        final PathNode was = child(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
 
         narrow(tempDir, day(1));
 
-        final PathNode commit = child(tempDir, "Commit");
-        assertThat(commit)
-                .as("kept, because paths name nodes by position and a replay puts them back by uuid")
-                .isNotNull();
-        assertThat(commit.isRetired()).isTrue();
-        assertThat(mutations(tempDir)).anyMatch(m -> MutationType.NODE_RETIRED.equals(m.getType()));
+        assertThat(child(tempDir, "Commit")).isNull();
+        assertThat(child(tempDir, "Ping")).isNotNull();
+        assertThat(since(tempDir, last))
+                .filteredOn(m -> "Commit".equals(m.getNodePath().getLast()))
+                .as("a row taking off each constraint it held, then the one deleting it")
+                .extracting(PathwayMutation::getType)
+                .containsExactlyElementsOf(deletionOf(was, MutationType.NODE_RETIRED));
     }
 
     @Test
@@ -228,6 +251,24 @@ class TestPathwayNarrowing {
     }
 
     @Test
+    void aConstraintEditedToAnotherKindIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping"), withChildren(1, "Ping", "Ping", "Ping")));
+
+        for (final ConstraintValue wider : List.of(new DoubleRange(0.0, 5.0), new LongRange(0L, 5L))) {
+            final Constraint before = child(tempDir, "Ping").getConstraints().get("occurrences");
+            assertThat(edited(tempDir, child(tempDir, "Ping").getUuid(), before,
+                    before.copy().value(wider).build())).isTrue();
+
+            narrow(tempDir, day(0));
+
+            assertThat(occurrences(tempDir, "Ping"))
+                    .as("the window saw whole numbers, which say nothing about a range of another kind")
+                    .isEqualTo(wider);
+        }
+        assertThat(mutations(tempDir)).noneMatch(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()));
+    }
+
+    @Test
     void aSetNarrowedToFewerValuesIsStillASet(@TempDir final Path tempDir) {
         // Carried twice, then not at all, then once. The model names all three counts. Drop the day
         // that carried it twice and the window has a nought and a one left, which it summarises as a
@@ -247,20 +288,36 @@ class TestPathwayNarrowing {
     }
 
     @Test
-    void retiringANodeRetiresWhatRanUnderIt(@TempDir final Path tempDir) {
-        // Only whatever reaches a node records how many times it carried its children, so a node under
-        // one nothing reached has no account of itself at all. Left to its own evidence it would stay
-        // lit beneath a parent that is not.
+    void deletingANodeDeletesWhatRanUnderIt(@TempDir final Path tempDir) {
         applied(tempDir, List.of(nested(0, "Commit", "Batch"), withChildren(1, "Ping")));
+        final PathNode commit = child(tempDir, "Commit");
+        final PathNode batch = child(commit, "Batch");
+        final long last = lastSequence(tempDir);
 
         narrow(tempDir, day(1));
 
-        final PathNode commit = child(tempDir, "Commit");
-        assertThat(commit.isRetired()).isTrue();
-        assertThat(commit.getChildren().getFirst().getName()).isEqualTo("Batch");
-        assertThat(commit.getChildren().getFirst().isRetired())
-                .as("a node is no part of the work when the thing that ran it is no part of it either")
-                .isTrue();
+        assertThat(child(tempDir, "Commit")).isNull();
+        final List<MutationType> expected = new ArrayList<>(deletionOf(batch, MutationType.NODE_RETIRED));
+        expected.addAll(deletionOf(commit, MutationType.NODE_RETIRED));
+        assertThat(since(tempDir, last))
+                .filteredOn(m -> m.getNodePath().size() > 1)
+                .as("deepest first, so winding back puts the parent back before its child")
+                .extracting(PathwayMutation::getType)
+                .containsExactlyElementsOf(expected);
+    }
+
+    @Test
+    void windingBackPastADeletionPutsTheNodesBackAsTheyWere(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(nested(0, "Commit", "Batch"), withChildren(1, "Ping")));
+        final PathNode was = child(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
+
+        narrow(tempDir, day(1));
+        final PathNode before = child(PathwayReplay.rewind(onlyPathway(tempDir).getRoot(),
+                since(tempDir, last)), "Commit");
+
+        assertSameNode(before, was);
+        assertSameNode(child(before, "Batch"), child(was, "Batch"));
     }
 
     @Test
@@ -281,54 +338,619 @@ class TestPathwayNarrowing {
     }
 
     @Test
-    void aTraceThatCarriesARetiredNodeBringsItBackThereAndThen(@TempDir final Path tempDir) {
-        applied(tempDir, List.of(withChildren(0, "Ping", "Commit"), withChildren(1, "Ping")));
-        narrow(tempDir, day(1));
-        assertThat(child(tempDir, "Commit").isRetired()).isTrue();
-
-        // Carried again, with no narrowing in between to notice.
-        applied(tempDir, List.of(withChildren(2, "Ping", "Commit")));
-
-        assertThat(child(tempDir, "Commit").isRetired())
-                .as("the model must not go on calling a node retired while traces run through it")
-                .isFalse();
-        assertThat(mutations(tempDir))
-                .as("and the trace that brought it back is the change that says so")
-                .anyMatch(m -> MutationType.NODE_REVIVED.equals(m.getType()) && m.getTraceId() != null);
-    }
-
-    @Test
-    void aRetiredNodeIsLiveAgainWhereTheReplayStandsBeforeItWasRetired(@TempDir final Path tempDir) {
-        // The drawing is laid out from the model as it stands, so every node it places is a node that
-        // has been retired by now. What it shows each one as has to come from the model the replay is
-        // standing in, or a node reads as retired throughout a history it was working for most of.
-        applied(tempDir, List.of(withChildren(0, "Ping", "Commit"), withChildren(1, "Ping")));
-        narrow(tempDir, day(1));
-
-        assertThat(child(tempDir, "Commit").isRetired()).isTrue();
-
-        final PathNode before = PathwayReplay.rewind(onlyPathway(tempDir).getRoot(),
-                from(tempDir, MutationType.NODE_RETIRED));
-
-        assertThat(child(before, "Commit").isRetired())
-                .as("it was still part of the work at the point being looked at")
-                .isFalse();
-    }
-
-    @Test
-    void aNodeThatComesBackIsTheSameNode(@TempDir final Path tempDir) {
-        applied(tempDir, List.of(withChildren(0, "Ping", "Commit"), withChildren(1, "Ping")));
-        narrow(tempDir, day(1));
+    void aTraceThatCarriesADeletedNodeAddsItAsNew(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(commitCarrying(0, "old"), withChildren(1, "Ping")));
         final String uuid = child(tempDir, "Commit").getUuid();
+        narrow(tempDir, day(1));
+
+        addedAsNew(tempDir, uuid);
+    }
+
+    @Test
+    void theNarrowingNeverBringsBackADeletedNode(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit"), withChildren(1, "Ping", "Commit")));
+        removed(tempDir, "Commit");
+
+        narrow(tempDir, day(0));
+
+        assertThat(child(tempDir, "Commit"))
+                .as("the window saw it run, but only before it was removed")
+                .isNull();
+    }
+
+    @Test
+    void removingANodeDeletesItAndDropsItsPaths(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit"), withChildren(1, "Ping")));
+        final int pathsBefore = onlyPathway(tempDir).getPaths().getPaths().size();
+        final PathNode was = child(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
+
+        assertThat(removed(tempDir, "Commit")).isTrue();
+
+        assertThat(child(tempDir, "Commit")).isNull();
+        assertThat(child(tempDir, "Ping"))
+                .as("only the node asked for, and what is under it")
+                .isNotNull();
+        assertThat(since(tempDir, last))
+                .filteredOn(m -> "Commit".equals(m.getNodePath().getLast()))
+                .extracting(PathwayMutation::getType)
+                .containsExactlyElementsOf(deletionOf(was, MutationType.NODE_REMOVED));
+        assertThat(onlyPathway(tempDir).getPaths().getPaths())
+                .as("the path that ran Commit is dropped and the one that did not is kept")
+                .hasSize(pathsBefore - 1);
+        assertThat(mutations(tempDir)).anyMatch(m -> MutationType.PATH_DROPPED.equals(m.getType()));
+    }
+
+    @Test
+    void theRootCannotBeRemoved(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping")));
+
+        assertThat(removeFromModel(tempDir, onlyPathway(tempDir).getRoot().getUuid())).isFalse();
+        assertThat(onlyPathway(tempDir).getRoot()).isNotNull();
+    }
+
+    @Test
+    void aReplayFromBeforeTheRemovalShowsTheNodeAsItWas(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
+
+        removed(tempDir, "Commit");
+        final PathNode before = PathwayReplay.rewind(onlyPathway(tempDir).getRoot(), since(tempDir, last));
+
+        assertSameNode(child(before, "Commit"), was);
+    }
+
+    @Test
+    void aTraceThatCarriesARemovedNodeAddsItAsNew(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(commitCarrying(0, "old")));
+        final String uuid = child(tempDir, "Commit").getUuid();
+        removed(tempDir, "Commit");
+
+        addedAsNew(tempDir, uuid);
+    }
+
+    private static void addedAsNew(final Path dir, final String uuid) {
+        final long last = lastSequence(dir);
+
+        applied(dir, List.of(commitCarrying(2, "new")));
+
+        final PathNode commit = child(dir, "Commit");
+        assertThat(commit.getUuid()).isNotEqualTo(uuid);
+        assertThat(commit.getConstraints())
+                .as("nothing carried over from before it went")
+                .doesNotContainKey("attribute.old");
+        assertThat(commit.getConstraints().get("attribute.new").isOptional())
+                .as("required, as a node seen for the first time makes what it carries")
+                .isFalse();
+        assertThat(since(dir, last))
+                .filteredOn(m -> "Commit".equals(m.getNodePath().getLast()))
+                .extracting(PathwayMutation::getType)
+                .startsWith(MutationType.NODE_ADDED)
+                .doesNotContain(MutationType.NODE_RESTORED, MutationType.CONSTRAINT_REMOVED);
+    }
+
+    @Test
+    void aNodeAlreadyRemovedIsNotRemovedAgain(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final String uuid = child(tempDir, "Commit").getUuid();
+        assertThat(removeFromModel(tempDir, uuid)).isTrue();
+        final int rows = mutations(tempDir).size();
+
+        assertThat(removeFromModel(tempDir, uuid))
+                .as("whoever asked was looking at a model from before the first removal")
+                .isFalse();
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    // The rows deleting one node: one per constraint it held, then the one deleting it.
+    private static List<MutationType> deletionOf(final PathNode node, final MutationType type) {
+        final List<MutationType> rows = new ArrayList<>();
+        node.getConstraints().forEach((name, constraint) -> rows.add(MutationType.CONSTRAINT_REMOVED));
+        rows.add(type);
+        return rows;
+    }
+
+    private static void assertSameNode(final PathNode actual, final PathNode expected) {
+        assertThat(actual.getUuid()).isEqualTo(expected.getUuid());
+        assertThat(actual.getConstraints())
+                .as("every constraint back with its value and whether it was optional")
+                .isEqualTo(expected.getConstraints());
+    }
+
+    private static boolean removed(final Path dir, final String name) {
+        return removeFromModel(dir, child(dir, name).getUuid());
+    }
+
+    private static boolean removeFromModel(final Path dir, final String uuid) {
+        final String name = onlyPathway(dir).getName();
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
+                .removeFromModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid);
+    }
+
+    @Test
+    void removingAConstraintClearsItAndWritesOneChangeRow(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final String constraint = was.getConstraints().keySet().iterator().next();
+
+        assertThat(constraintsRemoved(tempDir, was.getUuid(), constraint)).isTrue();
+
+        final PathNode commit = child(tempDir, "Commit");
+        assertThat(commit.getConstraints()).doesNotContainKey(constraint);
+        assertThat(commit.getConstraints()).hasSize(was.getConstraints().size() - 1);
+        assertThat(from(tempDir, MutationType.CONSTRAINT_REMOVED))
+                .hasSize(1)
+                .allMatch(m -> constraint.equals(m.getConstraint()));
+    }
+
+    @Test
+    void aReplayFromBeforeAConstraintWasRemovedShowsIt(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final String constraint = was.getConstraints().keySet().iterator().next();
+
+        constraintsRemoved(tempDir, was.getUuid(), constraint);
+        final PathNode before = PathwayReplay.rewind(onlyPathway(tempDir).getRoot(),
+                from(tempDir, MutationType.CONSTRAINT_REMOVED));
+
+        assertThat(child(before, "Commit").getConstraints())
+                .usingRecursiveComparison()
+                .comparingOnlyFields("name", "value", "optional")
+                .isEqualTo(was.getConstraints());
+    }
+
+    @Test
+    void aTraceThatCarriesARemovedConstraintLearnsItAgain(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final String constraint = was.getConstraints().keySet().iterator().next();
+        constraintsRemoved(tempDir, was.getUuid(), constraint);
+        final long removal = from(tempDir, MutationType.CONSTRAINT_REMOVED).getLast().getSequence();
 
         applied(tempDir, List.of(withChildren(2, "Ping", "Commit")));
-        narrow(tempDir, day(2));
 
-        assertThat(child(tempDir, "Commit").isRetired()).isFalse();
-        assertThat(child(tempDir, "Commit").getUuid())
-                .as("the same node as before, so what it was and how it was used are still its own")
-                .isEqualTo(uuid);
-        assertThat(mutations(tempDir)).anyMatch(m -> MutationType.NODE_REVIVED.equals(m.getType()));
+        assertThat(child(tempDir, "Commit").getConstraints()).containsKey(constraint);
+        assertThat(mutations(tempDir))
+                .anyMatch(m -> MutationType.CONSTRAINT_ADDED.equals(m.getType())
+                               && m.getSequence() > removal
+                               && constraint.equals(m.getConstraint()));
+    }
+
+    @Test
+    void constraintsOfARemovedNodeOrNotHeldAreNotRemoved(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final String constraint = was.getConstraints().keySet().iterator().next();
+        final int rows = mutations(tempDir).size();
+
+        assertThat(constraintsRemoved(tempDir, was.getUuid(), "no-such-constraint")).isFalse();
+        assertThat(constraintsRemoved(tempDir, "no-such-node", constraint)).isFalse();
+        assertThat(mutations(tempDir)).hasSize(rows);
+
+        removed(tempDir, "Commit");
+        final int afterRemoval = mutations(tempDir).size();
+        assertThat(constraintsRemoved(tempDir, was.getUuid(), constraint)).isFalse();
+        assertThat(mutations(tempDir)).hasSize(afterRemoval);
+    }
+
+    private static boolean constraintsRemoved(final Path dir, final String uuid, final String... constraints) {
+        final String name = onlyPathway(dir).getName();
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
+                .removeConstraintsFromModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid,
+                        List.of(constraints));
+    }
+
+    @Test
+    void editingAConstraintChangesItsValueAndWritesOneRow(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint before = firstConstraint(was);
+
+        assertThat(edited(tempDir, was.getUuid(), before,
+                before.copy().value(new IntegerRange(1, 5)).build())).isTrue();
+
+        final Constraint after = child(tempDir, "Commit").getConstraints().get(before.getName());
+        assertThat(after.getValue()).isEqualTo(new IntegerRange(1, 5));
+        assertThat(after.isOptional()).isEqualTo(before.isOptional());
+        assertThat(from(tempDir, MutationType.CONSTRAINT_EDITED))
+                .singleElement()
+                .satisfies(m -> {
+                    assertThat(m.getOldValue()).isEqualTo(before.getValue());
+                    assertThat(m.getNewValue()).isEqualTo(new IntegerRange(1, 5));
+                });
+    }
+
+    @Test
+    void editingValueAndFlagWritesTwoRowsThatAReplayTakesOff(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint before = firstConstraint(was);
+        final Constraint wanted = before.copy()
+                .value(new IntegerRange(1, 5))
+                .optional(!before.isOptional())
+                .build();
+
+        edited(tempDir, was.getUuid(), before, wanted);
+
+        final List<PathwayMutation> rows = from(tempDir, MutationType.CONSTRAINT_EDITED);
+        assertThat(rows)
+                .extracting(PathwayMutation::getType)
+                .as("newest first, so the flag row was written after the value row")
+                .containsExactly(MutationType.CONSTRAINT_OPTIONAL_EDITED, MutationType.CONSTRAINT_EDITED);
+
+        final PathNode now = onlyPathway(tempDir).getRoot();
+        final PathNode rewound = PathwayReplay.rewind(now, rows);
+        final Constraint undone = child(rewound, "Commit").getConstraints().get(before.getName());
+        assertThat(undone.getValue()).isEqualTo(before.getValue());
+        assertThat(undone.isOptional()).isEqualTo(before.isOptional());
+
+        PathNode replayed = rewound;
+        for (final PathwayMutation row : rows.reversed()) {
+            replayed = PathwayReplay.apply(replayed, row);
+        }
+        assertThat(child(replayed, "Commit").getConstraints().get(before.getName()))
+                .isEqualTo(wanted);
+    }
+
+    @Test
+    void addingAConstraintWritesOneRowThatAReplayTakesOff(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+
+        assertThat(edited(tempDir, was.getUuid(), null,
+                new Constraint("added", new StringValue("x"), true))).isTrue();
+
+        final Constraint added = child(tempDir, "Commit").getConstraints().get("added");
+        assertThat(added.getValue()).isEqualTo(new StringValue("x"));
+        assertThat(added.isOptional()).isTrue();
+
+        final List<PathwayMutation> rows = from(tempDir, MutationType.CONSTRAINT_EDITED);
+        assertThat(rows).singleElement().satisfies(m -> {
+            assertThat(m.getOldValue()).isNull();
+            assertThat(m.isOptional()).isTrue();
+        });
+        final PathNode rewound = PathwayReplay.rewind(onlyPathway(tempDir).getRoot(), rows);
+        assertThat(child(rewound, "Commit").getConstraints()).doesNotContainKey("added");
+    }
+
+    @Test
+    void anEditThatChangesNothingWritesNothing(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint before = firstConstraint(was);
+        final int rows = mutations(tempDir).size();
+
+        assertThat(edited(tempDir, was.getUuid(), before, before)).isFalse();
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    @Test
+    void anEditIsRefusedWhereTheModelHasMovedOn(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint before = firstConstraint(was);
+        final int rows = mutations(tempDir).size();
+
+        assertThatThrownBy(() -> edited(tempDir, was.getUuid(),
+                before.copy().optional(!before.isOptional()).build(),
+                before.copy().value(new IntegerRange(1, 5)).build()))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("has changed since it was opened");
+        assertThatThrownBy(() -> edited(tempDir, was.getUuid(),
+                new Constraint("gone", new StringValue("x"), false),
+                new Constraint("gone", new StringValue("y"), false)))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("no longer has");
+        assertThatThrownBy(() -> edited(tempDir, was.getUuid(), null, before))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("already has");
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    @Test
+    void anEditIsRefusedOnANodeRemovedOrNotThere(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint added = new Constraint("added", new StringValue("x"), false);
+
+        assertThatThrownBy(() -> edited(tempDir, "no-such-node", null, added))
+                .isInstanceOf(EntityServiceException.class);
+
+        removed(tempDir, "Commit");
+        final int rows = mutations(tempDir).size();
+        assertThatThrownBy(() -> edited(tempDir, was.getUuid(), null, added))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("no longer in pathway");
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    @Test
+    void anInvalidValueIsRefused(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final String uuid = child(tempDir, "Commit").getUuid();
+        final int rows = mutations(tempDir).size();
+
+        for (final ConstraintValue value : Arrays.asList(
+                new IntegerRange(5, 1),
+                new Regex("("),
+                new StringSet(Set.of()),
+                new NanoTimeRange(null, null),
+                new NanoTimeRange(millis(5), millis(1)),
+                null)) {
+            assertThatThrownBy(() -> edited(tempDir, uuid, null, new Constraint("added", value, false)))
+                    .as(String.valueOf(value))
+                    .isInstanceOf(EntityServiceException.class);
+        }
+        assertThatThrownBy(() -> edited(tempDir, uuid, null, new Constraint(" ", new StringValue("x"), false)))
+                .isInstanceOf(EntityServiceException.class);
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    private static Constraint firstConstraint(final PathNode node) {
+        return node.getConstraints().values().iterator().next();
+    }
+
+    private static boolean edited(final Path dir,
+                                  final String uuid,
+                                  final Constraint previous,
+                                  final Constraint constraint) {
+        final String name = onlyPathway(dir).getName();
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
+                .editConstraintInModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid, previous,
+                        constraint);
+    }
+
+    @Test
+    void rollingBackALiveNodePutsBackItsConstraintsAndFigures(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final long at = lastSequence(tempDir);
+        final Constraint before = firstConstraint(was);
+        edited(tempDir, was.getUuid(), before,
+                before.copy().value(new IntegerRange(1, 5)).optional(!before.isOptional()).build());
+        edited(tempDir, was.getUuid(), null, new Constraint("added", new StringValue("x"), true));
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode live = child(tempDir, "Commit");
+        assertThat(live.getTimesUsed()).isGreaterThan(was.getTimesUsed());
+        final long last = lastSequence(tempDir);
+
+        assertThat(rolledBack(tempDir, live.getUuid(), live.getConstraints(), at)).isTrue();
+
+        final PathNode after = child(tempDir, "Commit");
+        assertSameNode(after, was);
+        assertThat(after.getTimesUsed()).isEqualTo(was.getTimesUsed());
+        assertThat(after.getLastUsedTime()).isEqualTo(was.getLastUsedTime());
+        assertThat(after.getTimesChanged()).isEqualTo(was.getTimesChanged());
+        assertThat(after.getLastChangedTime()).isEqualTo(was.getLastChangedTime());
+        assertThat(since(tempDir, last))
+                .as("only constraint rows, because the node never left")
+                .extracting(PathwayMutation::getType)
+                .doesNotContain(MutationType.NODE_RESTORED, MutationType.NODE_REMOVED);
+
+        final PathNode rewound = child(PathwayReplay.rewind(onlyPathway(tempDir).getRoot(),
+                since(tempDir, last)), "Commit");
+        assertSameNode(rewound, live);
+    }
+
+    @Test
+    void rollingBackADeletedNodeRestoresItsUuidConstraintsAndUsage(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final long at = lastSequence(tempDir);
+        removed(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
+
+        assertThat(rolledBack(tempDir, was.getUuid(), Map.of(), at)).isTrue();
+
+        final PathNode restored = child(tempDir, "Commit");
+        assertSameNode(restored, was);
+        assertThat(restored.getTimesUsed()).isEqualTo(was.getTimesUsed());
+        assertThat(restored.getLastUsedTime()).isEqualTo(was.getLastUsedTime());
+        final List<MutationType> expected = new ArrayList<>(List.of(MutationType.NODE_RESTORED));
+        was.getConstraints().forEach((name, constraint) -> expected.add(MutationType.CONSTRAINT_EDITED));
+        assertThat(since(tempDir, last))
+                .extracting(PathwayMutation::getType)
+                .containsExactlyElementsOf(expected);
+
+        assertThat(child(PathwayReplay.rewind(onlyPathway(tempDir).getRoot(), since(tempDir, last)), "Commit"))
+                .as("winding back past the rollback deletes it again")
+                .isNull();
+    }
+
+    @Test
+    void rollingBackANodeRestoresTheDeletedNodesAboveIt(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(nested(0, "Commit", "Batch")));
+        final PathNode commit = child(tempDir, "Commit");
+        final PathNode batch = child(commit, "Batch");
+        final long at = lastSequence(tempDir);
+        removed(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
+
+        assertThat(rolledBack(tempDir, batch.getUuid(), Map.of(), at)).isTrue();
+
+        assertSameNode(child(tempDir, "Commit"), commit);
+        assertSameNode(child(child(tempDir, "Commit"), "Batch"), batch);
+        assertThat(since(tempDir, last))
+                .filteredOn(m -> MutationType.NODE_RESTORED.equals(m.getType()))
+                .as("root first, so winding back deletes the node before the one above it")
+                .extracting(m -> m.getNodePath().getLast())
+                .containsExactly("Commit", "Batch");
+        assertThat(child(PathwayReplay.rewind(onlyPathway(tempDir).getRoot(), since(tempDir, last)), "Commit"))
+                .isNull();
+    }
+
+    @Test
+    void rollingBackReplacesANewerNodeOfTheSameName(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(commitCarrying(0, "old")));
+        final PathNode was = child(tempDir, "Commit");
+        final long at = lastSequence(tempDir);
+        removed(tempDir, "Commit");
+        applied(tempDir, List.of(commitCarrying(2, "new")));
+        final PathNode newer = child(tempDir, "Commit");
+        final long last = lastSequence(tempDir);
+
+        assertThat(rolledBack(tempDir, was.getUuid(), Map.of(), at)).isTrue();
+
+        assertSameNode(child(tempDir, "Commit"), was);
+        final List<PathwayMutation> rows = since(tempDir, last);
+        assertThat(rows)
+                .extracting(PathwayMutation::getType)
+                .as("the newer one deleted with rows of its own, then the old one restored")
+                .startsWith(deletionOf(newer, MutationType.NODE_REMOVED).toArray(new MutationType[0]))
+                .contains(MutationType.NODE_RESTORED);
+
+        assertSameNode(child(PathwayReplay.rewind(onlyPathway(tempDir).getRoot(), rows), "Commit"), newer);
+    }
+
+    @Test
+    void rollingBackANodeIsRefusedWhereTheModelHasMovedOn(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping")));
+        final long beforeCommit = lastSequence(tempDir);
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final long at = lastSequence(tempDir);
+        final Constraint before = firstConstraint(was);
+        edited(tempDir, was.getUuid(), before, before.copy().value(new IntegerRange(1, 5)).build());
+        final int rows = mutations(tempDir).size();
+
+        assertThatThrownBy(() -> rolledBack(tempDir, was.getUuid(), was.getConstraints(), at))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("has changed since");
+        assertThatThrownBy(() -> rolledBack(tempDir, "no-such-node", Map.of(), at))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("was not in pathway");
+        assertThatThrownBy(() -> rolledBack(tempDir, was.getUuid(), child(tempDir, "Commit").getConstraints(),
+                beforeCommit))
+                .as("it had not been learnt yet at that change")
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("was not in pathway");
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    @Test
+    void rollingBackALiveNodeThatAlreadyMatchesWritesNothing(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final int rows = mutations(tempDir).size();
+
+        assertThat(rolledBack(tempDir, was.getUuid(), was.getConstraints(), lastSequence(tempDir))).isFalse();
+        assertThat(mutations(tempDir)).hasSize(rows);
+    }
+
+    private static long lastSequence(final Path dir) {
+        return mutations(dir).stream().mapToLong(PathwayMutation::getSequence).max().orElseThrow();
+    }
+
+    private static List<PathwayMutation> since(final Path dir, final long sequence) {
+        return mutations(dir).stream()
+                .filter(m -> m.getSequence() > sequence)
+                .sorted(Comparator.comparingLong(PathwayMutation::getSequence))
+                .toList();
+    }
+
+    // Everything the change rows hold is in the live shard here, so no week bucket is handed in.
+    private static boolean rolledBack(final Path dir,
+                                      final String uuid,
+                                      final Map<String, Constraint> previous,
+                                      final long toSequence) {
+        final String name = onlyPathway(dir).getName();
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
+                .rollbackNodeInModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid, previous,
+                        toSequence, List.of(), List.of());
+    }
+
+    @Test
+    void settingLocksReachesThePathwayANodeAndAConstraintAndWritesNoChangeRows(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final int rows = mutations(tempDir).size();
+        final PathNode commit = child(tempDir, "Commit");
+        final String constraint = firstConstraint(commit).getName();
+
+        assertThat(locksSet(tempDir, null, null, ALL_LOCKED)).isTrue();
+        assertThat(locksSet(tempDir, commit.getUuid(), null, ALL_LOCKED)).isTrue();
+        assertThat(locksSet(tempDir, commit.getUuid(), constraint, MUTATION_LOCKED)).isTrue();
+
+        assertThat(onlyPathway(tempDir).getLocks()).isEqualTo(ALL_LOCKED);
+        assertThat(child(tempDir, "Commit").getLocks()).isEqualTo(ALL_LOCKED);
+        assertThat(child(tempDir, "Commit").getConstraints().get(constraint).getLocks())
+                .isEqualTo(MUTATION_LOCKED);
+        assertThat(mutations(tempDir))
+                .as("a lock is not a change to what the model has learnt")
+                .hasSize(rows);
+        assertThat(locksSet(tempDir, commit.getUuid(), null, ALL_LOCKED))
+                .as("setting the locks a node already holds changes nothing")
+                .isFalse();
+    }
+
+    @Test
+    void aConstraintTakesOnlyItsMutationLock(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode commit = child(tempDir, "Commit");
+        final String constraint = firstConstraint(commit).getName();
+        final PathwayLocks discoveryOnly = PathwayLocks.builder()
+                .allowNodeDiscovery(false)
+                .allowConstraintDiscovery(false)
+                .build();
+
+        assertThat(locksSet(tempDir, commit.getUuid(), constraint, discoveryOnly))
+                .as("discovery means nothing to a constraint, so this is no change")
+                .isFalse();
+        assertThat(child(tempDir, "Commit").getConstraints().get(constraint).getLocks()).isNull();
+
+        assertThat(locksSet(tempDir, commit.getUuid(), constraint, ALL_LOCKED)).isTrue();
+        assertThat(child(tempDir, "Commit").getConstraints().get(constraint).getLocks())
+                .isEqualTo(MUTATION_LOCKED);
+    }
+
+    @Test
+    void aConstraintNamedWithoutItsNodeIsRefused(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+
+        assertThatThrownBy(() -> locksSet(tempDir, null, "duration", MUTATION_LOCKED))
+                .isInstanceOf(EntityServiceException.class);
+        assertThat(onlyPathway(tempDir).getLocks())
+                .as("the pathway's own locks are left alone")
+                .isNull();
+    }
+
+    @Test
+    void aConstraintKeepsItsLockWhenItIsNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+        locksSet(tempDir, onlyPathway(tempDir).getRoot().getUuid(), "duration", MUTATION_LOCKED);
+
+        narrow(tempDir, day(1));
+
+        final Constraint duration = onlyPathway(tempDir).getRoot().getConstraints().get("duration");
+        assertThat(duration.getValue()).isEqualTo(new NanoTimeRange(millis(20), millis(25)));
+        assertThat(duration.getLocks()).isEqualTo(MUTATION_LOCKED);
+    }
+
+    @Test
+    void aConstraintKeepsItsLockWhenItsNodeIsRolledBack(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final long at = lastSequence(tempDir);
+        final Constraint before = firstConstraint(was);
+        locksSet(tempDir, was.getUuid(), before.getName(), MUTATION_LOCKED);
+        edited(tempDir, was.getUuid(), before, before.copy().value(new IntegerRange(1, 5)).build());
+        final PathNode live = child(tempDir, "Commit");
+
+        assertThat(rolledBack(tempDir, live.getUuid(), live.getConstraints(), at)).isTrue();
+
+        final Constraint after = child(tempDir, "Commit").getConstraints().get(before.getName());
+        assertThat(after.getValue()).isEqualTo(before.getValue());
+        assertThat(after.getLocks()).isEqualTo(MUTATION_LOCKED);
+    }
+
+    private static boolean locksSet(final Path dir,
+                                    final String uuid,
+                                    final String constraint,
+                                    final PathwayLocks locks) {
+        final String name = onlyPathway(dir).getName();
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
+                .editLocksInModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid, constraint,
+                        locks);
     }
 
     @Test
@@ -432,6 +1054,80 @@ class TestPathwayNarrowing {
         assertThat(narrow(tempDir, day(1)))
                 .as("and once it is gone there is nothing left to change")
                 .isFalse();
+    }
+
+    @Test
+    void aNarrowingRunRaisesANodesTallyOnceHoweverManyConstraintsItNarrows(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(timed(0, 20, 50, "Ping"), timed(1, 20, 1, "Ping"), timed(2, 20, 2, "Ping")));
+        final long before = child(tempDir, "Ping").getTimesChanged();
+
+        narrow(tempDir, day(1));
+
+        assertThat(since(tempDir, 0L))
+                .filteredOn(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()))
+                .extracting(PathwayMutation::getConstraint)
+                .containsExactlyInAnyOrder("duration", "sinceParentStart");
+        assertThat(child(tempDir, "Ping").getTimesChanged()).isEqualTo(before + 1);
+
+        narrow(tempDir, day(2));
+
+        assertThat(child(tempDir, "Ping").getTimesChanged()).isEqualTo(before + 2);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    @Test
+    void droppingAPathAndNarrowingTheRootInOneRunRaisesTheRootOnce(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(timed(0, 900, 1, "Ping"), timed(1, 20, 1, "Ping", "Commit"),
+                timed(2, 25, 1, "Ping", "Commit")));
+        final PathNode was = onlyPathway(tempDir).getRoot();
+        final long last = lastSequence(tempDir);
+
+        narrow(tempDir, day(1));
+
+        assertThat(since(tempDir, last))
+                .filteredOn(m -> was.getNodePath().equals(m.getNodePath()))
+                .extracting(PathwayMutation::getType)
+                .contains(MutationType.PATH_DROPPED, MutationType.CONSTRAINT_NARROWED);
+        assertThat(onlyPathway(tempDir).getRoot().getTimesChanged()).isEqualTo(was.getTimesChanged() + 1);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    @Test
+    void eachEditRaisesTheTallyOnce(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final Constraint before = firstConstraint(was);
+        final Constraint first = before.copy().value(new IntegerRange(1, 5)).build();
+
+        edited(tempDir, was.getUuid(), before, first);
+        edited(tempDir, was.getUuid(), first, first.copy().value(new IntegerRange(1, 6)).build());
+
+        assertThat(child(tempDir, "Commit").getTimesChanged()).isEqualTo(was.getTimesChanged() + 2);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    @Test
+    void removingSeveralConstraintsAtOnceRaisesTheTallyOnce(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final String[] names = was.getConstraints().keySet().stream().limit(2).toArray(String[]::new);
+
+        assertThat(constraintsRemoved(tempDir, was.getUuid(), names)).isTrue();
+
+        assertThat(from(tempDir, MutationType.CONSTRAINT_REMOVED)).hasSize(2);
+        assertThat(child(tempDir, "Commit").getTimesChanged()).isEqualTo(was.getTimesChanged() + 1);
+        assertTalliesAgreeWithTheRows(tempDir);
+    }
+
+    private static void assertTalliesAgreeWithTheRows(final Path dir) {
+        assertTalliesAgree(onlyPathway(dir).getRoot(), MutationCounts.of(mutations(dir), 0L));
+    }
+
+    private static void assertTalliesAgree(final PathNode node, final MutationCounts counts) {
+        assertThat(node.getTimesChanged())
+                .as("the tally of " + node.getNodePath())
+                .isEqualTo(NullSafe.getOrElse(counts.node(node.getNodePath()), NodeChange::getCount, 0L));
+        NullSafe.list(node.getChildren()).forEach(child -> assertTalliesAgree(child, counts));
     }
 
     private static boolean narrow(final Path dir, final int oldestDay) {
@@ -914,14 +1610,8 @@ class TestPathwayNarrowing {
     @Test
     void aNodeThatRanButTaughtNothingIsStillInTheDay(@TempDir final Path tempDir) {
         // A day record is where the nodes of a derived model come from, so one that ran has to be in
-        // it whether or not it gave the model anything. With constraint creation off nothing on a new
-        // node is learnt from, which is the simplest way to reach that state; an attribute the model
-        // does not learn from reaches it too.
-        final PathwaysDoc noLearning = PathwaysDoc.builder()
-                .uuid(UUID.randomUUID().toString())
-                .name("Test Pathways")
-                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
-                .build();
+        // it whether or not it gave the model anything.
+        final PathwaysDoc noLearning = doc().copy().ignoredAttributes(List.of("*")).build();
         applied(tempDir, List.of(withChildren(0, "Ping")), noLearning);
 
         final DayRecord record = onlyDayRecord(tempDir);
@@ -1045,7 +1735,6 @@ class TestPathwayNarrowing {
         return PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                // Locks default to allowing everything, which is what this helper wants.
                 .build();
     }
 
@@ -1067,17 +1756,39 @@ class TestPathwayNarrowing {
 
     // A root on the given day running the named children, one after another.
     private static Trace withChildren(final int dayIndex, final String... childNames) {
+        return timed(dayIndex, 20, 1, childNames);
+    }
+
+    private static Trace timed(final int dayIndex,
+                               final int rootMillis,
+                               final int childMillis,
+                               final String... childNames) {
         final long start = (BASE + (dayIndex * DAY_MS)) * 1_000_000L;
-        final Span root = span(OPERATION, "r" + dayIndex, "", start, 20);
+        final Span root = span(OPERATION, "r" + dayIndex, "", start, rootMillis);
         final List<Span> children = new ArrayList<>();
         for (int i = 0; i < childNames.length; i++) {
             children.add(span(childNames[i], "c" + dayIndex + i, "r" + dayIndex,
-                    start + NanoDuration.ofMillis(i + 1L).getNanos(), 1));
+                    start + NanoDuration.ofMillis((i + 1L) * childMillis).getNanos(), childMillis));
         }
         final Map<String, List<Span>> byParent = new HashMap<>();
         byParent.put("", List.of(root));
         byParent.put("r" + dayIndex, children);
         return new Trace(nextId(dayIndex), byParent);
+    }
+
+    private static Trace commitCarrying(final int dayIndex, final String attribute) {
+        final Trace plain = withChildren(dayIndex, "Ping", "Commit");
+        final List<Span> children = new ArrayList<>(plain.children(plain.root()));
+        children.set(1, children.get(1).copy()
+                .attributes(List.of(KeyValue.builder()
+                        .key(attribute)
+                        .value(new AnyValue("x", null, null, null, null, null, null))
+                        .build()))
+                .build());
+        final Map<String, List<Span>> byParent = new HashMap<>();
+        byParent.put("", List.of(plain.root()));
+        byParent.put(plain.root().getSpanId(), children);
+        return new Trace(plain.getTraceId(), byParent);
     }
 
     // A root on the given day running one child, which runs one of its own.

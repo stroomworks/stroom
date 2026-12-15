@@ -19,6 +19,7 @@ package stroom.aws.s3.client;
 import stroom.aws.s3.shared.S3ClientConfig;
 import stroom.aws.s3.shared.S3Location;
 import stroom.util.collections.CollectionUtil;
+import stroom.util.concurrent.LazyValue;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.logging.LogUtil;
@@ -27,6 +28,8 @@ import stroom.util.shared.Range;
 import stroom.util.shared.string.CIKey;
 
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.http.Abortable;
+import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
@@ -42,6 +45,7 @@ import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -62,6 +66,9 @@ import software.amazon.awssdk.transfer.s3.model.FileUpload;
 import software.amazon.awssdk.transfer.s3.model.UploadFileRequest;
 import software.amazon.awssdk.transfer.s3.progress.LoggingTransferListener;
 
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -70,6 +77,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public class S3ClientHelper {
@@ -88,19 +97,50 @@ public class S3ClientHelper {
 
     private final S3ClientConfig s3ClientConfig;
     private final S3ClientPool s3ClientPool;
+    // Made once, at the first AWS call, and used for the rest of this helper's life.
+    private final LazyValue<S3ClientKey> s3ClientKey;
 
+    /// Uses the credentials in the S3 client settings.
+    ///
+    /// @param s3ClientConfig The S3 client settings.
+    /// @param clientPool     The pool of S3 clients.
     public S3ClientHelper(final S3ClientConfig s3ClientConfig,
                           final S3ClientPool clientPool) {
-        this.s3ClientConfig = s3ClientConfig;
+        this(new S3ClientKey(s3ClientConfig, null), clientPool);
+    }
+
+    /// @param s3ClientKey The S3 client settings and, optionally, the resolved AWS identity.
+    /// @param clientPool  The pool of S3 clients.
+    public S3ClientHelper(final S3ClientKey s3ClientKey,
+                          final S3ClientPool clientPool) {
+        Objects.requireNonNull(s3ClientKey);
+        this.s3ClientConfig = s3ClientKey.getConfig();
         this.s3ClientPool = clientPool;
+        this.s3ClientKey = LazyValue.initialisedBy(() -> s3ClientKey);
+    }
+
+    /// For settings whose AWS identity is resolved when it is first needed. The key is made once,
+    /// at the first AWS call, and used for the rest of this helper's life, so a change to the
+    /// identity applies to the next helper. Work that needs only the settings, such as deriving an
+    /// object's location, resolves nothing. If making the key fails, the next AWS call tries again.
+    ///
+    /// @param s3ClientConfig The S3 client settings, which the key must have.
+    /// @param keySource      Makes the key, resolving the identity.
+    /// @param clientPool     The pool of S3 clients.
+    public S3ClientHelper(final S3ClientConfig s3ClientConfig,
+                          final Supplier<S3ClientKey> keySource,
+                          final S3ClientPool clientPool) {
+        this.s3ClientConfig = Objects.requireNonNull(s3ClientConfig);
+        this.s3ClientPool = clientPool;
+        this.s3ClientKey = LazyValue.initialisedBy(Objects.requireNonNull(keySource));
     }
 
     private PooledClient<S3AsyncClient> getAsyncClient() {
-        return s3ClientPool.getPooledS3AsyncClient(s3ClientConfig);
+        return s3ClientPool.getPooledS3AsyncClient(s3ClientKey.getValueWithLocks());
     }
 
     private PooledClient<S3Client> getSyncClient() {
-        return s3ClientPool.getPooledS3Client(s3ClientConfig);
+        return s3ClientPool.getPooledS3Client(s3ClientKey.getValueWithLocks());
     }
 
 //    /**
@@ -135,21 +175,22 @@ public class S3ClientHelper {
                                     final Map<String, String> tags,
                                     final Map<CIKey, String> s3Metadata,
                                     final S3UploadProperties s3UploadProperties,
-                                    final Path sourceFile) {
+                                    final Path sourceFile,
+                                    final boolean allowOverwrite) {
         NullSafe.requireNonBlankString(key, () -> "key must not be blank");
         NullSafe.requireNonBlankString(bucketName, () -> "bucketName must not be blank");
         Objects.requireNonNull(sourceFile);
 
         try {
-            return tryUpload(bucketName, key, tags, s3Metadata, s3UploadProperties, sourceFile);
+            return tryUpload(bucketName, key, tags, s3Metadata, s3UploadProperties, sourceFile, allowOverwrite);
         } catch (final RuntimeException e) {
-            if (s3ClientConfig.isCreateBuckets()) {
+            if (e instanceof NoSuchBucketException && s3ClientConfig.isCreateBuckets()) {
                 debug("Error uploading: ", bucketName, key, sourceFile, e);
 
                 // If we are creating buckets, then try to create the bucket and upload again.
                 try {
                     createBucket(bucketName);
-                    return tryUpload(bucketName, key, tags, s3Metadata, s3UploadProperties, sourceFile);
+                    return tryUpload(bucketName, key, tags, s3Metadata, s3UploadProperties, sourceFile, allowOverwrite);
                 } catch (final RuntimeException e2) {
                     error("Error uploading: ", bucketName, key, sourceFile, e2);
                     throw e2;
@@ -166,14 +207,15 @@ public class S3ClientHelper {
                                         final Map<String, String> tags,
                                         final Map<CIKey, String> s3Metadata,
                                         final S3UploadProperties s3UploadProperties,
-                                        final Path sourceFile) {
+                                        final Path sourceFile,
+                                        final boolean allowOverwrite) {
         final PutObjectRequest request = createPutObjectRequest(
-                bucketName, key, tags, s3Metadata, s3UploadProperties, sourceFile);
+                bucketName, key, tags, s3Metadata, s3UploadProperties, sourceFile, allowOverwrite);
         logRequest("Uploading: ", bucketName, key, request);
 
         final PutObjectResponse response;
         if (s3ClientConfig.isAsync()) {
-            response = s3ClientPool.getWithAsyncS3Client(s3ClientConfig, s3AsyncClient -> {
+            response = s3ClientPool.getWithAsyncS3Client(s3ClientKey.getValueWithLocks(), s3AsyncClient -> {
                 if (s3ClientConfig.isMultipart()) {
                     try (final S3TransferManager transferManager =
                             S3TransferManager.builder()
@@ -209,7 +251,7 @@ public class S3ClientHelper {
                 }
             });
         } else {
-            response = s3ClientPool.getWithS3Client(s3ClientConfig, s3Client -> {
+            response = s3ClientPool.getWithS3Client(s3ClientKey.getValueWithLocks(), s3Client -> {
                 try {
                     LOGGER.debug(() -> LogUtil.message(
                             "tryUpload() - Putting Object (sync) - bucketName: {}, key: {}, source: {}, " +
@@ -223,7 +265,18 @@ public class S3ClientHelper {
                     return s3Client.putObject(request, sourceFile);
                 } catch (final Exception e) {
                     debug("Error putting object (sync)", bucketName, key, sourceFile, e);
-                    throw e;
+                    if (e instanceof final S3Exception s3Exception && s3Exception.statusCode() == 412) {
+                        throw new RuntimeException(LogUtil.message(
+                                "You cannot overwrite an existing object, bucket: '{}' and key: '{}', tags: {}",
+                                bucketName, key, tags), e);
+                    } else if (e instanceof final S3Exception s3Exception && s3Exception.statusCode() == 409) {
+                        throw new RuntimeException(LogUtil.message(
+                                "Another process is also trying to write to the same object, " +
+                                "bucket: '{}' and key: '{}', tags: {}",
+                                bucketName, key, tags), e);
+                    } else {
+                        throw e;
+                    }
                 }
             });
         }
@@ -271,8 +324,8 @@ public class S3ClientHelper {
 
         logRequest("GET: ", bucketName, key, request);
 
-        try (final PooledClient<S3Client> pooledClient = getSyncClient()) {
-            return pooledClient.getClient().getObject(request);
+        try {
+            return getObject(request);
         } catch (final RuntimeException e) {
             error("Error getting: ", bucketName, key, e);
             throw e;
@@ -299,15 +352,62 @@ public class S3ClientHelper {
 
         logRequest("GET (range) : ", bucketName, key, byteRange, request);
 
-        try (final PooledClient<S3Client> pooledClient = getSyncClient()) {
+        try {
             return LOGGER.logDurationIfDebugEnabled(
-                    () -> pooledClient.getClient().getObject(request),
+                    () -> getObject(request),
                     () -> LogUtil.message("getByteRange() - bucket: '{}', key: '{}', byteRange: '{}'",
                             bucketName, key, byteRange));
         } catch (final RuntimeException e) {
             error("Error getting: ", bucketName, key, byteRange, e);
             throw e;
         }
+    }
+
+    // The returned stream is read after this returns, so it keeps the client borrowed until it is
+    // closed. Otherwise the client could be closed under it, for example when its credential changes.
+    private ResponseInputStream<GetObjectResponse> getObject(final GetObjectRequest request) {
+        final PooledClient<S3Client> pooledClient = getSyncClient();
+        try {
+            return keepBorrowedUntilClosed(pooledClient, pooledClient.getClient().getObject(request));
+        } catch (final RuntimeException e) {
+            pooledClient.close();
+            throw e;
+        }
+    }
+
+    /// Wraps a stream so that closing or aborting it returns the client it is read from to the
+    /// pool, once.
+    ///
+    /// @param pooledClient The borrowed client the stream is read from.
+    /// @param stream       The stream.
+    /// @return The stream, returning the client when closed or aborted.
+    static ResponseInputStream<GetObjectResponse> keepBorrowedUntilClosed(
+            final PooledClient<S3Client> pooledClient,
+            final ResponseInputStream<GetObjectResponse> stream) {
+        final AtomicBoolean returned = new AtomicBoolean();
+        final Runnable returnClient = () -> {
+            if (returned.compareAndSet(false, true)) {
+                pooledClient.close();
+            }
+        };
+        final InputStream returnsClient = new FilterInputStream(stream) {
+            @Override
+            public void close() throws IOException {
+                try {
+                    super.close();
+                } finally {
+                    returnClient.run();
+                }
+            }
+        };
+        final Abortable abort = () -> {
+            try {
+                stream.abort();
+            } finally {
+                returnClient.run();
+            }
+        };
+        return new ResponseInputStream<>(stream.response(), AbortableInputStream.create(returnsClient, abort));
     }
 
     public long getFileSize(final String bucketName,
@@ -499,6 +599,7 @@ public class S3ClientHelper {
         final DeleteObjectResponse response;
         if (s3ClientConfig.isAsync()) {
             try (final PooledClient<S3AsyncClient> pooledClient = getAsyncClient()) {
+                // This will NOT error if the object does not exist
                 response = pooledClient.getClient().deleteObject(request).join();
             } catch (final S3Exception e) {
                 error("Error deleting: ", bucketName, key, e);
@@ -506,6 +607,7 @@ public class S3ClientHelper {
             }
         } else {
             try (final PooledClient<S3Client> pooledClient = getSyncClient()) {
+                // This will NOT error if the object does not exist
                 response = pooledClient.getClient().deleteObject(request);
             } catch (final S3Exception e) {
                 error("Error deleting: ", bucketName, key, e);
@@ -605,7 +707,8 @@ public class S3ClientHelper {
                                                     final Map<String, String> tags,
                                                     final Map<CIKey, String> s3Metadata,
                                                     final S3UploadProperties s3UploadProperties,
-                                                    final Path source) {
+                                                    final Path source,
+                                                    final boolean allowOverwrite) {
         Objects.requireNonNull(source);
         LOGGER.debug(
                 "createPutObjectRequest() - bucketName: {}, key: {}, tags: {}, s3Metadata: {}, s3UploadProperties: {}",
@@ -615,6 +718,11 @@ public class S3ClientHelper {
                 .key(key)
                 .tagging(createTags(tags))
                 .metadata(convertS3MetadataMap(s3Metadata));
+
+        if (!allowOverwrite) {
+            // Prevents overwrite
+            builder.ifNoneMatch("*");
+        }
 
         if (s3UploadProperties != null) {
             NullSafe.consumeNonBlankString(s3UploadProperties.cacheControl(), builder::cacheControl);

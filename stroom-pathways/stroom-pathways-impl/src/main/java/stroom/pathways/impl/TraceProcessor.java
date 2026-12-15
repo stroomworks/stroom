@@ -99,9 +99,10 @@ public class TraceProcessor {
      *
      * @return what became of it. {@link ApplyOutcome#APPLIED} means the store was written to and needs
      * copying back.
-     * @throws RuntimeException where the trace could not be applied. Deliberately not absorbed: the
-     * caller holds the only copy and decides whether to delete it, so a failure it cannot see is a
-     * trace lost.
+     * @throws RuntimeException where the trace could not be applied, in which case nothing it wrote
+     * is kept, on disk or in the history held for its pathway. Deliberately not absorbed: the caller
+     * holds the only copy and decides whether to delete it, so a failure it cannot see is a trace
+     * lost.
      *
      * @param oldestDayInWindow the oldest day the model is held to. A trace whose work ran before it
      *                          would be narrowed straight back out, so it changes no model and
@@ -159,15 +160,24 @@ public class TraceProcessor {
                         // together, and a commit between any two of them leaves a model holding
                         // something nothing accounts for.
                         //
-                        // This holds off a commit; it does not undo anything. A trace that throws
-                        // part way leaves what it had already written in the transaction, and the
-                        // hold goes on to commit it - so the trace is offered again and counted
-                        // twice. Covering that means the caller aborting the transaction, which it
-                        // does not do today.
-                        writer.withoutCommitting(() -> {
-                            buildPathways(writer, trace, doc, messageReceiver, pathwaysDb, sourceUuid);
-                            markProcessed(writer, processingStatus, keyByteBuffer);
-                        });
+                        // A trace that throws part way leaves none of its rows behind, marker
+                        // included, and the pathway's history is wound back to match, so it is
+                        // offered again whole and counted once.
+                        final PathKey pathKey = pathKeyOf(trace);
+                        final PathwayHistory history = histories.computeIfAbsent(pathKey.toString(),
+                                name -> mutationLog.history(writer, pathwaysDb,
+                                        name.getBytes(StandardCharsets.UTF_8)));
+                        history.mark();
+                        try {
+                            writer.withoutCommitting(() -> {
+                                markProcessed(writer, processingStatus, keyByteBuffer);
+                                buildPathways(writer, trace, pathKey, history, doc, messageReceiver,
+                                        pathwaysDb, sourceUuid);
+                            });
+                        } catch (final Throwable e) {
+                            history.undo();
+                            throw e;
+                        }
                         wroteToTheShard = true;
                         writer.tryCommit();
                         return ApplyOutcome.APPLIED;
@@ -419,6 +429,8 @@ public class TraceProcessor {
 
     private void buildPathways(final LmdbWriter writer,
                                final Trace trace,
+                               final PathKey pathKey,
+                               final PathwayHistory history,
                                final PathwaysDoc doc,
                                final MessageReceiver messageReceiver,
                                final PathwaysDb pathwaysDb,
@@ -426,7 +438,6 @@ public class TraceProcessor {
         final NodeMutatorImpl nodeMutator = mutatorFor(doc);
 
         final Span root = trace.root();
-        final PathKey pathKey = pathKeyOf(trace);
         final MessageReceiver messages =
                 MessageReceiver.forSpan(messageReceiver, trace.getTraceId(), root.getSpanId());
 
@@ -542,10 +553,9 @@ public class TraceProcessor {
             // it stood when the trace met it rather than with what this same trace went on to change.
             final long modelSequence = mutationLog.currentSequence(writer, pathwaysDb, keyBytes);
             mutationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getMutations(), pathNode, source,
-                    histories.computeIfAbsent(pathKey.toString(),
-                            name -> mutationLog.history(writer, pathwaysDb, keyBytes)));
-            // The changes this trace tried to make that a lock refused, beside the mutations and in the
-            // same transaction, under their own marker.
+                    history);
+            // The changes this trace tried to make that a lock refused, in their own table and in the same
+            // transaction as the mutations.
             violationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getViolations(), modelSequence,
                     source);
 

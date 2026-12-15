@@ -97,6 +97,22 @@ public final class PathwayLockDisplay {
                 : SvgImage.LOCKED;
     }
 
+    /**
+     * The hover text for a lock button, naming what it locks, how much, and whether part of it is
+     * already locked higher up.
+     */
+    public static String title(final State state, final boolean flagged, final String what) {
+        final String base = switch (state) {
+            case UNLOCKED -> what + " not locked";
+            case PARTIAL -> what + " partly locked";
+            case FULL -> what + " locked";
+            case OVERRIDDEN -> what + " locked higher up";
+        };
+        return flagged
+                ? base + " (also partly locked higher up)"
+                : base;
+    }
+
     /** The colour class, plus the flag class where an upper lock is partial. Space separated. */
     public static String styleNames(final State state, final boolean flagged) {
         return flagged

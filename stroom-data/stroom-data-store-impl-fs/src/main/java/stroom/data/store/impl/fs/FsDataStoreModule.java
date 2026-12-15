@@ -16,7 +16,7 @@
 
 package stroom.data.store.impl.fs;
 
-import stroom.aws.s3.shared.S3ClientConfigService;
+import stroom.aws.s3.client.S3ClientKeyService;
 import stroom.data.store.api.AttributeMapFactory;
 import stroom.data.store.api.FsVolumeGroupService;
 import stroom.data.store.api.S3VolumeService;
@@ -29,6 +29,8 @@ import stroom.data.store.impl.fs.shared.FsVolume;
 import stroom.data.store.impl.fs.shared.FsVolumeType;
 import stroom.data.store.impl.fs.standard.EchoServlet;
 import stroom.event.logging.api.ObjectInfoProviderBinder;
+import stroom.lifecycle.api.LifecycleBinder;
+import stroom.util.RunnableWrapper;
 import stroom.util.guice.GuiceUtil;
 import stroom.util.guice.HasSystemInfoBinder;
 import stroom.util.guice.RestResourcesBinder;
@@ -36,6 +38,7 @@ import stroom.util.guice.ServletBinder;
 import stroom.util.shared.Clearable;
 
 import com.google.inject.AbstractModule;
+import jakarta.inject.Inject;
 
 public class FsDataStoreModule extends AbstractModule {
 
@@ -46,7 +49,7 @@ public class FsDataStoreModule extends AbstractModule {
         bind(FsVolumeGroupService.class).to(FsVolumeGroupServiceImpl.class);
         bind(FsVolumeService.class).to(FsVolumeServiceImpl.class);
         bind(S3VolumeService.class).to(FsVolumeServiceImpl.class);
-        bind(S3ClientConfigService.class).to(FsVolumeServiceImpl.class);
+        bind(S3ClientKeyService.class).to(FsVolumeServiceImpl.class);
         bind(DataVolumeService.class).to(DataVolumeServiceImpl.class);
 
         GuiceUtil.buildMapBinder(binder(), FsVolumeType.class, StreamStore.class)
@@ -71,6 +74,14 @@ public class FsDataStoreModule extends AbstractModule {
 
         HasSystemInfoBinder.create(binder())
                 .bind(FsVolumeServiceImpl.class);
+
+        LifecycleBinder.create(binder())
+                .bindStartupTaskTo(S3VolumeStartupCheck.class);
+
+        // Low priority so we don't remove any temp files while other tasks are still using them.
+        LifecycleBinder.create(binder())
+                .bindShutdownTaskTo(S3StreamStoreShutdown.class, 1)
+                .bindShutdownTaskTo(FsStreamStoreShutdown.class, 1);
     }
 
     @Override
@@ -85,4 +96,29 @@ public class FsDataStoreModule extends AbstractModule {
     public int hashCode() {
         return 0;
     }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    private static class S3StreamStoreShutdown extends RunnableWrapper {
+
+        @Inject
+        public S3StreamStoreShutdown(final S3StreamStore s3StreamStore) {
+            super(s3StreamStore::shutdown);
+        }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    private static class FsStreamStoreShutdown extends RunnableWrapper {
+
+        @Inject
+        public FsStreamStoreShutdown(final FsStreamStore fsStreamStore) {
+            super(fsStreamStore::shutdown);
+        }
+    }
+
 }

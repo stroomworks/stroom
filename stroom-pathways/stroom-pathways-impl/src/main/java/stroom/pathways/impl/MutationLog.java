@@ -24,9 +24,14 @@ import stroom.pathways.impl.PathwaySerde.StoredNode;
 import stroom.pathways.impl.PathwaySerde.StoredTrace;
 import stroom.pathways.impl.PathwaySerde.StoredUsage;
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.Constraint;
+import stroom.pathways.shared.pathway.MutationCounts;
+import stroom.pathways.shared.pathway.MutationType;
+import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
@@ -132,6 +137,110 @@ public class MutationLog {
     }
 
     /**
+     * Deletes a node and everything under it from the tree, adding the rows that say so: for each node,
+     * deepest first, one row per constraint and then one of the type given. The tree returned is the
+     * one given with those rows run through {@link PathwayReplay#apply}, so winding back over them puts
+     * every node back with its uuid, constraints and optional flags.
+     */
+    static PathNode delete(final PathNode root,
+                           final PathNode node,
+                           final MutationType type,
+                           final NanoTime time,
+                           final List<PathwayMutation> mutations) {
+        final List<PathwayMutation> rows = new ArrayList<>();
+        deletions(node, type, time, rows);
+        PathNode tree = root;
+        for (final PathwayMutation row : rows) {
+            tree = PathwayReplay.apply(tree, row);
+        }
+        mutations.addAll(rows);
+        return tree;
+    }
+
+    private static void deletions(final PathNode node,
+                                  final MutationType type,
+                                  final NanoTime time,
+                                  final List<PathwayMutation> rows) {
+        NullSafe.list(node.getChildren()).forEach(child -> deletions(child, type, time, rows));
+        NullSafe.map(node.getConstraints()).values().forEach(held -> rows.add(removal(node, held, time)));
+        rows.add(change(node, type, time));
+    }
+
+    /**
+     * A row taking one constraint off a node, holding the value and optional flag it had.
+     */
+    static PathwayMutation removal(final PathNode node, final Constraint held, final NanoTime time) {
+        return new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(), node.getUuid(),
+                held.getName(), MutationType.CONSTRAINT_REMOVED, held.isOptional(), held.getValue(), null);
+    }
+
+    /**
+     * A row about the node itself rather than one of its constraints, made by no trace.
+     */
+    static PathwayMutation change(final PathNode node, final MutationType type, final NanoTime time) {
+        return new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(), node.getUuid(), null,
+                type, false, null, null);
+    }
+
+    /// Raises the change tally of every node the rows of one run changed, counted by
+    /// [MutationCounts], and sets when each last changed. Only the branches holding such a node are
+    /// rebuilt; the rest of the tree is handed back as it stands.
+    static PathNode counted(final PathNode root, final List<PathwayMutation> rows) {
+        return counted(root, MutationCounts.of(rows, 0L));
+    }
+
+    private static PathNode counted(final PathNode node, final MutationCounts counts) {
+        if (node == null) {
+            return null;
+        }
+        final NodeChange change = counts.node(node.getNodePath());
+        final List<PathNode> children = NullSafe.list(node.getChildren());
+        List<PathNode> rebuilt = null;
+        for (int i = 0; i < children.size(); i++) {
+            final PathNode was = children.get(i);
+            final PathNode now = counted(was, counts);
+            if (now != was) {
+                if (rebuilt == null) {
+                    rebuilt = new ArrayList<>(children);
+                }
+                rebuilt.set(i, now);
+            }
+        }
+        if (change == null && rebuilt == null) {
+            return node;
+        }
+        final PathNode.Builder builder = node.copy();
+        if (rebuilt != null) {
+            builder.children(rebuilt);
+        }
+        if (change != null) {
+            builder.timesChanged(node.getTimesChanged() + change.getCount())
+                    .lastChangedTime(change.getLastUpdated());
+        }
+        return builder.build();
+    }
+
+    /**
+     * How busy each node was just after one change, by uuid: the earliest reading taken at or after
+     * that change.
+     */
+    static Map<String, NodeUsage> usageByUuid(final List<PathwayUsage> usage, final long sequence) {
+        final Map<String, NodeUsage> byUuid = new HashMap<>();
+        PathwayUsage reading = null;
+        for (final PathwayUsage candidate : usage) {
+            if (candidate.getSequence() >= sequence
+                && (reading == null || candidate.getSequence() < reading.getSequence())) {
+                reading = candidate;
+            }
+        }
+        if (reading != null) {
+            NullSafe.list(reading.getNodes())
+                    .forEach(node -> byUuid.put(node.getNodeUuid(), node));
+        }
+        return byUuid;
+    }
+
+    /**
      * The numbering this pathway's changes refer to its nodes by, as it stands. Read once for each
      * model a hold touches and added to as that hold meets nodes it has not seen, so the numbering
      * carries on from where the model left it rather than starting again.
@@ -194,11 +303,18 @@ public class MutationLog {
     }
 
     /**
-     * One pathway's changes, in the order they were made, with the nodes and traces they refer to by
-     * number put back. The numbering is read first so that a change can be handed back whole, which
-     * is what everything above here expects to be given.
+     * One pathway's changes, in the order they were made, each handed back whole.
      */
     List<PathwayMutation> read(final SimpleDb db, final byte[] pathwayKey) {
+        return SetChange.changesOf(readSets(db, pathwayKey));
+    }
+
+    /**
+     * One pathway's changes, in the order they were made, with the nodes and traces they refer to by
+     * number put back and the number of the change set each belongs to. The numbering is read first
+     * so that a change can be handed back whole.
+     */
+    List<SetChange> readSets(final SimpleDb db, final byte[] pathwayKey) {
         final Map<Long, StoredNode> nodes = new HashMap<>();
         db.iteratePrefix(prefixOf(pathwayKey, NODE_MARKER), (key, value) ->
                 nodes.put(idOfKey(key), pathwaySerde.readNode(value)));
@@ -207,10 +323,29 @@ public class MutationLog {
         db.iteratePrefix(prefixOf(pathwayKey, TRACE_MARKER), (key, value) ->
                 traces.put(idOfKey(key), pathwaySerde.readTrace(value)));
 
-        final List<PathwayMutation> mutations = new ArrayList<>();
-        db.iteratePrefix(prefixOf(pathwayKey, CHANGE_MARKER), (key, value) ->
-                mutations.add(resolve(pathwaySerde.readMutation(value), nodes, traces)));
-        return mutations;
+        final List<SetChange> changes = new ArrayList<>();
+        db.iteratePrefix(prefixOf(pathwayKey, CHANGE_MARKER), (key, value) -> {
+            final StoredChange change = pathwaySerde.readMutation(value);
+            changes.add(new SetChange(change.traceSequence(), resolve(change, nodes, traces)));
+        });
+        return changes;
+    }
+
+    /**
+     * One change and the change set it belongs to: the run of changes one {@link #append} wrote,
+     * numbered by the first of them.
+     */
+    record SetChange(long set, PathwayMutation change) {
+
+        long sequence() {
+            return change.getSequence();
+        }
+
+        static List<PathwayMutation> changesOf(final List<SetChange> changes) {
+            return changes.stream()
+                    .map(SetChange::change)
+                    .toList();
+        }
     }
 
     private static PathwayMutation resolve(final StoredChange change,
@@ -350,8 +485,8 @@ public class MutationLog {
     /**
      * The sequence this pathway's history has reached, i.e. the number of the last change made to it, or
      * 0 where it has none. Read on the batch's own transaction, so it counts changes earlier traces in
-     * the same batch made. Used by the violation log to stamp a refused change with the model version it
-     * was refused against.
+     * the same batch made. The trace processor stamps a refused change with it, as the model version the
+     * change was refused against.
      */
     long currentSequence(final LmdbWriter writer,
                          final PathwaysDb pathwaysDb,
@@ -433,7 +568,7 @@ public class MutationLog {
         return markedKey(pathwayKey, COUNTS_MARKER, 0L);
     }
 
-    private static byte[] markedKey(final byte[] pathwayKey, final byte marker, final long number) {
+    static byte[] markedKey(final byte[] pathwayKey, final byte marker, final long number) {
         final ByteBuffer buffer = ByteBuffer.allocate(pathwayKey.length + 1 + Long.BYTES);
         buffer.put(pathwayKey);
         buffer.put(marker);
@@ -644,7 +779,7 @@ public class MutationLog {
         return bytes;
     }
 
-    private static ByteBuffer prefixOf(final byte[] pathwayKey, final byte marker) {
+    static ByteBuffer prefixOf(final byte[] pathwayKey, final byte marker) {
         final ByteBuffer prefix = ByteBuffer.allocateDirect(pathwayKey.length + 1);
         prefix.put(pathwayKey).put(marker).flip();
         return prefix;

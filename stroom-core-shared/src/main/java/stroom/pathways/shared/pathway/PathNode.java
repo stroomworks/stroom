@@ -18,9 +18,9 @@ package stroom.pathways.shared.pathway;
 
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.util.shared.AbstractBuilder;
+import stroom.util.shared.NullSafe;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -53,17 +53,6 @@ public class PathNode {
     private final NanoTime lastUsedTime;
     @JsonProperty
     private final NanoTime lastChangedTime;
-    /**
-     * When this node stopped being part of the work, or null while it is still part of it.
-     *
-     * <p>Set by the narrowing where no trace within the document's narrowing window carried the
-     * node, and cleared the moment a trace carries it again. The node is kept either way: a path's steps name
-     * nodes by position, a replay puts them back by uuid, and a drawing follows one from frame to
-     * frame by uuid — so removing one would invalidate every path that ran through it, and a node that
-     * came back would come back a stranger.
-     */
-    @JsonProperty
-    private final NanoTime retiredTime;
     @JsonProperty
     private final PathwayLocks locks;
 
@@ -77,7 +66,6 @@ public class PathNode {
                     @JsonProperty("timesChanged") final Long timesChanged,
                     @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
                     @JsonProperty("lastChangedTime") final NanoTime lastChangedTime,
-                    @JsonProperty("retiredTime") final NanoTime retiredTime,
                     @JsonProperty("locks") final PathwayLocks locks) {
         this.uuid = uuid;
         this.name = name;
@@ -90,7 +78,6 @@ public class PathNode {
         this.timesChanged = Objects.requireNonNullElse(timesChanged, 0L);
         this.lastUsedTime = lastUsedTime;
         this.lastChangedTime = lastChangedTime;
-        this.retiredTime = retiredTime;
         this.locks = locks;
     }
 
@@ -102,8 +89,7 @@ public class PathNode {
                     final List<String> nodePath,
                     final List<PathNode> children,
                     final Map<String, Constraint> constraints) {
-        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null, null,
-                PathwayLocks.builder().build());
+        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null, null);
     }
 
     public PathNode(final String name,
@@ -113,7 +99,6 @@ public class PathNode {
         this.nodePath = nodePath;
         this.children = new ArrayList<>();
         this.constraints = null;
-        this.retiredTime = null;
         this.timesUsed = 0L;
         this.timesChanged = 0L;
         this.lastUsedTime = null;
@@ -127,7 +112,6 @@ public class PathNode {
         this.nodePath = Collections.singletonList(name);
         this.children = new ArrayList<>();
         this.constraints = null;
-        this.retiredTime = null;
         this.timesUsed = 0L;
         this.timesChanged = 0L;
         this.lastUsedTime = null;
@@ -145,16 +129,17 @@ public class PathNode {
     }
 
     /**
-     * How many distinct traces have changed this node, over the whole of its life. Counted the way
-     * the drawing counts, so the two agree: the trace that brought the pathway into being is left
-     * out, and so are the changes that say something was added or was absent.
+     * How many separate occasions have changed this node, over the whole of its life: each trace,
+     * each run of the narrowing and each user edit counts once. Counted the way the drawing counts,
+     * so the two agree: the trace that brought the pathway into being is left out, and so are the
+     * changes that say something was added or was absent.
      *
      * <p>Held so that the scale the drawing measures node sizes against is a walk of the model rather
      * than a read of every change ever made, and so that a node not changed since the moment being
-     * drawn can be sized from itself. Changes made by the narrowing are not counted here. How much a
-     * node had changed <em>by a moment before its last change</em> is not this, and is not held: that
-     * is counted from the changes being undone, because one trace can change a node many times and
-     * only the last of them coming off would lower this.
+     * drawn can be sized from itself. How much a node had changed <em>by a moment before its last
+     * change</em> is not this, and is not held: that is counted from the changes being undone, because
+     * one occasion can change a node many times and only the last of them coming off would lower
+     * this.
      */
     public long getTimesChanged() {
         return timesChanged;
@@ -168,7 +153,7 @@ public class PathNode {
     }
 
     /**
-     * When the learner last took in a trace that changed this node, counted the way
+     * When a trace, a run of the narrowing or a user edit last changed this node, counted the way
      * {@link #getTimesChanged()} is. Null for a node nothing has changed, and for one read from a
      * stored format with no room for it.
      *
@@ -179,19 +164,6 @@ public class PathNode {
      */
     public NanoTime getLastChangedTime() {
         return lastChangedTime;
-    }
-
-    /**
-     * When this node stopped being part of the work, or null while it is still part of it.
-     */
-    public NanoTime getRetiredTime() {
-        return retiredTime;
-    }
-
-    /** Whether no trace within the document's narrowing window has carried this node. */
-    @JsonIgnore
-    public boolean isRetired() {
-        return retiredTime != null;
     }
 
     public String getUuid() {
@@ -232,7 +204,6 @@ public class PathNode {
      * the uuid is for — it is how a path names a node, how a replay puts one back, and how a drawing
      * follows one from frame to frame — and anything holding nodes by name makes those two one.
      */
-
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
@@ -254,7 +225,7 @@ public class PathNode {
     public String toString() {
         final StringBuilder sb = new StringBuilder();
         int depth = 0;
-        for (final String part : nodePath) {
+        for (final String part : NullSafe.list(nodePath)) {
             for (int i = 0; i < depth * 3; i++) {
                 sb.append(' ');
             }
@@ -284,7 +255,6 @@ public class PathNode {
         private long timesChanged;
         private NanoTime lastUsedTime;
         private NanoTime lastChangedTime;
-        private NanoTime retiredTime;
         private PathwayLocks locks;
 
         public Builder() {
@@ -300,7 +270,6 @@ public class PathNode {
             this.timesChanged = pathNode.timesChanged;
             this.lastUsedTime = pathNode.lastUsedTime;
             this.lastChangedTime = pathNode.lastChangedTime;
-            this.retiredTime = pathNode.retiredTime;
             this.locks = pathNode.locks;
         }
 
@@ -349,11 +318,6 @@ public class PathNode {
             return self();
         }
 
-        public Builder retiredTime(final NanoTime retiredTime) {
-            this.retiredTime = retiredTime;
-            return self();
-        }
-
         public Builder locks(final PathwayLocks locks) {
             this.locks = locks;
             return self();
@@ -375,7 +339,6 @@ public class PathNode {
                     timesChanged,
                     lastUsedTime,
                     lastChangedTime,
-                    retiredTime,
                     locks);
         }
     }

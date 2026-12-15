@@ -29,6 +29,7 @@ import stroom.pathways.shared.otel.trace.KeyValue;
 import stroom.pathways.shared.otel.trace.NanoDuration;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.otel.trace.Span;
+import stroom.pathways.shared.otel.trace.SpanEvent;
 import stroom.pathways.shared.otel.trace.SpanStatus;
 import stroom.pathways.shared.otel.trace.StatusCode;
 import stroom.pathways.shared.otel.trace.Trace;
@@ -1275,8 +1276,8 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
     }
 
     /**
-     * Renders the Span Info side panel for the given span: identity, timing and all
-     * OTel attributes. Shown when a span row is clicked; closed via the header button
+     * Renders the Span Info side panel for the given span: identity, timing, all
+     * OTel attributes and events. Shown when a span row is clicked; closed via the header button
      * (id {@code closeSpanInfo}).
      */
     private void appendSpanInfo(final HtmlBuilder hb, final Span span) {
@@ -1306,13 +1307,20 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
                 final List<KeyValue> attributes = span.getAttributes();
                 if (attributes != null && !attributes.isEmpty()) {
                     body.div("Attributes", Attribute.className("span-info-section"));
-                    attributes.forEach(attr -> {
-                        final String value = rawValue(attr.getValue());
-                        body.div(row -> {
-                            row.span(attr.getKey() + ": ", Attribute.className("span-info-key"));
-                            CopyTextUtil.render(value, row, false);
-                        }, Attribute.className("span-info-attr"));
-                    });
+                    appendAttributes(body, attributes);
+                }
+
+                final List<SpanEvent> events = span.getEvents();
+                if (events != null && !events.isEmpty()) {
+                    body.div("Events", Attribute.className("span-info-section"));
+                    events.forEach(event -> body.div(ev -> {
+                        ev.div(event.getName() + ":", Attribute.className("span-info-event"));
+                        ev.div(rows -> {
+                            final NanoTime time = NanoTime.fromString(event.getTimeUnixNano());
+                            appendInfoRow(rows, "Time", time == null ? "" : formatTimeOfDay(time.toEpochMillis()));
+                            appendAttributes(rows, event.getAttributes());
+                        }, Attribute.className("span-info-event-rows"));
+                    }));
                 }
             }, Attribute.className("span-info-body"));
         }, Attribute.className("span-info-panel"),
@@ -1325,6 +1333,16 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
             row.span(key + ": ", Attribute.className("span-info-key"));
             CopyTextUtil.render(value, row, false);
         }, Attribute.className("span-info-row"));
+    }
+
+    private void appendAttributes(final HtmlBuilder hb, final List<KeyValue> attributes) {
+        if (attributes == null) {
+            return;
+        }
+        attributes.forEach(attr -> hb.div(row -> {
+            row.span(attr.getKey() + ": ", Attribute.className("span-info-key"));
+            CopyTextUtil.render(rawValue(attr.getValue()), row, false);
+        }, Attribute.className("span-info-attr")));
     }
 
     // Raw string for string values (toString() would add surrounding quotes, which CopyTextUtil would copy).
@@ -1346,14 +1364,17 @@ public class TraceOverviewWidget extends Composite implements TaskMonitorFactory
     }
 
     // Absolute wall-clock time at a slider handle = the page's earliest span start (extents.min) plus the
-    // handle's offset into the page. So the handles read the min/max span times of the current page (and
-    // update as the window is dragged), rather than a duration-from-page-start (which was always "0ms").
+    // handle's offset into the page. So the handles read the min/max span times of the current page and
+    // update as the window is dragged.
     private String formatHandleTime(final NanoDuration offsetFromMin) {
         if (extents == null || extents.min == null || offsetFromMin == null) {
             return "";
         }
-        final long millis = extents.min.toEpochMillis() + (offsetFromMin.getNanos() / 1_000_000L);
-        return DateTimeFormat.getFormat("HH:mm:ss.SSS").format(new Date(millis));
+        return formatTimeOfDay(extents.min.toEpochMillis() + (offsetFromMin.getNanos() / 1_000_000L));
+    }
+
+    private static String formatTimeOfDay(final long epochMillis) {
+        return DateTimeFormat.getFormat("HH:mm:ss.SSS").format(new Date(epochMillis));
     }
 
     // A minimal HasRows the standalone Pager can drive: it holds the row count / exact flag / visible

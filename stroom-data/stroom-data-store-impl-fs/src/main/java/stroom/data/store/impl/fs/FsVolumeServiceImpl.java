@@ -16,10 +16,14 @@
 
 package stroom.data.store.impl.fs;
 
+import stroom.aws.common.AwsIdentityResolver;
+import stroom.aws.common.AwsIdentityRules;
+import stroom.aws.common.shared.AwsIdentity;
+import stroom.aws.common.shared.AwsIdentitySource;
+import stroom.aws.s3.client.S3ClientKey;
 import stroom.aws.s3.shared.S3ClientConfig;
 import stroom.cache.api.CacheManager;
 import stroom.cache.api.LoadingStroomCache;
-import stroom.cache.api.TemplateCache;
 import stroom.cluster.lock.api.ClusterLockService;
 import stroom.data.store.api.FsVolumeGroupService;
 import stroom.data.store.impl.fs.shared.FindFsVolumeCriteria;
@@ -29,7 +33,6 @@ import stroom.data.store.impl.fs.shared.FsVolumeGroup;
 import stroom.data.store.impl.fs.shared.FsVolumeState;
 import stroom.data.store.impl.fs.shared.FsVolumeType;
 import stroom.data.store.impl.fs.shared.ValidationResult;
-import stroom.docref.DocRef;
 import stroom.node.api.NodeInfo;
 import stroom.security.api.SecurityContext;
 import stroom.security.shared.AppPermission;
@@ -80,11 +83,12 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Singleton
 // We need to know about changes to volume groups AND volumes as we hold a cache of current volumes
 // grouped by their names, so a volume group may get renamed
-@EntityEventHandler(type = FsVolumeServiceImpl.ENTITY_TYPE, action = {
+@EntityEventHandler(type = FsVolumeService.ENTITY_TYPE, action = {
         EntityAction.CREATE,
         EntityAction.UPDATE,
         EntityAction.DELETE})
@@ -98,10 +102,6 @@ public class FsVolumeServiceImpl implements FsVolumeService {
 
     private static final String LOCK_NAME = "REFRESH_FS_VOLUMES";
     private static final String S3_VOLUME_CACHE_NAME = "S3 Volume Cache";
-    static final String ENTITY_TYPE = "FILE_SYSTEM_VOLUME";
-    static final DocRef EVENT_DOCREF = new DocRef(ENTITY_TYPE, ENTITY_TYPE, ENTITY_TYPE);
-
-    protected static final String TEMP_FILE_PREFIX = "stroomFsVolVal";
 
     private final FsVolumeDao fsVolumeDao;
     private final FsVolumeGroupService fsVolumeGroupService;
@@ -112,7 +112,6 @@ public class FsVolumeServiceImpl implements FsVolumeService {
     private final ClusterLockService clusterLockService;
     private final Provider<EntityEventBus> entityEventBusProvider;
     private final PathCreator pathCreator;
-    private final TemplateCache templateCache;
     // Use the impl as we are using methods not exposed on the public interface
     private final StoreImpl storeImpl;
     // Hold a cache of the current picture of available volumes, with their used/free/total/etc. stats.
@@ -122,6 +121,8 @@ public class FsVolumeServiceImpl implements FsVolumeService {
     private final NodeInfo nodeInfo;
     private final TaskContextFactory taskContextFactory;
     private final HasCapacitySelectorFactory hasCapacitySelectorFactory;
+    private final S3VolumeClientKeys s3VolumeClientKeys;
+    private final AwsIdentityResolver awsIdentityResolver;
     private final LoadingStroomCache<S3CacheKey, Optional<FsVolume>> s3VolumeCache;
 
     private volatile boolean createdDefaultVolumes = false;
@@ -136,12 +137,13 @@ public class FsVolumeServiceImpl implements FsVolumeService {
                                final ClusterLockService clusterLockService,
                                final Provider<EntityEventBus> entityEventBusProvider,
                                final PathCreator pathCreator,
-                               final TemplateCache templateCache,
                                final StoreImpl storeImpl,
                                final NodeInfo nodeInfo,
                                final TaskContextFactory taskContextFactory,
                                final HasCapacitySelectorFactory hasCapacitySelectorFactory,
-                               final CacheManager cacheManager) {
+                               final CacheManager cacheManager,
+                               final S3VolumeClientKeys s3VolumeClientKeys,
+                               final AwsIdentityResolver awsIdentityResolver) {
         this.fsVolumeDao = fsVolumeDao;
         this.fsVolumeGroupService = fsVolumeGroupService;
         this.fileSystemVolumeStateDao = fileSystemVolumeStateDao;
@@ -151,13 +153,14 @@ public class FsVolumeServiceImpl implements FsVolumeService {
         this.clusterLockService = clusterLockService;
         this.entityEventBusProvider = entityEventBusProvider;
         this.pathCreator = pathCreator;
-        this.templateCache = templateCache;
         this.storeImpl = storeImpl;
         this.nodeInfo = nodeInfo;
         this.taskContextFactory = taskContextFactory;
         this.hasCapacitySelectorFactory = hasCapacitySelectorFactory;
+        this.s3VolumeClientKeys = s3VolumeClientKeys;
+        this.awsIdentityResolver = awsIdentityResolver;
 
-        s3VolumeCache = cacheManager.createLoadingCache(
+        this.s3VolumeCache = cacheManager.createLoadingCache(
                 S3_VOLUME_CACHE_NAME,
                 () -> volumeConfigProvider.get().getS3VolumeCache(),
                 this::doGetS3Volume);
@@ -166,14 +169,16 @@ public class FsVolumeServiceImpl implements FsVolumeService {
     @Override
     public FsVolume create(final FsVolume fsVolume) {
         return securityContext.secureResult(AppPermission.MANAGE_VOLUMES_PERMISSION, () -> {
-            FsVolume.Builder builder = fsVolume.copy();
-            final Path volPath = getAbsVolumePath(fsVolume);
-            validateVolume(fsVolume);
-            final FsVolumeType volumeType = fsVolume.getVolumeType();
+            final FsVolume withIdentity = withAwsIdentityIfS3(fsVolume);
+            FsVolume.Builder builder = withIdentity.copy();
+            final Path volPath = getAbsVolumePath(withIdentity);
+            validateVolume(withIdentity);
+            checkCanUseCredential(withIdentity, null);
+            final FsVolumeType volumeType = withIdentity.getVolumeType();
             try {
                 if (!volumeType.isS3VolumeType()
-                    && fsVolume.getPath() != null
-                    && fsVolume.getByteLimit() == null) {
+                    && withIdentity.getPath() != null
+                    && withIdentity.getByteLimit() == null) {
                     //set an arbitrary default limit size of 250MB on each volume to prevent the
                     //filesystem from running out of space, assuming they have 500MB free of course.
                     getDefaultVolumeLimit(volPath)
@@ -209,6 +214,41 @@ public class FsVolumeServiceImpl implements FsVolumeService {
         });
     }
 
+    // Only S3 volumes have an AWS identity.
+    private static FsVolume withAwsIdentityIfS3(final FsVolume fsVolume) {
+        return fsVolume.getVolumeType().isS3VolumeType() || fsVolume.getAwsIdentity() == null
+                ? fsVolume
+                : fsVolume.copy().awsIdentity(null).build();
+    }
+
+    // An identity that could not be read is stored as one with no source, so the volume is refused
+    // rather than falling back to its settings' credentials or the server's own identity. The
+    // dialog shows it as no identity, so saving it unchanged would drop it and lift the refusal.
+    private static void checkKeepsUnreadableIdentity(final FsVolume fsVolume, final FsVolume existingFsVolume) {
+        final AwsIdentity existing = existingFsVolume.getAwsIdentity();
+        final AwsIdentity identity = fsVolume.getAwsIdentity();
+        if (existing != null
+            && existing.getSource() == null
+            && fsVolume.getVolumeType().isS3VolumeType()
+            && (identity == null || identity.getSource() == null)) {
+            throw new IllegalArgumentException("The AWS identity of volume " + existingFsVolume.getId()
+                                               + " could not be read. Choose its AWS identity again "
+                                               + "before saving it.");
+        }
+    }
+
+    // The volume is used as the processing user, so whoever chooses where its credential is sent
+    // (the credential, role, bucket, endpoint and so on) must be able to use the credential.
+    // Saving a volume with its identity and settings unchanged, e.g. to change its status,
+    // needs no Use.
+    private void checkCanUseCredential(final FsVolume fsVolume, final FsVolume existingFsVolume) {
+        awsIdentityResolver.checkCurrentUserCanUseIfChanged(
+                fsVolume.getAwsIdentity(),
+                NullSafe.get(existingFsVolume, FsVolume::getAwsIdentity),
+                existingFsVolume == null
+                || !Objects.equals(fsVolume.getS3ClientConfigData(), existingFsVolume.getS3ClientConfigData()));
+    }
+
     private void validateVolume(final FsVolume fsVolume) {
         final ValidationResult validationResult = validate(fsVolume);
         LOGGER.debug("validateVolume() - validationResult: {}", validationResult);
@@ -220,15 +260,18 @@ public class FsVolumeServiceImpl implements FsVolumeService {
     @Override
     public FsVolume update(final FsVolume fileVolume) {
         return securityContext.secureResult(AppPermission.MANAGE_VOLUMES_PERMISSION, () -> {
-            validateVolume(fileVolume);
-            final FsVolume existingFsVolume = fsVolumeDao.fetch(fileVolume.getId());
-            Objects.requireNonNull(existingFsVolume, "Volume does not exist with id " + fileVolume.getId());
+            final FsVolume withIdentity = withAwsIdentityIfS3(fileVolume);
+            validateVolume(withIdentity);
+            final FsVolume existingFsVolume = fsVolumeDao.fetch(withIdentity.getId());
+            Objects.requireNonNull(existingFsVolume, "Volume does not exist with id " + withIdentity.getId());
 
-            if (!Objects.equals(existingFsVolume.getVolumeGroupId(), fileVolume.getVolumeGroupId())) {
+            if (!Objects.equals(existingFsVolume.getVolumeGroupId(), withIdentity.getVolumeGroupId())) {
                 throw new IllegalStateException("Volume group id cannot be changed");
             }
+            checkKeepsUnreadableIdentity(withIdentity, existingFsVolume);
+            checkCanUseCredential(withIdentity, existingFsVolume);
 
-            final FsVolume result = fsVolumeDao.update(fileVolume.copy()
+            final FsVolume result = fsVolumeDao.update(withIdentity.copy()
                     .stampAudit(securityContext)
                     .build());
             fireChange(result.getId(), EntityAction.UPDATE);
@@ -309,10 +352,7 @@ public class FsVolumeServiceImpl implements FsVolumeService {
         Objects.requireNonNull(s3CacheKey);
 
         final Optional<FsVolume> s3Volume = getCurrentVolumes()
-                .groupNameToVolumesMap()
-                .values()
-                .stream()
-                .flatMap(List::stream)
+                .streamAllVolumes()
                 .filter(fsVolume ->
                         fsVolume.getStatus() == VolumeUseStatus.ACTIVE)
                 .filter(vol -> vol.getVolumeType() != null)
@@ -468,18 +508,20 @@ public class FsVolumeServiceImpl implements FsVolumeService {
 
             // Changes to volumes/groups are pretty rare so the blunt approach of clearing the whole
             // cache is OK.
-            clearCurrentVolumeList();
+            clearCurrentVolumeListAndCache();
+            s3VolumeCache.clear();
         }
     }
 
-    private synchronized void clearCurrentVolumeList() {
+    private synchronized void clearCurrentVolumeListAndCache() {
         LOGGER.debug("Clearing currentVolumeList");
         currentVolumes.set(null);
+        // s3VolumeCache gets its values from currentVolumes, so clear the cache too
+        s3VolumeCache.clear();
     }
 
     private void fireChange(final Integer id, final EntityAction action) {
         LOGGER.debug("fireChange() - id: {}, action: {}", id, action);
-        clearCurrentVolumeList();
         NullSafe.consume(entityEventBusProvider, Provider::get, entityEventBus -> {
             try {
                 entityEventBus.buildFiring()
@@ -488,7 +530,8 @@ public class FsVolumeServiceImpl implements FsVolumeService {
                         .withIntData(id)
                         .fire();
             } catch (final Exception e) {
-                LOGGER.error(e::getMessage, e);
+                LOGGER.error(LogUtil.message("Error firing change event for id {} and action {} - {}",
+                        id, action, LogUtil.exceptionMessage(e)), e);
             }
         });
     }
@@ -520,7 +563,7 @@ public class FsVolumeServiceImpl implements FsVolumeService {
         }
 
         // Clear state between tests.
-        clearCurrentVolumeList();
+        clearCurrentVolumeListAndCache();
         // Now recreate the default vols
         createdDefaultVolumes = false;
         LOGGER.debug("createdDefaultVolumes set to false");
@@ -537,6 +580,7 @@ public class FsVolumeServiceImpl implements FsVolumeService {
                 }
             }
         }
+        LOGGER.trace("getCurrentVolumes() - returning: {}", volumes);
         return volumes;
     }
 
@@ -584,32 +628,31 @@ public class FsVolumeServiceImpl implements FsVolumeService {
             || optMinUpdateTimeEpochMs.get() < updateTimeCutOffEpochMs) {
             for (final FsVolume volume : dbVolumes) {
                 final FsVolumeType volumeType = volume.getVolumeType();
+                final String groupName = groupIdToNameMap.get(volume.getVolumeGroupId());
 
+                final FsVolume updatedVol;
                 if (FsVolumeType.STANDARD == volumeType) {
                     taskContextFactory.current().info(() -> "Refreshing volume '" + getAbsVolumePath(volume) + "'");
                     // Update the volume state and save in the DB.
-                    final FsVolume updated = updateVolumeState(volume);
+                    updatedVol = updateVolumeState(volume);
 
                     // Record some statistics for the use of this volume.
-                    recordStats(updated);
-                    final String groupName = groupIdToNameMap.get(updated.getVolumeGroupId());
-                    groupNameToVolumesMap.computeIfAbsent(groupName, ignored -> new ArrayList<>())
-                            .add(updated);
+                    recordStats(updatedVol);
                 } else {
                     // We would have to make a LOT of api calls to get all size stats for S3 vols.
                     // Could maybe look into using
                     // https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-inventory.html
                     LOGGER.debug("Can't capture stats for volume type {}", volumeType);
+                    updatedVol = volume;
                 }
+                addVolumeToMap(updatedVol, groupIdToNameMap, groupNameToVolumesMap);
             }
         } else {
             LOGGER.debug(() -> LogUtil.message("Not updating state for vols {}, with min update time {}",
                     dbVolumes,
                     optMinUpdateTimeEpochMs.map(DateUtil::createNormalDateTimeString)));
-            for (final FsVolume volume : dbVolumes) {
-                final String groupName = groupIdToNameMap.get(volume.getVolumeGroupId());
-                groupNameToVolumesMap.computeIfAbsent(groupName, k -> new ArrayList<>()).add(volume);
-            }
+            dbVolumes.forEach(volume ->
+                    addVolumeToMap(volume, groupIdToNameMap, groupNameToVolumesMap));
         }
 
         final Volumes newList = new Volumes(now.toEpochMilli(), groupNameToVolumesMap);
@@ -618,7 +661,16 @@ public class FsVolumeServiceImpl implements FsVolumeService {
             currentVolumes.set(newList);
         }
 
+        LOGGER.debug("refreshVolumeList() - Returning: {}", newList);
         return newList;
+    }
+
+    private void addVolumeToMap(final FsVolume volume,
+                                final Map<Integer, String> groupIdToNameMap,
+                                final Map<String, List<FsVolume>> groupNameToVolumesMap) {
+        final String groupName = groupIdToNameMap.get(volume.getVolumeGroupId());
+        groupNameToVolumesMap.computeIfAbsent(groupName, ignored -> new ArrayList<>())
+                .add(volume);
     }
 
     private void recordStats(final FsVolume volume) {
@@ -828,15 +880,13 @@ public class FsVolumeServiceImpl implements FsVolumeService {
 
     @Override
     public SystemInfoResult getSystemInfo() {
-
         final Volumes volumes = securityContext.asProcessingUserResult(this::getCurrentVolumes);
-        final List<Map<String, Object>> volInfoList = volumes.groupNameToVolumesMap()
-                .values()
-                .stream()
-                .flatMap(List::stream)
+        final List<Map<String, Object>> volInfoList = volumes.streamAllVolumes()
                 .map(vol -> {
                     // Use HashMap so we can cope with null values
                     final Map<String, Object> map = new HashMap<>();
+                    map.put("group", NullSafe.get(vol.getVolumeGroup(), FsVolumeGroup::getName));
+                    map.put("type", vol.getVolumeType());
                     map.put("path", getAbsVolumePath(vol));
                     map.put("limit", vol.getByteLimit());
                     map.put("state", vol.getStatus());
@@ -914,9 +964,9 @@ public class FsVolumeServiceImpl implements FsVolumeService {
     }
 
     @Override
-    public Optional<S3ClientConfig> getS3ClientConfig(final String regionName, final String bucketName) {
+    public Optional<S3ClientKey> getS3ClientKey(final String regionName, final String bucketName) {
         return getS3Volume(regionName, bucketName)
-                .map(FsVolume::getS3ClientConfig);
+                .map(s3VolumeClientKeys::keyFor);
     }
 
 
@@ -926,6 +976,15 @@ public class FsVolumeServiceImpl implements FsVolumeService {
     private record Volumes(long createTime,
                            Map<String, List<FsVolume>> groupNameToVolumesMap) {
 
+        private Volumes {
+            Objects.requireNonNull(groupNameToVolumesMap);
+        }
+
+        public Stream<FsVolume> streamAllVolumes() {
+            return groupNameToVolumesMap.values()
+                    .stream()
+                    .flatMap(List::stream);
+        }
     }
 
 

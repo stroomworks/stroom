@@ -104,21 +104,61 @@ class TestViolationLog {
         assertThat(read(dir)).isEmpty();
     }
 
+    @Test
+    void noTableHoldsNoViolations() {
+        assertThat(log().read(null, KEY)).isEmpty();
+        assertThat(log().removeAll(null, null, KEY)).isZero();
+    }
+
+    @Test
+    void aPathwayWhoseNameStartsAnotherKeepsItsOwnViolations(@TempDir final Path dir) {
+        final byte[] longer = "GET /orders/all".getBytes(StandardCharsets.UTF_8);
+        append(dir, violation(MutationType.CONSTRAINT_CHANGED, "short",
+                new StringValue("1"), new StringValue("2"), DeniedLock.CONSTRAINT_MUTATION));
+        append(dir, longer, violation(MutationType.CONSTRAINT_CHANGED, "long",
+                new StringValue("3"), new StringValue("4"), DeniedLock.CONSTRAINT_MUTATION));
+
+        assertThat(read(dir))
+                .extracting(PathwayViolation::getConstraint)
+                .containsExactly("short");
+        assertThat(read(dir, longer))
+                .extracting(PathwayViolation::getConstraint)
+                .containsExactly("long");
+
+        try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
+                final LmdbWriter writer = db.createWriter()) {
+            assertThat(log().removeAll(writer, db.getViolations(), KEY)).isEqualTo(1);
+            writer.commit();
+        }
+        assertThat(read(dir, longer))
+                .as("removing the shorter name's violations leaves the longer name's alone")
+                .extracting(PathwayViolation::getConstraint)
+                .containsExactly("long");
+    }
+
     private static ViolationLog log() {
         return new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY));
     }
 
     private static void append(final Path dir, final PathwayViolation violation) {
+        append(dir, KEY, violation);
+    }
+
+    private static void append(final Path dir, final byte[] key, final PathwayViolation violation) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
                 final LmdbWriter writer = db.createWriter()) {
-            log().append(writer, db, KEY, List.of(violation), 0L, -1);
+            log().append(writer, db, key, List.of(violation), 0L, -1);
             writer.commit();
         }
     }
 
     private static List<PathwayViolation> read(final Path dir) {
+        return read(dir, KEY);
+    }
+
+    private static List<PathwayViolation> read(final Path dir, final byte[] key) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, true)) {
-            return log().read(db.getViolations(), KEY);
+            return log().read(db.getViolations(), key);
         }
     }
 

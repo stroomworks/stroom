@@ -43,6 +43,10 @@ import java.util.function.Consumer;
 @Singleton
 public class ViolationLog {
 
+    // Ends the pathway's part of a key, so one pathway's name being the start of another's does not
+    // put the second pathway's rows inside the first's prefix.
+    private static final byte VIOLATION_MARKER = 0;
+
     private final ByteBuffers byteBuffers;
     private final PathwaySerde pathwaySerde;
 
@@ -83,22 +87,26 @@ public class ViolationLog {
     }
 
     /**
-     * One pathway's violations, in the order they were tried.
+     * One pathway's violations, in the order they were tried. A shard with no violations table has none.
      */
     List<PathwayViolation> read(final SimpleDb db, final byte[] pathwayKey) {
         final List<PathwayViolation> violations = new ArrayList<>();
-        db.iteratePrefix(prefixOf(pathwayKey), (key, value) ->
-                violations.add(pathwaySerde.readViolation(value)));
+        if (db != null) {
+            db.iteratePrefix(prefixOf(pathwayKey), (key, value) ->
+                    violations.add(pathwaySerde.readViolation(value)));
+        }
         return violations;
     }
 
     /**
-     * Every violation this table holds for one pathway.
+     * Every violation this table holds for one pathway. A shard with no violations table holds none.
      *
      * @return how many rows went.
      */
     int removeAll(final LmdbWriter writer, final SimpleDb db, final byte[] pathwayKey) {
-        return db.deletePrefixed(writer, prefixOf(pathwayKey));
+        return db == null
+                ? 0
+                : db.deletePrefixed(writer, prefixOf(pathwayKey));
     }
 
     // Where this pathway's violations got to, taken from the last key rather than kept anywhere. Read on
@@ -111,18 +119,11 @@ public class ViolationLog {
                 : key.getLong(key.limit() - Long.BYTES));
     }
 
-    // Pathway first, so one model's violations are a single run of keys, then where each sits in that
-    // run. Big endian because LMDB orders keys by their bytes.
     private static byte[] violationKey(final byte[] pathwayKey, final long number) {
-        final ByteBuffer buffer = ByteBuffer.allocate(pathwayKey.length + Long.BYTES);
-        buffer.put(pathwayKey);
-        buffer.putLong(number);
-        return buffer.array();
+        return MutationLog.markedKey(pathwayKey, VIOLATION_MARKER, number);
     }
 
     private static ByteBuffer prefixOf(final byte[] pathwayKey) {
-        final ByteBuffer prefix = ByteBuffer.allocateDirect(pathwayKey.length);
-        prefix.put(pathwayKey).flip();
-        return prefix;
+        return MutationLog.prefixOf(pathwayKey, VIOLATION_MARKER);
     }
 }

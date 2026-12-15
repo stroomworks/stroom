@@ -32,9 +32,8 @@ class TestPathwaysDoc {
 
     @Test
     void propertiesThisDocumentNoLongerHasAreIgnored() throws Exception {
-        // As a saved document reads on disk: settings that are still live, alongside several the
-        // document no longer carries, including the legacy allow* locks replaced by PathwayLocks.
-        // Refusing the file over those would make every existing document unopenable.
+        // A stored document carrying settings that are live alongside several this document does not
+        // have. Refusing the file over those would make it unopenable.
         final String json = """
                 {
                   "type" : "Pathways",

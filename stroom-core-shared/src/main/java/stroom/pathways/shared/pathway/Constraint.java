@@ -16,7 +16,6 @@
 
 package stroom.pathways.shared.pathway;
 
-import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.util.shared.AbstractBuilder;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -36,46 +35,21 @@ public class Constraint {
     @JsonProperty
     private final boolean optional;
     @JsonProperty
-    private final long timesUsed;
-    @JsonProperty
-    private final NanoTime lastUsedTime;
-    /**
-     * Whether this constraint may still be loosened by a trace. Only
-     * {@link PathwayLocks#isAllowConstraintMutation()} is meaningful on a constraint; the discovery
-     * locks are ignored when it is consulted and are not stored for it.
-     */
-    @JsonProperty
     private final PathwayLocks locks;
 
     @JsonCreator
     public Constraint(@JsonProperty("name") final String name,
                       @JsonProperty("value") final ConstraintValue value,
                       @JsonProperty("optional") final Boolean optional,
-                      @JsonProperty("timesUsed") final Long timesUsed,
-                      @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
                       @JsonProperty("locks") final PathwayLocks locks) {
         this.name = name;
         this.value = value;
         this.optional = Objects.requireNonNullElse(optional, false);
-        this.timesUsed = Objects.requireNonNullElse(timesUsed, 0L);
-        this.lastUsedTime = lastUsedTime;
         this.locks = locks;
     }
 
-    public Constraint(final String name,
-                      final ConstraintValue value,
-                      final boolean optional,
-                      final long timesUsed,
-                      final NanoTime lastUsedTime) {
-        this(name, value, optional, timesUsed, lastUsedTime, null);
-    }
-
-    /**
-     * A constraint that has never been checked against anything, for a caller making one outside the
-     * learner.
-     */
     public Constraint(final String name, final ConstraintValue value, final boolean optional) {
-        this(name, value, optional, 0L, null, null);
+        this(name, value, optional, null);
     }
 
     public String getName() {
@@ -88,25 +62,6 @@ public class Constraint {
 
     public boolean isOptional() {
         return optional;
-    }
-
-    /**
-     * How many values this constraint has been given, counted per span rather than per trace. A
-     * constraint on a node reached forty times by one trace is checked forty times.
-     *
-     * <p>Lower than the node's own count where the attribute is only sometimes carried, which is what
-     * tells a constraint that is always there from one that is occasional.
-     */
-    public long getTimesUsed() {
-        return timesUsed;
-    }
-
-    /**
-     * The last time a span carried a value for this constraint. When it last <em>changed</em> is not
-     * held here — that is what the stored changes say, and holding it twice would let the two differ.
-     */
-    public NanoTime getLastUsedTime() {
-        return lastUsedTime;
     }
 
     public PathwayLocks getLocks() {
@@ -124,13 +79,12 @@ public class Constraint {
         final Constraint that = (Constraint) o;
         return optional == that.optional &&
                Objects.equals(name, that.name) &&
-               Objects.equals(value, that.value) &&
-               Objects.equals(locks, that.locks);
+               Objects.equals(value, that.value);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, value, optional, locks);
+        return Objects.hash(name, value, optional);
     }
 
     @Override
@@ -139,7 +93,6 @@ public class Constraint {
                "name='" + name + '\'' +
                ", value=" + value +
                ", optional=" + optional +
-               ", locks=" + locks +
                '}';
     }
 
@@ -156,8 +109,6 @@ public class Constraint {
         private String name;
         private ConstraintValue value;
         private boolean optional;
-        private long timesUsed;
-        private NanoTime lastUsedTime;
         private PathwayLocks locks;
 
         public Builder() {
@@ -167,8 +118,6 @@ public class Constraint {
             this.name = constraint.name;
             this.value = constraint.value;
             this.optional = constraint.optional;
-            this.timesUsed = constraint.timesUsed;
-            this.lastUsedTime = constraint.lastUsedTime;
             this.locks = constraint.locks;
         }
 
@@ -187,16 +136,6 @@ public class Constraint {
             return self();
         }
 
-        public Builder timesUsed(final long timesUsed) {
-            this.timesUsed = timesUsed;
-            return self();
-        }
-
-        public Builder lastUsedTime(final NanoTime lastUsedTime) {
-            this.lastUsedTime = lastUsedTime;
-            return self();
-        }
-
         public Builder locks(final PathwayLocks locks) {
             this.locks = locks;
             return self();
@@ -212,8 +151,6 @@ public class Constraint {
                     name,
                     value,
                     optional,
-                    timesUsed,
-                    lastUsedTime,
                     locks);
         }
     }

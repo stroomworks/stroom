@@ -26,14 +26,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Objects;
 
 /**
- * How many traces have changed one node, and when it last changed, worked out from the stored changes.
+ * How many occasions have changed one node, and when it last changed, worked out from the stored
+ * changes.
  *
- * <p>Traces rather than changes: a trace that widened nine of a node's constraints taught it one
- * thing on one occasion, the same as a trace that widened one.
- *
- * <p>Neither is held on the node. The changes already say both, and holding them twice would let the
- * two differ. The node's own tally of changes is a different figure, kept only to scale the drawing
- * against and never counted down to a past moment.
+ * <p>Occasions rather than changes: a trace, a narrowing run or one save of a user's edit counts
+ * once, however many of the node's constraints it moved. The node's own tally is counted by the same
+ * rule; this one can also be counted to a past moment.
  */
 @JsonInclude(Include.NON_NULL)
 public class NodeChange {
@@ -51,7 +49,7 @@ public class NodeChange {
     }
 
     /**
-     * How many traces have changed this node since it was learnt.
+     * How many occasions have changed this node since it was learnt.
      */
     public long getCount() {
         return count;

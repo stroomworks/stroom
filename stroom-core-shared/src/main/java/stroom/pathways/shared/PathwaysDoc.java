@@ -73,10 +73,6 @@ import java.util.Objects;
 @JsonInclude(Include.NON_NULL)
 public class PathwaysDoc extends AbstractDoc implements PlanBDocument {
 
-    private static final boolean DEFAULT_ALLOW_PATHWAY_CREATION = true;
-    private static final boolean DEFAULT_ALLOW_PATHWAY_MUTATION = true;
-    private static final boolean DEFAULT_ALLOW_CONSTRAINT_CREATION = true;
-    private static final boolean DEFAULT_ALLOW_CONSTRAINT_MUTATION = true;
     private static final SimpleDuration DEFAULT_NARROWING_WINDOW = new SimpleDuration(7L, TimeUnit.DAYS);
     private static final String DEFAULT_GROUPING_ATTRIBUTE = "thread.name";
 
@@ -190,9 +186,9 @@ public class PathwaysDoc extends AbstractDoc implements PlanBDocument {
         this.ignoredSpanNames = ignoredSpanNames;
         this.ignoredAttributes = ignoredAttributes;
         this.pathways = pathways;
-        // Absent in stored JSON means no lock was ever set, which is the same as fully unlocked. A
-        // document saved before locks existed deserialises straight through this constructor, so the
-        // default has to land here rather than only in the builder or getLocks() would hand back null.
+        // Absent in stored JSON means no lock was set, which is the same as fully unlocked. JSON
+        // deserialises through this constructor rather than the builder, so the default is set here
+        // or getLocks() would hand back null.
         this.locks = locks == null
                 ? PathwayLocks.builder().build()
                 : locks;

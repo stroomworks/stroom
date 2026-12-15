@@ -18,15 +18,19 @@ package stroom.pathways.impl;
 
 import stroom.bytebuffer.impl6.ByteBufferFactoryImpl;
 import stroom.bytebuffer.impl6.ByteBuffers;
+import stroom.pathways.shared.ChangeRow;
+import stroom.pathways.shared.FetchConstraintsRequest;
+import stroom.pathways.shared.FetchPathwayRequest;
+import stroom.pathways.shared.FindChangeRowsRequest;
+import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
-import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.pathway.DifferenceType;
 import stroom.pathways.shared.pathway.HistoryBar;
 import stroom.pathways.shared.pathway.HistoryRow;
+import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.PathNode;
@@ -78,6 +82,9 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Loading traces whose work ran long before the window, which is what the whole rebuild is for.
@@ -485,11 +492,7 @@ class TestLoadingOldTraces {
         load(daysAgo(30), 1);
         load(daysAgo(20), 1);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null,
-                        OPERATION, null));
-
-        assertThat(listed.getValues().stream()
+        assertThat(listed(null).stream()
                 .filter(row -> row instanceof PathwayDifference)
                 .map(row -> ((PathwayDifference) row).getDay())
                 .distinct())
@@ -515,6 +518,30 @@ class TestLoadingOldTraces {
                 .isFalse();
     }
 
+    @Test
+    void theConstraintsFetchedForAFoldedDateAreThoseOfTheFoldedModel() throws IOException {
+        final Instant ran = daysAgo(30);
+        load(ran, 1, 20L, "Commit");
+        final PathwayAsAt folded = fetchAt(ran);
+        assertThat(folded.isFolded()).as("the premise: the date is answered by folding").isTrue();
+        final PathNode root = folded.getPathway().getRoot();
+        assertThat(root.getConstraints()).as("the fixture only says something if the fold has constraints")
+                .isNotEmpty();
+        final PathwaysStore store = mock(PathwaysStore.class);
+        when(store.readDocument(any())).thenReturn(doc);
+        final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
+        final PathwaysService service = new PathwaysService(reader(), store, null, null, BYTE_BUFFERS,
+                new MutationLog(BYTE_BUFFERS, serde), new ViolationLog(BYTE_BUFFERS, serde), serde, null);
+        final FetchPathwayRequest request = FetchPathwayRequest.over(doc.asDocRef(), OPERATION,
+                new TimeRange(null, null, null, ran.toString()));
+
+        for (final PathNode node : List.of(root, root.getChildren().getFirst())) {
+            assertThat(service.fetchConstraints(new FetchConstraintsRequest(request, node.getNodePath())))
+                    .as("the constraints of %s", node.getNodePath())
+                    .isEqualTo(node.getConstraints());
+        }
+    }
+
     private PathwayAsAt fetchAt(final Instant when) {
         return reader().fetchPathwayAsAt(doc, OPERATION,
                 new TimeRange(null, null, null, when.toString()), null).orElseThrow();
@@ -528,15 +555,14 @@ class TestLoadingOldTraces {
         load(daysAgo(20), 2);
         load(Instant.now(), 1);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        new TimeRange(null, null, daysAgo(31).toString(), daysAgo(19).toString())));
+        final List<HistoryRow> listed = listed(
+                new TimeRange(null, null, daysAgo(31).toString(), daysAgo(19).toString()));
 
-        assertThat(listed.getValues())
+        assertThat(listed)
                 .as("rows for days the change history does not reach")
                 .isNotEmpty()
                 .allMatch(row -> row instanceof PathwayDifference);
-        assertThat(listed.getValues().stream()
+        assertThat(listed.stream()
                 .map(row -> ((PathwayDifference) row).getType())
                 .distinct())
                 .as("the nodes those days first carried")
@@ -547,11 +573,7 @@ class TestLoadingOldTraces {
     void todayStillListsWhatTheLearnerDid() throws IOException {
         load(Instant.now(), 2);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        null));
-
-        assertThat(listed.getValues())
+        assertThat(listed(null))
                 .as("changes, because the history reaches today")
                 .isNotEmpty()
                 .allMatch(row -> row instanceof PathwayMutation);
@@ -562,11 +584,7 @@ class TestLoadingOldTraces {
         // An open start resolves to the epoch. Nothing before the oldest bucket can hold a record,
         // so folding back to 1970 would be fifty thousand shard reads for nothing.
         final long started = System.currentTimeMillis();
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        new TimeRange(null, null, null, Instant.now().toString())));
-
-        assertThat(listed.getValues()).isEmpty();
+        assertThat(listed(new TimeRange(null, null, null, Instant.now().toString()))).isEmpty();
         assertThat(System.currentTimeMillis() - started)
                 .as("bounded by what exists, not by how far back the range reaches")
                 .isLessThan(10_000L);
@@ -579,11 +597,7 @@ class TestLoadingOldTraces {
         load(daysAgo(30), 2);
         load(Instant.now(), 1);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        null));
-
-        assertThat(listed.getValues())
+        assertThat(listed(null))
                 .as("both kinds, because nothing was asked to be left out")
                 .anyMatch(row -> row instanceof PathwayDifference)
                 .anyMatch(row -> row instanceof PathwayMutation);
@@ -598,11 +612,7 @@ class TestLoadingOldTraces {
         load(daysAgo(30), 2);
         load(Instant.now(), 1);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        null));
-
-        assertThat(listed.getValues().stream()
+        assertThat(listed(null).stream()
                 .filter(row -> row instanceof PathwayDifference)
                 .map(row -> ((PathwayDifference) row).getDay())
                 .distinct())
@@ -618,11 +628,7 @@ class TestLoadingOldTraces {
         load(daysAgo(30), 2);
         load(Instant.now(), 1);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        TimeRanges.ALL_TIME));
-
-        assertThat(listed.getValues())
+        assertThat(listed(TimeRanges.ALL_TIME))
                 .as("both kinds, the same as asking with no range at all")
                 .anyMatch(row -> row instanceof PathwayDifference)
                 .anyMatch(row -> row instanceof PathwayMutation);
@@ -636,9 +642,7 @@ class TestLoadingOldTraces {
         load(daysAgo(20), 1);
         load(Instant.now(), 1);
 
-        final List<HistoryBar> bars = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        null)).getBars();
+        final List<HistoryBar> bars = bars(null, null);
 
         assertThat(bars.stream().filter(HistoryBar::isWholeDay).map(HistoryBar::getFromMs))
                 .as("one bar a day from the first that was given something, with no days skipped")
@@ -666,14 +670,12 @@ class TestLoadingOldTraces {
         load(daysAgo(20), 1);
         load(Instant.now(), 1);
 
-        final PathwayMutationResultPage listed = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null,
-                        OPERATION, null));
+        final List<HistoryRow> listed = listed(null);
 
         long described = 0L;
-        for (final HistoryBar bar : listed.getBars()) {
+        for (final HistoryBar bar : bars(null, null)) {
             if (bar.isWholeDay()) {
-                final long rows = listed.getValues().stream()
+                final long rows = listed.stream()
                         .filter(row -> row instanceof PathwayDifference)
                         .filter(row -> startOfDay(((PathwayDifference) row).getDay()) == bar.getFromMs())
                         .count();
@@ -700,10 +702,7 @@ class TestLoadingOldTraces {
         load(daysAgo(20), 1);
         load(Instant.now(), 1);
 
-        final List<HistoryBar> days = reader().findMutations(doc,
-                        new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null,
-                                OPERATION, null))
-                .getBars().stream()
+        final List<HistoryBar> days = bars(null, null).stream()
                 .filter(HistoryBar::isWholeDay)
                 .toList();
 
@@ -726,10 +725,7 @@ class TestLoadingOldTraces {
         load(daysAgo(200), 1);
         load(Instant.now(), 1);
 
-        final List<HistoryBar> days = reader().findMutations(doc,
-                        new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null,
-                                OPERATION, null))
-                .getBars().stream()
+        final List<HistoryBar> days = bars(null, null).stream()
                 .filter(HistoryBar::isWholeDay)
                 .toList();
 
@@ -747,11 +743,8 @@ class TestLoadingOldTraces {
                 .isLessThan(startOfDay(dayOf(Instant.now())));
     }
 
-    private long listedDifferences() throws IOException {
-        return reader().findMutations(doc,
-                        new FindPathwayMutationCriteria(new PageRequest(0, 10000), List.of(), null,
-                                OPERATION, null))
-                .getValues().stream()
+    private long listedDifferences() {
+        return listed(null).stream()
                 .filter(row -> row instanceof PathwayDifference)
                 .count();
     }
@@ -793,22 +786,72 @@ class TestLoadingOldTraces {
     }
 
     @Test
+    void aNodeRemovalIsListedWithARowForEachConstraintItHeld() throws IOException {
+        load(Instant.now(), 1, 20L, "Commit");
+        final PathNode commit = reader().fetchPathwayAsAt(doc, OPERATION, null, null)
+                .orElseThrow().getPathway().getRoot().getChildren().getFirst();
+        shardStore.withShard(doc, 0, localDir ->
+                new PathwaysService(null, null, null, null, BYTE_BUFFERS,
+                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)), null,
+                        new PathwaySerde(BYTE_BUFFER_FACTORY), null)
+                        .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit.getUuid()));
+
+        final List<PathwayMutation> listed = listed(null).stream()
+                .filter(row -> row instanceof PathwayMutation)
+                .map(row -> (PathwayMutation) row)
+                .toList();
+
+        assertThat(listed).extracting(PathwayMutation::getType).contains(MutationType.NODE_REMOVED);
+        assertThat(listed)
+                .as("the constraints the removed node held are each taken off, so winding back puts them back")
+                .filteredOn(m -> MutationType.CONSTRAINT_REMOVED.equals(m.getType()))
+                .extracting(PathwayMutation::getConstraint)
+                .containsExactlyInAnyOrderElementsOf(commit.getConstraints().keySet());
+    }
+
+    @Test
+    void aWoundBackViewIsLaidOutWithTheNodesDeletedSince() throws IOException {
+        load(Instant.now(), 1, 20L, "Commit");
+        final PathNode commit = reader().fetchPathwayAsAt(doc, OPERATION, null, null)
+                .orElseThrow().getPathway().getRoot().getChildren().getFirst();
+        final long before = listed(null).stream()
+                .filter(row -> row instanceof PathwayMutation)
+                .mapToLong(row -> ((PathwayMutation) row).getSequence())
+                .max()
+                .orElseThrow();
+        shardStore.withShard(doc, 0, localDir ->
+                new PathwaysService(null, null, null, null, BYTE_BUFFERS,
+                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)), null,
+                        new PathwaySerde(BYTE_BUFFER_FACTORY), null)
+                        .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit.getUuid()));
+
+        final PathwayAsAt wound = reader().fetchPathwayAsAt(doc, OPERATION, null, before).orElseThrow();
+
+        assertThat(wound.getPathway().getRoot().getChildren())
+                .extracting(PathNode::getUuid)
+                .containsExactly(commit.getUuid());
+        assertThat(wound.getLayout().getChildren())
+                .as("deleted from the model as it stands, but held by the one wound back to")
+                .extracting(PathNode::getUuid)
+                .containsExactly(commit.getUuid());
+    }
+
+    @Test
     void thePlotCanBeCountedOverOneNode() throws IOException {
         load(Instant.now(), 2);
 
-        final List<HistoryRow> rows = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        null)).getValues();
-        final String node = rows.stream()
+        final String node = listed(null).stream()
                 .filter(row -> row instanceof PathwayMutation)
                 .map(row -> ((PathwayMutation) row).getNodeUuid())
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElseThrow();
 
-        final List<HistoryBar> all = changeBars(null);
-        final List<HistoryBar> one = changeBars(node);
-        final List<HistoryBar> none = changeBars("not a node of this pathway");
+        // One end for all three, because an open end is read from the clock on each request.
+        final TimeRange upToNow = new TimeRange(null, null, null, Instant.now().toString());
+        final List<HistoryBar> all = changeBars(upToNow, null);
+        final List<HistoryBar> one = changeBars(upToNow, node);
+        final List<HistoryBar> none = changeBars(upToNow, "not a node of this pathway");
 
         assertThat(one)
                 .as("the slices stay where they are, so turning the filter on changes the heights "
@@ -828,22 +871,31 @@ class TestLoadingOldTraces {
 
     // The change side of the plot only. The day side is never narrowed, because the table does not
     // narrow it either.
-    private List<HistoryBar> changeBars(final String plotNode) throws IOException {
-        return reader().findMutations(doc,
-                        new FindPathwayMutationCriteria(new PageRequest(0, 0), List.of(), null,
-                                OPERATION, null, plotNode))
-                .getBars().stream()
+    private List<HistoryBar> changeBars(final TimeRange range, final String node) {
+        return bars(range, node).stream()
                 .filter(bar -> !bar.isWholeDay())
                 .toList();
+    }
+
+    private List<HistoryRow> listed(final TimeRange range) {
+        return reader().findChangeRows(doc, new FindChangeRowsRequest(null, OPERATION, range, null, null,
+                        true, List.of(), List.of(), new PageRequest(0, 10000)))
+                .getValues().stream()
+                .map(ChangeRow::getChange)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private List<HistoryBar> bars(final TimeRange range, final String node) {
+        return reader().findChangeSets(doc, new FindChangeSetsRequest(null, OPERATION, range, node, null,
+                false, List.of(), List.of(), null, null, 0, 0)).getBars();
     }
 
     @Test
     void aPathwayWithNoDescribedDaysHasOnlyChangeBars() throws IOException {
         load(Instant.now(), 2);
 
-        final List<HistoryBar> bars = reader().findMutations(doc,
-                new FindPathwayMutationCriteria(new PageRequest(0, 1000), List.of(), null, OPERATION,
-                        null)).getBars();
+        final List<HistoryBar> bars = bars(null, null);
 
         assertThat(bars).isNotEmpty().noneMatch(HistoryBar::isWholeDay);
         assertThat(bars.stream().mapToLong(HistoryBar::getCount).sum())

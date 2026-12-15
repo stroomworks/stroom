@@ -22,6 +22,7 @@ import stroom.ai.shared.AskStroomAiConfig;
 import stroom.ai.shared.KeyStoreType;
 import stroom.analytics.impl.AnalyticsConfig;
 import stroom.annotation.impl.AnnotationConfig;
+import stroom.aws.common.AwsConfig;
 import stroom.aws.s3.impl.S3Config;
 import stroom.bytebuffer.ByteBufferPoolConfig;
 import stroom.cluster.api.ClusterConfig;
@@ -46,6 +47,7 @@ import stroom.core.receive.AutoContentCreationConfig;
 import stroom.credentials.impl.CredentialsConfig;
 import stroom.credentials.impl.KeyStoreFileCredentialConfig;
 import stroom.dashboard.impl.DashboardConfig;
+import stroom.dataconnection.impl.DataConnectionConfig;
 import stroom.docref.DocRef;
 import stroom.docstore.impl.DocStoreConfig;
 import stroom.document.asset.impl.DocumentAssetConfig;
@@ -590,6 +592,25 @@ class TestConfigMapper {
     }
 
     @Test
+    void testReadOnlyDatabaseValueIgnored() {
+        // XSLT secure mode can only be set in the configuration file.
+        final TestConfig testConfig = new TestConfig();
+        final ConfigMapper configMapper = new ConfigMapper(testConfig, TestConfig::new);
+        final PropertyPath fullPath = PropertyPath.fromPathString("stroom.pipeline.xslt.secureMode");
+
+        final ConfigProperty configProperty = configMapper.getGlobalProperty(fullPath).orElseThrow();
+        assertThat(configProperty.isEditable()).isFalse();
+        final ConfigProperty decorated = configMapper.decorateDbConfigProperty(copyConfigProperty(configProperty)
+                .copy()
+                .databaseOverrideValue("false")
+                .build());
+
+        assertThat(decorated.hasDatabaseOverride()).isFalse();
+        assertThat(configMapper.getConfigObject(TestConfig.class).getPipelineConfig().getXsltConfig().isSecureMode())
+                .isTrue();
+    }
+
+    @Test
     void update_enumList() {
         final TestConfig testConfig = new TestConfig();
         final ConfigMapper configMapper = new ConfigMapper(testConfig, TestConfig::new);
@@ -1084,6 +1105,7 @@ class TestConfigMapper {
                 @JsonProperty(PROP_NAME_ANALYTICS) final AnalyticsConfig analyticsConfig,
                 @JsonProperty(PROP_NAME_ANNOTATION) final AnnotationConfig annotationConfig,
                 @JsonProperty(PROP_NAME_ASK_STROOM_AI) final AskStroomAiConfig askStroomAIConfig,
+                @JsonProperty(PROP_NAME_AWS) final AwsConfig awsConfig,
                 @JsonProperty(PROP_NAME_AUTO_CONTENT_CREATION) final AutoContentCreationConfig autoContentCreationConfig,
                 @JsonProperty(PROP_NAME_BYTE_BUFFER_POOL) final ByteBufferPoolConfig byteBufferPoolConfig,
                 @JsonProperty(PROP_NAME_CLUSTER) final ClusterConfig clusterConfig,
@@ -1121,6 +1143,7 @@ class TestConfigMapper {
                 @JsonProperty(PROP_NAME_SECURITY) final SecurityConfig securityConfig,
                 @JsonProperty(PROP_NAME_SESSION_COOKIE) final SessionCookieConfig sessionCookieConfig,
                 @JsonProperty(PROP_NAME_SESSION) final SessionConfig sessionConfig,
+                @JsonProperty(PROP_NAME_DATA_CONNECTION) final DataConnectionConfig dataConnectionConfig,
                 @JsonProperty(PROP_NAME_SQL_STORE) final SqlStoreConfig sqlStoreConfig,
                 @JsonProperty(PROP_NAME_SOLR) final SolrConfig solrConfig,
                 @JsonProperty(PROP_NAME_PLANB) final PlanBConfig planBConfig,
@@ -1155,6 +1178,7 @@ class TestConfigMapper {
                     analyticsConfig,
                     annotationConfig,
                     askStroomAIConfig,
+                    awsConfig,
                     autoContentCreationConfig,
                     byteBufferPoolConfig,
                     clusterConfig,
@@ -1193,6 +1217,7 @@ class TestConfigMapper {
                     sessionCookieConfig,
                     sessionConfig,
                     solrConfig,
+                    dataConnectionConfig,
                     sqlStoreConfig,
                     planBConfig,
                     statisticsConfig,

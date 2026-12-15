@@ -197,6 +197,24 @@ public class ElementUtil {
         return getWindowScrollY() + getBoundingClientRectBottom(el);
     }
 
+    /**
+     * Reads one computed CSS property, custom properties included, off an element.
+     *
+     * @param element  the element to read the property off.
+     * @param property the property name, e.g. {@code font-size} or {@code --histogram-bar__color}.
+     * @return the computed value, or null where the browser gives no computed style, as some do for
+     * an element not in the document.
+     */
+    public static native String computedPropertyValue(final Element element,
+                                                      final String property) /*-{
+        var view = element.ownerDocument && element.ownerDocument.defaultView;
+        if (!view || !view.getComputedStyle) {
+            return null;
+        }
+        var computed = view.getComputedStyle(element, null);
+        return computed ? computed.getPropertyValue(property) : null;
+    }-*/;
+
     public static native double getBoundingClientRectLeft(Element el) /*-{
         return el.getBoundingClientRect().left || 0;
     }-*/;

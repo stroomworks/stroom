@@ -33,4 +33,18 @@ public interface IndexShardWriter {
     long getIndexShardId();
 
     long getCreationTime();
+
+    /// Says whether the shard holds commits that this writer has replaced but is keeping for a while, for
+    /// the sake of readers on other nodes that may still be using them.
+    ///
+    /// @return True if there are replaced commits still to be removed.
+    default boolean hasReplacedCommits() {
+        return false;
+    }
+
+    /// Removes any commits this writer is keeping that have been replaced, whatever their age. Only for use
+    /// once the period they had to be kept for is known to have passed.
+    default void pruneReplacedCommits() {
+        // Writers that keep no replaced commits have nothing to remove.
+    }
 }

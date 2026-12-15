@@ -17,22 +17,28 @@
 package stroom.pathways.impl;
 
 import stroom.bytebuffer.ByteBufferUtils;
+import stroom.pathways.impl.MutationLog.SetChange;
+import stroom.pathways.shared.ChangeRow;
+import stroom.pathways.shared.ChangeRowPage;
+import stroom.pathways.shared.ChangeSet;
+import stroom.pathways.shared.ChangeSetPage;
+import stroom.pathways.shared.FindChangeRowsRequest;
+import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
-import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.ChangedNode;
 import stroom.pathways.shared.pathway.DifferenceType;
 import stroom.pathways.shared.pathway.HistoryBar;
 import stroom.pathways.shared.pathway.HistoryRow;
 import stroom.pathways.shared.pathway.MutationCounts;
+import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NodeChange;
-import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayDifference;
@@ -63,12 +69,15 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -77,6 +86,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 /**
  * Answers a pathway search from every shard of a document's model.
@@ -150,19 +160,25 @@ public class ShardedPathwayReader {
         }
         summaries.sort(comparator(criteria.getSortList()));
 
-        final List<PathwaySummary> page = summaries.stream()
+        final List<PathwaySummary> page = page(summaries, pageRequest);
+        return new PathwayResultPage(page, response(pageRequest.getOffset(), page.size(), summaries.size()));
+    }
+
+    private static <T> List<T> page(final List<T> all, final PageRequest pageRequest) {
+        return all.stream()
                 .skip(pageRequest.getOffset())
                 .limit(pageRequest.getLength())
                 .toList();
+    }
 
-        final PageResponse pageResponse = PageResponse
+    private static PageResponse response(final long offset, final int length, final long total) {
+        return PageResponse
                 .builder()
-                .offset(pageRequest.getOffset())
-                .length(page.size())
-                .total((long) summaries.size())
+                .offset(offset)
+                .length(length)
+                .total(total)
                 .exact(true)
                 .build();
-        return new PathwayResultPage(page, pageResponse);
     }
 
     // What one shard holds that the filter accepts. The name is taken from the key so a rejected
@@ -230,33 +246,101 @@ public class ShardedPathwayReader {
     }
 
     /**
-     * The changes made to one learnt pathway, from wherever they are now.
+     * The entries of one pathway's Changes list around a centre entry, with the plot over the whole
+     * list counted over the node filtered on.
      *
      * <p>Only that pathway's shard is opened, and only its own run of keys is walked, because the
      * mutation key begins with the name it belongs to. The same is true of each week bucket read.
-     *
-     * <p>The plot comes back with the rows, counted over every row the range holds rather than over
-     * the page, and over one node's changes where the criteria names a node. A page of no length is
-     * how the plot is asked for on its own, which is what narrowing the table to a node does.
      */
-    public PathwayMutationResultPage findMutations(final PathwaysDoc doc,
-                                                   final FindPathwayMutationCriteria criteria) {
+    public ChangeSetPage findChangeSets(final PathwaysDoc doc, final FindChangeSetsRequest request) {
+        final History history = history(doc, request.getPathwayName(), request.getTimeRange(), request.getUpTo());
+        if (history == null) {
+            return new ChangeSetPage(List.of(), PageResponse.empty(), request.getUpTo(), 0L, List.of());
+        }
+        final List<ChangeRow> layout = layout(history, request.getNode(), request.isOpenAll(),
+                request.getOpenSets(), request.getOpenDays());
+        final List<ChangeSet> sets = layout.stream()
+                .filter(row -> row.getChange() == null)
+                .map(ChangeRow::getSet)
+                .toList();
+        final long centre = centre(sets, request.getAroundSet(), request.getAroundTime());
+        final int from = (int) Math.max(0L, centre - Math.max(0, request.getBefore()));
+        final int to = (int) Math.min(sets.size(), centre + 1L + Math.max(0, request.getAfter()));
+        final List<ChangeSet> window = sets.subList(from, to);
+        return new ChangeSetPage(window, response(from, window.size(), sets.size()), history.upTo(),
+                (long) layout.size(), history.bars(request.getNode()));
+    }
+
+    /**
+     * One page of the rows of one pathway's Changes list, with the entries open as asked.
+     */
+    public ChangeRowPage findChangeRows(final PathwaysDoc doc, final FindChangeRowsRequest request) {
+        final History history = history(doc, request.getPathwayName(), request.getTimeRange(), request.getUpTo());
+        if (history == null) {
+            return new ChangeRowPage(List.of(), PageResponse.empty(), request.getUpTo());
+        }
+        final List<ChangeRow> layout = layout(history, request.getNode(), request.isOpenAll(),
+                request.getOpenSets(), request.getOpenDays());
+        final PageRequest pageRequest = request.getPageRequest();
+        final List<ChangeRow> page = page(layout, pageRequest);
+        return new ChangeRowPage(page, response(pageRequest.getOffset(), page.size(), layout.size()),
+                history.upTo());
+    }
+
+    /**
+     * The changes a lock refused on one learnt pathway, newest first unless the criteria sort them
+     * otherwise. Only that pathway's shard is opened and only its own run of keys is walked.
+     */
+    public PathwayViolationResultPage findViolations(final PathwaysDoc doc,
+                                                     final FindPathwayViolationCriteria criteria) {
         final SharedFileStoreSettings settings = doc.getSharedFileStore();
         final String name = criteria.getPathwayName();
         if (settings == null || NullSafe.isBlankString(settings.getSharedPath())
             || NullSafe.isBlankString(name)) {
-            return new PathwayMutationResultPage(List.of(), PageResponse.empty());
+            return new PathwayViolationResultPage(List.of(), PageResponse.empty());
+        }
+
+        final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
+        final List<PathwayViolation> violations = new ArrayList<>();
+        readShard(doc, shard, db -> {
+            violations.addAll(violationLog.read(db.getViolations(), name.getBytes(StandardCharsets.UTF_8)));
+            return null;
+        });
+
+        violations.sort(violationComparator(criteria.getSortList()));
+        final PageRequest pageRequest = criteria.getPageRequest();
+        final List<PathwayViolation> page = page(violations, pageRequest);
+        return new PathwayViolationResultPage(page,
+                response(pageRequest.getOffset(), page.size(), violations.size()));
+    }
+
+    private static Comparator<PathwayViolation> violationComparator(final List<CriteriaFieldSort> sortList) {
+        Comparator<PathwayViolation> comparator = null;
+        for (final CriteriaFieldSort sort : NullSafe.list(sortList)) {
+            final Comparator<PathwayViolation> field =
+                    PathwayViolation.comparator(sort.getId(), sort.isDesc());
+            comparator = comparator == null
+                    ? field
+                    : comparator.thenComparing(field);
+        }
+        return comparator == null
+                ? PathwayViolation.comparator(PathwayViolation.FIELD_TIME, true)
+                : comparator;
+    }
+
+    private History history(final PathwaysDoc doc,
+                            final String name,
+                            final TimeRange timeRange,
+                            final Long upTo) {
+        final SharedFileStoreSettings settings = doc.getSharedFileStore();
+        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())
+            || NullSafe.isBlankString(name)) {
+            return null;
         }
 
         final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
         final byte[] keyBytes = name.getBytes(StandardCharsets.UTF_8);
-        final List<PathwayMutation> live = new ArrayList<>();
-        // The refused changes, read here so the plot over the rows can stack them onto the ones that
-        // took. Read from the live shard alone because that is where all of them are: a refusal is
-        // never archived into a week bucket the way a change is, and never pruned, so the live shard
-        // holds the whole of a pathway's refusals however old. The list itself is shown by its own
-        // query — this read feeds the plot, not the table.
-        final List<PathwayViolation> violations = new ArrayList<>();
+        final List<SetChange> live = new ArrayList<>();
         // The model's own row as well as its changes, because where the range reaches back past the
         // moment it came into being there are no changes to list for those days and they have to be
         // worked out instead.
@@ -268,19 +352,18 @@ public class ShardedPathwayReader {
                 }
                 return null;
             }));
-            live.addAll(mutationLog.read(db.getMutations(), keyBytes));
-            violations.addAll(violationLog.read(db.getViolations(), keyBytes));
+            live.addAll(mutationLog.readSets(db.getMutations(), keyBytes));
             return null;
         });
 
         // The range the reader picked, on the same clock everything else here runs on: when the
         // learner took the change in, not when its work ran.
-        final TimeFilter window = TraceHistograms.resolveTimeFilter(criteria.getTimeRange());
+        final TimeFilter window = TraceHistograms.resolveTimeFilter(timeRange);
 
         // The window splits one history across the live shard and the week buckets, so a list of it
         // covers both. Only the weeks the range touches are opened; a range left open touches them
         // all, which is what asking for every change there has ever been costs.
-        final List<PathwayMutation> archived = new ArrayList<>();
+        final List<SetChange> archived = new ArrayList<>();
         eachWeekIn(doc, shard,
                 window == null
                         ? 0L
@@ -288,39 +371,146 @@ public class ShardedPathwayReader {
                 window == null
                         ? System.currentTimeMillis()
                         : window.getTo(),
-                db -> archived.addAll(mutationLog.read(db.getMutations(), keyBytes)));
+                db -> archived.addAll(mutationLog.readSets(db.getMutations(), keyBytes)));
 
-        final List<PathwayMutation> mutations = new ArrayList<>(joinedChanges(live, archived));
+        final List<SetChange> changes = new ArrayList<>(joined(live, archived, SetChange::sequence));
+        final long limit;
+        if (upTo != null) {
+            changes.removeIf(change -> change.sequence() > upTo);
+            limit = upTo;
+        } else {
+            limit = changes.isEmpty()
+                    ? 0L
+                    : changes.get(changes.size() - 1).sequence();
+        }
         if (window != null) {
-            mutations.removeIf(mutation -> outside(mutation, window));
-            // The same range the changes are held to, so a refusal only counts towards the plot where
-            // the slice it falls in is one the plot is drawing.
-            violations.removeIf(violation -> outside(violation, window));
+            changes.removeIf(change -> outside(change.change(), window));
+        }
+        return new History(found[0], window, changes, differences(doc, shard, keyBytes, found[0], window),
+                limit);
+    }
+
+    private record History(Pathway pathway,
+                           TimeFilter window,
+                           List<SetChange> changes,
+                           List<PathwayDifference> differences,
+                           long upTo) {
+
+        List<HistoryRow> rows() {
+            final List<HistoryRow> rows = new ArrayList<>(differences);
+            rows.addAll(SetChange.changesOf(changes));
+            return rows;
         }
 
-        final List<HistoryRow> rows = new ArrayList<>(
-                differences(doc, shard, keyBytes, found[0], window));
-        rows.addAll(mutations);
-        rows.sort(rowComparator(criteria.getSortList()));
+        List<HistoryBar> bars(final String plotNode) {
+            return ShardedPathwayReader.bars(rows(), window, pathway, plotNode);
+        }
+    }
 
-        final PageRequest pageRequest = criteria.getPageRequest();
-        final List<HistoryRow> page = rows.stream()
-                .skip(pageRequest.getOffset())
-                .limit(pageRequest.getLength())
-                .toList();
-        final PageResponse pageResponse = PageResponse
-                .builder()
-                .offset(pageRequest.getOffset())
-                .length(page.size())
-                .total((long) rows.size())
-                .exact(true)
-                .build();
-        // The span asked for, resolved, so the plot over these rows covers what was picked rather
-        // than running on to now. Null where an end was left open.
-        return new PathwayMutationResultPage(page, pageResponse,
-                bound(window, TimeFilter::getFrom, 0L),
-                bound(window, TimeFilter::getTo, Long.MAX_VALUE),
-                bars(rows, window, found[0], criteria.getPlotNode(), violations));
+    private static List<ChangeRow> layout(final History history,
+                                          final String node,
+                                          final boolean openAll,
+                                          final List<Long> openSets,
+                                          final List<Integer> openDays) {
+        final List<ChangeRow> layout = new ArrayList<>();
+        final Set<Long> setsToggled = new HashSet<>(NullSafe.list(openSets));
+        newestFirst(history.changes(), SetChange::set, SetChange::change).forEach((id, changes) -> {
+            final List<PathwayMutation> listed = new ArrayList<>(changes);
+            Collections.reverse(listed);
+            listed.removeIf(change -> !touches(change, node));
+            if (!listed.isEmpty()) {
+                add(layout, changeSet(id, changes, listed.size(), layout.size()), listed,
+                        openAll ^ setsToggled.contains(id));
+            }
+        });
+        // Days are not narrowed to the node, because the plot's day bars are not either.
+        final Set<Integer> daysToggled = new HashSet<>(NullSafe.list(openDays));
+        newestFirst(history.differences(), PathwayDifference::getDay, difference -> difference)
+                .forEach((day, differences) -> add(layout, daySet(day, differences.size(), layout.size()),
+                        differences, openAll ^ daysToggled.contains(day)));
+        return layout;
+    }
+
+    private static <T, K extends Comparable<K>, V> NavigableMap<K, List<V>> newestFirst(
+            final List<T> items,
+            final Function<T, K> key,
+            final Function<T, V> value) {
+        final NavigableMap<K, List<V>> grouped = new TreeMap<>(Comparator.reverseOrder());
+        items.forEach(item -> grouped.computeIfAbsent(key.apply(item), k -> new ArrayList<>())
+                .add(value.apply(item)));
+        return grouped;
+    }
+
+    private static void add(final List<ChangeRow> layout,
+                            final ChangeSet set,
+                            final List<? extends HistoryRow> listed,
+                            final boolean open) {
+        layout.add(new ChangeRow(set, null));
+        if (open) {
+            listed.forEach(row -> layout.add(new ChangeRow(set, row)));
+        }
+    }
+
+    private static ChangeSet changeSet(final long id,
+                                       final List<PathwayMutation> changes,
+                                       final int count,
+                                       final long row) {
+        final PathwayMutation first = changes.get(0);
+        return new ChangeSet(ChangeSet.Kind.CHANGES,
+                id,
+                changes.get(changes.size() - 1).getSequence(),
+                null,
+                first.getTime(),
+                first.getTraceTime(),
+                first.getTraceId(),
+                first.getSource(),
+                count,
+                row,
+                creates(changes));
+    }
+
+    private static ChangeSet daySet(final int day, final int count, final long row) {
+        return new ChangeSet(ChangeSet.Kind.DAY,
+                null,
+                null,
+                day,
+                NanoTime.ofMillis(startOfDay(day)),
+                null,
+                null,
+                -1,
+                count,
+                row,
+                false);
+    }
+
+    private static boolean creates(final List<PathwayMutation> changes) {
+        return changes.stream().anyMatch(change -> MutationType.PATHWAY_ADDED.equals(change.getType()));
+    }
+
+    private static int centre(final List<ChangeSet> sets, final Long aroundSet, final Long aroundTime) {
+        if (aroundSet != null) {
+            for (int i = 0; i < sets.size(); i++) {
+                if (aroundSet.equals(sets.get(i).getFirstSequence())) {
+                    return i;
+                }
+            }
+            return 0;
+        }
+        int nearest = 0;
+        if (aroundTime != null) {
+            long closest = Long.MAX_VALUE;
+            for (int i = 0; i < sets.size(); i++) {
+                final NanoTime time = sets.get(i).getTime();
+                final long gap = time == null
+                        ? Long.MAX_VALUE
+                        : Math.abs(time.toEpochMillis() - aroundTime);
+                if (gap < closest) {
+                    closest = gap;
+                    nearest = i;
+                }
+            }
+        }
+        return nearest;
     }
 
     /**
@@ -518,15 +708,12 @@ public class ShardedPathwayReader {
     private static List<HistoryBar> bars(final List<HistoryRow> rows,
                                          final TimeFilter window,
                                          final Pathway pathway,
-                                         final String plotNode,
-                                         final List<PathwayViolation> violations) {
+                                         final String plotNode) {
         // The day side is not narrowed, because the table does not narrow it either: filtering to a
         // node takes changes out of the list and leaves the days alone, and a plot that answered
-        // differently from the rows under it would be the thing this was meant to fix. It takes no
-        // refusals either: a refusal is made against a model that already exists, so it has no place
-        // in the days before the model came into being.
+        // differently from the rows under it would be the thing this was meant to fix.
         final List<HistoryBar> bars = new ArrayList<>(dayBars(rows, pathway));
-        bars.addAll(changeBars(rows, window, plotNode, violations));
+        bars.addAll(changeBars(rows, window, plotNode));
         return bars;
     }
 
@@ -587,24 +774,15 @@ public class ShardedPathwayReader {
 
     private static List<HistoryBar> changeBars(final List<HistoryRow> rows,
                                                final TimeFilter window,
-                                               final String plotNode,
-                                               final List<PathwayViolation> violations) {
+                                               final String plotNode) {
         // Where the slices fall is worked out over every row, narrowed or not, so that turning the
         // filter on changes the heights and leaves the bars themselves where they were. Worked out
         // over the narrowed rows instead, the plot would rescale under the reader and the bar they
-        // were looking at would move. The refusals go in the same reckoning: a slice exists wherever
-        // the model was taught or refused, so a window that caught only refusals still gets its bars.
+        // were looking at would move.
         long first = Long.MAX_VALUE;
         long last = Long.MIN_VALUE;
         for (final HistoryRow row : rows) {
             final Long at = appliedAt(row);
-            if (at != null) {
-                first = Math.min(first, at);
-                last = Math.max(last, at);
-            }
-        }
-        for (final PathwayViolation violation : violations) {
-            final Long at = refusedAt(violation);
             if (at != null) {
                 first = Math.min(first, at);
                 last = Math.max(last, at);
@@ -636,53 +814,12 @@ public class ShardedPathwayReader {
                 counted.get(i).add(PathwayMutation.groupOf((PathwayMutation) row));
             }
         }
-        // The refused side, kept apart so each bar can stack the two. Counted by trace as well, so a
-        // trace refused many things in one slice still counts once - the same way a trace that taught
-        // many counts once on the applied side. A trace that both taught and was refused in a slice
-        // falls in both sets and stands in both halves of the bar, which is the "mixed" trace the
-        // table tints between the two.
-        final List<Set<String>> refused = new ArrayList<>(CHANGE_BARS);
-        for (int i = 0; i < CHANGE_BARS; i++) {
-            refused.add(new HashSet<>());
-        }
-        for (final PathwayViolation violation : violations) {
-            final Long at = refusedAt(violation);
-            if (at != null && touches(violation, plotNode)) {
-                final int i = (int) Math.min(CHANGE_BARS - 1, (at - first) / width);
-                refused.get(i).add(groupOf(violation));
-            }
-        }
         final List<HistoryBar> bars = new ArrayList<>(CHANGE_BARS);
         for (int i = 0; i < CHANGE_BARS; i++) {
             final long start = first + ((long) i * width);
-            bars.add(new HistoryBar(start, (start + width) - 1,
-                    (long) counted.get(i).size(), (long) refused.get(i).size(), false));
+            bars.add(new HistoryBar(start, (start + width) - 1, (long) counted.get(i).size(), false));
         }
         return bars;
-    }
-
-    // The trace a refusal groups under, which is its own trace id - the same id the trace's changes
-    // group under, so a trace that both taught and was refused stacks in one bar. A refusal with no
-    // trace (a node discovery that never reached a node) stands on its own by when it happened.
-    private static String groupOf(final PathwayViolation violation) {
-        return violation.getTraceId() != null
-                ? violation.getTraceId()
-                : "violation:" + NullSafe.get(violation.getTime(), NanoTime::toEpochNanos);
-    }
-
-    // The node filter for a refusal: shown where nothing is narrowed to, or where the refusal was on
-    // the node being narrowed to. A node-discovery refusal reached no node, so it has no uuid and
-    // drops out the moment anything is narrowed to - the same as the table's own filter.
-    private static boolean touches(final PathwayViolation violation, final String plotNode) {
-        return plotNode == null || plotNode.equals(violation.getNodeUuid());
-    }
-
-    // When the learner refused a change, or null where the refusal carries no time. The same clock
-    // the applied side runs on, so a refusal falls in the slice beside the changes it sat among.
-    private static Long refusedAt(final PathwayViolation violation) {
-        return violation.getTime() == null
-                ? null
-                : violation.getTime().toEpochMillis();
     }
 
     // When the learner took a change in, or null for anything that is not a change. The plot runs on
@@ -693,132 +830,6 @@ public class ShardedPathwayReader {
             return mutation.getTime().toEpochMillis();
         }
         return null;
-    }
-
-    /**
-     * How the table orders both kinds of row.
-     *
-     * <p>Sorting by time puts every difference before every change, because a model comes into being
-     * with its first change and a difference describes a day before that. Within the differences the
-     * day is the order; within the changes it is the sequence, because every change one trace made
-     * carries the same timestamp and ordering on that alone would shuffle changes that happened in a
-     * definite order. Sorting by anything else puts the two kinds among each other on the value of
-     * whichever column was picked, which is why they travel in one list.
-     */
-    private static Comparator<HistoryRow> rowComparator(final List<CriteriaFieldSort> sortList) {
-        Comparator<HistoryRow> comparator = null;
-        for (final CriteriaFieldSort sort : NullSafe.list(sortList)) {
-            final Comparator<HistoryRow> field = rowComparator(sort.getId(), sort.isDesc());
-            comparator = comparator == null
-                    ? field
-                    : comparator.thenComparing(field);
-        }
-        return comparator == null
-                ? rowComparator(PathwayMutation.FIELD_TIME, true)
-                : comparator;
-    }
-
-    private static Comparator<HistoryRow> rowComparator(final String field, final boolean descending) {
-        final Comparator<HistoryRow> comparator =
-                PathwayMutation.FIELD_TIME.equals(field) || PathwayMutation.FIELD_TRACE_TIME.equals(field)
-                        ? Comparator.comparingLong(ShardedPathwayReader::inOrder)
-                        : Comparator.comparing(row -> text(row, field),
-                                Comparator.nullsFirst(Comparator.naturalOrder()));
-        return descending
-                ? comparator.reversed()
-                : comparator;
-    }
-
-    // Where a row sits when the list is ordered by time. Differences first, by the day they describe;
-    // changes after, by their place in the history. Kept apart by the offset rather than by comparing
-    // a day against an instant, because the two are not on the same clock.
-    private static long inOrder(final HistoryRow row) {
-        return row instanceof final PathwayDifference difference
-                ? Long.MIN_VALUE + difference.getDay()
-                : ((PathwayMutation) row).getSequence();
-    }
-
-    private static String text(final HistoryRow row, final String field) {
-        return switch (field) {
-            case PathwayMutation.FIELD_TYPE -> row.getTypeDisplayValue();
-            case PathwayMutation.FIELD_PATH -> String.join(" / ", NullSafe.list(row.getNodePath()));
-            case PathwayMutation.FIELD_CONSTRAINT -> row.getConstraint();
-            case PathwayMutation.FIELD_OLD_VALUE -> NullSafe.toString(row.getOldValue());
-            case PathwayMutation.FIELD_NEW_VALUE -> NullSafe.toString(row.getNewValue());
-            case PathwayMutation.FIELD_TRACE_ID -> row.getTraceId();
-            case PathwayMutation.FIELD_SPAN_ID -> row.getSpanId();
-            default -> null;
-        };
-    }
-
-    // Ordered the way the view orders it, so the two cannot drift apart. Newest first where nothing
-    // was asked for, which is what a list of recent changes wants.
-    private static Comparator<PathwayMutation> mutationComparator(final List<CriteriaFieldSort> sortList) {
-        Comparator<PathwayMutation> comparator = null;
-        for (final CriteriaFieldSort sort : NullSafe.list(sortList)) {
-            final Comparator<PathwayMutation> field =
-                    PathwayMutation.comparator(sort.getId(), sort.isDesc());
-            comparator = comparator == null
-                    ? field
-                    : comparator.thenComparing(field);
-        }
-        return comparator == null
-                ? PathwayMutation.comparator(PathwayMutation.FIELD_TIME, true)
-                : comparator;
-    }
-
-    /**
-     * The changes a lock refused on one learnt pathway. Like the mutations, only that pathway's shard is
-     * opened and only its own run of keys is walked, because the violation key begins with the name it
-     * belongs to.
-     */
-    public PathwayViolationResultPage findViolations(final PathwaysDoc doc,
-                                                     final FindPathwayViolationCriteria criteria) {
-        final SharedFileStoreSettings settings = doc.getSharedFileStore();
-        final String name = criteria.getPathwayName();
-        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())
-            || NullSafe.isBlankString(name)) {
-            return new PathwayViolationResultPage(List.of(), PageResponse.empty());
-        }
-
-        final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
-        final List<PathwayViolation> violations = new ArrayList<>();
-        readShard(doc, shard, db -> {
-            violations.addAll(violationLog.read(db.getViolations(), name.getBytes(StandardCharsets.UTF_8)));
-            return null;
-        });
-
-        violations.sort(violationComparator(criteria.getSortList()));
-
-        final PageRequest pageRequest = criteria.getPageRequest();
-        final List<PathwayViolation> page = violations.stream()
-                .skip(pageRequest.getOffset())
-                .limit(pageRequest.getLength())
-                .toList();
-        final PageResponse pageResponse = PageResponse
-                .builder()
-                .offset(pageRequest.getOffset())
-                .length(page.size())
-                .total((long) violations.size())
-                .exact(true)
-                .build();
-        return new PathwayViolationResultPage(page, pageResponse);
-    }
-
-    // Ordered the way the view orders it, so the two cannot drift apart. Newest first where nothing was
-    // asked for, which is what a list of recent violations wants.
-    private static Comparator<PathwayViolation> violationComparator(final List<CriteriaFieldSort> sortList) {
-        Comparator<PathwayViolation> comparator = null;
-        for (final CriteriaFieldSort sort : NullSafe.list(sortList)) {
-            final Comparator<PathwayViolation> field =
-                    PathwayViolation.comparator(sort.getId(), sort.isDesc());
-            comparator = comparator == null
-                    ? field
-                    : comparator.thenComparing(field);
-        }
-        return comparator == null
-                ? PathwayViolation.comparator(PathwayViolation.FIELD_TIME, true)
-                : comparator;
     }
 
     /**
@@ -853,8 +864,10 @@ public class ShardedPathwayReader {
      * <p>One shard is opened and the model, its changes and its usage readings all come out of that
      * one open.
      *
-     * @param asAtMs when to show it as it stood, read against when the learner took each trace in,
-     *               or null for as it stands now.
+     * @param timeRange  when to show it as it stood, read against when the learner took each trace in,
+     *                   or null for as it stands now.
+     * @param toSequence the change to show it just after, whose change set's nodes and constraints the
+     *                   answer names, or null to go by the time range alone.
      */
     public Optional<PathwayAsAt> fetchPathwayAsAt(final PathwaysDoc doc,
                                                   final String name,
@@ -875,7 +888,7 @@ public class ShardedPathwayReader {
         final ByteBuffer prefix = TraceProcessor.observedValuesPrefix(keyBytes);
         final Pathway[] found = {null};
         final boolean[] folding = {false};
-        final List<PathwayMutation> mutations = new ArrayList<>();
+        final List<SetChange> changes = new ArrayList<>();
         final List<PathwayUsage> usage = new ArrayList<>();
         final DayRecord[] days = {DayRecord.empty()};
         // The day the model is folded from, which is the day asked for unless that day has nothing.
@@ -915,7 +928,7 @@ public class ShardedPathwayReader {
                     }
                 }
             } else {
-                mutations.addAll(mutationLog.read(db.getMutations(), keyBytes));
+                changes.addAll(mutationLog.readSets(db.getMutations(), keyBytes));
                 usage.addAll(mutationLog.readUsage(db.getMutations(), keyBytes));
             }
             return null;
@@ -931,8 +944,40 @@ public class ShardedPathwayReader {
         // opens a bucket per week in between - so a date from a year ago opens a year of them. That
         // is why the choice above is made first: where the history does not reach the date, none of
         // those changes can help.
-        addArchived(doc, shard, keyBytes, asAtMs, nowMs, mutations, usage);
-        return Optional.of(asAt(found[0], mutations, usage, asAtMs, toSequence, nowMs));
+        addArchived(doc, shard, keyBytes, asAtMs, nowMs, changes, usage);
+        return Optional.of(asAt(found[0], SetChange.changesOf(changes), usage, asAtMs, toSequence,
+                setChanges(changes, toSequence), nowMs));
+    }
+
+    // The creating set's nodes were learnt rather than changed, so it names none.
+    private static List<ChangedNode> setChanges(final List<SetChange> changes, final Long sequence) {
+        final List<PathwayMutation> set = setHolding(changes, sequence);
+        if (creates(set)) {
+            return List.of();
+        }
+        final Map<List<String>, List<String>> byPath = new LinkedHashMap<>();
+        for (final PathwayMutation change : set) {
+            final List<String> names = byPath.computeIfAbsent(change.getNodePath(), path -> new ArrayList<>());
+            if (change.getConstraint() != null && !names.contains(change.getConstraint())) {
+                names.add(change.getConstraint());
+            }
+        }
+        final List<ChangedNode> changed = new ArrayList<>(byPath.size());
+        byPath.forEach((path, names) -> changed.add(new ChangedNode(path, names)));
+        return changed;
+    }
+
+    private static List<PathwayMutation> setHolding(final List<SetChange> changes, final Long sequence) {
+        if (sequence == null) {
+            return List.of();
+        }
+        return changes.stream()
+                .filter(change -> change.sequence() == sequence)
+                .findFirst()
+                .map(held -> SetChange.changesOf(changes.stream()
+                        .filter(change -> change.set() == held.set())
+                        .toList()))
+                .orElse(List.of());
     }
 
     // The newest day at or before this one that this pathway has a record for, as far as the index
@@ -1026,8 +1071,9 @@ public class ShardedPathwayReader {
                 mostUsed(model.getRoot()),
                 true,
                 described
-                        ? union(byDay, firstDescribed, lastDescribed, pathway)
-                        : null);
+                        ? outline(union(byDay, firstDescribed, lastDescribed, pathway))
+                        : null,
+                null);
     }
 
     /**
@@ -1187,25 +1233,25 @@ public class ShardedPathwayReader {
                              final byte[] keyBytes,
                              final Long asAtMs,
                              final long nowMs,
-                             final List<PathwayMutation> mutations,
+                             final List<SetChange> changes,
                              final List<PathwayUsage> usage) {
         if (asAtMs == null) {
             // The model as it stands, so there is nothing to wind back through.
             return;
         }
-        final List<PathwayMutation> archivedChanges = new ArrayList<>();
+        final List<SetChange> archivedChanges = new ArrayList<>();
         final List<PathwayUsage> archivedUsage = new ArrayList<>();
         eachWeekIn(doc, shard, asAtMs, nowMs, db -> {
-            archivedChanges.addAll(mutationLog.read(db.getMutations(), keyBytes));
+            archivedChanges.addAll(mutationLog.readSets(db.getMutations(), keyBytes));
             archivedUsage.addAll(mutationLog.readUsage(db.getMutations(), keyBytes));
         });
         if (archivedChanges.isEmpty() && archivedUsage.isEmpty()) {
             return;
         }
 
-        final List<PathwayMutation> allChanges = joinedChanges(mutations, archivedChanges);
-        mutations.clear();
-        mutations.addAll(allChanges);
+        final List<SetChange> allChanges = joined(changes, archivedChanges, SetChange::sequence);
+        changes.clear();
+        changes.addAll(allChanges);
         final List<PathwayUsage> allUsage = joinedUsage(usage, archivedUsage);
         usage.clear();
         usage.addAll(allUsage);
@@ -1269,23 +1315,24 @@ public class ShardedPathwayReader {
     // dropping leaves - is taken once.
     static List<PathwayMutation> joinedChanges(final List<PathwayMutation> live,
                                                final List<PathwayMutation> archived) {
-        final Map<Long, PathwayMutation> bySequence = new HashMap<>();
-        archived.forEach(change -> bySequence.put(change.getSequence(), change));
-        live.forEach(change -> bySequence.put(change.getSequence(), change));
-        final List<PathwayMutation> joined = new ArrayList<>(bySequence.values());
-        joined.sort(Comparator.comparingLong(PathwayMutation::getSequence));
-        return joined;
+        return joined(live, archived, PathwayMutation::getSequence);
     }
 
     // As above. A reading only means anything in its place in the chain, so order matters as much
     // here as it does for the changes.
     static List<PathwayUsage> joinedUsage(final List<PathwayUsage> live,
                                           final List<PathwayUsage> archived) {
-        final Map<Long, PathwayUsage> bySequence = new HashMap<>();
-        archived.forEach(reading -> bySequence.put(reading.getSequence(), reading));
-        live.forEach(reading -> bySequence.put(reading.getSequence(), reading));
-        final List<PathwayUsage> joined = new ArrayList<>(bySequence.values());
-        joined.sort(Comparator.comparingLong(PathwayUsage::getSequence));
+        return joined(live, archived, PathwayUsage::getSequence);
+    }
+
+    private static <T> List<T> joined(final List<T> live,
+                                      final List<T> archived,
+                                      final ToLongFunction<T> sequence) {
+        final Map<Long, T> bySequence = new HashMap<>();
+        archived.forEach(item -> bySequence.put(sequence.applyAsLong(item), item));
+        live.forEach(item -> bySequence.put(sequence.applyAsLong(item), item));
+        final List<T> joined = new ArrayList<>(bySequence.values());
+        joined.sort(Comparator.comparingLong(sequence));
         return joined;
     }
 
@@ -1313,16 +1360,19 @@ public class ShardedPathwayReader {
     /**
      * One pathway as it stood at one moment, with the figures a drawing of it needs.
      *
-     * @param asAtMs  the moment to wind back to, or null for the model as it stands.
-     * @param nowMs   the server's clock, which is the moment answered for when none was asked for.
-     *                Taken here rather than read from the clock inside, so the moment the answer
-     *                carries is one the caller stated.
+     * @param asAtMs     the moment to wind back to, or null for the model as it stands.
+     * @param setChanges what the change set holding {@code toSequence} changed, carried on the answer
+     *                   where a change was picked.
+     * @param nowMs      the server's clock, which is the moment answered for when none was asked for.
+     *                   Taken here rather than read from the clock inside, so the moment the answer
+     *                   carries is one the caller stated.
      */
     static PathwayAsAt asAt(final Pathway pathway,
                             final List<PathwayMutation> mutations,
                             final List<PathwayUsage> usage,
                             final Long asAtMs,
                             final Long toSequence,
+                            final List<ChangedNode> setChanges,
                             final long nowMs) {
         // Taken before anything is wound back, because the scale is what the pathway has ever done
         // rather than what it had done by the moment being shown.
@@ -1346,7 +1396,7 @@ public class ShardedPathwayReader {
                     taken == null
                             ? moment
                             : taken,
-                    changeCeiling, usageCeiling);
+                    changeCeiling, usageCeiling, setChanges);
         }
 
         if (asAtMs == null) {
@@ -1358,6 +1408,7 @@ public class ShardedPathwayReader {
                     changeCeiling,
                     usageCeiling,
                     false,
+                    null,
                     null);
         }
 
@@ -1383,7 +1434,8 @@ public class ShardedPathwayReader {
                     false,
                     // Every node has come off, so the pathway's own tree is what says where they
                     // all used to sit. Sent for the same reason a wound-back model sends one.
-                    pathway.getRoot());
+                    outline(pathway.getRoot()),
+                    null);
         }
 
         // Nothing to undo means the time asked for is now, however the range was written - so the
@@ -1403,10 +1455,11 @@ public class ShardedPathwayReader {
                     changeCeiling,
                     usageCeiling,
                     false,
+                    null,
                     null);
         }
 
-        return woundTo(pathway, mutations, usage, lastChange, moment, changeCeiling, usageCeiling);
+        return woundTo(pathway, mutations, usage, lastChange, moment, changeCeiling, usageCeiling, null);
     }
 
     // The model with every change in hand taken off, which with none in hand is the model as it
@@ -1420,43 +1473,105 @@ public class ShardedPathwayReader {
         final MutationCounts noneCounted = MutationCounts.of(List.of(), 0L);
         if (mutations.isEmpty()) {
             return new PathwayAsAt(pathway, changesByUuid(pathway, noneCounted, moment), Map.of(),
-                    moment, changeCeiling, usageCeiling, false, null);
+                    moment, changeCeiling, usageCeiling, false, null, null);
         }
         final Pathway shown = wound(pathway, mutations);
         return new PathwayAsAt(shown, changesByUuid(shown, noneCounted, moment), Map.of(),
-                moment, changeCeiling, usageCeiling, false, pathway.getRoot());
+                moment, changeCeiling, usageCeiling, false, outline(layout(pathway.getRoot(), shown.getRoot())),
+                null);
     }
 
     // The model as it stood just after one change, with the figures a drawing of it needs. Both ways
     // in end here - by change number for a step through the history, by moment for a date - and they
-    // differ only in which change they wind back to and what moment the answer describes.
-    //
-    // Nodes have come off, so the answer carries the pathway's own tree as the layout: it is what
-    // says where the missing ones used to sit, and holding them open is what keeps the rest of the
-    // drawing still.
+    // differ only in which change they wind back to, what moment the answer describes, and whether
+    // it names what a picked change's set changed. The reading kept at the moment shown says how busy
+    // each node was.
     private static PathwayAsAt woundTo(final Pathway pathway,
                                        final List<PathwayMutation> mutations,
                                        final List<PathwayUsage> usage,
                                        final long sequence,
                                        final NanoTime moment,
                                        final long changeCeiling,
-                                       final long usageCeiling) {
+                                       final long usageCeiling,
+                                       final List<ChangedNode> setChanges) {
         final Pathway shown = wound(pathway, after(mutations, sequence));
         return new PathwayAsAt(
                 shown,
                 changesByUuid(shown, MutationCounts.of(mutations, sequence), moment),
-                usageByUuid(usage, sequence),
+                MutationLog.usageByUuid(usage, sequence),
                 moment,
                 changeCeiling,
                 usageCeiling,
                 false,
-                pathway.getRoot());
+                outline(layout(pathway.getRoot(), shown.getRoot())),
+                setChanges);
     }
 
-    // Whether a change is one the plot is being counted over. A bar's height is a count of traces,
-    // and the table keeps a trace in the list when any one of its changes touched the node, so
-    // counting the changes that touched it puts the trace in the same bar either way - every change
-    // one trace made carries the one time, so they all fall in the same slice.
+    private static PathNode layout(final PathNode current, final PathNode shown) {
+        if (current == null || shown == null) {
+            return current == null
+                    ? shown
+                    : current;
+        }
+        final List<PathNode> children = new ArrayList<>(NullSafe.list(current.getChildren()));
+        for (final PathNode child : NullSafe.list(shown.getChildren())) {
+            final int at = indexOf(children, child.getName());
+            if (at < 0) {
+                children.add(child);
+            } else {
+                children.set(at, layout(children.get(at), child));
+            }
+        }
+        return current.copy().children(children).build();
+    }
+
+    private static int indexOf(final List<PathNode> nodes, final String name) {
+        for (int i = 0; i < nodes.size(); i++) {
+            if (Objects.equals(name, nodes.get(i).getName())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The same answer with every node of the pathway outlined: no path, no constraints and no change
+     * figures.
+     */
+    static PathwayAsAt outlined(final PathwayAsAt asAt) {
+        final Pathway pathway = asAt.getPathway();
+        return new PathwayAsAt(pathway.copy().root(outline(pathway.getRoot())).build(),
+                asAt.getChanges(),
+                asAt.getUsage(),
+                asAt.getAsAt(),
+                asAt.getChangeCeiling(),
+                asAt.getUsageCeiling(),
+                asAt.isFolded(),
+                asAt.getLayout(),
+                asAt.getSetChanges());
+    }
+
+    private static PathNode outline(final PathNode node) {
+        if (node == null) {
+            return null;
+        }
+        return PathNode.builder()
+                .uuid(node.getUuid())
+                .name(node.getName())
+                .children(NullSafe.list(node.getChildren()).stream()
+                        .map(ShardedPathwayReader::outline)
+                        .toList())
+                .timesUsed(node.getTimesUsed())
+                .lastUsedTime(node.getLastUsedTime())
+                .locks(node.getLocks())
+                .build();
+    }
+
+    // Whether a change is to the node filtered on, which decides both what the plot counts and what a
+    // change set lists. A bar's height is a count of traces, and a change set stays in the list when
+    // any one of its changes touched the node, so counting the changes that touched it puts the trace
+    // in the same bar either way - every change one trace made carries the one time, so they all fall
+    // in the same slice.
     private static boolean touches(final HistoryRow row, final String plotNode) {
         return plotNode == null
                || (row instanceof final PathwayMutation change
@@ -1473,20 +1588,6 @@ public class ShardedPathwayReader {
         return null;
     }
 
-    // One end of a resolved window, or null where it was left open - which the parser gives back as
-    // the extremes rather than as nothing.
-    private static Long bound(final TimeFilter window,
-                              final java.util.function.ToLongFunction<TimeFilter> end,
-                              final long unbounded) {
-        if (window == null) {
-            return null;
-        }
-        final long at = end.applyAsLong(window);
-        return at == unbounded
-                ? null
-                : at;
-    }
-
     private static boolean outside(final PathwayMutation mutation, final TimeFilter window) {
         final NanoTime time = mutation.getTime();
         if (time == null) {
@@ -1496,17 +1597,8 @@ public class ShardedPathwayReader {
         return at < window.getFrom() || at > window.getTo();
     }
 
-    private static boolean outside(final PathwayViolation violation, final TimeFilter window) {
-        final NanoTime time = violation.getTime();
-        if (time == null) {
-            return false;
-        }
-        final long at = time.toEpochMillis();
-        return at < window.getFrom() || at > window.getTo();
-    }
-
-    private static List<PathwayMutation> after(final List<PathwayMutation> mutations,
-                                               final long lastChange) {
+    static List<PathwayMutation> after(final List<PathwayMutation> mutations,
+                                       final long lastChange) {
         final List<PathwayMutation> later = new ArrayList<>();
         for (final PathwayMutation mutation : mutations) {
             if (mutation.getSequence() > lastChange) {
@@ -1547,33 +1639,13 @@ public class ShardedPathwayReader {
         }
         final NanoTime lastChanged = node.getLastChangedTime();
         final NodeChange change = lastChanged != null && lastChanged.toEpochMillis() <= momentMs
-                // At least one: a node the narrowing alone has changed has a time and no tally, and
-                // the change rows count a narrowing as one.
+                // At least one: a stored tally can be missing narrowings and edits that set the time.
                 ? new NodeChange(Math.max(1L, node.getTimesChanged()), lastChanged)
                 : counts.node(node.getNodePath());
         if (change != null) {
             byUuid.put(node.getUuid(), change);
         }
         NullSafe.list(node.getChildren()).forEach(child -> collectChanges(child, counts, momentMs, byUuid));
-    }
-
-    // The reading kept at the moment being shown, which is the earliest taken at or after the change
-    // picked. Empty for the model as it stands, where each node's own tally is what the drawing reads.
-    private static Map<String, NodeUsage> usageByUuid(final List<PathwayUsage> usage,
-                                                      final long lastChange) {
-        final Map<String, NodeUsage> byUuid = new HashMap<>();
-        PathwayUsage reading = null;
-        for (final PathwayUsage candidate : usage) {
-            if (candidate.getSequence() >= lastChange
-                && (reading == null || candidate.getSequence() < reading.getSequence())) {
-                reading = candidate;
-            }
-        }
-        if (reading != null) {
-            NullSafe.list(reading.getNodes())
-                    .forEach(node -> byUuid.put(node.getNodeUuid(), node));
-        }
-        return byUuid;
     }
 
     private static long mostChanged(final PathNode node) {

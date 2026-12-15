@@ -17,11 +17,12 @@
 package stroom.data.store.impl.fs;
 
 
-import stroom.aws.s3.shared.S3ClientConfigService;
+import stroom.aws.s3.client.S3ClientKeyService;
 import stroom.data.store.api.S3VolumeService;
 import stroom.data.store.impl.fs.shared.FindFsVolumeCriteria;
 import stroom.data.store.impl.fs.shared.FsVolume;
 import stroom.data.store.impl.fs.shared.ValidationResult;
+import stroom.docref.DocRef;
 import stroom.util.entityevent.EntityEvent;
 import stroom.util.shared.Clearable;
 import stroom.util.shared.Flushable;
@@ -29,7 +30,10 @@ import stroom.util.shared.ResultPage;
 import stroom.util.sysinfo.HasSystemInfo;
 
 public interface FsVolumeService
-        extends S3VolumeService, S3ClientConfigService, EntityEvent.Handler, Clearable, Flushable, HasSystemInfo {
+        extends S3VolumeService, S3ClientKeyService, EntityEvent.Handler, Clearable, Flushable, HasSystemInfo {
+
+    String ENTITY_TYPE = "FILE_SYSTEM_VOLUME";
+    DocRef EVENT_DOCREF = new DocRef(ENTITY_TYPE, ENTITY_TYPE, ENTITY_TYPE);
 
     FsVolume create(FsVolume fsVolume);
 

@@ -67,11 +67,9 @@ public class TracesSettingsPresenter
         this.pathwaysPresenter = pathwaysPresenter;
         view.setUiHandlers(this);
 
-        // Handing traces over is a change to this store, so it is the edit right on this store that
-        // authorises it. The user needs to be able to use the Pathways document they pick, hence VIEW
-        // there, and may make one from the picker if they have none.
+        // Picking a Pathways document means completed traces get written into it, hence EDIT.
         pathwaysPresenter.setIncludedTypes(PathwaysDoc.TYPE);
-        pathwaysPresenter.setRequiredPermissions(DocumentPermission.VIEW);
+        pathwaysPresenter.setRequiredPermissions(DocumentPermission.EDIT);
         pathwaysPresenter.setAllowCreate(true);
         view.setPathwaysView(pathwaysPresenter.getView());
     }

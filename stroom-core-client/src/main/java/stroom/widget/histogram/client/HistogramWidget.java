@@ -16,10 +16,11 @@
 
 package stroom.widget.histogram.client;
 
+import stroom.widget.util.client.ElementUtil;
+
 import com.google.gwt.canvas.client.Canvas;
 import com.google.gwt.canvas.dom.client.Context2d;
 import com.google.gwt.core.client.Scheduler;
-import com.google.gwt.dom.client.Element;
 import com.google.gwt.dom.client.Style.Unit;
 import com.google.gwt.event.dom.client.ClickEvent;
 import com.google.gwt.event.dom.client.KeyCodes;
@@ -193,30 +194,11 @@ public class HistogramWidget extends Composite {
         if (canvas == null) {
             return fallback;
         }
-        final String value = computedPropertyValue(canvas.getElement(), property);
+        final String value = ElementUtil.computedPropertyValue(canvas.getElement(), property);
         return value != null && !value.trim().isEmpty()
                 ? value.trim()
                 : fallback;
     }
-
-    /**
-     * Reads one computed CSS property (custom properties included) off an element.
-     *
-     * <p>Native because GWT's {@code Style} exposes only inline styles, and a custom
-     * property set in a stylesheet is never inline. Guarded rather than trusting the
-     * environment: {@code getComputedStyle} returns null for a detached element in
-     * some browsers, which would otherwise throw during an early draw.</p>
-     */
-    private static native String computedPropertyValue(final Element element,
-                                                       final String property) /*-{
-        var view = element.ownerDocument && element.ownerDocument.defaultView;
-        if (!view || !view.getComputedStyle) {
-            return null;
-        }
-        var computed = view.getComputedStyle(element, null);
-        return computed ? computed.getPropertyValue(property) : null;
-    }-*/;
-
 
     /**
      * Names the canvas after what it is currently showing.

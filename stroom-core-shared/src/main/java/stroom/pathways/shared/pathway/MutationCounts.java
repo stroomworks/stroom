@@ -32,8 +32,10 @@ import java.util.Set;
  * measure:
  *
  * <ul>
- *     <li><b>Traces, not changes.</b> A trace that widened nine constraints of a node taught it one
- *     thing on one occasion, the same as a trace that widened one.</li>
+ *     <li><b>Occasions, not changes.</b> A trace, a run of the narrowing or one user edit each
+ *     count once, however many of a node's constraints it moved: a trace that widened nine
+ *     constraints of a node taught it one thing on one occasion, the same as a trace that widened
+ *     one.</li>
  *     <li><b>Coming into being is not changing.</b> A node just learnt has changed no times, however
  *     much was learnt about it. This covers the whole of the trace that first took the path, not
  *     just the parts of it that added something: a first trace that sets a duration and then widens
@@ -64,13 +66,13 @@ public class MutationCounts {
      * @param upTo the change being looked at, or zero to count the whole history.
      */
     public static MutationCounts of(final List<PathwayMutation> history, final long upTo) {
-        final String creatingTrace = creatingTrace(history);
+        final String creatingGroup = creatingGroup(history);
         final Counter nodes = new Counter();
         for (final PathwayMutation mutation : NullSafe.list(history)) {
             if (upTo > 0 && mutation.getSequence() > upTo) {
                 continue;
             }
-            if (creatingTrace != null && creatingTrace.equals(mutation.getTraceId())) {
+            if (creatingGroup != null && creatingGroup.equals(PathwayMutation.groupOf(mutation))) {
                 continue;
             }
             if (isCreation(mutation.getType()) || MutationType.NODE_ABSENT.equals(mutation.getType())) {
@@ -105,17 +107,11 @@ public class MutationCounts {
         return String.join(SEPARATOR, NullSafe.list(path));
     }
 
-    /**
-     * The trace the pathway was born on, or null where the history does not reach back that far.
-     *
-     * <p>Everything that trace did is the model being learnt rather than changed, whether it added
-     * the constraint or moved one it had just added. Shared so that what is drawn as a change and
-     * what is counted as one cannot come apart.
-     */
-    public static String creatingTrace(final List<PathwayMutation> history) {
+    // Null where the history does not reach back to the pathway's creation.
+    private static String creatingGroup(final List<PathwayMutation> history) {
         for (final PathwayMutation mutation : NullSafe.list(history)) {
             if (MutationType.PATHWAY_ADDED.equals(mutation.getType())) {
-                return mutation.getTraceId();
+                return PathwayMutation.groupOf(mutation);
             }
         }
         return null;
@@ -131,16 +127,16 @@ public class MutationCounts {
     // --------------------------------------------------------------------------------
 
 
-    // The traces that touched each thing, and when the last of them did. Newest by sequence rather
-    // than by time, because every change a trace made shares one timestamp.
+    // The occasions that touched each thing, and when the last of them did. Newest by sequence rather
+    // than by time, because every change an occasion made shares one timestamp.
     private static class Counter {
 
-        private final Map<String, Set<String>> traces = new HashMap<>();
+        private final Map<String, Set<String>> occasions = new HashMap<>();
         private final Map<String, Long> newest = new HashMap<>();
         private final Map<String, NanoTime> times = new HashMap<>();
 
         private void add(final String key, final PathwayMutation mutation) {
-            traces.computeIfAbsent(key, k -> new HashSet<>()).add(mutation.getTraceId());
+            occasions.computeIfAbsent(key, k -> new HashSet<>()).add(PathwayMutation.groupOf(mutation));
 
             final Long seen = newest.get(key);
             if (seen == null || mutation.getSequence() > seen) {
@@ -151,8 +147,8 @@ public class MutationCounts {
 
         private Map<String, NodeChange> counted() {
             final Map<String, NodeChange> counted = new HashMap<>();
-            traces.forEach((key, traceIds) ->
-                    counted.put(key, new NodeChange((long) traceIds.size(), times.get(key))));
+            occasions.forEach((key, groups) ->
+                    counted.put(key, new NodeChange((long) groups.size(), times.get(key))));
             return counted;
         }
     }

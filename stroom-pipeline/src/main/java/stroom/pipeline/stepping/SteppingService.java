@@ -34,6 +34,7 @@ import stroom.pipeline.stepping.read.ReprocessPlanner;
 import stroom.pipeline.stepping.read.ReprocessPlanner.Decision;
 import stroom.pipeline.stepping.read.SessionStepResolver;
 import stroom.pipeline.stepping.read.SessionStepResolver.SessionStepResult;
+import stroom.pipeline.stepping.read.StagePlanner.PlannerElement;
 import stroom.pipeline.stepping.read.StepDemandPlanner;
 import stroom.pipeline.stepping.read.SteppableElements;
 import stroom.pipeline.stepping.read.SteppingGraphBuilder;
@@ -56,6 +57,7 @@ import stroom.task.api.ThreadPoolImpl;
 import stroom.task.shared.ThreadPool;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
+import stroom.util.logging.LogUtil;
 import stroom.util.shared.ElementId;
 import stroom.util.shared.NullSafe;
 
@@ -66,6 +68,7 @@ import jakarta.inject.Singleton;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -103,6 +106,7 @@ public class SteppingService {
     private final StepDataStoreManager stepDataStoreManager;
     private final PipelineDataHolderFactory pipelineDataHolderFactory;
     private final ElementFingerprinter elementFingerprinter;
+    private final SavedElementCode savedElementCode;
     // A Provider, not the object: config is live (the UI can change it, and tests override it per class),
     // and this is a singleton - injecting the object directly would freeze whatever the value was at startup.
     private final Provider<SteppingConfig> steppingConfigProvider;
@@ -133,6 +137,7 @@ public class SteppingService {
                            final StepDataStoreManager stepDataStoreManager,
                            final PipelineDataHolderFactory pipelineDataHolderFactory,
                            final ElementFingerprinter elementFingerprinter,
+                           final SavedElementCode savedElementCode,
                            final Provider<SteppingConfig> steppingConfigProvider,
                            final SessionStepResolver sessionStepResolver,
                            final SteppingSessionRegistry sessionRegistry,
@@ -147,6 +152,7 @@ public class SteppingService {
         this.stepDataStoreManager = stepDataStoreManager;
         this.pipelineDataHolderFactory = pipelineDataHolderFactory;
         this.elementFingerprinter = elementFingerprinter;
+        this.savedElementCode = savedElementCode;
         this.steppingConfigProvider = steppingConfigProvider;
         this.demandPlanner = new StepDemandPlanner(steppingConfigProvider);
         this.sessionStepResolver = sessionStepResolver;
@@ -292,10 +298,7 @@ public class SteppingService {
             // whichever of us runs second sees the other's write (the same load-bearing ordering as
             // terminateSweep; reversed, a still-queued task could start against a deleted store).
             sweep.requestTerminate();
-            final TaskContext taskContext = sweep.getTaskContext();
-            if (taskContext != null) {
-                taskManager.terminate(taskContext.getTaskId());
-            }
+            terminateTask(sweep.getTaskContext());
             throw new RuntimeException("Timed out waiting for " + what + " of stream " + metaId);
         }
         if (sweep.getError() != null) {
@@ -336,9 +339,13 @@ public class SteppingService {
      * per session as they are the same for every stream.
      */
     public ElementFingerprints computeFingerprints(final PipelineStepRequest request) {
+        final PipelineData mergedPipelineData = pipelineDataHolderFactory.create(request.getPipelineDoc())
+                .getMergedPipelineData();
+        final Map<String, String> code = NullSafe.map(request.getCode());
         return elementFingerprinter.fingerprint(
-                pipelineDataHolderFactory.create(request.getPipelineDoc()).getMergedPipelineData(),
-                NullSafe.map(request.getCode()));
+                mergedPipelineData,
+                code,
+                savedElementCode.versions(mergedPipelineData, code));
     }
 
     public void deleteCaptureSession(final String sessionId) {
@@ -430,7 +437,7 @@ public class SteppingService {
                     // resolver just needs a sweep signalling the records so it navigates them as usual.
                     // Signalled for the record the DEMAND named, not for the request's reference location -
                     // navigation demands the record next to its reference, and FIRST has no reference at all.
-                    return applyStreamMetadata(signalledSweep(metaId, store, RecordRange.of(demanded)),
+                    return applyStreamMetadata(signalledSweep(metaId, store, RecordRange.of(demanded), fingerprints),
                             priorSweeps);
                 }
                 if (!decision.fullSweep()) {
@@ -464,17 +471,26 @@ public class SteppingService {
                         // gap is ever launched. (This is also what lets a windowed scan advance across
                         // polls: each poll recomputes its window from the frontier, the finished window is
                         // satisfied from the store, and the next one launches.)
+                        // An unfiltered step is satisfied by its OWN record alone. Its range is a prefetch
+                        // window widened past that record, and requiring the whole window to be held would
+                        // mean a step into the previous window - whose far edge is the only part not yet
+                        // materialised - always launched, so the window would never save a launch.
+                        final StepLocation target = demandPlanner.onDemandTargetFor(request, graph, decision,
+                                store, metaId, priorCompleteCapture);
+                        final RecordRange needed = target != null
+                                ? RecordRange.of(target)
+                                : range;
                         final StreamSweep satisfied =
-                                satisfiedFromStore(metaId, store, decision.startElementId(),
-                                        fingerprints, range);
+                                satisfiedFromStore(metaId, store, startAndBelow(graph, decision.startElementId()),
+                                        fingerprints, needed);
                         if (satisfied != null) {
                             return applyStreamMetadata(satisfied, priorSweeps);
                         }
-                        for (final StreamSweep producer : running) {
-                            if (producer.isOnDemand() && overlaps(producer.getDemand(), range)) {
-                                return producer;
-                            }
+                        final RunningCheck check = checkRunning(running, target, range);
+                        if (check.waitOn() != null) {
+                            return check.waitOn();
                         }
+                        range = check.launch();
                     }
                     reprocessLaunches.incrementAndGet();
                     final StreamSweep sweep = launchReprocess(request, metaId, decision.startElementId(),
@@ -663,29 +679,59 @@ public class SteppingService {
     }
 
     /**
-     * A sweep that is already answered: every record of the demand is held by the element the plan would
+     * A sweep that is already answered: every record of the demand is held by every element the plan would
      * have re-run, so there is nothing to launch. The records were committed atomically with all their
-     * sibling elements' IO ({@code putRecord} is all-or-nothing per record), so the one element holding a
-     * record means the whole materialisation of that record is present. The returned sweep just signals the
-     * demanded records into its watermark so the resolver navigates them exactly as it would a fresh
-     * materialisation's.
+     * sibling elements' IO ({@code putRecord} is all-or-nothing per record), but only within one
+     * materialisation. The start alone is not enough, as a whole-stream plan can start above an edit, at an
+     * element that still holds the records it was materialised for before the edit. The returned sweep just
+     * signals the demanded records into its watermark so the resolver navigates them exactly as it would a
+     * fresh materialisation's.
      */
     private StreamSweep satisfiedFromStore(final long metaId,
                                            final StepDataStore store,
-                                           final String startElementId,
+                                           final List<String> reprocessedElementIds,
                                            final ElementFingerprints fingerprints,
                                            final RecordRange range) {
-        final String fingerprint = fingerprints.getCumulativeFingerprint(startElementId);
-        if (fingerprint == null) {
-            return null;
-        }
-        final Coverage held = store.elementCoverage(new ElementId(startElementId), fingerprint, () -> true);
-        for (long record = range.firstRecord(); record <= range.lastRecord(); record++) {
-            if (!held.holds(range.partIndex(), record)) {
-                return null;
+        for (final String elementId : reprocessedElementIds) {
+            final String fingerprint = fingerprints.getCumulativeFingerprint(elementId);
+            if (fingerprint == null) {
+                // An element below the start with no fingerprint is never written, so has nothing to check.
+                if (elementId.equals(reprocessedElementIds.getFirst())) {
+                    return null;
+                }
+                continue;
+            }
+            final Coverage held = store.elementCoverage(new ElementId(elementId), fingerprint, () -> true);
+            for (long record = range.firstRecord(); record <= range.lastRecord(); record++) {
+                if (!held.holds(range.partIndex(), record)) {
+                    return null;
+                }
             }
         }
-        return signalledSweep(metaId, store, range);
+        return signalledSweep(metaId, store, range, fingerprints);
+    }
+
+    /// The element a reprocess starts from and every steppable element below it: the elements a reprocess from
+    /// that start writes for each record. The graph does not list its elements in processing order, so the
+    /// pass is repeated until it adds nothing. Package-private for a test.
+    ///
+    /// @param graph          The steppable elements of the pipeline.
+    /// @param startElementId The element the reprocess starts from.
+    /// @return The element ids, the start first.
+    static List<String> startAndBelow(final Graph graph, final String startElementId) {
+        final Set<String> ids = new LinkedHashSet<>();
+        ids.add(startElementId);
+        boolean added = true;
+        while (added) {
+            added = false;
+            for (final PlannerElement element : graph.elements()) {
+                if (graph.parentsOf().getOrDefault(element.id(), List.of()).stream().anyMatch(ids::contains)
+                    && ids.add(element.id())) {
+                    added = true;
+                }
+            }
+        }
+        return List.copyOf(ids);
     }
 
     /**
@@ -693,8 +739,13 @@ public class SteppingService {
      * just signalled into the watermark so the resolver navigates them exactly as it would a fresh
      * materialisation's.
      */
-    private StreamSweep signalledSweep(final long metaId, final StepDataStore store, final RecordRange range) {
-        final StreamSweep sweep = new StreamSweep(metaId, store);
+    private StreamSweep signalledSweep(final long metaId,
+                                       final StepDataStore store,
+                                       final RecordRange range,
+                                       final ElementFingerprints fingerprints) {
+        // The fingerprints say which code the signalled records were produced under, so the startup
+        // indicators taken from another sweep are only those of elements that ran the same code.
+        final StreamSweep sweep = new StreamSweep(metaId, store, fingerprints);
         sweep.markOnDemand();
         sweep.setDemand(range);
         for (long record = range.firstRecord(); record <= range.lastRecord(); record++) {
@@ -704,7 +755,87 @@ public class SteppingService {
         return sweep;
     }
 
+    /// Decide what a step does about the on-demand producers already running for its stream: wait on one
+    /// that answers it, or launch the records none of them is making.
+    ///
+    /// A step naming a record no running producer makes launches its own window, but only the part of it no
+    /// running producer is already making: one making records 5..14 is left to make them, and a step to
+    /// record 0 launches 0..4.
+    ///
+    /// @param running the producers running for the stream; only on-demand ones are considered.
+    /// @param target  the record the step lands on, or null if the step cannot name one.
+    /// @param range   the range the step would launch.
+    /// @return the producer to wait on, or else the range to launch.
+    static RunningCheck checkRunning(final List<StreamSweep> running,
+                                     final StepLocation target,
+                                     final RecordRange range) {
+        for (final StreamSweep producer : running) {
+            if (producer.isOnDemand() && answers(producer.getDemand(), target, range)) {
+                return new RunningCheck(producer, null);
+            }
+        }
+        RecordRange launch = range;
+        if (target != null) {
+            for (final StreamSweep producer : running) {
+                if (producer.isOnDemand()) {
+                    launch = gapBeside(launch, target, producer.getDemand());
+                }
+            }
+        }
+        return new RunningCheck(null, launch);
+    }
+
+    /// Whether a running on-demand producer can answer this step, so the step waits on it rather than
+    /// launching another.
+    ///
+    /// A step that names its record is answered only by a producer making that record. The resolver reads an
+    /// unfiltered FIRST, or a FORWARD with no reference here, from the first record of the producer's
+    /// coverage, so a producer whose window merely overlaps - one making records 5..14 for a step to record
+    /// 0 - would serve record 5 and skip the records before it. A step that names no record (a filtered
+    /// scan) keeps the overlap rule.
+    ///
+    /// @param demand the records the producer was launched to make, or null if it was not given a range.
+    /// @param target the record the step lands on, or null if the step cannot name one.
+    /// @param asked  the range the step would launch.
+    /// @return true if the step should wait on the producer.
+    static boolean answers(final RecordRange demand, final StepLocation target, final RecordRange asked) {
+        if (target != null) {
+            return demand != null
+                   && demand.partIndex() == target.getPartIndex()
+                   && demand.firstRecord() <= target.getRecordIndex()
+                   && demand.lastRecord() >= target.getRecordIndex();
+        }
+        return overlaps(demand, asked);
+    }
+
+    /// Trim a step's window so it stops short of the records a running producer is already making.
+    ///
+    /// The window keeps the step's own record, which the producer does not make, and loses everything on the
+    /// far side of the producer's nearest edge.
+    ///
+    /// @param window the range the step would launch; it holds `target`.
+    /// @param target the record the step lands on, which `demand` does not hold.
+    /// @param demand the records a running producer was launched to make, or null if it was not given a range.
+    /// @return the window, trimmed if the producer makes any of it.
+    static RecordRange gapBeside(final RecordRange window, final StepLocation target, final RecordRange demand) {
+        if (demand == null || !overlaps(demand, window)) {
+            return window;
+        }
+        if (demand.firstRecord() > target.getRecordIndex()) {
+            return new RecordRange(window.partIndex(), window.firstRecord(),
+                    Math.min(window.lastRecord(), demand.firstRecord() - 1));
+        }
+        if (demand.lastRecord() < target.getRecordIndex()) {
+            return new RecordRange(window.partIndex(),
+                    Math.max(window.firstRecord(), demand.lastRecord() + 1), window.lastRecord());
+        }
+        return window;
+    }
+
     /**
+     * Used, through {@link #answers}, only for a step that names no record (a filtered scan); a step that
+     * names its record waits only on a producer making that record.
+     * <p>
      * A running producer is worth waiting on if it is producing <b>any</b> of the asked records, not only
      * all of them. A filtered scan recomputes its window from the committed frontier on every wakeup, so
      * the asked window slides a few records past the in-flight producer's demand each time; requiring full
@@ -713,7 +844,7 @@ public class SteppingService {
      * already held. Attaching on overlap lets the producer finish its window; the next poll then plans the
      * remainder from the advanced frontier, and only that remainder is ever launched.
      */
-    private boolean overlaps(final RecordRange demand, final RecordRange asked) {
+    private static boolean overlaps(final RecordRange demand, final RecordRange asked) {
         return demand != null
                && demand.partIndex() == asked.partIndex()
                && demand.firstRecord() <= asked.lastRecord()
@@ -815,9 +946,18 @@ public class SteppingService {
         // task has not started yet has no context to terminate; the flag is what stops it, and this
         // ordering is the half of the handshake that guarantees the capture task sees it.
         sweep.requestTerminate();
-        final TaskContext taskContext = sweep.getTaskContext();
+        terminateTask(sweep.getTaskContext());
+    }
+
+    // Terminate a producer task this service launched. TaskManager.terminate() demands
+    // MANAGE_TASKS_PERMISSION, which an ordinary stepping user does not have, so this runs as the processing
+    // user. That is safe because the caller never names an arbitrary task: it is always a sweep owned by a
+    // session, and sessions are keyed by user. Run as the requesting user, a timed-out step, closing a
+    // session, or a step that reaps another user's idle session would fail with a permission error - and,
+    // in closeSession, before the session's store is deleted.
+    private void terminateTask(final TaskContext taskContext) {
         if (taskContext != null) {
-            taskManager.terminate(taskContext.getTaskId());
+            securityContext.asProcessingUser(() -> taskManager.terminate(taskContext.getTaskId()));
         }
     }
 
@@ -865,8 +1005,29 @@ public class SteppingService {
             // The fingerprints are what this step is served under. If an element was edited they have
             // changed, so it is served under new keys while the untouched elements are still read from what
             // was already captured.
-            final SessionStepResult sessionResult = sessionStepResolver.resolve(
-                    session, request, fingerprints, request.getTimeout() == null ? 0L : request.getTimeout());
+            final SessionStepResult sessionResult;
+            try {
+                sessionResult = sessionStepResolver.resolve(
+                        session, request, fingerprints, NullSafe.getLong(request.getTimeout()));
+            } catch (final RuntimeException e) {
+                if (!session.isClosed()) {
+                    throw e;
+                }
+                // The session was terminated (the user pressed Stop) while this step was waiting on it, so the
+                // step failed on a closed session or its deleted store. That is the termination, not an error:
+                // answer as an unfinished step, which a client that has stopped simply drops.
+                LOGGER.debug(() -> LogUtil.message("step() - session {} closed during step: {}",
+                        session.getSessionId(), LogUtil.exceptionMessage(e)));
+                return resultMapper.toResult(request, session, SessionStepResult.incomplete(null));
+            }
+
+            if (sessionResult.generalError() != null && session.isClosed()) {
+                // As above: a capture that failed because the session was terminated reports the termination
+                // (e.g. "... was terminated"), which is not an error to show the user.
+                LOGGER.debug(() -> LogUtil.message("step() - session {} closed, dropping capture error: {}",
+                        session.getSessionId(), sessionResult.generalError()));
+                return resultMapper.toResult(request, session, SessionStepResult.incomplete(null));
+            }
 
             sessionRegistry.reapIdle();
 
@@ -892,6 +1053,14 @@ public class SteppingService {
      * fingerprints needed to read element chunks back (e.g. via {@code StoreStepResolver}).
      */
     public record SteppingCaptureResult(String sessionId, StepDataStore store, ElementFingerprints fingerprints) {
+
+    }
+
+    /// What a step does about the producers already running: wait on `waitOn`, or launch `launch`.
+    ///
+    /// @param waitOn the producer to wait on, or null to launch.
+    /// @param launch the range to launch when `waitOn` is null.
+    record RunningCheck(StreamSweep waitOn, RecordRange launch) {
 
     }
 }

@@ -48,8 +48,6 @@ import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
-import stroom.pathways.shared.pathway.PathwayMutation;
-import stroom.pathways.shared.pathway.PathwayUsage;
 import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.pathways.shared.pathway.Regex;
 import stroom.pathways.shared.pathway.StringSet;
@@ -88,30 +86,23 @@ public class PathwaySerde {
      * Which shape a stored pathway has. Raise this whenever a field is added, removed or moved,
      * anywhere in the pathway, its nodes, or their constraints.
      */
-    private static final byte PATHWAY_VERSION = 3;
-    /**
-     * The oldest layout still read: it carries neither a node's last-changed time nor any lock byte, so
-     * those nodes come back with none, which is what a node nothing has changed and nothing has locked
-     * carries anyway.
-     */
-    private static final byte PATHWAY_VERSION_WITHOUT_LAST_CHANGED = 1;
+    private static final byte PATHWAY_VERSION = 4;
 
     // One bit per lock within a packed byte: set means the lock denies. A lock byte is written for the
     // pathway, for every node and for every constraint — one byte each, whether or not anything is
-    // locked. Written only from the current version on, so a legacy record carries none and is read
-    // without consuming one. Nodes and the pathway use the three discovery/mutation bits; a constraint
-    // uses only the mutation bit, its discovery locks being meaningless and so neither consulted nor
-    // stored.
+    // locked. Nodes and the pathway use the three discovery/mutation bits; a constraint uses only the
+    // mutation bit, its discovery locks being meaningless and so neither consulted nor stored.
     private static final int LOCK_NODE_DISCOVERY = 0x01;
     private static final int LOCK_CONSTRAINT_DISCOVERY = 0x02;
     private static final int LOCK_CONSTRAINT_MUTATION = 0x04;
 
     /**
-     * Which shape a stored mutation has. The layout is positional and carries no field names, so a row
-     * written by a build that laid the fields out differently cannot be told apart from a current one
-     * by its contents alone. Raise this whenever a field is added, removed or moved.
+     * Which shape a stored mutation has, and what its types mean. The layout is positional and carries
+     * no field names, so a row written by a build that laid the fields out differently cannot be told
+     * apart from a current one by its contents alone. Raise this whenever a field is added, removed or
+     * moved, or a type comes to be replayed differently.
      */
-    private static final byte MUTATION_VERSION = 2;
+    private static final byte MUTATION_VERSION = 3;
     /**
      * Which shape a stored violation has. Like a mutation it is positional and carries no field names,
      * so raise this whenever a field is added, removed or moved.
@@ -138,18 +129,17 @@ public class PathwaySerde {
 
     public Pathway readPathway(final ByteBuffer byteBuffer) {
         final Input input = new UnsafeByteBufferInput(byteBuffer);
-        final byte version = input.readByte();
-        checkPathwayVersion(version);
-        return readPathway(input, version);
+        checkPathwayVersion(input.readByte());
+        return readPathway(input);
     }
 
     /**
      * Reads only what the pathway list shows, leaving the model where it is.
      *
-     * <p>Every field a row needs is written before {@code pathKey} and {@code root}, so this is a
-     * matter of stopping rather than of skipping — nothing is decoded that is not displayed. That is
-     * the whole point: a pathway keeps every path it has seen, so deserialising one to read its name
-     * is what made a page of them unopenable.
+     * <p>Every field a row needs, the pathway's locks included, is stored ahead of {@code pathKey} and
+     * {@code root}, so this is a matter of stopping rather than of skipping — nothing is decoded that
+     * is not displayed. A pathway keeps every path it has seen, so deserialising one to read its name
+     * would make a page of them too slow to open.
      *
      * @param byteBuffer the stored value, whose {@code remaining()} is taken as the pathway's size
      *                   before anything is read from it.
@@ -157,8 +147,7 @@ public class PathwaySerde {
     public PathwaySummary readSummary(final ByteBuffer byteBuffer) {
         final long sizeBytes = byteBuffer.remaining();
         final Input input = new UnsafeByteBufferInput(byteBuffer);
-        final byte version = input.readByte();
-        checkPathwayVersion(version);
+        checkPathwayVersion(input.readByte());
         final String name = input.readString();
         final NanoTime createTime = readNanoTime(input);
         final NanoTime updateTime = readNanoTime(input);
@@ -167,12 +156,9 @@ public class PathwaySerde {
         final long timesUpdated = input.readLong();
         final int nodes = input.readVarInt(true);
         final int paths = input.readVarInt(true);
-        // The pathway's lock byte, so the row can show whether it is locked without the model being
-        // read. It sits right after the counts and before the model, so this is the last thing the
-        // summary reads — and only from the current version on, a legacy record carrying none.
-        final PathwayLocks locks = version >= PATHWAY_VERSION
-                ? unpackLocks(input.readByte() & 0xFF)
-                : null;
+        // The pathway's lock byte sits right after the counts and before the model, so this is the
+        // last thing the summary reads.
+        final PathwayLocks locks = readLocks(input);
         // A row carrying a name and nothing else says so with the epoch, because these three are
         // stored without a flag for their absence and changing that would make every row already
         // written unreadable. Neither date is sent on, rather than sending a day in 1970 for a
@@ -195,7 +181,7 @@ public class PathwaySerde {
                 locks);
     }
 
-    private Pathway readPathway(final Input input, final byte version) {
+    private Pathway readPathway(final Input input) {
         final Pathway.Builder builder = Pathway.builder()
                 .name(input.readString())
                 .createTime(readNanoTime(input))
@@ -210,15 +196,10 @@ public class PathwaySerde {
         input.readVarInt(true);
         input.readVarInt(true);
 
-        // The pathway's lock byte, after everything the summary reads and before the model, and only
-        // from the current version on — a legacy record has none and must not have one read off it.
-        if (version >= PATHWAY_VERSION) {
-            builder.locks(unpackLocks(input.readByte() & 0xFF));
-        }
-
         return builder
+                .locks(readLocks(input))
                 .pathKey(readPathKey(input))
-                .root(readPathNode(input, version))
+                .root(readPathNode(input))
                 .paths(readPaths(input))
                 .build();
     }
@@ -227,7 +208,7 @@ public class PathwaySerde {
         return new NanoTime(input.readLong(), input.readInt());
     }
 
-    // A node or constraint made outside the learner has never been used, so it has no time to write.
+    // A node made outside the learner has never been used, so it has no time to write.
     private NanoTime readNullableNanoTime(final Input input) {
         return input.readBoolean()
                 ? readNanoTime(input)
@@ -250,26 +231,19 @@ public class PathwaySerde {
         };
     }
 
-    private PathNode readPathNode(final Input input, final byte version) {
-        final PathNode.Builder builder = PathNode.builder()
+    private PathNode readPathNode(final Input input) {
+        return PathNode.builder()
                 .uuid(input.readString())
                 .name(input.readString())
                 .nodePath(readStrings(input))
-                .children(readList(input, in -> readPathNode(in, version)))
-                .constraints(readConstraints(input, version))
+                .children(readList(input, this::readPathNode))
+                .constraints(readConstraints(input))
                 .timesUsed(input.readLong())
                 .timesChanged(input.readLong())
-                .lastUsedTime(readNullableNanoTime(input));
-        if (version != PATHWAY_VERSION_WITHOUT_LAST_CHANGED) {
-            builder.lastChangedTime(readNullableNanoTime(input));
-        }
-        builder.retiredTime(readNullableNanoTime(input));
-        // The node's lock byte, written only from the current version on, so a legacy record has none
-        // and must not have one read off it — doing so would shift every field that follows.
-        if (version >= PATHWAY_VERSION) {
-            builder.locks(unpackLocks(input.readByte() & 0xFF));
-        }
-        return builder.build();
+                .lastUsedTime(readNullableNanoTime(input))
+                .lastChangedTime(readNullableNanoTime(input))
+                .locks(readLocks(input))
+                .build();
     }
 
     private Paths readPaths(final Input input) {
@@ -321,28 +295,22 @@ public class PathwaySerde {
         return set;
     }
 
-    private Map<String, Constraint> readConstraints(final Input input, final byte version) {
+    private Map<String, Constraint> readConstraints(final Input input) {
         final int size = input.readInt();
         final Map<String, Constraint> map = new HashMap<>(size);
         for (int i = 0; i < size; i++) {
-            map.put(input.readString(), readConstraint(input, version));
+            map.put(input.readString(), readConstraint(input));
         }
         return map;
     }
 
-    private Constraint readConstraint(final Input input, final byte version) {
-        final Constraint.Builder builder = Constraint.builder()
+    private Constraint readConstraint(final Input input) {
+        return Constraint.builder()
                 .name(input.readString())
                 .value(readConstraintValue(input))
                 .optional(input.readBoolean())
-                .timesUsed(input.readLong())
-                .lastUsedTime(readNullableNanoTime(input));
-        // A constraint stores only its mutation lock, the discovery locks meaning nothing to it, and
-        // only from the current version on — a legacy record has none and must not have one read off it.
-        if (version >= PATHWAY_VERSION) {
-            builder.locks(unpackConstraintLock(input.readByte() & 0xFF));
-        }
-        return builder.build();
+                .locks(unpackConstraintLock(input.readByte() & 0xFF))
+                .build();
     }
 
     private ConstraintValue readConstraintValue(final Input input) {
@@ -667,14 +635,10 @@ public class PathwaySerde {
 
     }
 
-    // A mutation that added something has no old value, and one that added a node has neither, so both
-    // sides carry a presence flag rather than a type byte that would have nothing to describe.
     // Read as though it were the current shape, a row laid out differently comes back as whatever its
     // bytes happened to mean. Refusing says what is wrong and which table to clear.
     private static void checkPathwayVersion(final byte found) {
-        if (found != PATHWAY_VERSION_WITHOUT_LAST_CHANGED) {
-            checkVersion(found, PATHWAY_VERSION, "pathway", "pathways");
-        }
+        checkVersion(found, PATHWAY_VERSION, "pathway", "pathways");
     }
 
     private static void checkVersion(final byte found, final byte expected, final String what,
@@ -686,6 +650,8 @@ public class PathwaySerde {
         }
     }
 
+    // A mutation that added something has no old value, and one that added a node has neither, so both
+    // sides carry a presence flag rather than a type byte that would have nothing to describe.
     private void writeNullableValue(final ConstraintValue value, final Output output) {
         output.writeBoolean(value != null);
         if (value != null) {
@@ -720,7 +686,7 @@ public class PathwaySerde {
         // not. Written ahead of the model because the list reads them and stops before it.
         output.writeVarInt(countNodes(pathway.getRoot()), true);
         output.writeVarInt(pathway.getPaths().getPaths().size(), true);
-        // After the header the summary reads, so a summary read stops before it; before the model.
+        // The last thing the summary reads, ahead of the model.
         output.writeByte(packLocks(pathway.getLocks()));
         writePathKey(pathway.getPathKey(), output);
         writePathNode(pathway.getRoot(), output);
@@ -764,7 +730,7 @@ public class PathwaySerde {
     }
 
     // A node's or the pathway's locks packed into the low three bits, a bit set where that lock denies.
-    // Null locks, or locks denying nothing, pack to zero, which is why a missing byte reads as no lock.
+    // Null locks, or locks denying nothing, pack to zero, and zero reads back as null.
     private static int packLocks(final PathwayLocks locks) {
         if (locks == null) {
             return 0;
@@ -780,6 +746,10 @@ public class PathwaySerde {
             packed |= LOCK_CONSTRAINT_MUTATION;
         }
         return packed;
+    }
+
+    private static PathwayLocks readLocks(final Input input) {
+        return unpackLocks(input.readByte() & 0xFF);
     }
 
     private static PathwayLocks unpackLocks(final int packed) {
@@ -838,7 +808,6 @@ public class PathwaySerde {
         output.writeLong(pathNode.getTimesChanged());
         writeNullableNanoTime(pathNode.getLastUsedTime(), output);
         writeNullableNanoTime(pathNode.getLastChangedTime(), output);
-        writeNullableNanoTime(pathNode.getRetiredTime(), output);
         output.writeByte(packLocks(pathNode.getLocks()));
     }
 
@@ -971,8 +940,6 @@ public class PathwaySerde {
         writeString(constraint.getName(), output);
         writeConstraintValue(constraint.getValue(), output);
         output.writeBoolean(constraint.isOptional());
-        output.writeLong(constraint.getTimesUsed());
-        writeNullableNanoTime(constraint.getLastUsedTime(), output);
         output.writeByte(packConstraintLock(constraint.getLocks()));
     }
 

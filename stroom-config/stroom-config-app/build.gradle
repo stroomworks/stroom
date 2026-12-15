@@ -13,6 +13,7 @@ dependencies {
     implementation project(':stroom-annotation:stroom-annotation-impl-db')
     implementation project(':stroom-contentstore:stroom-contentstore-impl')
     implementation project(':stroom-credentials:stroom-credentials-impl')
+    implementation project(':stroom-aws:stroom-aws-client')
     implementation project(':stroom-aws:stroom-aws-s3-impl')
     implementation project(':stroom-bytebuffer')
     implementation project(':stroom-core')
@@ -52,10 +53,10 @@ dependencies {
     implementation project(':stroom-node:stroom-node-impl')
     implementation project(':stroom-node:stroom-node-impl-db')
     implementation project(':stroom-pipeline')
-    implementation project(':stroom-pathways:stroom-pathways-impl')
     implementation project(':stroom-planb:stroom-planb-impl')
     implementation project(':stroom-processor:stroom-processor-impl')
     implementation project(':stroom-processor:stroom-processor-impl-db')
+    implementation project(':stroom-data-connection:stroom-data-connection-impl')
     implementation project(':stroom-sqlstore:stroom-sqlstore-impl')
     implementation project(':stroom-receive:stroom-receive-common')
     implementation project(':stroom-receive:stroom-receive-rules-impl')
@@ -119,4 +120,11 @@ tasks.register('generateExpectedYaml', JavaExec) {
 
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'stroom.config.app.GenerateExpectedYaml'
+}
+
+processTestResources {
+    // TestStroomYamlUtil writes this into src/test/resources (it is gitignored). Keep it off
+    // the test classpath, else whether the test has run changes the inputs of the test task
+    // and stops it coming from the build cache.
+    exclude 'stroom/config/app/actual.yaml'
 }

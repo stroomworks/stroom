@@ -42,6 +42,7 @@ import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -185,6 +186,31 @@ class TestPathwaysShardStore {
             return false;
         });
         assertThat(seen[0]).as("the half-done work never reached the shared store").isEqualTo(4);
+    }
+
+    @Test
+    void anInterruptedHolderDoesNotPush() throws IOException {
+        store.withShard(doc, SHARD, localDir -> {
+            setCounter(localDir, 4);
+            return true;
+        });
+
+        try {
+            assertThatThrownBy(() -> store.withShard(doc, SHARD, localDir -> {
+                setCounter(localDir, 99);
+                Thread.currentThread().interrupt();
+                return true;
+            })).isInstanceOf(InterruptedIOException.class);
+        } finally {
+            Thread.interrupted();
+        }
+
+        final long[] seen = {-1};
+        store.withShard(doc, SHARD, localDir -> {
+            seen[0] = readCounter(localDir);
+            return false;
+        });
+        assertThat(seen[0]).as("a holder that lost its lease never reached the shared store").isEqualTo(4);
     }
 
     @Test

@@ -16,6 +16,7 @@
 
 package stroom.pathways.client.presenter;
 
+import com.google.gwt.animation.client.AnimationScheduler;
 import com.google.gwt.core.client.Scheduler;
 import com.google.gwt.dom.client.Element;
 import com.google.gwt.dom.client.Style.Unit;
@@ -25,24 +26,25 @@ import com.google.gwt.user.client.ui.HTML;
 
 import java.util.function.Supplier;
 
-/**
- * How a drawing is looked at: how far it is scaled, where it is scrolled to, and moving it by hand.
- *
- * <p>Kept apart from what is drawn because the two have nothing to say to each other, and because
- * holding them together hid the ways they interfere. Scaling has to happen before the scroll is put
- * back, or the scroll lands outside a box that has not grown yet; putting the scroll back has to be
- * told apart from centring, or the two fight; and both have to wait for the browser to lay the
- * drawing out, which it does after the turn the drawing was made in. None of that was said anywhere
- * — it was a property of the order some lines happened to be written in.
- *
- * <p>Nothing here knows what a pathway is. It is told when a drawing is about to be replaced and when
- * it has been, and it is handed a way of finding the thing to centre on.
- */
+/// How a drawing is looked at: how far it is scaled, where it is scrolled to, and moving it by hand.
+///
+/// Kept apart from what is drawn because the two have nothing to say to each other, and because
+/// holding them together hid the ways they interfere. Scaling has to happen before the scroll is put
+/// back, or the scroll lands outside a box that has not grown yet; putting the scroll back has to be
+/// told apart from centring, or the two fight; and both have to wait for the browser to lay the
+/// drawing out, which it does after the turn the drawing was made in. None of that was said anywhere
+/// — it was a property of the order some lines happened to be written in.
+///
+/// It is told when a drawing is about to be replaced and when it has been, and it is handed a way of
+/// finding the thing to centre on.
+///
+/// The drawing is painted on a [PathwayCanvas] held over the scrolling element, and a box inside
+/// that element carries the drawing's scaled size, so the scrollbars reach as far as the scaled drawing.
 class PathwayViewport {
 
     private static final double ZOOM_STEP = 1.25;
-    private static final double MIN_ZOOM = 0.2;
-    private static final double MAX_ZOOM = 3;
+    static final double MIN_ZOOM = 0.2;
+    static final double MAX_ZOOM = 3;
     // A little short of filling the panel, so the outermost nodes have somewhere to sit rather than
     // being cut in half by the edge.
     private static final double FIT_MARGIN = 0.95;
@@ -55,25 +57,14 @@ class PathwayViewport {
     private static final int DRAG_THRESHOLD = 3;
 
     private final HTML panel;
-    // Where the drawing on show has put the model. Asked rather than given, because fitting is a
-    // button press and the answer is different at every step of a replay — and because which drawing
-    // is on show changes under this. Answering null means the whole drawing, which is what a drawing
-    // that does not keep its box between steps always means.
+    private final PathwayCanvas canvas;
+    // Where the drawing has put the model. Asked rather than given, because fitting is a button press
+    // and the answer is different at every step of a replay. Answering null means the whole drawing.
     private Supplier<DrawnArea> area = () -> null;
-    // Told whenever the drawing is scaled, so that whatever is drawn in screen pixels rather than in
-    // the drawing's own units can be put right. Scaling does not redraw anything, so nothing else
-    // would ever hear about it.
-    private Runnable scaleHandler;
 
     private double zoom = 1;
     private int scrollLeft;
     private int scrollTop;
-    // Where the drawing that is not on show was last left. The two drawings of a model are scrolled
-    // differently — a tree is read from its top left and a graph from its middle — so each is given
-    // back its own place rather than whatever the other happened to be showing.
-    private int otherScrollLeft;
-    private int otherScrollTop;
-    private boolean swapping;
     // Whether the drawing being made is one the reader has not seen, and so opens showing all of
     // itself rather than at the size and place the one before it was left at.
     private boolean fitWanted;
@@ -81,16 +72,18 @@ class PathwayViewport {
     private int awayLeft;
     private int awayTop;
     private boolean away;
-    // Centring is held as something wanted rather than done, because a drawing is replaced more than
-    // once as a pathway opens and the request has to outlive the drawing it was made for.
+    // Held until a drawing has been centred, so that one whose panel had no width by the time centring
+    // ran is centred by the next drawing, even one that keeps the reader's place.
     private boolean centreWanted;
     private boolean dragging;
     private boolean dragged;
     private int dragX;
     private int dragY;
+    private boolean paintWanted;
 
-    PathwayViewport(final HTML panel) {
+    PathwayViewport(final HTML panel, final PathwayCanvas canvas) {
         this.panel = panel;
+        this.canvas = canvas;
         // Showing another tab takes this drawing off the screen altogether, and the browser keeps no
         // scroll for anything it has removed. Put back on the way in rather than redrawn: nothing
         // about the model has changed, only where it was hanging.
@@ -103,18 +96,13 @@ class PathwayViewport {
         });
     }
 
-    /**
-     * Where to ask what part of the drawing the model is in, which is what fitting and centring work
-     * from. Given once; which drawing is on show is the caller's business.
-     */
+    /// How far the drawing is scaled.
     double scale() {
         return zoom;
     }
 
-    void setScaleHandler(final Runnable scaleHandler) {
-        this.scaleHandler = scaleHandler;
-    }
-
+    /// Where to ask what part of the drawing the model is in, which is what fitting and centring work
+    /// from. Given once.
     void setArea(final Supplier<DrawnArea> area) {
         this.area = area == null
                 ? () -> null
@@ -144,21 +132,18 @@ class PathwayViewport {
         Scheduler.get().scheduleDeferred(() -> {
             final Element scroller = scroller();
             if (scroller != null) {
-                scroller.setScrollLeft(left);
-                scroller.setScrollTop(top);
+                scrollTo(scroller, left, top);
             }
             reveal();
         });
     }
 
-    /**
-     * The next drawing opens showing all of itself. For a different model, which may be a different
-     * size altogether: the scale set for the last one says nothing about this one, and a reader handed
-     * a model they have not seen wants to see what they have been given before anything else.
-     *
-     * <p>The size it is drawn at is set here as well, so that a drawing which cannot be measured when
-     * the moment comes is shown as drawn rather than at whatever suited the model before it.
-     */
+    /// The next drawing opens showing all of itself. For a different model, which may be a different
+    /// size altogether: the scale set for the last one says nothing about this one, and a reader handed
+    /// a model they have not seen wants to see what they have been given before anything else.
+    ///
+    /// The size it is drawn at is set here as well, so that a drawing which cannot be measured when
+    /// the moment comes is shown as drawn rather than at whatever suited the model before it.
     void fitOnNextDraw() {
         zoom = 1;
         fitWanted = true;
@@ -172,12 +157,10 @@ class PathwayViewport {
         zoomAboutMiddle(1 / ZOOM_STEP);
     }
 
-    /**
-     * Scaled about a point on the screen rather than about the middle of the view, so that whatever
-     * is under the pointer stays under it. What the wheel and a double click do: the reader is
-     * pointing at the thing they want a closer look at, and holding the middle of a view they are not
-     * looking at would send it out from under them and leave them chasing it.
-     */
+    /// Scaled about a point on the screen rather than about the middle of the view, so that whatever
+    /// is under the pointer stays under it. What the wheel and a double click do: the reader is
+    /// pointing at the thing they want a closer look at, and holding the middle of a view they are not
+    /// looking at would send it out from under them and leave them chasing it.
     void zoomIn(final int clientX, final int clientY) {
         zoomAbout(ZOOM_STEP, clientX, clientY);
     }
@@ -186,82 +169,63 @@ class PathwayViewport {
         zoomAbout(1 / ZOOM_STEP, clientX, clientY);
     }
 
-    /**
-     * The drawing being replaced is the other one, so the reader gets back where they left that one
-     * rather than being carried to wherever this one happens to be. Takes effect on the next draw.
-     */
-    void swapDrawing() {
-        swapping = true;
-    }
-
-    /**
-     * Remembers where the drawing is scrolled to, before it is replaced by another.
-     */
+    /// Remembers where the drawing is scrolled to, before it is replaced by another.
     void beforeDraw() {
         final Element scroller = scroller();
-        final int left = scroller == null
+        scrollLeft = scroller == null
                 ? 0
                 : scroller.getScrollLeft();
-        final int top = scroller == null
+        scrollTop = scroller == null
                 ? 0
                 : scroller.getScrollTop();
-
-        if (swapping) {
-            swapping = false;
-            // The two change places: what is on show now is what will be put back when it returns,
-            // and what is arriving is given the place it was left at.
-            scrollLeft = otherScrollLeft;
-            scrollTop = otherScrollTop;
-            otherScrollLeft = left;
-            otherScrollTop = top;
-        } else {
-            scrollLeft = left;
-            scrollTop = top;
-        }
     }
 
-    /**
-     * @param keepScroll whether the drawing just made is the same model as the one it replaced, in
-     *                   which case the reader is left where they were rather than moved.
-     * @param centred    whether this drawing opens in the middle rather than at its top left.
-     * @param centreOn   what to put in the middle, asked for only once there is something to measure.
-     */
+    /// @param keepScroll whether the drawing just made is the same model as the one it replaced, in
+    ///                   which case the reader is left where they were rather than moved.
+    /// @param centreOn   the part of the drawing to put in the middle, asked for only once there is
+    ///                   something to measure, or answering null for where the model came to.
     void afterDraw(final boolean keepScroll,
-                   final boolean centred,
-                   final boolean zoomable,
-                   final Supplier<Element> centreOn) {
-        // Before the scroll is touched: the scrollbars only reach the scaled size once the box
-        // carrying it has been resized.
-        if (zoomable) {
-            applyZoom();
-        }
-
+                   final Supplier<DrawnArea> centreOn) {
         final Element scroller = scroller();
         if (scroller != null) {
-            if (keepScroll) {
-                scroller.setScrollLeft(scrollLeft);
-                scroller.setScrollTop(scrollTop);
-            } else if (centred || (zoomable && fitWanted)) {
+            onScroll(scroller);
+            if (!keepScroll) {
                 centreWanted = true;
-            } else {
-                scroller.setScrollLeft(0);
-                scroller.setScrollTop(0);
             }
+        }
+        if (centreWanted && fitWanted) {
+            hide();
+            // The held zoom is not applied first: at zoom 1 it would show every name before the fit.
+            // The asking is not cleared here: a drawing made before there is a panel to put it in
+            // cannot be fitted yet, and what wants fitting has to outlive the attempt that could not.
+            fitOrCentre(centreOn, FIT_ATTEMPTS);
+            return;
+        }
+
+        // Before the scroll is touched: the scrollbars only reach the scaled size once the box
+        // carrying it has been resized.
+        applyZoom();
+        if (scroller != null && keepScroll) {
+            scrollTo(scroller, scrollLeft, scrollTop);
         }
         if (centreWanted) {
             hide();
-            // Only a drawing that can be scaled can be fitted; the rest are centred as before. The
-            // asking is not cleared here: a drawing made before there is a panel to put it in cannot
-            // be fitted yet, and what wants fitting has to outlive the attempt that could not.
-            final boolean fit = zoomable && fitWanted;
-            Scheduler.get().scheduleDeferred(() -> {
-                if (fit) {
-                    fitOrCentre(centreOn, FIT_ATTEMPTS);
-                } else {
-                    centre(centreOn);
-                }
-            });
+            Scheduler.get().scheduleDeferred(() -> centre(centreOn));
         }
+    }
+
+    /// Fits the box the drawing scrolls in to the panel's new size. The same part of the drawing stays
+    /// in the middle of the view, because a scroll position names the point in the middle whatever size
+    /// the panel is.
+    void resized() {
+        final Element scroller = scroller();
+        if (scroller == null) {
+            return;
+        }
+        final int left = scroller.getScrollLeft();
+        final int top = scroller.getScrollTop();
+        applyZoom();
+        scrollTo(scroller, left, top);
     }
 
     // Where a drawing has to be put somewhere before it is worth looking at. The browser paints what
@@ -274,30 +238,6 @@ class PathwayViewport {
 
     private void reveal() {
         panel.getElement().getStyle().clearVisibility();
-    }
-
-    /**
-     * Puts the drawing back in the middle of a panel that has changed size under it. Where the middle
-     * is has moved and the scroll the drawing was given has not, so it has to be worked out again.
-     */
-    void recentre(final Supplier<Element> centreOn) {
-        centreWanted = true;
-        hide();
-        Scheduler.get().scheduleDeferred(() -> {
-            // Fitted here where the drawing was made before there was anywhere to put it. A tab is
-            // drawn and then opened, so the first attempt has no panel to measure and the asking
-            // outlives it — this is the moment the panel turns up, and the same moment the reader
-            // first sees the drawing.
-            if (fitWanted) {
-                fitOrCentre(centreOn, FIT_ATTEMPTS);
-            } else {
-                centre(centreOn);
-            }
-        });
-    }
-
-    boolean isDragging() {
-        return dragging;
     }
 
     void startDrag(final int clientX, final int clientY) {
@@ -321,8 +261,9 @@ class PathwayViewport {
         if (Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD) {
             dragged = true;
         }
-        scroller.setScrollLeft(scroller.getScrollLeft() + dx);
-        scroller.setScrollTop(scroller.getScrollTop() + dy);
+        scrollTo(scroller,
+                pan(scroller.getScrollLeft(), dx, scroller.getScrollWidth() - scroller.getClientWidth()),
+                pan(scroller.getScrollTop(), dy, scroller.getScrollHeight() - scroller.getClientHeight()));
         dragX = clientX;
         dragY = clientY;
     }
@@ -335,25 +276,20 @@ class PathwayViewport {
         }
     }
 
-    /**
-     * Whether the gesture that just ended moved the drawing, in which case the click it ends in is
-     * not a click on anything. Answers once: asking clears it.
-     */
+    /// Whether the gesture that just ended moved the drawing, in which case the click it ends in is
+    /// not a click on anything. Answers once: asking clears it.
     boolean wasDragged() {
         final boolean was = dragged;
         dragged = false;
         return was;
     }
 
-    /**
-     * The whole drawing at once: scaled to whichever of the panel's sides it runs out of first, and
-     * put in the middle. Within the same limits as the buttons, so a model far too large to read is
-     * shown as small as those will go rather than at a size nothing can be made out at.
-     */
+    /// The whole drawing at once: scaled to whichever of the panel's sides it runs out of first, and
+    /// put in the middle. Within the same limits as the buttons, so a model far too large to read is
+    /// shown as small as those will go rather than at a size nothing can be made out at.
     boolean zoomToExtent() {
         final Element scroller = scroller();
-        final Element canvas = canvas();
-        if (scroller == null || canvas == null) {
+        if (scroller == null || spacer() == null) {
             return false;
         }
 
@@ -363,10 +299,10 @@ class PathwayViewport {
         // small and pushed to whichever side of the room it happened to occupy.
         final DrawnArea drawn = area.get();
         final int width = drawn == null
-                ? canvas.getOffsetWidth()
+                ? canvas.size().width()
                 : drawn.width();
         final int height = drawn == null
-                ? canvas.getOffsetHeight()
+                ? canvas.size().height()
                 : drawn.height();
         final int across = scroller.getClientWidth();
         final int down = scroller.getClientHeight();
@@ -377,12 +313,7 @@ class PathwayViewport {
             return false;
         }
 
-        // Never larger than the size it is drawn at. Fitting is about a drawing too big to see at
-        // once; one that already fits is shown as drawn, in the middle, rather than blown up to fill
-        // the panel — a model of a single node would otherwise arrive magnified as far as the zoom
-        // goes, which says nothing about it and looks like a fault.
-        zoom = Math.max(MIN_ZOOM, Math.min(1,
-                FIT_MARGIN * Math.min(across / (double) width, down / (double) height)));
+        zoom = fit(across, down, width, height);
         applyZoom();
         // After the browser has taken the new size: the scrollbars only reach it once the box carrying
         // it has been laid out again, and the middle is worked out from how far they reach.
@@ -390,37 +321,34 @@ class PathwayViewport {
         return true;
     }
 
-    /**
-     * Puts this in the middle of the view. A drawing shown smaller than it is drawn is first brought
-     * up to that size, so what is centred can be read; one zoomed in further than that is left there.
-     */
-    void focus(final Element on) {
+    /// Puts the part of the drawing this answers in the middle of the view. A drawing shown smaller
+    /// than it is drawn is first brought up to that size, so what is centred can be read; one zoomed in
+    /// further than that is left there.
+    void focus(final Supplier<DrawnArea> on) {
         if (zoom < 1) {
             zoom = 1;
             applyZoom();
             // After the browser has taken the new size, for the same reason as fitting.
-            Scheduler.get().scheduleDeferred(() -> scrollToMiddle(on));
+            Scheduler.get().scheduleDeferred(() -> scrollToMiddle(on.get()));
         } else {
-            scrollToMiddle(on);
+            scrollToMiddle(on.get());
         }
     }
 
-    // Measured on the screen against the drawing rather than from the element's offsets, which run
-    // from whichever ancestor happens to be positioned and so differ between the graph and the tree.
-    // Both edges are measured after scaling, so the gap between them is divided by the zoom to get
-    // back to the drawing's own size.
-    private void scrollToMiddle(final Element on) {
+    private void scrollToMiddle(final DrawnArea at) {
+        if (at != null) {
+            scrollToMiddle(at.left() + (at.width() / 2.0), at.top() + (at.height() / 2.0));
+        }
+    }
+
+    private void scrollToMiddle(final double x, final double y) {
         final Element scroller = scroller();
-        final Element canvas = canvas();
-        if (scroller == null || canvas == null || zoom <= 0) {
+        if (scroller == null || zoom <= 0) {
             return;
         }
-        final double x = ((on.getAbsoluteLeft() - canvas.getAbsoluteLeft()) / zoom)
-                         + (on.getOffsetWidth() / 2.0);
-        final double y = ((on.getAbsoluteTop() - canvas.getAbsoluteTop()) / zoom)
-                         + (on.getOffsetHeight() / 2.0);
-        scroller.setScrollLeft((int) Math.round((x * zoom) + slackX() - (scroller.getClientWidth() / 2.0)));
-        scroller.setScrollTop((int) Math.round((y * zoom) + slackY() - (scroller.getClientHeight() / 2.0)));
+        scrollTo(scroller,
+                scroll(x, zoom, slackX(), scroller.getClientWidth() / 2.0),
+                scroll(y, zoom, slackY(), scroller.getClientHeight() / 2.0));
     }
 
     // Whatever was in the middle of the view stays in the middle of it. Scaling moves everything away
@@ -451,21 +379,47 @@ class PathwayViewport {
 
         // Where the point falls inside the view, and from that where it falls on the drawing, at the
         // size the drawing is made rather than the size it is shown at.
-        // The room to spare is taken off before and put back after, so that what is worked out here is
-        // a place on the drawing itself. Left in, it would be scaled along with everything else and
-        // the view would slide sideways on every step of the zoom.
         final double viewX = clientX - left(scroller);
         final double viewY = clientY - top(scroller);
-        final double atX = (scroller.getScrollLeft() + viewX - slackX()) / was;
-        final double atY = (scroller.getScrollTop() + viewY - slackY()) / was;
+        final double atX = at(scroller.getScrollLeft(), viewX, slackX(), was);
+        final double atY = at(scroller.getScrollTop(), viewY, slackY(), was);
 
         applyZoom();
-        scroller.setScrollLeft((int) Math.round((atX * zoom) + slackX() - viewX));
-        scroller.setScrollTop((int) Math.round((atY * zoom) + slackY() - viewY));
+        scrollTo(scroller, scroll(atX, zoom, slackX(), viewX), scroll(atY, zoom, slackY(), viewY));
     }
 
-    private static double held(final double zoom) {
+    /// The zoom held between [#MIN_ZOOM] and [#MAX_ZOOM].
+    static double held(final double zoom) {
         return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+    }
+
+    /// The zoom that shows a drawing this large whole in a view this large, never larger than the size
+    /// it is drawn at. Fitting is about a drawing too big to see at once; one that already fits is
+    /// shown as drawn, in the middle, rather than blown up to fill the panel — a model of a single node
+    /// would otherwise arrive magnified as far as the zoom goes, which says nothing about it and looks
+    /// like a fault.
+    static double fit(final int across, final int down, final int width, final int height) {
+        return Math.max(MIN_ZOOM, Math.min(1,
+                FIT_MARGIN * Math.min(across / (double) width, down / (double) height)));
+    }
+
+    /// Where on the drawing, in its own units, a point `view` along the view falls, with the box
+    /// scrolled to `scroll`. The room to spare is taken off, so that what is worked out is a place
+    /// on the drawing itself; left in, it would be scaled along with everything else and the view would
+    /// slide sideways on every step of the zoom.
+    static double at(final int scroll, final double view, final int slack, final double zoom) {
+        return (scroll + view - slack) / zoom;
+    }
+
+    /// The scroll position that puts the point `at` on the drawing `view` along the view.
+    static int scroll(final double at, final double zoom, final int slack, final double view) {
+        return (int) Math.round((at * zoom) + slack - view);
+    }
+
+    /// The scroll position moved on by `by`, stopping at either end of the `most` the box
+    /// can be scrolled.
+    static int pan(final int scroll, final int by, final int most) {
+        return Math.max(0, Math.min(most, scroll + by));
     }
 
     // The element's edge in the same space a pointer is reported in, which is the window rather than
@@ -479,15 +433,13 @@ class PathwayViewport {
     }
 
     private void applyZoom() {
-        final Element canvas = canvas();
-        if (canvas == null) {
+        final Element spacer = spacer();
+        if (spacer == null) {
             return;
         }
 
-        // Read off the canvas rather than remembered, because scaling does not change what a thing
-        // measures and this stays the drawing's own size however far it has been zoomed.
-        final int width = canvas.getOffsetWidth();
-        final int height = canvas.getOffsetHeight();
+        final int width = canvas.size().width();
+        final int height = canvas.size().height();
         if (width <= 0 || height <= 0) {
             // Nothing laid out to measure yet. Sizing the box to nothing would leave the drawing with
             // nowhere to scroll, so this waits and asks again rather than settling on zero.
@@ -495,17 +447,13 @@ class PathwayViewport {
             return;
         }
 
-        // A view's worth of room to spare, half of it each side, and the drawing moved over by that
-        // half so it sits in the middle of it. Without this the box is exactly as big as the drawing,
-        // so a drawing smaller than the view — which is what zooming out makes of any of them — has
-        // nowhere to scroll to and is held in the top left corner whatever the reader does.
-        canvas.getStyle().setProperty("transform",
-                "translate(" + slackX() + "px, " + slackY() + "px) scale(" + zoom + ")");
-        canvas.getParentElement().getStyle().setWidth((width * zoom) + (slackX() * 2), Unit.PX);
-        canvas.getParentElement().getStyle().setHeight((height * zoom) + (slackY() * 2), Unit.PX);
-        if (scaleHandler != null) {
-            scaleHandler.run();
-        }
+        // A view's worth of room to spare, half of it each side, with the drawing shown in the middle
+        // of it. Without this the box is exactly as big as the drawing, so a drawing smaller than the
+        // view — which is what zooming out makes of any of them — has nowhere to scroll to and is held
+        // in the top left corner whatever the reader does.
+        spacer.getStyle().setWidth((width * zoom) + (slackX() * 2), Unit.PX);
+        spacer.getStyle().setHeight((height * zoom) + (slackY() * 2), Unit.PX);
+        repaint();
     }
 
     // How far the drawing is moved over inside the box that holds it, which is half the room to spare
@@ -531,7 +479,7 @@ class PathwayViewport {
     // to be and then moves it the instant the panel has its own size, which is the flicker a reader
     // sees on opening a tab. Waiting instead costs a frame or two with the drawing still held back,
     // and it arrives in its place.
-    private void fitOrCentre(final Supplier<Element> centreOn, final int attemptsLeft) {
+    private void fitOrCentre(final Supplier<DrawnArea> centreOn, final int attemptsLeft) {
         if (zoomToExtent()) {
             // Answered, so nothing asks again.
             fitWanted = false;
@@ -547,10 +495,11 @@ class PathwayViewport {
             Scheduler.get().scheduleDeferred(() -> fitOrCentre(centreOn, attemptsLeft - 1));
             return;
         }
+        applyZoom();
         centre(centreOn);
     }
 
-    private void centre(final Supplier<Element> centreOn) {
+    private void centre(final Supplier<DrawnArea> centreOn) {
         final Element scroller = scroller();
         if (scroller == null || scroller.getClientWidth() <= 0) {
             // Nothing laid out to measure against yet. Still wanted, so the next draw tries again —
@@ -566,41 +515,65 @@ class PathwayViewport {
         // Nothing asked for falls back to where the model came to, and only to the middle of the box
         // where the drawing cannot say. Centring on the box leaves a model that has shrunk sitting
         // off to one side of the room it was laid out in.
-        final Element on = centreOn == null
+        final DrawnArea on = centreOn == null
                 ? null
                 : centreOn.get();
         final DrawnArea at = on == null
                 ? area.get()
-                : new DrawnArea(on.getOffsetLeft(), on.getOffsetTop(),
-                        on.getOffsetWidth(), on.getOffsetHeight());
+                : on;
         if (at == null) {
-            scroller.setScrollLeft((scroller.getScrollWidth() - scroller.getClientWidth()) / 2);
-            scroller.setScrollTop((scroller.getScrollHeight() - scroller.getClientHeight()) / 2);
+            scrollTo(scroller,
+                    (scroller.getScrollWidth() - scroller.getClientWidth()) / 2,
+                    (scroller.getScrollHeight() - scroller.getClientHeight()) / 2);
         } else {
-            // Scaled, because what is measured here is what the drawing was laid out at rather than
-            // what it is shown at.
-            final double x = ((at.left() + (at.width() / 2.0)) * zoom) + slackX();
-            final double y = ((at.top() + (at.height() / 2.0)) * zoom) + slackY();
-            scroller.setScrollLeft((int) Math.round(x - (scroller.getClientWidth() / 2.0)));
-            scroller.setScrollTop((int) Math.round(y - (scroller.getClientHeight() / 2.0)));
+            scrollToMiddle(at);
         }
         centreWanted = false;
         reveal();
     }
 
-    // What scrolls is the drawing's own outer element, which the renderer promises is the only one.
+    /// Paints the drawing on the canvas, where that is the one on show, in the next frame at wherever
+    /// the view has got to by then, and in every frame after it while anything in it is moving; once a
+    /// frame however many times it is asked for.
+    void repaint() {
+        if (paintWanted) {
+            return;
+        }
+        paintWanted = true;
+        AnimationScheduler.get().requestAnimationFrame(timestamp -> {
+            paintWanted = false;
+            final Element scroller = scroller();
+            if (scroller != null
+                && canvas.shown()
+                && canvas.paint(zoom, slackX() - scroller.getScrollLeft(), slackY() - scroller.getScrollTop())) {
+                repaint();
+            }
+        }, panel.getElement());
+    }
+
+    // Painted for here rather than left to the browser's scroll event, which can come many frames later.
+    private void scrollTo(final Element scroller, final int left, final int top) {
+        scroller.setScrollLeft(left);
+        scroller.setScrollTop(top);
+        repaint();
+    }
+
+    private native void onScroll(Element scroller) /*-{
+        var self = this;
+        scroller.addEventListener('scroll', $entry(function () {
+            self.@stroom.pathways.client.presenter.PathwayViewport::repaint()();
+        }));
+    }-*/;
+
+    // What scrolls is the drawing's own outer element, which the renderer puts first in the panel.
     private Element scroller() {
         return panel.getElement().getFirstChildElement();
     }
 
-    // What is scaled sits inside the box that carries the scaled size.
-    private Element canvas() {
+    private Element spacer() {
         final Element scroller = scroller();
-        final Element sizer = scroller == null
+        return scroller == null
                 ? null
                 : scroller.getFirstChildElement();
-        return sizer == null
-                ? null
-                : sizer.getFirstChildElement();
     }
 }

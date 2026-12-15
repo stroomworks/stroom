@@ -65,9 +65,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 
 public class NodeMutatorImpl {
 
@@ -76,11 +75,15 @@ public class NodeMutatorImpl {
     // this is not one a reader would follow as a repeat.
     private static final int MAX_GROUP = 64;
     private static final String ATTRIBUTE_PREFIX = "attribute.";
+    private static final String EVENT_PREFIX = "event.";
     // What the configuration adds to a constraint's name to leave one end of its range open, as in
     // "duration.max" for a span whose slowest runs are outliers worth nothing to the model.
     private static final String MIN_SUFFIX = ".min";
     private static final String MAX_SUFFIX = ".max";
     private static final String OCCURRENCES = "occurrences";
+    private static final long MATCH_READS = 1_000_000;
+    private static final long MATCH_READS_PER_CHAR = 10;
+    private static final int READS_PER_CHECK = 1000;
 
     private final CanonicalSpanOrder spanOrder;
     private final IgnoredAttributes ignoredAttributes;
@@ -96,11 +99,12 @@ public class NodeMutatorImpl {
     // not. One list per trace, like the mutations.
     private final List<PathwayViolation> violations = new ArrayList<>();
 
-
     // The shape of what each span did, by the span it was folded from. Held while the trace is walked
     // because a span's shape is only complete once its children have been, and the walk reaches those
     // grouped by name rather than in the order they ran.
     private final Map<String, PathShape> shapeBySpan = new HashMap<>();
+    // Each regex constraint compiled once per trace, by its pattern text.
+    private final Map<String, Pattern> patterns = new HashMap<>();
     private String rootSpanId;
 
     // Which trace and span the change being recorded came from. Fields because the methods that
@@ -129,11 +133,9 @@ public class NodeMutatorImpl {
     // long it waited is anyone's guess. Taken off the root span, which is the one span of a trace that
     // stands for the whole of it.
     private NanoTime traceTime;
-    // The nodes this trace changed, so each one's count rises once however many of its constraints
-    // moved. Left empty where this trace is bringing the pathway into being: it taught the model
-    // everything it knows, and counting that would leave every node reading as changed at least once.
-    private final Set<List<String>> changedNodes = new LinkedHashSet<>();
-    private boolean creating;
+    private final Set<List<String>> arrivedNodes = new HashSet<>();
+    // A field because the builders that refuse a first value are handed the value, not the node.
+    private boolean arriving;
     private String traceId;
     private String spanId;
     // Whether what is being recorded is a node this trace did not carry.
@@ -204,55 +206,11 @@ public class NodeMutatorImpl {
         // history nor where the trace came from is known here.
         mutations.add(new PathwayMutation(0L, time, traceTime, -1, traceId, spanId,
                 node.getNodePath(), node.getUuid(), constraint, type, optional, oldValue, newValue));
-        if (!creating && countsAsChange(type)) {
-            changedNodes.add(node.getNodePath());
-        }
-    }
-
-    // What the drawing counts, so a node's own tally and the figure counted from the changes agree.
-    // Something arriving is not the node changing the way a widening is, and a node the trace did not
-    // carry has not changed at all.
-    private static boolean countsAsChange(final MutationType type) {
-        return !MutationType.PATHWAY_ADDED.equals(type)
-               && !MutationType.NODE_ADDED.equals(type)
-               && !MutationType.CONSTRAINT_ADDED.equals(type)
-               && !MutationType.NODE_ABSENT.equals(type);
-    }
-
-    // Raises the tally, and says when, on every node this trace changed, leaving the rest of the tree
-    // as it stands.
-    // Rebuilt branch by branch rather than whole, because the walk above only rebuilds what the trace
-    // reached and a second pass over everything would undo that.
-    private PathNode counted(final PathNode node) {
-        final boolean changed = changedNodes.contains(node.getNodePath());
-        final List<PathNode> children = NullSafe.list(node.getChildren());
-        List<PathNode> rebuilt = null;
-        for (int i = 0; i < children.size(); i++) {
-            final PathNode was = children.get(i);
-            final PathNode now = counted(was);
-            if (now != was) {
-                if (rebuilt == null) {
-                    rebuilt = new ArrayList<>(children);
-                }
-                rebuilt.set(i, now);
-            }
-        }
-        if (!changed && rebuilt == null) {
-            return node;
-        }
-        final PathNode.Builder builder = node.copy();
-        if (rebuilt != null) {
-            builder.children(rebuilt);
-        }
-        if (changed) {
-            builder.timesChanged(node.getTimesChanged() + 1)
-                    .lastChangedTime(time);
-        }
-        return builder.build();
     }
 
     // A change to the node rather than to one of its constraints, so there is no flag to carry.
     private void recordMutation(final PathNode node, final MutationType type) {
+        arrivedNodes.add(node.getNodePath());
         recordMutation(node, type, null, false, null, null);
     }
 
@@ -277,8 +235,8 @@ public class NodeMutatorImpl {
                 deniedLock));
     }
 
-    // The counterpart to record for a change a lock refused: the attempt is kept so it can be reported
-    // the way a change that happened is. Numbered and attributed when written, like a mutation.
+    // The counterpart to recordMutation for a change a lock refused: the attempt is kept so it can be
+    // reported the way a change that happened is. Numbered and attributed when written, like a mutation.
     private void recordViolation(final PathNode node,
                                  final String constraint,
                                  final MutationType attemptedType,
@@ -300,10 +258,9 @@ public class NodeMutatorImpl {
     }
 
     /**
-     * @param pathwayLocks the locks on the {@link stroom.pathways.shared.pathway.Pathway} this trace
-     *                     belongs to, or null where it has none. Anded in beneath the document's own
-     *                     locks and above any on the nodes, so a pathway that forbids something forbids
-     *                     it however the nodes beneath it are set.
+     * Folds the trace into the model, held to the document's locks and to the given pathway's.
+     *
+     * @param pathwayLocks the locks on the pathway this trace belongs to, or null where it has none.
      */
     public PathNode process(final Trace trace,
                             final PathKey pathKey,
@@ -320,15 +277,11 @@ public class NodeMutatorImpl {
         final MessageReceiver messages =
                 MessageReceiver.forSpan(messageReceiver, traceId, spanId);
 
-        // The document's locks, then the pathway's, anded together. Each node ands its own on top of
-        // this as the walk reaches it, so a lock set high up holds whatever is set below it.
-        final EffectiveLocks inherited = EffectiveLocks.ALL
-                .and(pathwaysDoc.getLocks())
-                .and(pathwayLocks);
+        final EffectiveLocks locks = EffectiveLocks.of(pathwaysDoc.getLocks()).and(pathwayLocks);
 
         // The root coming into being is the discovery of a node, so it answers to the same lock a new
         // child does. There is no node of its own to consult yet, so only what is above it is checked.
-        if (pathNode == null && !inherited.nodeDiscovery()) {
+        if (pathNode == null && !locks.nodeDiscovery()) {
             messages.log(Severity.ERROR, () -> "Invalid path: " + pathKey);
             recordViolation(List.of(root.getName()), null, null, MutationType.PATHWAY_ADDED, false, null,
                     null, DeniedLock.NODE_DISCOVERY);
@@ -337,7 +290,6 @@ public class NodeMutatorImpl {
 
         final PathNode node;
         if (pathNode == null) {
-            creating = true;
             messages.log(Severity.INFO, () -> "Adding new root path: " + root.getName());
             node = new PathNode(root.getName());
             // Named like any other node, so a replay running forwards can put the root back as it was.
@@ -349,10 +301,8 @@ public class NodeMutatorImpl {
         }
 
         // The root has nothing above it to be measured against, so it starts with no parent time.
-        final PathNode built = walk(trace, root, node, null, messageReceiver, pathwaysDoc, inherited);
-        return built == null
-                ? null
-                : counted(built);
+        final PathNode built = walk(trace, root, node, null, messageReceiver, locks);
+        return MutationLog.counted(built, mutations);
     }
 
     // parentStartTime is the start of the span enclosing parentSpan, not of parentSpan itself — the
@@ -363,11 +313,8 @@ public class NodeMutatorImpl {
                           final PathNode parentNode,
                           final NanoTime parentStartTime,
                           final MessageReceiver messageReceiver,
-                          final PathwaysDoc pathwaysDoc,
                           final EffectiveLocks inherited) {
-        // This node's own locks anded onto what it was handed, so a lock set on the node holds alongside
-        // whatever the pathway and document set. Passed on down, so a child starts from this.
-        final EffectiveLocks nodeEffective = inherited.and(parentNode.getLocks());
+        final EffectiveLocks locks = inherited.and(parentNode.getLocks());
 
         // Everything below names the span being folded in. The recursive call below is given the
         // receiver this one was given, not this one's, so each level puts its own span on the front
@@ -407,7 +354,7 @@ public class NodeMutatorImpl {
         // then b, and a model that could not tell the two apart said the second was the first.
         //
         final PathNode.Builder pathNodeBuilder =
-                addConstraints(parentNode, parentSpan, parentStartTime, messages, pathwaysDoc, nodeEffective);
+                addConstraints(parentNode, parentSpan, parentStartTime, messages, locks);
 
         final Map<String, PathNode> existing = new LinkedHashMap<>();
         NullSafe.list(parentNode.getChildren()).forEach(child -> existing.put(child.getName(), child));
@@ -424,17 +371,15 @@ public class NodeMutatorImpl {
             PathNode child = existing.get(name);
 
             if (child == null) {
-                if (!nodeEffective.nodeDiscovery()) {
+                final List<String> path = new ArrayList<>(parentNode.getNodePath());
+                path.add(name);
+                if (!locks.nodeDiscovery()) {
                     messages.log(Severity.ERROR, () ->
                             "Invalid path: " + parentNode.getNodePath() + " " + name);
-                    final List<String> attempted = new ArrayList<>(parentNode.getNodePath());
-                    attempted.add(name);
-                    recordViolation(attempted, null, null, MutationType.NODE_ADDED, false, null, null,
+                    recordViolation(path, null, null, MutationType.NODE_ADDED, false, null, null,
                             DeniedLock.NODE_DISCOVERY);
                     continue;
                 }
-                final List<String> path = new ArrayList<>(parentNode.getNodePath());
-                path.add(name);
                 messages.log(Severity.INFO, () -> "Adding new path: " + path);
                 child = new PathNode(name, path);
                 recordMutation(child, MutationType.NODE_ADDED);
@@ -445,20 +390,19 @@ public class NodeMutatorImpl {
             if (spans != null) {
                 for (final Span span : spans) {
                     child = walk(trace, span, child, NanoTime.fromString(parentSpan.getStartTimeUnixNano()),
-                            messageReceiver, pathwaysDoc, nodeEffective);
+                            messageReceiver, locks);
                 }
                 // The recursion moved the span on; put it back for what this level does next.
                 spanId = parentSpan.getSpanId();
             }
             // The occurrences constraint is the child's own, so it answers to the child's locks, not
-            // this node's. Computed here because withCount is called from this level.
+            // this node's.
             children.add(withCount(child,
                     spans == null
                             ? 0
                             : spans.size(),
                     messages,
-                    pathwaysDoc,
-                    nodeEffective.and(child.getLocks())));
+                    locks.and(child.getLocks())));
         }
 
         // Read in the order the work happened rather than the order the model holds the names, so the
@@ -725,8 +669,7 @@ public class NodeMutatorImpl {
     private PathNode withCount(final PathNode pathNode,
                                final int count,
                                final MessageReceiver messageReceiver,
-                               final PathwaysDoc pathwaysDoc,
-                               final EffectiveLocks effective) {
+                               final EffectiveLocks locks) {
         final Map<String, Constraint> constraints = pathNode.getConstraints() == null
                 ? new HashMap<>()
                 : new HashMap<>(pathNode.getConstraints());
@@ -739,8 +682,7 @@ public class NodeMutatorImpl {
             absent = true;
         }
         try {
-            setOrExpand(constraints, pathNode, OCCURRENCES, count, false, messageReceiver,
-                    pathwaysDoc, effective);
+            setOrExpand(constraints, pathNode, OCCURRENCES, count, false, messageReceiver, locks);
         } finally {
             spanId = was;
             absent = false;
@@ -752,24 +694,13 @@ public class NodeMutatorImpl {
                                             final Span span,
                                             final NanoTime parentStartTime,
                                             final MessageReceiver messageReceiver,
-                                            final PathwaysDoc pathwaysDoc,
-                                            final EffectiveLocks effective) {
+                                            final EffectiveLocks locks) {
         // This runs once for every span folded into the node, so it counts spans rather than traces.
         countSpan(pathNode);
         final PathNode.Builder pathNodeBuilder = pathNode.copy()
                 .timesUsed(pathNode.getTimesUsed() + 1)
                 .lastUsedTime(time);
 
-        // Something the model had stopped expecting, carried again. Said here rather than left to the
-        // narrowing: whether a node has gone takes a window to answer, because it is answered from
-        // what has not happened, but one span folded into it is the whole answer to its being back.
-        // Waiting would leave the model calling a node retired through every hour the changes beside
-        // it show traces running through it, and would hang the answer on where the trace's own time
-        // falls — a trace carrying it is a trace carrying it, whenever it ran.
-        if (pathNode.isRetired()) {
-            recordMutation(pathNode, MutationType.NODE_REVIVED);
-            pathNodeBuilder.retiredTime(null);
-        }
 //        // Add additional span info if wanted.
 //        final List<Span> spans;
 //        if (pathNode.getSpans() != null) {
@@ -785,11 +716,11 @@ public class NodeMutatorImpl {
         final boolean optional;
         if (pathNode.getConstraints() != null) {
             constraints = pathNode.getConstraints();
-            // We already have some constraints so make any new constraints optional.
+            // A node that already holds constraints learns new ones as optional.
             optional = true;
         } else {
             constraints = new HashMap<>();
-            // These are new constraints so all initial ones will be set to be required.
+            // A new node learns its constraints as required.
             optional = false;
         }
 
@@ -798,7 +729,7 @@ public class NodeMutatorImpl {
         final NanoTime endTime = NanoTime.fromString(span.getEndTimeUnixNano());
         final NanoTime duration = endTime.subtract(startTime);
 
-        setOrExpand(constraints, pathNode, "duration", duration, false, messageReceiver, pathwaysDoc, effective);
+        setOrExpand(constraints, pathNode, "duration", duration, false, messageReceiver, locks);
 
         // How long after its parent started this span started, which says when in the parent's work a
         // step happens as against how long the step takes. The root has no parent to be measured
@@ -812,36 +743,24 @@ public class NodeMutatorImpl {
                     ? NanoTime.ZERO
                     : startTime.subtract(parentStartTime);
             setOrExpand(constraints, pathNode, "sinceParentStart", sinceParentStart, false,
-                    messageReceiver, pathwaysDoc, effective);
+                    messageReceiver, locks);
         }
 
         // Set or expand flags.
-        setOrExpand(constraints, pathNode, "flags", span.getFlags(), false,
-                messageReceiver, pathwaysDoc, effective);
+        setOrExpand(constraints, pathNode, "flags", span.getFlags(), false, messageReceiver, locks);
 
         // Set or expand kind.
-        setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false,
-                messageReceiver, pathwaysDoc, effective);
+        setOrExpand(constraints, pathNode, "kind", span.getKind().name(), false, messageReceiver, locks);
 
-        // Create attribute sets. A span can legitimately carry no attributes at all, and then arrives
-        // with a null list rather than an empty one.
-        // A span may carry the same key twice: the wire format allows it and nothing on the way in
-        // deduplicates. Last one wins, as it does in the OTel SDKs — the alternative, which is what
-        // Collectors.toMap does without a merge function, is to throw and lose the whole trace.
-        final Map<String, KeyValue> attributes = NullSafe.list(span.getAttributes())
-                .stream()
-                .collect(Collectors.toMap(kv -> ATTRIBUTE_PREFIX + kv.getKey(), Function.identity(),
-                        (first, second) -> second));
+        final Map<String, Object> carried = carriedValues(span);
 
         // Make required constraints optional if they don't exist in this set.
         final Map<String, Constraint> newConstraints = new HashMap<>(constraints.size());
         constraints.forEach((key, value) -> {
-            if (!attributes.containsKey(key) && !value.isOptional() && key.startsWith(ATTRIBUTE_PREFIX)) {
-                // Making a required constraint optional is a change to that constraint, so its own
-                // lock is anded in alongside everything above it.
-                if (!effective.and(value.getLocks()).constraintMutation()) {
+            if (!carried.containsKey(key) && !value.isOptional() && isCarried(key)) {
+                if (!locks.and(value.getLocks()).constraintMutation()) {
                     messageReceiver.log(Severity.ERROR, () ->
-                            "Attribute required: " + pathNode.getNodePath() + " " + key);
+                            "Constraint required: " + pathNode.getNodePath() + " " + key);
                     recordViolation(pathNode, key, MutationType.CONSTRAINT_OPTIONAL, true,
                             value.getValue(), value.getValue(), DeniedLock.CONSTRAINT_MUTATION);
                 } else {
@@ -857,13 +776,38 @@ public class NodeMutatorImpl {
             }
         });
 
-        // Set or expand attributes.
-        attributes.forEach((key, value) ->
-                setOrExpand(newConstraints, pathNode, key, value.getValue(), optional,
-                        messageReceiver, pathwaysDoc, effective));
+        carried.forEach((key, value) ->
+                setOrExpand(newConstraints, pathNode, key, value, optional, messageReceiver, locks));
 
         pathNodeBuilder.constraints(newConstraints);
         return pathNodeBuilder;
+    }
+
+    // The wire format allows a key more than once; the last value wins, as in the OTel SDKs.
+    private static Map<String, Object> carriedValues(final Span span) {
+        final Map<String, Object> values = new HashMap<>();
+        putAll(values, ATTRIBUTE_PREFIX, span.getAttributes());
+        final Map<String, Long> counts = new HashMap<>();
+        NullSafe.list(span.getEvents())
+                .stream()
+                .filter(event -> event != null && NullSafe.isNonBlankString(event.getName()))
+                .forEach(event -> {
+                    final String prefix = EVENT_PREFIX + event.getName() + ".";
+                    counts.merge(prefix + "count", 1L, Long::sum);
+                    putAll(values, prefix, event.getAttributes());
+                });
+        values.putAll(counts);
+        return values;
+    }
+
+    private static void putAll(final Map<String, Object> values,
+                               final String prefix,
+                               final List<KeyValue> attributes) {
+        NullSafe.list(attributes).forEach(kv -> values.put(prefix + kv.getKey(), kv.getValue()));
+    }
+
+    private static boolean isCarried(final String name) {
+        return name.startsWith(ATTRIBUTE_PREFIX) || name.startsWith(EVENT_PREFIX);
     }
 
     private void setOrExpand(final Map<String, Constraint> constraints,
@@ -872,8 +816,7 @@ public class NodeMutatorImpl {
                              final Object value,
                              final boolean optional,
                              final MessageReceiver messageReceiver,
-                             final PathwaysDoc pathwaysDoc,
-                             final EffectiveLocks effective) {
+                             final EffectiveLocks nodeLocks) {
         // One the configuration says to ignore is recorded as accepting anything, once, and then left
         // alone — it stays visible against the node without its value being learnt or widened every
         // time a trace carries a different one. Tested here rather than beside the attributes so that
@@ -883,6 +826,7 @@ public class NodeMutatorImpl {
             return;
         }
 
+        arriving = arrivedNodes.contains(pathNode.getNodePath());
         final Supplier<String> location = () -> pathNode.getNodePath() + " " + name;
         final Constraint constraint = constraints.get(name);
         // What this constraint is, not what a new one on this node would be. The flag passed in says
@@ -890,8 +834,9 @@ public class NodeMutatorImpl {
         // every node seen more than once optional, and a day record ors it so it would never come
         // back.
         final boolean opt = NullSafe.getOrElse(constraint, Constraint::isOptional, optional);
+        final EffectiveLocks locks = nodeLocks.and(NullSafe.get(constraint, Constraint::getLocks));
 
-        if (isLearntFrom(value, constraint, pathwaysDoc)) {
+        if (isLearntFrom(value, constraint, locks)) {
             observe(pathNode, name, value, opt);
         }
 
@@ -901,74 +846,71 @@ public class NodeMutatorImpl {
                         "Null value for: " + location.get());
             }
         } else {
-            if (constraint == null && !effective.constraintDiscovery()) {
+            if (!mayCreate(constraint, locks)) {
                 messageReceiver.log(Severity.ERROR, () ->
                         "Constraint not found: " + location.get() + " " + value);
                 recordViolation(pathNode, name, MutationType.CONSTRAINT_ADDED, optional, null,
                         asValue(value), DeniedLock.CONSTRAINT_DISCOVERY);
 
             } else {
-                // The constraint's own lock anded on, so mutating an existing one answers to it as well
-                // as to everything above. A constraint not yet here has none to consult, and discovery
-                // has already been allowed above.
-                final EffectiveLocks ce = effective.and(constraint == null
-                        ? null
-                        : constraint.getLocks());
-                final ConstraintValue currentValue = getConstraintValue(constraint);
-                // What the builder refused, turned into a violation here where the node and the value
-                // that was tried are in hand. The builder reports a refusal the same way it logs one,
-                // rather than handing back a value a caller would have to second-guess.
+                final ConstraintValue current = getConstraintValue(constraint);
                 final DenialSink sink = type ->
-                        recordViolation(pathNode, name, type, opt, currentValue, asValue(value),
+                        recordViolation(pathNode, name, type, opt, current, asValue(value),
                                 DeniedLock.CONSTRAINT_MUTATION);
                 switch (value) {
                     case final Integer val -> put(constraints, pathNode, name,
-                            createIntConstraint(location, currentValue, val, messageReceiver,
-                                    pathwaysDoc, ce, sink), opt);
+                            createIntConstraint(location,
+                                    current,
+                                    val,
+                                    messageReceiver,
+                                    locks,
+                                    sink),
+                            opt);
                     case final Long val -> put(constraints, pathNode, name,
-                            createLongConstraint(location, currentValue, val, messageReceiver,
-                                    pathwaysDoc, ce, sink), opt);
+                            createLongConstraint(location,
+                                    current,
+                                    val,
+                                    messageReceiver,
+                                    locks,
+                                    sink),
+                            opt);
                     case final Boolean val -> put(constraints, pathNode, name,
-                            createBooleanConstraint(location, currentValue, val, messageReceiver,
-                                    pathwaysDoc, ce, sink), opt);
+                            createBooleanConstraint(location,
+                                    current,
+                                    val,
+                                    messageReceiver,
+                                    locks,
+                                    sink),
+                            opt);
                     case final String val -> put(constraints, pathNode, name,
-                            createStringConstraint(location, name, currentValue, val, messageReceiver,
-                                    pathwaysDoc, ce, sink), opt);
+                            createStringConstraint(location,
+                                    name,
+                                    current,
+                                    val,
+                                    messageReceiver,
+                                    locks,
+                                    sink),
+                            opt);
                     case final NanoTime val -> put(constraints, pathNode, name,
-                            createNanoTimeConstraint(location, name, currentValue, val, messageReceiver,
-                                    pathwaysDoc, ce, sink), opt);
+                            createNanoTimeConstraint(location,
+                                    name,
+                                    current,
+                                    val,
+                                    messageReceiver,
+                                    locks,
+                                    sink),
+                            opt);
                     case final AnyValue val -> {
-                        // Unwrap.
-                        if (val.getStringValue() != null) {
+                        final Object unwrapped = unwrap(val);
+                        if (unwrapped != null) {
                             setOrExpand(constraints,
                                     pathNode,
                                     name,
-                                    val.getStringValue(),
+                                    unwrapped,
                                     optional,
                                     messageReceiver,
-                                    pathwaysDoc,
-                                    effective);
-                        } else if (val.getBoolValue() != null) {
-                            setOrExpand(constraints,
-                                    pathNode,
-                                    name,
-                                    val.getBoolValue(),
-                                    optional,
-                                    messageReceiver,
-                                    pathwaysDoc,
-                                    effective);
-                        } else if (val.getIntValue() != null) {
-                            setOrExpand(constraints,
-                                    pathNode,
-                                    name,
-                                    val.getIntValue(),
-                                    optional,
-                                    messageReceiver,
-                                    pathwaysDoc,
-                                    effective);
+                                    nodeLocks);
                         }
-
-                        // TODO : Add constraints for other attribute types.
                     }
                     default -> {
                     }
@@ -978,28 +920,33 @@ public class NodeMutatorImpl {
     }
 
     // Whether this value is one the model is allowed to learn from, which is the only kind worth
-    // noting. What is noted is what the narrowing later holds the model to, so a value the document
-    // refuses here would otherwise be learnt a day late and by the back door — on a document whose
+    // noting. What is noted is what the narrowing later holds the model to, so a value the locks
+    // refuse here would otherwise be learnt a day late and by the back door — on a model whose
     // whole purpose is to report such values rather than absorb them.
     private boolean isLearntFrom(final Object value,
                                  final Constraint constraint,
-                                 final PathwaysDoc pathwaysDoc) {
+                                 final EffectiveLocks locks) {
         // An attribute arrives wrapped and is handed straight back to this method unwrapped, so it is
         // the unwrapped value that gets noted rather than the wrapper, which says nothing.
         if (value instanceof AnyValue || value == null) {
-            return false;
-        }
-        if (!pathwaysDoc.getLocks().isAllowConstraintMutation()) {
-            return false;
-        }
-        if (constraint == null && !pathwaysDoc.getLocks().isAllowConstraintDiscovery()) {
             return false;
         }
         // A constraint with one end left open is noted like any other. Only the end being learnt is
         // ever brought in, so noting a value here cannot close the other one: naming an end asks for
         // it never to be asserted, not for the rest of the constraint to stop being held to what it
         // has been given lately.
-        return true;
+        return mayCreate(constraint, locks)
+               && mayLearn(getConstraintValue(constraint), locks);
+    }
+
+    private boolean mayCreate(final Constraint constraint, final EffectiveLocks locks) {
+        return constraint != null || locks.constraintDiscovery(arriving);
+    }
+
+    private boolean mayLearn(final ConstraintValue current, final EffectiveLocks locks) {
+        return current == null
+                ? locks.constraintDiscovery(arriving)
+                : locks.constraintMutation();
     }
 
     // What this trace gave each constraint, kept beside the model change it caused so the day it
@@ -1041,22 +988,19 @@ public class NodeMutatorImpl {
             case final Boolean val -> new BooleanValue(val);
             case final String val -> new StringValue(val);
             case final NanoTime val -> new NanoTimeValue(val);
-            // An attribute reaches the discovery check still wrapped, so unwrap it the same way the
-            // switch below does, so a violation names the value that was tried rather than nothing.
-            case final AnyValue val -> {
-                if (val.getStringValue() != null) {
-                    yield new StringValue(val.getStringValue());
-                } else if (val.getBoolValue() != null) {
-                    yield new BooleanValue(val.getBoolValue());
-                } else if (val.getIntValue() != null) {
-                    // AnyValue carries its integer as a long, the same as the switch below treats it.
-                    yield new LongValue(val.getIntValue());
-                } else {
-                    yield null;
-                }
-            }
+            case final AnyValue val -> asValue(unwrap(val));
             case null, default -> null;
         };
+    }
+
+    // TODO : Add constraints for other attribute types.
+    private static Object unwrap(final AnyValue value) {
+        if (value.getStringValue() != null) {
+            return value.getStringValue();
+        } else if (value.getBoolValue() != null) {
+            return value.getBoolValue();
+        }
+        return value.getIntValue();
     }
 
     /**
@@ -1108,18 +1052,14 @@ public class NodeMutatorImpl {
                         final boolean optional) {
         final Constraint was = constraints.get(name);
         if (!(NullSafe.get(was, Constraint::getValue) instanceof AnyTypeValue)) {
-            // Not through put(): AnyTypeValue defines no equals, so every trace would look like a
-            // change. Recorded once, and thereafter only the count moves.
+            // Not through put(): that would work out what kind of change this was from the two
+            // values and call it a type conflict, when what happened is that the configuration
+            // names this one as not to be learnt. Recorded once, and thereafter only the count
+            // moves.
             recordMutation(pathNode, MutationType.CONSTRAINT_IGNORED, name, optional,
                     NullSafe.get(was, Constraint::getValue), new AnyTypeValue());
         }
-        // The span carried the value whether or not it is being learnt, so it counts as a use like
-        // any other.
-        constraints.put(name, new Constraint(name, new AnyTypeValue(), optional,
-                was == null
-                        ? 1L
-                        : was.getTimesUsed() + 1,
-                time));
+        constraints.put(name, rebuild(was, name, new AnyTypeValue(), optional));
     }
 
     // Records the constraint, noticing whether it is really different from the one already there.
@@ -1134,16 +1074,20 @@ public class NodeMutatorImpl {
         if (existing == null) {
             recordMutation(pathNode, MutationType.CONSTRAINT_ADDED, name, optional, null, value);
         } else if (existing.isOptional() != optional || !Objects.equals(existing.getValue(), value)) {
-            recordMutation(pathNode, widening(existing.getValue(), value), name, optional, existing.getValue(),
-                    value);
+            recordMutation(pathNode, widening(existing.getValue(), value), name, optional,
+                    existing.getValue(), value);
         }
-        // Counted whether or not the value moved: this is how many values the constraint has been
-        // given, which is a different question from how often it has changed.
-        constraints.put(name, new Constraint(name, value, optional,
-                existing == null
-                        ? 1L
-                        : existing.getTimesUsed() + 1,
-                time));
+        constraints.put(name, rebuild(existing, name, value, optional));
+    }
+
+    // Built from the constraint already held where there is one, so its locks stay with it.
+    private static Constraint rebuild(final Constraint held,
+                                      final String name,
+                                      final ConstraintValue value,
+                                      final boolean optional) {
+        return held == null
+                ? new Constraint(name, value, optional)
+                : held.copy().value(value).optional(optional).build();
     }
 
     // How a constraint loosened, worked out from the pair of values rather than passed down from the
@@ -1212,7 +1156,7 @@ public class NodeMutatorImpl {
                                      final NanoTime value,
                                      final boolean learnMax,
                                      final MessageReceiver messageReceiver,
-                                     final PathwaysDoc pathwaysDoc,
+                                     final EffectiveLocks locks,
                                      final DenialSink sink) {
         if (current instanceof AnyTypeValue) {
             // Already admits everything. Narrowing it back to a bound would start rejecting traces it
@@ -1220,7 +1164,7 @@ public class NodeMutatorImpl {
             return current;
         }
         if (current != null && !(current instanceof NanoTimeValue) && !(current instanceof NanoTimeRange)) {
-            if (!pathwaysDoc.getLocks().isAllowConstraintMutation()) {
+            if (!mayLearn(current, locks)) {
                 messageReceiver.log(Severity.ERROR, () ->
                         "Unexpected type found: " + location.get() + " " + value);
                 sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
@@ -1248,7 +1192,7 @@ public class NodeMutatorImpl {
         if (result.equals(current)) {
             return current;
         }
-        if (!pathwaysDoc.getLocks().isAllowConstraintMutation()) {
+        if (!mayLearn(current, locks)) {
             messageReceiver.log(Severity.ERROR, () ->
                     "Time exceeds constraint: " + location.get() + " " + value);
             sink.refused(learnMax
@@ -1277,27 +1221,21 @@ public class NodeMutatorImpl {
                                                      final ConstraintValue current,
                                                      final NanoTime value,
                                                      final MessageReceiver messageReceiver,
-                                                     final PathwaysDoc pathwaysDoc,
-                                                     final EffectiveLocks effective,
+                                                     final EffectiveLocks locks,
                                                      final DenialSink sink) {
         final boolean learnMin = !isBoundIgnored(name, MIN_SUFFIX);
         final boolean learnMax = !isBoundIgnored(name, MAX_SUFFIX);
         if (!learnMin || !learnMax) {
-            return oneSided(location, current, value, learnMax, messageReceiver, pathwaysDoc, sink);
+            return oneSided(location, current, value, learnMax, messageReceiver, locks, sink);
         }
 
         if (current == null) {
-            if (!effective.constraintDiscovery()) {
-                messageReceiver.log(Severity.ERROR, () ->
-                        "Unexpected time: " + location.get() + " " + value);
-            } else {
-                messageReceiver.log(Severity.INFO, () ->
-                        "Adding time constraint: " + location.get() + " " + value);
-                return new NanoTimeValue(value);
-            }
+            messageReceiver.log(Severity.INFO, () ->
+                    "Adding time constraint: " + location.get() + " " + value);
+            return new NanoTimeValue(value);
         } else if (current instanceof final NanoTimeValue nanoTimeValue) {
             if (!Objects.equals(nanoTimeValue.getValue(), value)) {
-                if (!effective.constraintMutation()) {
+                if (!mayLearn(current, locks)) {
                     messageReceiver.log(Severity.ERROR, () ->
                             "Unexpected time: " + location.get() + " " + value);
                     sink.refused(MutationType.CONSTRAINT_CHANGED);
@@ -1314,25 +1252,9 @@ public class NodeMutatorImpl {
                     }
                 }
             }
-//        } else if (current instanceof final IntegerSet intSet) {
-//            final Set<Integer> set = new HashSet<>(intSet.getSet());
-//            set.add(value);
-//
-//            if (set.size() > MAX_SET_SIZE) {
-//                // Convert to range.
-//                int min = value;
-//                int max = value;
-//                for (final int num : intSet.getSet()) {
-//                    min = Math.min(min, num);
-//                    max = Math.max(max, num);
-//                }
-//                return new IntegerRange(min, max);
-//            } else {
-//                return new IntegerSet(set);
-//            }
         } else if (current instanceof final NanoTimeRange timeRange) {
-            if (timeRange.getMin().isGreaterThan(value)) {
-                if (!effective.constraintMutation()) {
+            if (timeRange.getMin() != null && timeRange.getMin().isGreaterThan(value)) {
+                if (!mayLearn(current, locks)) {
                     messageReceiver.log(Severity.ERROR, () ->
                             "Time exceeds min constraint: " + location.get() + " " + value);
                     sink.refused(MutationType.CONSTRAINT_MIN_EXPANDED);
@@ -1341,8 +1263,8 @@ public class NodeMutatorImpl {
                             "Expanding min time constraint: " + location.get() + " " + value);
                     return new NanoTimeRange(value, timeRange.getMax());
                 }
-            } else if (timeRange.getMax().isLessThan(value)) {
-                if (!effective.constraintMutation()) {
+            } else if (timeRange.getMax() != null && timeRange.getMax().isLessThan(value)) {
+                if (!mayLearn(current, locks)) {
                     messageReceiver.log(Severity.ERROR, () ->
                             "Time exceeds max constraint: " + location.get() + " " + value);
                     sink.refused(MutationType.CONSTRAINT_MAX_EXPANDED);
@@ -1353,7 +1275,7 @@ public class NodeMutatorImpl {
                 }
             }
         } else if (!(current instanceof AnyTypeValue)) {
-            if (!effective.constraintMutation()) {
+            if (!mayLearn(current, locks)) {
                 messageReceiver.log(Severity.ERROR, () ->
                         "Unexpected type found: " + location.get() + " " + value);
                 sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
@@ -1370,23 +1292,17 @@ public class NodeMutatorImpl {
                                                 final ConstraintValue current,
                                                 final int value,
                                                 final MessageReceiver messageReceiver,
-                                                final PathwaysDoc pathwaysDoc,
-                                                final EffectiveLocks effective,
+                                                final EffectiveLocks locks,
                                                 final DenialSink sink) {
         switch (current) {
             case null -> {
-                if (!effective.constraintDiscovery()) {
-                    messageReceiver.log(Severity.ERROR, () ->
-                            "Unexpected integer: " + location.get() + " " + value);
-                } else {
-                    messageReceiver.log(Severity.INFO, () ->
-                            "Adding integer constraint: " + location.get() + " " + value);
-                    return new IntegerValue(value);
-                }
+                messageReceiver.log(Severity.INFO, () ->
+                        "Adding integer constraint: " + location.get() + " " + value);
+                return new IntegerValue(value);
             }
             case final IntegerValue intValue -> {
                 if (!Objects.equals(intValue.getValue(), value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected integer: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_SET_EXPANDED);
@@ -1400,7 +1316,7 @@ public class NodeMutatorImpl {
             case final IntegerSet intSet -> {
                 final Set<Integer> set = new HashSet<>(intSet.getSet());
                 if (set.add(value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected integer: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_SET_EXPANDED);
@@ -1426,7 +1342,7 @@ public class NodeMutatorImpl {
             }
             case final IntegerRange intRange -> {
                 if (intRange.getMin() > value) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Integer exceeds min constraint: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_MIN_EXPANDED);
@@ -1436,7 +1352,7 @@ public class NodeMutatorImpl {
                         return new IntegerRange(value, intRange.getMax());
                     }
                 } else if (intRange.getMax() < value) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Integer exceeds max constraint: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_MAX_EXPANDED);
@@ -1449,7 +1365,7 @@ public class NodeMutatorImpl {
             }
             default -> {
                 if (!(current instanceof AnyTypeValue)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected type found: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
@@ -1465,26 +1381,20 @@ public class NodeMutatorImpl {
     }
 
     private ConstraintValue createLongConstraint(final Supplier<String> location,
-                                                 final ConstraintValue current,
-                                                 final long value,
-                                                 final MessageReceiver messageReceiver,
-                                                 final PathwaysDoc pathwaysDoc,
-                                                 final EffectiveLocks effective,
-                                                 final DenialSink sink) {
+                                                final ConstraintValue current,
+                                                final long value,
+                                                final MessageReceiver messageReceiver,
+                                                final EffectiveLocks locks,
+                                                final DenialSink sink) {
         switch (current) {
             case null -> {
-                if (!effective.constraintDiscovery()) {
-                    messageReceiver.log(Severity.ERROR, () ->
-                            "Unexpected long: " + location.get() + " " + value);
-                } else {
-                    messageReceiver.log(Severity.INFO, () ->
-                            "Adding integer constraint: " + location.get() + " " + value);
-                    return new LongValue(value);
-                }
+                messageReceiver.log(Severity.INFO, () ->
+                        "Adding integer constraint: " + location.get() + " " + value);
+                return new LongValue(value);
             }
             case final LongValue longValue -> {
                 if (!Objects.equals(longValue.getValue(), value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected long: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_SET_EXPANDED);
@@ -1498,7 +1408,7 @@ public class NodeMutatorImpl {
             case final LongSet longSet -> {
                 final Set<Long> set = new HashSet<>(longSet.getSet());
                 if (set.add(value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected long: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_SET_EXPANDED);
@@ -1524,7 +1434,7 @@ public class NodeMutatorImpl {
             }
             case final LongRange longRange -> {
                 if (longRange.getMin() > value) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Long exceeds min constraint: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_MIN_EXPANDED);
@@ -1534,7 +1444,7 @@ public class NodeMutatorImpl {
                         return new LongRange(value, longRange.getMax());
                     }
                 } else if (longRange.getMax() < value) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Long exceeds max constraint: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_MAX_EXPANDED);
@@ -1547,7 +1457,7 @@ public class NodeMutatorImpl {
             }
             default -> {
                 if (!(current instanceof AnyTypeValue)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected type found: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
@@ -1566,23 +1476,17 @@ public class NodeMutatorImpl {
                                                     final ConstraintValue current,
                                                     final boolean value,
                                                     final MessageReceiver messageReceiver,
-                                                    final PathwaysDoc pathwaysDoc,
-                                                    final EffectiveLocks effective,
+                                                    final EffectiveLocks locks,
                                                     final DenialSink sink) {
         switch (current) {
             case null -> {
-                if (!effective.constraintDiscovery()) {
-                    messageReceiver.log(Severity.ERROR, () ->
-                            "Unexpected boolean: " + location.get() + " " + value);
-                } else {
-                    messageReceiver.log(Severity.INFO, () ->
-                            "Adding boolean constraint: " + location.get() + " " + value);
-                    return new BooleanValue(value);
-                }
+                messageReceiver.log(Severity.INFO, () ->
+                        "Adding boolean constraint: " + location.get() + " " + value);
+                return new BooleanValue(value);
             }
             case final BooleanValue booleanValue -> {
                 if (!Objects.equals(booleanValue.getValue(), value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected boolean: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_GENERALISED);
@@ -1598,7 +1502,7 @@ public class NodeMutatorImpl {
             }
             default -> {
                 if (!(current instanceof AnyTypeValue)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected type found: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
@@ -1618,23 +1522,17 @@ public class NodeMutatorImpl {
                                                    final ConstraintValue current,
                                                    final String value,
                                                    final MessageReceiver messageReceiver,
-                                                   final PathwaysDoc pathwaysDoc,
-                                                   final EffectiveLocks effective,
+                                                   final EffectiveLocks locks,
                                                    final DenialSink sink) {
         switch (current) {
             case null -> {
-                if (!effective.constraintDiscovery()) {
-                    messageReceiver.log(Severity.ERROR, () ->
-                            "Unexpected string: " + location.get() + " " + value);
-                } else {
-                    messageReceiver.log(Severity.INFO, () ->
-                            "Adding string constraint: " + location.get() + " " + value);
-                    return new StringValue(value);
-                }
+                messageReceiver.log(Severity.INFO, () ->
+                        "Adding string constraint: " + location.get() + " " + value);
+                return new StringValue(value);
             }
             case final StringValue stringValue -> {
                 if (!Objects.equals(stringValue.getValue(), value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected string " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_SET_EXPANDED);
@@ -1648,7 +1546,7 @@ public class NodeMutatorImpl {
             case final StringSet stringSet -> {
                 final Set<String> set = new HashSet<>(stringSet.getSet());
                 if (set.add(value)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected string: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_SET_EXPANDED);
@@ -1667,12 +1565,19 @@ public class NodeMutatorImpl {
                     }
                 }
             }
-            case final Regex stringPattern -> {
-                // TODO : Create some sort of pattern expansion if possible.
+            case final Regex regex -> {
+                try {
+                    if (!matches(regex.getValue(), value)) {
+                        return miss(location, value, "", current, messageReceiver, locks, sink);
+                    }
+                } catch (final CutOff e) {
+                    final String note = " (match cut off " + e.getMessage() + ", pattern " + regex.getValue() + ")";
+                    return miss(location, value, note, current, messageReceiver, locks, sink);
+                }
             }
             default -> {
                 if (!(current instanceof AnyTypeValue)) {
-                    if (!effective.constraintMutation()) {
+                    if (!mayLearn(current, locks)) {
                         messageReceiver.log(Severity.ERROR, () ->
                                 "Unexpected type found: " + location.get() + " " + value);
                         sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
@@ -1687,46 +1592,136 @@ public class NodeMutatorImpl {
         return current;
     }
 
+    /**
+     * Compiles a regex constraint's pattern the way it is matched against incoming values, with a dot
+     * matching line breaks too.
+     */
+    static Pattern compile(final String regex) {
+        return Pattern.compile(regex, Pattern.DOTALL);
+    }
 
-    // --------------------------------------------------------------------------------
+    private boolean matches(final String regex, final String value) {
+        final Pattern pattern = patterns.computeIfAbsent(regex, NodeMutatorImpl::compile);
+        final long limit = MATCH_READS + MATCH_READS_PER_CHAR * value.length();
+        return pattern.matcher(new Counted(value, limit)).matches();
+    }
 
+    private ConstraintValue miss(final Supplier<String> location,
+                                 final String value,
+                                 final String note,
+                                 final ConstraintValue current,
+                                 final MessageReceiver messageReceiver,
+                                 final EffectiveLocks locks,
+                                 final DenialSink sink) {
+        if (!mayLearn(current, locks)) {
+            messageReceiver.log(Severity.ERROR, () ->
+                    "Unexpected string" + note + ": " + location.get() + " " + value);
+            sink.refused(MutationType.CONSTRAINT_TYPE_CONFLICT);
+            return current;
+        }
+        messageReceiver.log(Severity.WARNING, () ->
+                "Changing to any type" + note + ": " + location.get() + " " + value);
+        return new AnyTypeValue();
+    }
+
+    private static final class Counted implements CharSequence {
+
+        private final CharSequence text;
+        private final long limit;
+        private long reads;
+
+        private Counted(final CharSequence text, final long limit) {
+            this.text = text;
+            this.limit = limit;
+        }
+
+        @Override
+        public char charAt(final int index) {
+            if (++reads % READS_PER_CHECK == 0) {
+                check();
+            }
+            return text.charAt(index);
+        }
+
+        private void check() {
+            // isInterrupted rather than interrupted, so the flag stays set for the merge loop to stop on.
+            if (Thread.currentThread().isInterrupted()) {
+                throw new CutOff("by interrupt");
+            }
+            if (reads > limit) {
+                throw new CutOff("after " + limit + " characters read");
+            }
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public CharSequence subSequence(final int start, final int end) {
+            return new Counted(text.subSequence(start, end), limit - reads);
+        }
+
+        @Override
+        public String toString() {
+            return text.toString();
+        }
+    }
+
+    private static final class CutOff extends RuntimeException {
+
+        private CutOff(final String reason) {
+            super(reason, null, false, false);
+        }
+    }
 
     /**
-     * How a constraint builder tells the caller it refused a change a lock would not allow. The builder
-     * still returns the value it built; this is the structured sibling of the error it already logs, so
-     * the refusal is reported where it is decided rather than guessed at from the value afterwards. The
-     * caller knows the node, the constraint and the value that was tried, so the builder need only say
-     * what kind of change it would have been.
+     * How a constraint builder tells the caller it refused a change a lock would not allow. The caller
+     * knows the node, the constraint and the value that was tried, so the builder need only say what
+     * kind of change it would have been.
      */
     @FunctionalInterface
-    interface DenialSink {
+    private interface DenialSink {
 
         void refused(MutationType attemptedType);
     }
 
-
     /**
-     * The three locks as they stand at one point in the document &rarr; pathway &rarr; node &rarr;
-     * constraint chain: each level's locks anded onto those above, so a lock set high up holds whatever
-     * is set below it. A {@link PathwayLocks} that leaves a lock null is taken to be saying nothing,
-     * which cannot forbid what an ancestor allowed.
+     * The locks as they stand at one point in the document &rarr; pathway &rarr; node &rarr; constraint
+     * chain. The pathway's, the node's and the constraint's own locks are anded together; the
+     * document's are held apart, because a node this trace has just brought in may still learn its
+     * constraints when only the document forbids constraint discovery.
      */
-    private record EffectiveLocks(boolean nodeDiscovery,
-                                  boolean constraintDiscovery,
-                                  boolean constraintMutation) {
+    private record EffectiveLocks(PathwayLocks doc,
+                                  boolean nodes,
+                                  boolean constraints,
+                                  boolean mutation) {
 
-        // Nothing locked, which is where the chain starts before the document has had its say.
-        private static final EffectiveLocks ALL = new EffectiveLocks(true, true, true);
+        private static EffectiveLocks of(final PathwayLocks doc) {
+            return new EffectiveLocks(doc, true, true, true);
+        }
 
         private EffectiveLocks and(final PathwayLocks locks) {
             if (locks == null) {
                 return this;
             }
-            return new EffectiveLocks(
-                    nodeDiscovery && locks.isAllowNodeDiscovery(),
-                    constraintDiscovery && locks.isAllowConstraintDiscovery(),
-                    constraintMutation && locks.isAllowConstraintMutation());
+            return new EffectiveLocks(doc,
+                    nodes && locks.isAllowNodeDiscovery(),
+                    constraints && locks.isAllowConstraintDiscovery(),
+                    mutation && locks.isAllowConstraintMutation());
+        }
+
+        private boolean nodeDiscovery() {
+            return nodes && doc.isAllowNodeDiscovery();
+        }
+
+        private boolean constraintDiscovery(final boolean arriving) {
+            return constraints && (arriving || doc.isAllowConstraintDiscovery());
+        }
+
+        private boolean constraintMutation() {
+            return mutation && doc.isAllowConstraintMutation();
         }
     }
-
 }

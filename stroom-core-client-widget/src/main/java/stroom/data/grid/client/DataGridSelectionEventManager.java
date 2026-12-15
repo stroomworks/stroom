@@ -31,6 +31,7 @@ import stroom.widget.util.client.SelectionType;
 import com.google.gwt.cell.client.Cell;
 import com.google.gwt.dom.client.BrowserEvents;
 import com.google.gwt.dom.client.Element;
+import com.google.gwt.dom.client.NativeEvent;
 import com.google.gwt.event.shared.EventBus;
 import com.google.gwt.event.shared.GwtEvent;
 import com.google.gwt.event.shared.HandlerRegistration;
@@ -149,7 +150,7 @@ public class DataGridSelectionEventManager<T>
                 }
 
                 NullSafe.consume(event.getValue(), row -> {
-                    final boolean doubleClick = doubleClickTest.test(row);
+                    final boolean doubleClick = doubleClickTest.test(row, timeStamp(event.getNativeEvent()));
                     doSelect(row, new SelectionType(
                             doubleClick,
                             false,
@@ -160,6 +161,11 @@ public class DataGridSelectionEventManager<T>
             }
         }
     }
+
+    // Event time, not handling time, so a page freeze between two clicks does not lose the double click.
+    private static native double timeStamp(NativeEvent e) /*-{
+        return e.timeStamp || Date.now();
+    }-*/;
 
     private void doSelect(final T row, final SelectionType selectionType) {
         final Selection<T> selection = selectionModel.getSelection();

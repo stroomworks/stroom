@@ -27,25 +27,25 @@ class TestPathNameShortening {
 
     @Test
     void aDatabaseSpanKeepsItsOperationAndLosesTheSchema() {
-        assertThat(PathwayPathListPresenter.shorten("SELECT stroom.doc")).isEqualTo("SELECT doc");
-        assertThat(PathwayPathListPresenter.shorten("UPDATE stroom.cluster_lock"))
+        assertThat(PathShapes.shorten("SELECT stroom.doc")).isEqualTo("SELECT doc");
+        assertThat(PathShapes.shorten("UPDATE stroom.cluster_lock"))
                 .isEqualTo("UPDATE cluster_lock");
-        assertThat(PathwayPathListPresenter.shorten("INSERT stroom.processor_task"))
+        assertThat(PathShapes.shorten("INSERT stroom.processor_task"))
                 .isEqualTo("INSERT processor_task");
     }
 
     @Test
     void aCodeSpanKeepsItsMethodAndLosesTheClass() {
-        assertThat(PathwayPathListPresenter.shorten("HoldingAreaMergeStrategy.mergeShard"))
+        assertThat(PathShapes.shorten("HoldingAreaMergeStrategy.mergeShard"))
                 .isEqualTo("mergeShard");
-        assertThat(PathwayPathListPresenter.shorten("QueueItemWriter.publish")).isEqualTo("publish");
+        assertThat(PathShapes.shorten("QueueItemWriter.publish")).isEqualTo("publish");
     }
 
     @Test
     void aNameWithNothingToDropIsLeftAlone() {
-        assertThat(PathwayPathListPresenter.shorten("Commit")).isEqualTo("Commit");
-        assertThat(PathwayPathListPresenter.shorten("SELECT stroom")).isEqualTo("SELECT stroom");
-        assertThat(PathwayPathListPresenter.shorten("Batch execute prepared statement"))
+        assertThat(PathShapes.shorten("Commit")).isEqualTo("Commit");
+        assertThat(PathShapes.shorten("SELECT stroom")).isEqualTo("SELECT stroom");
+        assertThat(PathShapes.shorten("Batch execute prepared statement"))
                 .isEqualTo("Batch execute prepared statement");
     }
 
@@ -53,14 +53,14 @@ class TestPathNameShortening {
     void aDotInsideAQuotedValueIsNotAName() {
         // The agent names a span for the variable it read, and the dot there belongs to the value.
         // Cutting at it would leave a fragment of the quoted text rather than a shorter name.
-        assertThat(PathwayPathListPresenter.shorten("Get variable '@@session.transaction_read_only'"))
+        assertThat(PathShapes.shorten("Get variable '@@session.transaction_read_only'"))
                 .isEqualTo("Get variable '@@session.transaction_read_only'");
-        assertThat(PathwayPathListPresenter.shorten("Set variable 'character_set_results'"))
+        assertThat(PathShapes.shorten("Set variable 'character_set_results'"))
                 .isEqualTo("Set variable 'character_set_results'");
     }
 
     @Test
     void aNameEndingInADotIsLeftAlone() {
-        assertThat(PathwayPathListPresenter.shorten("trailing.")).isEqualTo("trailing.");
+        assertThat(PathShapes.shorten("trailing.")).isEqualTo("trailing.");
     }
 }

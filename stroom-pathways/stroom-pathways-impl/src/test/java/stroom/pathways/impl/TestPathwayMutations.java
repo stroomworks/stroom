@@ -26,17 +26,23 @@ import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
+import stroom.pathways.shared.pathway.AnyTypeValue;
+import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.ConstraintValue;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.Regex;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.pathways.shared.pathway.StringValue;
+import stroom.util.shared.Severity;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -64,6 +70,10 @@ class TestPathwayMutations {
     private static final String PING = "Ping";
     private static final String TRACE_ID = "0a0b0c0d0e0f00010203040506070809";
     private static final long BASE = 1_700_000_000_000_000_000L;
+    private static final String METHOD = "attribute.http.method";
+    // Lazy, because the JDK already stops the greedy (a+)+ kind of pattern running away on its own.
+    private static final String SLOW_PATTERN = "(a|a)*?b";
+    private static final String SLOW_INPUT = "a".repeat(40) + "!";
 
     // Just the values a node was given, which is what these are about. A day record also carries
     // what is optional, how busy the node was and the trace behind each bound.
@@ -246,6 +256,42 @@ class TestPathwayMutations {
     }
 
     @Test
+    void aRangeWithNoMaxOnlyEverMovesItsMin() {
+        final PathNode root = learntWith("duration", new NanoTimeRange(millis(5), null));
+
+        final NodeMutatorImpl slower = mutator();
+        final PathNode unchanged = slower.process(trace("GET", 90, PING), key(), root, quiet(), doc());
+        assertThat(duration(unchanged))
+                .as("a missing max admits anything above the min")
+                .isEqualTo(new NanoTimeRange(millis(5), null));
+        assertThat(slower.getMutations()).extracting(PathwayMutation::getConstraint)
+                .doesNotContain("duration");
+
+        final NodeMutatorImpl faster = mutator();
+        final PathNode widened = faster.process(trace("GET", 1, PING), key(), root, quiet(), doc());
+        assertThat(duration(widened)).isEqualTo(new NanoTimeRange(millis(1), null));
+        assertThat(durationChange(faster)).isEqualTo(MutationType.CONSTRAINT_MIN_EXPANDED);
+    }
+
+    @Test
+    void aRangeWithNoMinOnlyEverMovesItsMax() {
+        final PathNode root = learntWith("duration", new NanoTimeRange(null, millis(20)));
+
+        final NodeMutatorImpl faster = mutator();
+        final PathNode unchanged = faster.process(trace("GET", 1, PING), key(), root, quiet(), doc());
+        assertThat(duration(unchanged))
+                .as("a missing min admits anything below the max")
+                .isEqualTo(new NanoTimeRange(null, millis(20)));
+        assertThat(faster.getMutations()).extracting(PathwayMutation::getConstraint)
+                .doesNotContain("duration");
+
+        final NodeMutatorImpl slower = mutator();
+        final PathNode widened = slower.process(trace("GET", 90, PING), key(), root, quiet(), doc());
+        assertThat(duration(widened)).isEqualTo(new NanoTimeRange(null, millis(90)));
+        assertThat(durationChange(slower)).isEqualTo(MutationType.CONSTRAINT_MAX_EXPANDED);
+    }
+
+    @Test
     void aValueJoiningASetSaysSo() {
         final PathNode root = mutator().process(trace("GET", 20, PING), key(), null, quiet(), doc());
 
@@ -368,6 +414,265 @@ class TestPathwayMutations {
                 .hasMessageContaining("mutations table has to be cleared");
     }
 
+    @Test
+    void aValueMatchingTheRegexLeavesItAlone() {
+        final List<String> messages = new ArrayList<>();
+        final NodeMutatorImpl mutator = mutator();
+        final PathNode root = mutator.process(trace("GET", PING), key(), withMethodPattern("G.T"),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex("G.T"));
+        assertThat(mutator.getMutations()).isEmpty();
+        assertThat(messages).isEmpty();
+    }
+
+    @Test
+    void aValueMissingTheRegexChangesItToAnyTypeWhereMutationIsAllowed() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode root = mutator().process(trace("POST", PING), key(), withMethodPattern("G.T"),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new AnyTypeValue());
+        assertThat(messages).singleElement().asString()
+                .startsWith("WARNING ")
+                .contains("Changing to any type: ")
+                .endsWith(" POST");
+    }
+
+    @Test
+    void aValueMissingTheRegexKeepsItWhereMutationIsNotAllowed() {
+        final List<String> messages = new ArrayList<>();
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
+        final PathNode root = mutator().process(trace("POST", PING), key(), withMethodPattern("G.T"),
+                recording(messages), fixed);
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex("G.T"));
+        assertThat(messages).singleElement().asString()
+                .startsWith("ERROR ")
+                .contains("Unexpected string: ")
+                .endsWith(" POST");
+    }
+
+    @Test
+    void aRegexHasToMatchTheWholeValue() {
+        final PathNode partial = mutator().process(trace("forget", PING), key(), withMethodPattern("get"),
+                quiet(), doc());
+        assertThat(partial.getConstraints().get(METHOD).getValue())
+                .as("found inside the value is not a match")
+                .isEqualTo(new AnyTypeValue());
+
+        final PathNode whole = mutator().process(trace("forget", PING), key(), withMethodPattern(".*get.*"),
+                quiet(), doc());
+        assertThat(whole.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex(".*get.*"));
+    }
+
+    @Test
+    void anyValueMatchesAcrossLineBreaks() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode root = mutator().process(trace("GET\nPOST", PING), key(), withMethodPattern(".*"),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex(".*"));
+        assertThat(messages).isEmpty();
+    }
+
+    @Test
+    @Timeout(5)
+    void aMatchThatReadsTooMuchIsCutOffAndChangesToAnyType() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode root = mutator().process(trace(SLOW_INPUT, PING), key(), withMethodPattern(SLOW_PATTERN),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new AnyTypeValue());
+        assertThat(messages).singleElement().asString()
+                .startsWith("WARNING ")
+                .contains("Changing to any type (match cut off after 1000410 characters read, pattern "
+                          + SLOW_PATTERN + "): ");
+    }
+
+    @Test
+    @Timeout(5)
+    void aMatchThatReadsTooMuchIsCutOffAndKeptWhereMutationIsNotAllowed() {
+        final List<String> messages = new ArrayList<>();
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
+        final PathNode root = mutator().process(trace(SLOW_INPUT, PING), key(), withMethodPattern(SLOW_PATTERN),
+                recording(messages), fixed);
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex(SLOW_PATTERN));
+        assertThat(messages).singleElement().asString()
+                .startsWith("ERROR ")
+                .contains("Unexpected string (match cut off after 1000410 characters read, pattern "
+                          + SLOW_PATTERN + "): ");
+    }
+
+    @Test
+    void aLongValueThatMatchesIsNeverCutOff() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode root = mutator().process(trace("a".repeat(100_000), PING), key(), withMethodPattern("a*"),
+                recording(messages), doc());
+
+        assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new Regex("a*"));
+        assertThat(messages).isEmpty();
+    }
+
+    @Test
+    @Timeout(5)
+    void anInterruptCutsAMatchOffAndIsLeftSet() {
+        final List<String> messages = new ArrayList<>();
+        final PathNode pattern = withMethodPattern("a*");
+        Thread.currentThread().interrupt();
+        try {
+            final PathNode root = mutator().process(trace("a".repeat(5000), PING), key(), pattern,
+                    recording(messages), doc());
+
+            assertThat(root.getConstraints().get(METHOD).getValue()).isEqualTo(new AnyTypeValue());
+            assertThat(messages).singleElement().asString()
+                    .contains("Changing to any type (match cut off by interrupt, pattern a*): ");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void aNewNodeTakesItsFirstValuesWhereConstraintCreationIsOff() {
+        final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final PathwaysDoc noCreation = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
+
+        final PathNode grown = mutator().process(trace("GET", PING, "Commit"), key(), root, quiet(),
+                noCreation);
+
+        final Map<String, Constraint> commit = child(grown, "Commit").getConstraints();
+        assertThat(commit).containsKeys("duration", "sinceParentStart", "kind", "occurrences");
+        assertThat(commit.values())
+                .as("all of them required, as on any new node")
+                .noneMatch(Constraint::isOptional);
+    }
+
+    @Test
+    void aKnownNodeGetsNoNewConstraintWhereConstraintCreationIsOff() {
+        final PathNode root = mutator().process(trace(null, PING), key(), null, quiet(), doc());
+        final PathwaysDoc noCreation = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
+        final List<String> messages = new ArrayList<>();
+
+        final PathNode after = mutator().process(trace("GET", PING), key(), root, recording(messages),
+                noCreation);
+
+        assertThat(after.getConstraints()).doesNotContainKey(METHOD);
+        assertThat(messages).singleElement().asString()
+                .startsWith("ERROR ")
+                .contains("Constraint not found: ");
+    }
+
+    @Test
+    void aDeletedNodeIsAddedAsNewWhereConstraintCreationIsOff() {
+        final PathwaysDoc noCreation = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
+        final PathNode learnt = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final String oldUuid = child(learnt, PING).getUuid();
+
+        final NodeMutatorImpl mutator = mutator();
+        final PathNode root = mutator.process(childAt(0, 3), key(), withoutChildren(learnt), quiet(),
+                noCreation);
+
+        assertThat(sinceParentStart(root))
+                .as("learnt from this trace as any new node is")
+                .isEqualTo(new NanoTimeValue(millis(3)));
+        assertThat(child(root, PING).getUuid()).isNotEqualTo(oldUuid);
+        assertThat(mutator.getMutations())
+                .filteredOn(m -> List.of(OPERATION, PING).equals(m.getNodePath()))
+                .extracting(PathwayMutation::getType)
+                .contains(MutationType.NODE_ADDED, MutationType.CONSTRAINT_ADDED)
+                .doesNotContain(MutationType.NODE_RESTORED);
+    }
+
+    @Test
+    void aNewPathwayTakesItsFirstValuesWhereMutationIsOff() {
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
+
+        final NodeMutatorImpl mutator = mutator();
+        final PathNode root = mutator.process(trace("GET"), key(), null, quiet(), fixed);
+
+        assertThat(root.getConstraints()).containsKeys("duration", "kind", METHOD);
+        assertThat(valuesOf(mutator.getObservations().nodes().get(List.of(OPERATION))))
+                .as("and the day notes what it learnt")
+                .containsEntry(METHOD, new StringValue("GET"));
+    }
+
+    @Test
+    void aDeletedNodeIsRefusedWhereNodeDiscoveryIsOff() {
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowNodeDiscovery(false).build())
+                .build();
+        final PathNode learnt = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final List<String> messages = new ArrayList<>();
+
+        final PathNode root = mutator().process(childAt(0, 3), key(), withoutChildren(learnt),
+                recording(messages), fixed);
+
+        assertThat(root.getChildren()).isEmpty();
+        assertThat(messages).anySatisfy(message -> assertThat(message).contains("Invalid path"));
+    }
+
+    @Test
+    void aKnownConstraintIsNotWidenedWhereMutationIsOff() {
+        final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
+        final List<String> messages = new ArrayList<>();
+
+        final PathNode after = mutator().process(trace("POST", PING), key(), root, recording(messages),
+                fixed);
+
+        assertThat(after.getConstraints().get(METHOD).getValue()).isEqualTo(new StringValue("GET"));
+        assertThat(messages).singleElement().asString()
+                .startsWith("ERROR ")
+                .contains("Unexpected string ");
+    }
+
+    private static PathNode withoutChildren(final PathNode root) {
+        return root.copy().children(List.of()).build();
+    }
+
+    private static PathNode child(final PathNode root, final String name) {
+        return root.getChildren().stream()
+                .filter(node -> name.equals(node.getName()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static PathNode withMethodPattern(final String regex) {
+        return learntWith(METHOD, new Regex(regex));
+    }
+
+    private static PathNode learntWith(final String name, final ConstraintValue value) {
+        final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
+        final Map<String, Constraint> constraints = new HashMap<>(root.getConstraints());
+        constraints.put(name, new Constraint(name, value, false));
+        return root.copy().constraints(constraints).build();
+    }
+
+    // Keeps the warnings and errors logged, each as its severity followed by the message.
+    private static MessageReceiver recording(final List<String> messages) {
+        return (severity, message) -> {
+            if (Severity.WARNING.equals(severity) || Severity.ERROR.equals(severity)) {
+                messages.add(severity.name() + " " + message.get());
+            }
+        };
+    }
+
     private static NodeMutatorImpl mutator() {
         return mutator(List.of());
     }
@@ -408,6 +713,10 @@ class TestPathwayMutations {
 
     private static NanoTime millis(final int millis) {
         return NanoTime.ofNanos(NanoDuration.ofMillis(millis).getNanos());
+    }
+
+    private static ConstraintValue duration(final PathNode root) {
+        return root.getConstraints().get("duration").getValue();
     }
 
     private static ConstraintValue sinceParentStart(final PathNode root) {

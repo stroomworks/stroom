@@ -21,6 +21,7 @@ import stroom.ai.impl.AiConfig;
 import stroom.ai.shared.AskStroomAiConfig;
 import stroom.analytics.impl.AnalyticsConfig;
 import stroom.annotation.impl.AnnotationConfig;
+import stroom.aws.common.AwsConfig;
 import stroom.aws.s3.impl.S3Config;
 import stroom.bytebuffer.ByteBufferPoolConfig;
 import stroom.cluster.api.ClusterConfig;
@@ -34,6 +35,7 @@ import stroom.contentstore.impl.ContentStoreConfig;
 import stroom.core.receive.AutoContentCreationConfig;
 import stroom.credentials.impl.CredentialsConfig;
 import stroom.dashboard.impl.DashboardConfig;
+import stroom.dataconnection.impl.DataConnectionConfig;
 import stroom.docstore.impl.DocStoreConfig;
 import stroom.document.asset.impl.DocumentAssetConfig;
 import stroom.document.asset.impl.db.DocumentAssetDbConfig;
@@ -96,6 +98,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
     public static final String PROP_NAME_CONTENT_INDEX = "contentIndex";
     public static final String PROP_NAME_CONTENT_STORE = "contentStore";
     public static final String PROP_NAME_AUTHENTICATION = "authentication";
+    public static final String PROP_NAME_AWS = "aws";
     public static final String PROP_NAME_AUTO_CONTENT_CREATION = "autoContentCreation";
     public static final String PROP_NAME_BENCHMARK = "benchmark";
     public static final String PROP_NAME_BYTE_BUFFER_POOL = "byteBufferPool";
@@ -138,6 +141,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
     public static final String PROP_NAME_SESSION_COOKIE = "sessionCookie";
     public static final String PROP_NAME_SESSION = "session";
     public static final String PROP_NAME_SOLR = "solr";
+    public static final String PROP_NAME_DATA_CONNECTION = "dataConnection";
     public static final String PROP_NAME_SQL_STORE = "sqlStore";
     public static final String PROP_NAME_PLANB = "planb";
 
@@ -167,6 +171,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
     private final AnalyticsConfig analyticsConfig;
     private final AnnotationConfig annotationConfig;
     private final AskStroomAiConfig askStroomAIConfig;
+    private final AwsConfig awsConfig;
     private final ContentStoreConfig contentStoreConfig;
     private final ContentIndexConfig contentIndexConfig;
     private final AutoContentCreationConfig autoContentCreationConfig;
@@ -205,6 +210,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
     private final SessionCookieConfig sessionCookieConfig;
     private final SessionConfig sessionConfig;
     private final SolrConfig solrConfig;
+    private final DataConnectionConfig dataConnectionConfig;
     private final SqlStoreConfig sqlStoreConfig;
     private final PlanBConfig planBConfig;
     private final StatisticsConfig statisticsConfig;
@@ -227,6 +233,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
                 new AnalyticsConfig(),
                 new AnnotationConfig(),
                 new AskStroomAiConfig(),
+                new AwsConfig(),
                 new AutoContentCreationConfig(),
                 new ByteBufferPoolConfig(),
                 new ClusterConfig(),
@@ -265,6 +272,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
                 new SessionCookieConfig(),
                 new SessionConfig(),
                 new SolrConfig(),
+                new DataConnectionConfig(),
                 new SqlStoreConfig(),
                 new PlanBConfig(),
                 new StatisticsConfig(),
@@ -286,6 +294,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
                      @JsonProperty(PROP_NAME_ANALYTICS) final AnalyticsConfig analyticsConfig,
                      @JsonProperty(PROP_NAME_ANNOTATION) final AnnotationConfig annotationConfig,
                      @JsonProperty(PROP_NAME_ASK_STROOM_AI) final AskStroomAiConfig askStroomAIConfig,
+                     @JsonProperty(PROP_NAME_AWS) final AwsConfig awsConfig,
                      @JsonProperty(PROP_NAME_AUTO_CONTENT_CREATION) final AutoContentCreationConfig autoContentCreationConfig,
                      @JsonProperty(PROP_NAME_BYTE_BUFFER_POOL) final ByteBufferPoolConfig byteBufferPoolConfig,
                      @JsonProperty(PROP_NAME_CLUSTER) final ClusterConfig clusterConfig,
@@ -324,6 +333,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
                      @JsonProperty(PROP_NAME_SESSION_COOKIE) final SessionCookieConfig sessionCookieConfig,
                      @JsonProperty(PROP_NAME_SESSION) final SessionConfig sessionConfig,
                      @JsonProperty(PROP_NAME_SOLR) final SolrConfig solrConfig,
+                     @JsonProperty(PROP_NAME_DATA_CONNECTION) final DataConnectionConfig dataConnectionConfig,
                      @JsonProperty(PROP_NAME_SQL_STORE) final SqlStoreConfig sqlStoreConfig,
                      @JsonProperty(PROP_NAME_PLANB) final PlanBConfig planBConfig,
                      @JsonProperty(PROP_NAME_STATISTICS) final StatisticsConfig statisticsConfig,
@@ -344,6 +354,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
         this.analyticsConfig = analyticsConfig;
         this.annotationConfig = annotationConfig;
         this.askStroomAIConfig = askStroomAIConfig;
+        this.awsConfig = awsConfig;
         this.contentIndexConfig = contentIndexConfig;
         this.contentStoreConfig = contentStoreConfig;
         this.autoContentCreationConfig = autoContentCreationConfig;
@@ -382,6 +393,7 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
         this.sessionCookieConfig = sessionCookieConfig;
         this.sessionConfig = sessionConfig;
         this.solrConfig = solrConfig;
+        this.dataConnectionConfig = dataConnectionConfig;
         this.sqlStoreConfig = sqlStoreConfig;
         this.planBConfig = planBConfig;
         this.statisticsConfig = statisticsConfig;
@@ -434,6 +446,11 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
     @JsonProperty(PROP_NAME_ASK_STROOM_AI)
     public AskStroomAiConfig getAskStroomAIConfig() {
         return askStroomAIConfig;
+    }
+
+    @JsonProperty(PROP_NAME_AWS)
+    public AwsConfig getAwsConfig() {
+        return awsConfig;
     }
 
     @JsonProperty(PROP_NAME_CONTENT_INDEX)
@@ -650,6 +667,13 @@ public class AppConfig extends AbstractConfig implements IsStroomConfig {
     @JsonProperty(PROP_NAME_SESSION)
     public SessionConfig getSessionConfig() {
         return sessionConfig;
+    }
+
+    @JsonProperty(PROP_NAME_DATA_CONNECTION)
+    @JsonPropertyDescription("Configuration for Data Connections: JDBC, Amazon Athena, LDAP, CSV and Excel " +
+            "data that StroomQL and dashboards can query")
+    public DataConnectionConfig getDataConnectionConfig() {
+        return dataConnectionConfig;
     }
 
     @JsonProperty(PROP_NAME_SQL_STORE)

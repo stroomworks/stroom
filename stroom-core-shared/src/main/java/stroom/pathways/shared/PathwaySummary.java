@@ -68,10 +68,8 @@ public class PathwaySummary {
     @JsonProperty
     private final long sizeBytes;
     /**
-     * The pathway's own locks, read from the stored model so the row can show whether it is locked
-     * without fetching the whole thing. A display hint only: it is derived from the pathway and the
-     * pathway is the source of truth, so anything editing locks works from the fetched pathway rather
-     * than this. Null where the pathway has no locks.
+     * The pathway's own locks, read from the stored model so the row can show and edit them without
+     * fetching the whole pathway. Null where the pathway has no locks.
      */
     @JsonProperty
     private final PathwayLocks locks;

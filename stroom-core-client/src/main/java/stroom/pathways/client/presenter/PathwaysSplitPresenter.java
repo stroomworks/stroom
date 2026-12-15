@@ -54,6 +54,14 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
         this.pathwayListPresenter = pathwayListPresenter;
         this.pathwayTreePresenter = pathwayTreePresenter;
         this.nodeInfoPresenter = nodeInfoPresenter;
+        // The figures come back with the model, so the drawing beside the list is made the same way
+        // as the one in the tab: given rather than counted, and asking for no history of its own.
+        // They carry the time ages are counted back from and the tree the nodes are placed from as
+        // well, so handing over the one object is the whole of setting this drawing up.
+        pathwayListPresenter.setPreview(asAt -> {
+            pathwayTreePresenter.setFigures(asAt);
+            pathwayTreePresenter.read(NullSafe.get(asAt, PathwayAsAt::getPathway));
+        });
         view.setTable(pathwayListPresenter.getView());
         view.setTree(pathwayTreePresenter.getView());
         view.getNodeTabBar().addTab(infoTab);
@@ -68,11 +76,6 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
         // onWrite, so the list is where that change is marked dirty. It fires from itself, so this tab
         // has to relay it or the save button never lights and the lock cannot be saved.
         registerHandler(pathwayListPresenter.addDirtyHandler(e -> setDirty(e.isDirty())));
-        registerHandler(pathwayListPresenter.getSelectionModel().addSelectionHandler(e ->
-                pathwayListPresenter.withSelectedPathway(asAt -> {
-                    pathwayTreePresenter.setFigures(asAt);
-                    pathwayTreePresenter.read(NullSafe.get(asAt, PathwayAsAt::getPathway));
-                })));
         // Which node is picked out on the drawing is what the panel beside it is about.
         registerHandler(pathwayTreePresenter.getSelectionModel()
                 .addSelectionChangeHandler(e -> showNode()));
@@ -100,7 +103,8 @@ public class PathwaysSplitPresenter extends DocPresenter<PathwaysSplitView, Path
     private void showSettledNode() {
         final PathNode node = pathwayTreePresenter.getSelectionModel().getSelectedObject();
         nodeInfoPresenter.setData(node,
-                pathwayTreePresenter.getChange(node));
+                pathwayTreePresenter.getChange(node),
+                pathwayTreePresenter.getUsage(node));
     }
 
     @Override

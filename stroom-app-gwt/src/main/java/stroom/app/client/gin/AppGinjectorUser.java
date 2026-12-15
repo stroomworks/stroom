@@ -29,6 +29,7 @@ import stroom.analytics.client.gin.ReportGinjector;
 import stroom.analytics.client.gin.ReportModule;
 import stroom.annotation.client.gin.AnnotationGinjector;
 import stroom.annotation.client.gin.AnnotationModule;
+import stroom.aws.common.client.gin.AwsModule;
 import stroom.aws.s3.client.gin.S3ConfigGinjector;
 import stroom.aws.s3.client.gin.S3ConfigModule;
 import stroom.cache.client.gin.CacheGinjector;
@@ -49,6 +50,8 @@ import stroom.data.client.gin.StreamStoreGinjector;
 import stroom.data.client.gin.StreamStoreModule;
 import stroom.data.store.impl.fs.client.gin.FsVolumeGinjector;
 import stroom.data.store.impl.fs.client.gin.FsVolumeModule;
+import stroom.dataconnection.client.gin.DataConnectionGinjector;
+import stroom.dataconnection.client.gin.DataConnectionModule;
 import stroom.datagen.client.gin.DataGenGinjector;
 import stroom.datagen.client.gin.DataGenModule;
 import stroom.dictionary.client.gin.DictionaryGinjector;
@@ -142,6 +145,7 @@ import com.gwtplatform.mvp.client.proxy.PlaceManager;
         AnnotationModule.class,
         AppModule.class,
         AskStroomAIModule.class,
+        AwsModule.class,
         ContentStoreModule.class,
         CacheModule.class,
         ContentTemplateModule.class,
@@ -173,6 +177,7 @@ import com.gwtplatform.mvp.client.proxy.PlaceManager;
         ChangePasswordModule.class,
         ElasticClusterModule.class,
         ElasticIndexModule.class,
+        DataConnectionModule.class,
         AnalyticsModule.class,
         DataGenModule.class,
         ReportModule.class,
@@ -228,6 +233,7 @@ public interface AppGinjectorUser extends
         FloorMapGinjector,
         ElasticClusterGinjector,
         ElasticIndexGinjector,
+        DataConnectionGinjector,
         ReportGinjector,
         SolrIndexGinjector,
         SqlTemporalStoreGinjector,

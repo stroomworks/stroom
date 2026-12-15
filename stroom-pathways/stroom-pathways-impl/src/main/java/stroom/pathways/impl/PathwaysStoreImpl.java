@@ -22,16 +22,21 @@ import stroom.docstore.api.AbstractDocumentStore;
 import stroom.docstore.api.DependencyRemapFunction;
 import stroom.docstore.api.DocumentNotFoundException;
 import stroom.docstore.api.StoreFactory;
+import stroom.importexport.api.ImportExportDocument;
+import stroom.importexport.shared.ImportSettings;
+import stroom.importexport.shared.ImportSettings.ImportMode;
+import stroom.importexport.shared.ImportState;
 import stroom.pathways.shared.PathwaysDoc;
-import stroom.pathways.shared.TracesDoc;
 import stroom.planb.impl.PlanBConstants;
 import stroom.planb.impl.fs.SharedFileStoreDocStore;
 import stroom.planb.shared.SharedFileStoreSettings;
 import stroom.security.api.SecurityContext;
+import stroom.security.shared.DocumentPermission;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
 import stroom.util.shared.EntityServiceException;
 import stroom.util.shared.NullSafe;
+import stroom.util.shared.Severity;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -57,25 +62,22 @@ public class PathwaysStoreImpl
     private static final LambdaLogger LOGGER =
             LambdaLoggerFactory.getLogger(PathwaysStoreImpl.class);
 
+    private final PathwaysSerialiser serialiser;
     private final Provider<ClusterLockService> clusterLockServiceProvider;
-    // Asked for rather than held, because a traces store holds a reference to a pathways document and
-    // this holds one back — taking either at construction would be a circle.
-    private final Provider<TracesDocStore> tracesDocStoreProvider;
 
     @Inject
     public PathwaysStoreImpl(final StoreFactory storeFactory,
                              final SecurityContext securityContext,
                              final PathwaysSerialiser serialiser,
-                             final Provider<ClusterLockService> clusterLockServiceProvider,
-                             final Provider<TracesDocStore> tracesDocStoreProvider) {
+                             final Provider<ClusterLockService> clusterLockServiceProvider) {
         super(storeFactory,
                 securityContext,
                 serialiser,
                 PathwaysDoc.TYPE,
                 PathwaysDoc::builder,
                 PathwaysDoc::copy);
+        this.serialiser = serialiser;
         this.clusterLockServiceProvider = clusterLockServiceProvider;
-        this.tracesDocStoreProvider = tracesDocStoreProvider;
     }
 
     /**
@@ -105,25 +107,63 @@ public class PathwaysStoreImpl
      * written where nothing will look for it again — silently, because a search still finds the names
      * and then asks the wrong shard for them.
      *
-     * <p>The editor locks both fields for the same reason. This is the check behind that, for an
-     * import or a direct API call that never saw the screen.
+     * <p>The editor locks both fields for the same reason. This is the check behind that, for a
+     * direct API call that never saw the screen.
      */
     @Override
     public PathwaysDoc writeDocument(final PathwaysDoc document) {
-        checkSharedFileStoreUnchanged(document);
+        checkWritable(document.asDocRef(), document);
         return super.writeDocument(document);
     }
 
-    private void checkSharedFileStoreUnchanged(final PathwaysDoc document) {
-        final PathwaysDoc oldDoc;
-        try {
-            oldDoc = getStore().readDocument(document.asDocRef());
-        } catch (final DocumentNotFoundException e) {
-            // Nothing is being written over, so there is nothing to preserve. Reached whenever this
-            // node has not held the document before — the ordinary case for an import.
+    /**
+     * Refuses an imported document that changes the shared path or the shard count of a store already
+     * holding data. Runs the same check as {@link #writeDocument} on the incoming document; a refusal
+     * is added to {@code importState} as an error and nothing is imported. An item that will be neither
+     * imported nor previewed under {@code importSettings} is not checked.
+     *
+     * @param docRef The reference of the document being imported, used to find the stored document it
+     *               would overwrite.
+     * @param importExportDocument The serialised document being imported.
+     * @param importState Where a refusal is reported.
+     * @param importSettings The settings for this import.
+     * @return The reference of the imported document. A refused import returns the incoming
+     * {@code docRef} unchanged and reports the refusal only through {@code importState}.
+     */
+    @Override
+    public DocRef importDocument(final DocRef docRef,
+                                 final ImportExportDocument importExportDocument,
+                                 final ImportState importState,
+                                 final ImportSettings importSettings) {
+        if (importExportDocument != null && isActedOn(importSettings, importState)) {
+            try {
+                checkWritable(docRef, serialiser.read(importExportDocument));
+            } catch (final IOException | RuntimeException e) {
+                importState.addMessage(Severity.ERROR, e.getMessage());
+                return docRef;
+            }
+        }
+        return super.importDocument(docRef, importExportDocument, importState, importSettings);
+    }
+
+    private static boolean isActedOn(final ImportSettings importSettings, final ImportState importState) {
+        return ImportMode.CREATE_CONFIRMATION.equals(importSettings.getImportMode())
+               || ImportSettings.ok(importSettings, importState);
+    }
+
+    private void checkWritable(final DocRef docRef, final PathwaysDoc document) {
+        if (!getStore().exists(docRef)) {
+            // Importing a document not yet stored needs no EDIT.
             return;
         }
-        if (oldDoc == null || !hasSharedFileStoreData(oldDoc)) {
+        checkDocumentPermission(docRef, DocumentPermission.EDIT);
+        final PathwaysDoc oldDoc;
+        try {
+            oldDoc = getStore().readDocument(docRef);
+        } catch (final DocumentNotFoundException e) {
+            return;
+        }
+        if (!hasSharedFileStoreData(oldDoc)) {
             return;
         }
         final SharedFileStoreSettings oldSettings = oldDoc.getSharedFileStore();

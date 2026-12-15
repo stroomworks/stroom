@@ -35,6 +35,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -59,11 +60,11 @@ import java.util.stream.Stream;
  * exclusion: the push does not check that the shared copy is still the one it handed down, so it
  * would overwrite whatever is there. In normal running that cannot bite, because the lock is taken
  * by a conditional update of one database row and so admits one holder at a time, on one node or
- * across all of them. The one case it does not cover is a lease that expires while its holder still
- * believes it holds the lock — then two processes can both be in here, and the later push discards
- * the earlier one's work silently. Plan B's own two shared-store write paths have the same exposure,
- * and it is accepted here for the same reason: a hold bounded to seconds against a lease measured in
- * minutes makes it rare.
+ * across all of them. When the lock cannot renew its lease it interrupts the thread holding it, and a
+ * thread that has been interrupted does not publish: the call throws instead and the shared copy is
+ * left as it was. What is not covered is a lease lost while a publish is already under way — then
+ * that publish completes and can overwrite work another node has since pushed. A hold bounded to
+ * seconds against a lease measured in minutes makes that rare.
  */
 @Singleton
 public class PathwaysShardStore {
@@ -214,6 +215,9 @@ public class PathwaysShardStore {
      * only the finished file goes back up. A bucket the work did not change is not published, because
      * publishing moves the whole compressed week.
      *
+     * <p>A changed bucket is not published if the calling thread has been interrupted, which is how
+     * the cluster lock says its lease was lost; an {@link InterruptedIOException} is thrown instead.
+     *
      * @param work given a database open on the local copy, changes it and returns whether it did.
      */
     public void withBucket(final PathwaysDoc doc,
@@ -239,6 +243,7 @@ public class PathwaysShardStore {
             if (!changed) {
                 return;
             }
+            checkHeld("week " + dateLabel + " of shard " + shardIndex + " of " + doc.getName());
             // The archive layout is a data file and a version, nothing else. The lock file LMDB made
             // locally is recreated on the next open.
             Files.deleteIfExists(localDir.resolve(PlanBConstants.LOCK_FILE_NAME));
@@ -305,7 +310,10 @@ public class PathwaysShardStore {
      * {@link #readShard} reads that directory holding no lock and a swap makes it briefly absent.
      *
      * @param work given the local directory, returns whether it changed what is in it. Anything it
-     *             throws propagates, and the shard is left as it was on the shared store.
+     *             throws propagates, and the shard is left as it was on the shared store. If the
+     *             calling thread has been interrupted by the time it returns, which is how the
+     *             cluster lock says its lease was lost, nothing is pushed and an
+     *             {@link InterruptedIOException} is thrown.
      * @return whether the model was pushed back.
      */
     public boolean withShard(final PathwaysDoc doc,
@@ -331,7 +339,9 @@ public class PathwaysShardStore {
                         shardIndex, doc.getName()));
                 return false;
             }
-            publisher.publishShard(compact(localDir), sharedDocDir, shardIndex);
+            final Path compacted = compact(localDir);
+            checkHeld("shard " + shardIndex + " of " + doc.getName());
+            publisher.publishShard(compacted, sharedDocDir, shardIndex);
             return true;
 
         } finally {
@@ -441,6 +451,13 @@ public class PathwaysShardStore {
         return dataFile.present(sharedShardDir)
                 ? ""
                 : null;
+    }
+
+    private static void checkHeld(final String what) throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Not publishing " + what + ": the thread was interrupted, "
+                                             + "so the cluster lock may have been lost");
+        }
     }
 
     private static void discard(final Path localDir) {

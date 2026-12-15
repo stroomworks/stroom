@@ -127,6 +127,22 @@ public class MockIndexShardDao implements IndexShardDao {
     }
 
     @Override
+    public void reset(final Long id, final Long pruneCommitsDelayMs) {
+        // Prune times are not held.
+        reset(id);
+    }
+
+    @Override
+    public List<IndexShard> findShardsWithCommitsToPrune(final String nodeName, final int limit) {
+        return List.of();
+    }
+
+    @Override
+    public void clearPruneCommitsTime(final long id) {
+        // Prune times are not held.
+    }
+
+    @Override
     public void update(final Long id,
                        final Integer documentCount,
                        final Long commitDurationMs,

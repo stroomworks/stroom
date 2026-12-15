@@ -27,17 +27,15 @@ import stroom.dispatch.client.RestErrorHandler;
 import stroom.dispatch.client.RestFactory;
 import stroom.docref.DocRef;
 import stroom.entity.client.presenter.DocPresenter;
-import stroom.pathways.shared.AddPathway;
 import stroom.pathways.shared.DeletePathway;
+import stroom.pathways.shared.EditLocks;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
 import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwaySummary;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
-import stroom.pathways.shared.UpdatePathway;
 import stroom.pathways.shared.otel.trace.NanoTime;
-import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.preferences.client.DateTimeFormatter;
 import stroom.query.api.TimeRanges;
@@ -52,12 +50,14 @@ import stroom.widget.button.client.ButtonView;
 import stroom.widget.button.client.InlineSvgButton;
 import stroom.widget.dropdowntree.client.view.QuickFilterPageView;
 import stroom.widget.dropdowntree.client.view.QuickFilterUiHandlers;
+import stroom.widget.util.client.DoubleClickTester;
 import stroom.widget.util.client.MouseUtil;
 import stroom.widget.util.client.MultiSelectionModelImpl;
 import stroom.widget.util.client.SelectionType;
 
 import com.google.gwt.core.client.GWT;
 import com.google.gwt.user.cellview.client.Column;
+import com.google.gwt.user.client.Timer;
 import com.google.gwt.view.client.Range;
 import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
@@ -81,7 +81,6 @@ public class PathwayListPresenter
     private final PathwayTabManager pathwayTabManager;
     private final PathwayLockEditPresenter lockEditPresenter;
     private final InlineSvgButton lockButton;
-    private final ButtonView newButton;
     private final ButtonView editButton;
     private final ButtonView removeButton;
     // The document's own locks, edited by the toolbar lock button. Held so onWrite can fold them into
@@ -95,8 +94,16 @@ public class PathwayListPresenter
     // same pathway.
     private String wantedSelection;
     private boolean fetching;
+    private PathwayAsAt kept;
+    private boolean arrived;
+    private boolean waited;
     private long requests;
     private final List<Consumer<PathwayAsAt>> waiting = new ArrayList<>();
+    private List<Consumer<PathwayAsAt>> joining;
+    // Held so the preview's work does not delay the tab that is about to cover it.
+    private boolean tabOpening;
+    private Runnable heldPreview;
+    private Consumer<PathwayAsAt> preview;
 
     private String filter;
     private DocRef docRef;
@@ -130,7 +137,6 @@ public class PathwayListPresenter
         lockButton = new InlineSvgButton();
         lockButton.setSvg(SvgImage.UNLOCK);
         pagerView.addButton(lockButton);
-        newButton = pagerView.addButton(SvgPresets.NEW_ITEM);
         editButton = pagerView.addButton(SvgPresets.EDIT);
         removeButton = pagerView.addButton(SvgPresets.DELETE);
 
@@ -142,20 +148,23 @@ public class PathwayListPresenter
     protected void onBind() {
         super.onBind();
 
-        // Remembered by name as the reader moves, including when they move off everything, so a
-        // refresh puts them back where they were rather than on whatever used to be there.
-        registerHandler(selectionModel.addSelectionHandler(event ->
-                wantedSelection = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName)));
-
         registerHandler(lockButton.addClickHandler(event -> {
             if (MouseUtil.isPrimary(event)) {
                 onDocLocks();
             }
         }));
-        registerHandler(newButton.addClickHandler(event -> {
+        registerHandler(selectionModel.addSelectionHandler(event -> {
+            // Remembered by name as the reader moves, including when they move off everything, so a
+            // refresh puts them back where they were rather than on whatever used to be there.
+            wantedSelection = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
+            // Asked before the editor, so a tab opened by a double-click joins this fetch.
+            if (preview != null) {
+                withSelectedPathway(preview);
+            }
             if (!readOnly) {
-                if (MouseUtil.isPrimary(event)) {
-                    onAdd();
+                enableButtons();
+                if (event.getSelectionType().isDoubleSelect()) {
+                    onEdit();
                 }
             }
         }));
@@ -173,19 +182,17 @@ public class PathwayListPresenter
                 }
             }
         }));
-        registerHandler(selectionModel.addSelectionHandler(event -> {
-            if (!readOnly) {
-                enableButtons();
-                if (event.getSelectionType().isDoubleSelect()) {
-                    onEdit();
-                }
-            }
-        }));
         registerHandler(dataGrid.addColumnSortHandler(event -> refresh()));
     }
 
-    public MultiSelectionModelImpl<PathwaySummary> getSelectionModel() {
-        return selectionModel;
+    /**
+     * Sets what is given the model of each row selected, read only or not.
+     *
+     * @param preview given the model fetched for each row selected, or null when nothing is selected
+     *                or the fetch fails
+     */
+    public void setPreview(final Consumer<PathwayAsAt> preview) {
+        this.preview = preview;
     }
 
     @Override
@@ -195,7 +202,6 @@ public class PathwayListPresenter
     }
 
     private void enableButtons() {
-        newButton.setEnabled(!readOnly);
         if (!readOnly) {
             final PathwaySummary selectedElement = selectionModel.getSelected();
             final boolean enabled = selectedElement != null;
@@ -207,11 +213,9 @@ public class PathwayListPresenter
         }
 
         if (readOnly) {
-            newButton.setTitle("New pathway disabled as read only");
             editButton.setTitle("Edit pathway disabled as read only");
             removeButton.setTitle("Remove pathway disabled as read only");
         } else {
-            newButton.setTitle("New Pathway");
             editButton.setTitle("Edit Pathway");
             removeButton.setTitle("Remove Pathway");
         }
@@ -230,19 +234,15 @@ public class PathwayListPresenter
         addSizeColumn();
     }
 
-    // How wide the model is, against Size which is how heavy. A handful of nodes taking a lot of room
-    // is a pathway carrying large constraint values rather than much structure, which is the one shape
-    // the size on its own cannot be read for.
     // A padlock on the left of each row, opening the lock dialog for that pathway. Shape says locked or
-    // not and colour how much, read from the summary so no fetch is needed to say which — the full
-    // pathway is fetched only when the dialog is opened. Coloured weaker where the document already
-    // denies what the pathway locks.
+    // not and colour how much, read from the summary so no fetch is needed. Coloured weaker where the
+    // document already denies what the pathway locks.
     private void addLockColumn() {
         final Column<PathwaySummary, Preset> column = DataGridUtil
                 .svgPresetColumnBuilder(true, (PathwaySummary summary) -> {
                     final PathwayLockDisplay.State state = pathwayState(summary);
                     return new Preset(PathwayLockDisplay.icon(state),
-                            lockTitle(state, docPartial(), "Pathway"), true);
+                            PathwayLockDisplay.title(state, docPartial(), "Pathway"), true);
                 })
                 .withConditionalStyleName((PathwaySummary summary) ->
                         PathwayLockDisplay.styleNames(pathwayState(summary), docPartial()))
@@ -263,61 +263,28 @@ public class PathwayListPresenter
         return PathwayLockDisplay.partialFromAbove(PathwayLockDisplay.combine(docLocks));
     }
 
-    private static String lockTitle(final PathwayLockDisplay.State state,
-                                    final boolean flagged,
-                                    final String what) {
-        final String base = switch (state) {
-            case UNLOCKED -> what + " not locked";
-            case PARTIAL -> what + " partly locked";
-            case FULL -> what + " locked";
-            case OVERRIDDEN -> what + " locked higher up";
-        };
-        return flagged
-                ? base + " (also partly locked higher up)"
-                : base;
-    }
-
-    // The lock dialog for one pathway. The summary says whether it is locked for the row's icon, but
-    // the pathway is fetched fresh to edit so the dialog and the save work from the true state rather
-    // than the summary's copy of it.
     private void onPathwayLocks(final PathwaySummary summary) {
         if (readOnly || summary == null || docRef == null) {
             return;
         }
         final String name = summary.getName();
-        restFactory
-                .create(PATHWAYS_RESOURCE)
-                .method(res -> res.fetchPathway(new FetchPathwayRequest(docRef, name)))
-                .onSuccess(asAt -> {
-                    // The fetch answers with the pathway as at a moment; the locks are edited on the
-                    // pathway itself, which a name-only request answers with as it stands.
-                    final Pathway pathway = NullSafe.get(asAt, PathwayAsAt::getPathway);
-                    if (pathway != null) {
-                        lockEditPresenter.read(pathway.getLocks(), false);
-                        lockEditPresenter.show("Pathway Locks - " + name, e -> {
-                            if (e.isOk()) {
-                                final Pathway updated = pathway.copy()
-                                        .locks(lockEditPresenter.write(false))
-                                        .build();
-                                restFactory
-                                        .create(PATHWAYS_RESOURCE)
-                                        .method(res -> res.updatePathway(
-                                                new UpdatePathway(docRef, name, updated)))
-                                        .onSuccess(ok -> {
-                                            forget();
-                                            refresh();
-                                        })
-                                        .onFailure(new DefaultErrorHandler(this, null))
-                                        .taskMonitorFactory(pagerView)
-                                        .exec();
-                            }
-                            e.hide();
-                        });
-                    }
-                })
-                .onFailure(new DefaultErrorHandler(this, null))
-                .taskMonitorFactory(pagerView)
-                .exec();
+        lockEditPresenter.read(summary.getLocks(), false);
+        lockEditPresenter.show("Pathway Locks - " + name, e -> {
+            if (e.isOk()) {
+                final EditLocks edit = new EditLocks(docRef, name, null, null, lockEditPresenter.write(false));
+                restFactory
+                        .create(PATHWAYS_RESOURCE)
+                        .method(res -> res.editLocks(edit))
+                        .onSuccess(changed -> {
+                            forget();
+                            refresh();
+                        })
+                        .onFailure(new DefaultErrorHandler(this, null))
+                        .taskMonitorFactory(pagerView)
+                        .exec();
+            }
+            e.hide();
+        });
     }
 
     // The lock dialog for the document, whose locks sit above every pathway. Held and folded into the
@@ -356,10 +323,13 @@ public class PathwayListPresenter
         PathwayLockDisplay.apply(lockButton.getElement(), state, false);
         lockButton.setTitle(readOnly
                 ? "Document locks disabled as read only"
-                : lockTitle(state, false, "Document"));
+                : PathwayLockDisplay.title(state, false, "Document"));
         lockButton.setEnabled(!readOnly);
     }
 
+    // How wide the model is, against Size which is how heavy. A handful of nodes taking a lot of room
+    // is a pathway carrying large constraint values rather than much structure, which is the one shape
+    // the size on its own cannot be read for.
     private void addNodesColumn() {
         addIntColumn(PathwaySummary.FIELD_NODES, PathwaySummary::getNodes);
     }
@@ -450,54 +420,61 @@ public class PathwayListPresenter
 //        dataGrid.sort(column);
     }
 
-    private void onAdd() {
-        // Made first and opened afterwards, rather than built in a dialog and made on OK. A tab has no
-        // OK, and a pathway that exists is the only thing a tab can be opened on.
-        final NanoTime now = NanoTime.ofMillis(System.currentTimeMillis());
-        final Pathway pathway = Pathway.builder().name("").createTime(now).build();
-        restFactory
-                .create(PATHWAYS_RESOURCE)
-                .method(res -> res.addPathway(new AddPathway(docRef, pathway)))
-                .onSuccess(response -> {
-                    refresh();
-                    pathwayTabManager.open(pathwaysDoc, pathway.getName(), readOnly, () -> {
-                        forget();
-                        refresh();
-                    });
-                })
-                .onFailure(new DefaultErrorHandler(this, null))
-                .taskMonitorFactory(pagerView)
-                .exec();
-    }
-
     private void onEdit() {
         final PathwaySummary selected = selectionModel.getSelected();
         if (selected != null && pathwaysDoc != null) {
-            // The tab fetches the model itself. The copy held here is shared with the drawing beside
-            // this list, and constraints are edited straight into whatever model they were given, so
-            // handing this one over would put unsaved edits on a screen that never asked for them.
-            pathwayTabManager.open(pathwaysDoc, selected.getName(), readOnly, () -> {
-                // The row shows a size and a time that a save has just moved.
+            final Consumer<Consumer<PathwayAsAt>> first = inFlight(selected.getName());
+            final Runnable opened = first == null
+                    ? null
+                    : holdPreview();
+            pathwayTabManager.open(pathwaysDoc, selected.getName(), readOnly, first, opened, () -> {
+                // The row shows a size and a time that a change to the model has just moved.
                 forget();
                 refresh();
             });
         }
     }
 
-    /**
-     * The model for the row being looked at.
-     *
-     * <p>Fetched afresh each time it is asked for, including for the row already selected. A click on
-     * a row is the reader asking to see it, and answering with what was fetched when they last looked
-     * would draw minutes-old facts against the clock as it stands: the drawing colours a node by how
-     * long since it last changed, so the same model put up again comes back older without anything
-     * having been learnt about it.
-     *
-     * <p>What is held is only a fetch already on its way. The row carries nothing but its size — see
-     * {@link PathwaySummary} — so everything around it wants the model, and they share one request
-     * rather than making one each.
-     */
-    public void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
+    private Runnable holdPreview() {
+        tabOpening = true;
+        final long request = requests;
+        return () -> {
+            if (request == requests) {
+                tabOpening = false;
+                final Runnable held = heldPreview;
+                heldPreview = null;
+                if (held != null) {
+                    held.run();
+                }
+            }
+        };
+    }
+
+    private void whenOpened(final Runnable tellPreview) {
+        if (tabOpening) {
+            heldPreview = tellPreview;
+        } else {
+            tellPreview.run();
+        }
+    }
+
+    private Consumer<Consumer<PathwayAsAt>> inFlight(final String name) {
+        if (!fetching || !name.equals(selectedName)) {
+            return null;
+        }
+        if (arrived) {
+            final PathwayAsAt result = kept;
+            return tab -> tab.accept(result);
+        }
+        return joining::add;
+    }
+
+    // Fetched afresh each time, including for the row already selected: the drawing colours a node by
+    // how long since it last changed, so a model fetched when the reader last looked would come back
+    // older without anything having been learnt about it. A fetch is shared until its reply has come
+    // and a double-click's length has passed: a tab opened on the row meanwhile is handed the reply
+    // first, and a consumer already waiting on it is then told once, after that tab has opened.
+    private void withSelectedPathway(final Consumer<PathwayAsAt> consumer) {
         final String name = NullSafe.get(selectionModel.getSelected(), PathwaySummary::getName);
 
         if (name == null) {
@@ -507,9 +484,9 @@ public class PathwayListPresenter
         }
 
         if (name.equals(selectedName) && fetching) {
-            // One is already on its way for this row. Everyone asking is told when it lands, so a row
-            // is fetched once however many parts of the view want it.
-            waiting.add(consumer);
+            if (!waiting.contains(consumer)) {
+                waiting.add(consumer);
+            }
             return;
         }
 
@@ -517,10 +494,21 @@ public class PathwayListPresenter
         selectedName = name;
         fetching = true;
         waiting.add(consumer);
+        final List<Consumer<PathwayAsAt>> joined = new ArrayList<>();
+        joining = joined;
         // Counted rather than matched on the name: selecting a row, leaving it and coming back starts
         // a second fetch for the same name, and the first one landing late must not answer for it.
         requests++;
         final long request = requests;
+        new Timer() {
+            @Override
+            public void run() {
+                if (request == requests) {
+                    waited = true;
+                    settle();
+                }
+            }
+        }.schedule(DoubleClickTester.DOUBLE_CLICK_PERIOD);
 
         restFactory
                 .create(PATHWAYS_RESOURCE)
@@ -530,10 +518,13 @@ public class PathwayListPresenter
                 // model is a bare root and no drawing worth the name.
                 .method(res -> res.fetchPathway(
                         FetchPathwayRequest.over(docRef, name, TimeRanges.TODAY)))
-                .onSuccess(result -> {
+                .onSuccess(reply -> {
+                    final PathwayAsAt result = NullSafe.get(reply, PathwayAsAt::withPaths);
+                    joined.forEach(tab -> tab.accept(result));
                     if (request == requests) {
-                        fetching = false;
-                        tell(result);
+                        kept = result;
+                        arrived = true;
+                        settle();
                     }
                 })
                 .onFailure(new DefaultErrorHandler(this, () -> {
@@ -542,9 +533,18 @@ public class PathwayListPresenter
                         // for the row before, beside a different row highlighted.
                         failed();
                     }
+                    joined.forEach(tab -> tab.accept(null));
                 }))
                 .taskMonitorFactory(pagerView)
                 .exec();
+    }
+
+    private void settle() {
+        if (arrived && waited) {
+            fetching = false;
+            final PathwayAsAt result = kept;
+            whenOpened(() -> tell(result));
+        }
     }
 
     private void tell(final PathwayAsAt pathway) {
@@ -562,7 +562,12 @@ public class PathwayListPresenter
     private void forget() {
         selectedName = null;
         fetching = false;
+        kept = null;
+        arrived = false;
+        waited = false;
         waiting.clear();
+        tabOpening = false;
+        heldPreview = null;
     }
 
     private void onRemove() {

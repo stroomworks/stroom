@@ -16,6 +16,7 @@
 
 package stroom.pathways.shared;
 
+import stroom.pathways.shared.pathway.Constraint;
 import stroom.util.shared.FetchWithUuid;
 import stroom.util.shared.ResourcePaths;
 import stroom.util.shared.RestResource;
@@ -34,6 +35,8 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import org.fusesource.restygwt.client.DirectRestService;
 
+import java.util.Map;
+
 
 @Tag(name = "Pathways")
 @Path(PathwaysResource.BASE_PATH)
@@ -44,7 +47,9 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     String BASE_PATH = "/pathways" + ResourcePaths.V2;
     String FIND_PATHWAYS_SUB_PATH = "/findPathways";
     String FETCH_PATHWAY_SUB_PATH = "/fetchPathway";
-    String FIND_MUTATIONS_SUB_PATH = "/findMutations";
+    String FETCH_CONSTRAINTS_SUB_PATH = "/fetchConstraints";
+    String FIND_CHANGE_SETS_SUB_PATH = "/findChangeSets";
+    String FIND_CHANGE_ROWS_SUB_PATH = "/findChangeRows";
     String FIND_VIOLATIONS_SUB_PATH = "/findViolations";
 
     @GET
@@ -79,12 +84,28 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             @Parameter(description = "request", required = true) FetchPathwayRequest request);
 
     @POST
-    @Path(FIND_MUTATIONS_SUB_PATH)
+    @Path(FETCH_CONSTRAINTS_SUB_PATH)
     @Operation(
-            summary = "Find the changes made to one learnt pathway",
-            operationId = "findPathwayMutations")
-    PathwayMutationResultPage findMutations(
-            @Parameter(description = "criteria", required = true) FindPathwayMutationCriteria criteria);
+            summary = "Fetch the constraints of one node of a learnt pathway as it stood at a moment",
+            operationId = "fetchPathwayConstraints")
+    Map<String, Constraint> fetchConstraints(
+            @Parameter(description = "request", required = true) FetchConstraintsRequest request);
+
+    @POST
+    @Path(FIND_CHANGE_SETS_SUB_PATH)
+    @Operation(
+            summary = "Find the entries of one learnt pathway's Changes list around a centre entry",
+            operationId = "findPathwayChangeSets")
+    ChangeSetPage findChangeSets(
+            @Parameter(description = "request", required = true) FindChangeSetsRequest request);
+
+    @POST
+    @Path(FIND_CHANGE_ROWS_SUB_PATH)
+    @Operation(
+            summary = "Find one page of the rows of one learnt pathway's Changes list",
+            operationId = "findPathwayChangeRows")
+    ChangeRowPage findChangeRows(
+            @Parameter(description = "request", required = true) FindChangeRowsRequest request);
 
     @POST
     @Path(FIND_VIOLATIONS_SUB_PATH)
@@ -94,22 +115,6 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     PathwayViolationResultPage findViolations(
             @Parameter(description = "criteria", required = true) FindPathwayViolationCriteria criteria);
 
-    @POST
-    @Path("/addPathway")
-    @Operation(
-            summary = "Add pathway",
-            operationId = "addPathway")
-    Boolean addPathway(
-            @Parameter(description = "change", required = true) AddPathway addPathway);
-
-    @PUT
-    @Path("/updatePathway")
-    @Operation(
-            summary = "Update pathway",
-            operationId = "updatePathway")
-    Boolean updatePathway(
-            @Parameter(description = "change", required = true) UpdatePathway updatePathway);
-
     @DELETE
     @Path("/deletePathway")
     @Operation(
@@ -117,4 +122,45 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             operationId = "deletePathway")
     Boolean deletePathway(
             @Parameter(description = "change", required = true) DeletePathway deletePathway);
+
+    @POST
+    @Path("/removeNode")
+    @Operation(
+            summary = "Remove a node and everything under it from a learnt pathway",
+            operationId = "removePathwayNode")
+    Boolean removeNode(
+            @Parameter(description = "change", required = true) RemoveNode removeNode);
+
+    @POST
+    @Path("/removeConstraints")
+    @Operation(
+            summary = "Remove constraints from a node of a learnt pathway",
+            operationId = "removePathwayConstraints")
+    Boolean removeConstraints(
+            @Parameter(description = "change", required = true) RemoveConstraints removeConstraints);
+
+    @POST
+    @Path("/editConstraint")
+    @Operation(
+            summary = "Add a constraint to a node of a learnt pathway, or change one it has",
+            operationId = "editPathwayConstraint")
+    Boolean editConstraint(
+            @Parameter(description = "change", required = true) EditConstraint editConstraint);
+
+    @POST
+    @Path("/editLocks")
+    @Operation(
+            summary = "Set the locks of a learnt pathway, one of its nodes or one of a node's constraints",
+            operationId = "editPathwayLocks")
+    Boolean editLocks(
+            @Parameter(description = "change", required = true) EditLocks editLocks);
+
+    @POST
+    @Path("/rollbackNode")
+    @Operation(
+            summary = "Put a node of a learnt pathway back as it stood after the given change, restoring "
+                      + "any deleted nodes above it and replacing a newer node of the same name",
+            operationId = "rollbackPathwayNode")
+    Boolean rollbackNode(
+            @Parameter(description = "change", required = true) RollbackNode rollbackNode);
 }

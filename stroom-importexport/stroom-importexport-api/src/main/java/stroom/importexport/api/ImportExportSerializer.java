@@ -86,4 +86,78 @@ public interface ImportExportSerializer {
                         Set<String> typesToIgnore,
                         boolean omitAuditFields,
                         ImportExportVersion version);
+
+    /// Exports data using the latest version of the export format, restricting
+    /// the export to the included document types.
+    ///
+    /// @param rootNodePath    Path to root node of the export. If null then
+    ///                        starts at the System node.
+    ///                        Otherwise removes these path elements from the start of
+    ///                        the exported path.
+    /// @param dir             Where to serialize the DocRef items to on disk.
+    /// @param docRefs         Set of the DocRefs to serialize.
+    /// @param typesToIgnore   Set of the Doc types that shouldn't be exported, nor
+    ///                        their children. Must not be null.
+    /// @param includedTypes   Set of the Doc types to export. If null then all types
+    ///                        are exported. Folders are always recursed into, whether
+    ///                        or not they are included, but are only exported in
+    ///                        their own right if included.
+    /// @param omitAuditFields Do not export audit fields.
+    /// @return summary of the export.
+    ExportSummary write(List<ExplorerNode> rootNodePath,
+                        Path dir,
+                        Set<DocRef> docRefs,
+                        Set<String> typesToIgnore,
+                        Set<String> includedTypes,
+                        boolean omitAuditFields);
+
+    /// Exports data using the given version of the export format, restricting
+    /// the export to the included document types.
+    ///
+    /// @param rootNodePath    Path to root node of the export. If null then
+    ///                        starts at the System node.
+    ///                        Otherwise removes these path elements from the start of
+    ///                        the exported path.
+    /// @param dir             Where to serialize the DocRef items to on disk.
+    /// @param docRefs         Set of the DocRefs to serialize.
+    /// @param typesToIgnore   Set of the Doc types that shouldn't be exported, nor
+    ///                        their children. Must not be null.
+    /// @param includedTypes   Set of the Doc types to export. If null then all types
+    ///                        are exported. Folders are always recursed into, whether
+    ///                        or not they are included, but are only exported in
+    ///                        their own right if included.
+    /// @param omitAuditFields Do not export audit fields.
+    /// @param version         Version of the export format to use.
+    /// @return summary of the export.
+    ExportSummary write(List<ExplorerNode> rootNodePath,
+                        Path dir,
+                        Set<DocRef> docRefs,
+                        Set<String> typesToIgnore,
+                        Set<String> includedTypes,
+                        boolean omitAuditFields,
+                        ImportExportVersion version);
+
+    /// Exports data in the same way as the `write()` method without a version,
+    /// but without logging an ExportDocument audit event for each item exported.
+    /// For exports that re-export the same items over and over, such as pushes
+    /// to a Git repository, where the caller logs the export itself.
+    /// As anything left out of a Git push is deleted from the remote, an item
+    /// the user can't VIEW is reported as an error, not skipped quietly.
+    ///
+    /// @param rootNodePath    Path to root node of the export. If null then
+    ///                        performs the same as the other write() method.
+    ///                        Otherwise removes these path elements from the start of
+    ///                        the exported path. Normally this should be the path to the
+    ///                        GitRepo node, including that node.
+    /// @param dir             Where to serialize the DocRef items to on disk.
+    /// @param docRefs         Set of the DocRefs to serialize.
+    /// @param typesToIgnore   Set of the Doc types that shouldn't be exported, nor
+    ///                        their children. Must not be null.
+    /// @param omitAuditFields Do not export audit fields.
+    /// @return summary of the export.
+    ExportSummary writeWithoutDocumentEvents(List<ExplorerNode> rootNodePath,
+                                             Path dir,
+                                             Set<DocRef> docRefs,
+                                             Set<String> typesToIgnore,
+                                             boolean omitAuditFields);
 }

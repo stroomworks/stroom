@@ -19,6 +19,7 @@ package stroom.pathways.impl;
 import stroom.bytebuffer.impl6.ByteBufferFactory;
 import stroom.bytebuffer.impl6.ByteBuffers;
 import stroom.docref.DocRef;
+import stroom.docstore.api.DocumentNotFoundException;
 import stroom.docstore.api.DocumentStoreRegistry;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.TracesDoc;
@@ -141,8 +142,8 @@ public class TraceMergeCompletionStrategy implements MergeCompletionStrategy {
         final Optional<SharedFileStoreSettings> optSettings = sharedFileStoreOf(pathwaysDocRef);
         if (optSettings.isEmpty()) {
             LOGGER.warn(() -> LogUtil.message(
-                    "Not handing over {} trace(s): Pathways document {} names no shared file store, so "
-                    + "there is nowhere to write them.",
+                    "Not handing over {} trace(s): Pathways document {} is missing or names no shared "
+                    + "file store, so there is nowhere to write them.",
                     handedOver.size(), pathwaysDocRef));
             return;
         }
@@ -207,11 +208,13 @@ public class TraceMergeCompletionStrategy implements MergeCompletionStrategy {
         return byShard;
     }
 
-    // Where the Pathways document keeps its queue, or empty where it has not been configured. Read
-    // through the generic document store registry, because this module cannot depend on the one that
-    // implements the Pathways store — that dependency runs the other way. Resolved per push rather
-    // than cached: it is a keyed fetch of a document the store already has in memory.
-    private Optional<SharedFileStoreSettings> sharedFileStoreOf(final DocRef pathwaysDocRef) {
+    // Where the Pathways document keeps its queue, or empty where the document is missing or has no
+    // shared file store configured. Any other failure to read it is thrown, so the cycle is retried
+    // rather than the traces dropped. Read through the generic document store registry, because this
+    // module cannot depend on the one that implements the Pathways store — that dependency runs the
+    // other way. Resolved per push rather than cached: it is a keyed fetch of a document the store
+    // already has in memory.
+    private Optional<SharedFileStoreSettings> sharedFileStoreOf(final DocRef pathwaysDocRef) throws IOException {
         try {
             final Object doc = documentStoreRegistryProvider.get()
                     .getDocumentStore(PathwaysDoc.TYPE)
@@ -220,9 +223,10 @@ public class TraceMergeCompletionStrategy implements MergeCompletionStrategy {
                     ? Optional.ofNullable(pathwaysDoc.getSharedFileStore())
                     .filter(settings -> NullSafe.isNonBlankString(settings.getSharedPath()))
                     : Optional.empty();
-        } catch (final RuntimeException e) {
-            LOGGER.warn(() -> "Could not read Pathways document " + pathwaysDocRef + ": " + e.getMessage(), e);
+        } catch (final DocumentNotFoundException e) {
             return Optional.empty();
+        } catch (final RuntimeException e) {
+            throw new IOException("Could not read Pathways document " + pathwaysDocRef, e);
         }
     }
 }

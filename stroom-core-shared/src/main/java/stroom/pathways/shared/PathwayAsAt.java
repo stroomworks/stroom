@@ -17,17 +17,21 @@
 package stroom.pathways.shared;
 
 import stroom.pathways.shared.otel.trace.NanoTime;
+import stroom.pathways.shared.pathway.ChangedNode;
 import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.NodeUsage;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.util.shared.NullSafe;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -79,9 +83,19 @@ public class PathwayAsAt {
      * a different tree and the drawing would be built afresh at every step rather than moved. This
      * covers every node any described day has, so each of them draws the same set and a step is a
      * change of appearance rather than a new picture.
+     *
+     * <p>Its nodes carry only their uuid, name, children and use; no path, no constraints and no change
+     * figures.
      */
     @JsonProperty
     private final PathNode layout;
+
+    /**
+     * The nodes, and their constraints, that the change set holding the change asked for changed.
+     * Empty where no change was asked for and where that set brought the pathway into being.
+     */
+    @JsonProperty
+    private final List<ChangedNode> setChanges;
 
     @JsonCreator
     public PathwayAsAt(@JsonProperty("pathway") final Pathway pathway,
@@ -91,9 +105,13 @@ public class PathwayAsAt {
                        @JsonProperty("changeCeiling") final Long changeCeiling,
                        @JsonProperty("usageCeiling") final Long usageCeiling,
                        @JsonProperty("folded") final Boolean folded,
-                       @JsonProperty("layout") final PathNode layout) {
+                       @JsonProperty("layout") final PathNode layout,
+                       @JsonProperty("setChanges") final List<ChangedNode> setChanges) {
         this.folded = Objects.requireNonNullElse(folded, false);
         this.layout = layout;
+        this.setChanges = setChanges == null
+                ? Collections.emptyList()
+                : setChanges;
         this.pathway = pathway;
         this.changes = changes == null
                 ? Collections.emptyMap()
@@ -149,5 +167,43 @@ public class PathwayAsAt {
 
     public long getUsageCeiling() {
         return usageCeiling;
+    }
+
+    public List<ChangedNode> getSetChanges() {
+        return setChanges;
+    }
+
+    /**
+     * A copy of this in which every node of the pathway and of the layout has its path: its parent's
+     * path followed by its own name.
+     *
+     * @return a copy of this reply with every node's path filled in.
+     */
+    public PathwayAsAt withPaths() {
+        final Pathway pathed = pathway == null
+                ? null
+                : pathway.copy().root(withPaths(pathway.getRoot(), Collections.emptyList())).build();
+        return new PathwayAsAt(pathed,
+                changes,
+                usage,
+                asAt,
+                changeCeiling,
+                usageCeiling,
+                folded,
+                withPaths(layout, Collections.emptyList()),
+                setChanges);
+    }
+
+    private static PathNode withPaths(final PathNode node, final List<String> parentPath) {
+        if (node == null) {
+            return null;
+        }
+        final List<String> path = new ArrayList<>(parentPath);
+        path.add(node.getName());
+        final List<PathNode> children = new ArrayList<>();
+        for (final PathNode child : NullSafe.list(node.getChildren())) {
+            children.add(withPaths(child, path));
+        }
+        return node.copy().nodePath(path).children(children).build();
     }
 }

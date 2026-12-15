@@ -26,6 +26,7 @@ import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.PathKey;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.StringValue;
 
 import org.junit.jupiter.api.Test;
 
@@ -71,6 +72,9 @@ class TestRepeatedSpanAttributes {
         assertThat(root[0].getConstraints())
                 .as("the key is kept once")
                 .containsKey("attribute.http.method");
+        assertThat(root[0].getConstraints().get("attribute.http.method").getValue())
+                .as("the last occurrence's value wins")
+                .isEqualTo(new StringValue("POST"));
     }
 
     private static PathwaysDoc doc() {

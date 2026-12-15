@@ -17,38 +17,69 @@
 package stroom.pathways.impl;
 
 import stroom.docref.DocRef;
+import stroom.event.logging.api.DocumentEventLog;
 import stroom.event.logging.rs.api.AutoLogged;
 import stroom.event.logging.rs.api.AutoLogged.OperationType;
-import stroom.pathways.shared.AddPathway;
+import stroom.pathways.shared.ChangeRowPage;
+import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
+import stroom.pathways.shared.EditConstraint;
+import stroom.pathways.shared.EditLocks;
+import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
+import stroom.pathways.shared.FindChangeRowsRequest;
+import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
-import stroom.pathways.shared.FindPathwayMutationCriteria;
 import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
-import stroom.pathways.shared.PathwayMutationResultPage;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.PathwaysResource;
-import stroom.pathways.shared.UpdatePathway;
+import stroom.pathways.shared.RemoveConstraints;
+import stroom.pathways.shared.RemoveNode;
+import stroom.pathways.shared.RollbackNode;
+import stroom.pathways.shared.pathway.Constraint;
 import stroom.util.shared.EntityServiceException;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
+import java.util.Map;
+
 
 @AutoLogged
 class PathwaysResourceImpl implements PathwaysResource {
 
+    private static final String REMOVE_NODE_EVENT = "RemovePathwayNode";
+    private static final String REMOVE_NODE_DESCRIPTION =
+            "Removing a node and everything under it from learnt pathway";
+    private static final String REMOVE_CONSTRAINTS_EVENT = "RemovePathwayConstraints";
+    private static final String REMOVE_CONSTRAINTS_DESCRIPTION =
+            "Removing constraints from a node of learnt pathway";
+    private static final String EDIT_CONSTRAINT_EVENT = "EditPathwayConstraint";
+    private static final String EDIT_CONSTRAINT_DESCRIPTION =
+            "Adding or changing a constraint of a node of learnt pathway";
+    private static final String EDIT_LOCKS_EVENT = "EditPathwayLocks";
+    private static final String EDIT_LOCKS_DESCRIPTION =
+            "Setting the locks of learnt pathway, one of its nodes or one of a node's constraints";
+    private static final String ROLLBACK_NODE_EVENT = "RollbackPathwayNode";
+    private static final String ROLLBACK_NODE_DESCRIPTION =
+            "Setting every constraint of a node of learnt pathway back to an earlier change";
+    private static final String DELETE_PATHWAY_EVENT = "DeletePathway";
+    private static final String DELETE_PATHWAY_DESCRIPTION = "Deleting learnt pathway and all its history";
+
     private final Provider<PathwaysStore> pathwaysStoreProvider;
     private final Provider<PathwaysService> pathwaysServiceProvider;
+    private final Provider<DocumentEventLog> documentEventLogProvider;
 
     @Inject
     PathwaysResourceImpl(final Provider<PathwaysStore> pathwaysStoreProvider,
-                         final Provider<PathwaysService> pathwaysServiceProvider) {
+                         final Provider<PathwaysService> pathwaysServiceProvider,
+                         final Provider<DocumentEventLog> documentEventLogProvider) {
         this.pathwaysStoreProvider = pathwaysStoreProvider;
         this.pathwaysServiceProvider = pathwaysServiceProvider;
+        this.documentEventLogProvider = documentEventLogProvider;
     }
 
     @Override
@@ -96,8 +127,14 @@ class PathwaysResourceImpl implements PathwaysResource {
 
     @Override
     @AutoLogged(OperationType.UNLOGGED)
-    public PathwayMutationResultPage findMutations(final FindPathwayMutationCriteria criteria) {
-        return pathwaysServiceProvider.get().findMutations(criteria);
+    public ChangeSetPage findChangeSets(final FindChangeSetsRequest request) {
+        return pathwaysServiceProvider.get().findChangeSets(request);
+    }
+
+    @Override
+    @AutoLogged(OperationType.UNLOGGED)
+    public ChangeRowPage findChangeRows(final FindChangeRowsRequest request) {
+        return pathwaysServiceProvider.get().findChangeRows(request);
     }
 
     @Override
@@ -114,19 +151,97 @@ class PathwaysResourceImpl implements PathwaysResource {
 
     @AutoLogged(OperationType.UNLOGGED)
     @Override
-    public Boolean addPathway(final AddPathway addPathway) {
-        return pathwaysServiceProvider.get().addPathway(addPathway);
+    public Map<String, Constraint> fetchConstraints(final FetchConstraintsRequest request) {
+        return pathwaysServiceProvider.get().fetchConstraints(request);
     }
 
-    @AutoLogged(OperationType.UNLOGGED)
-    @Override
-    public Boolean updatePathway(final UpdatePathway updatePathway) {
-        return pathwaysServiceProvider.get().updatePathway(updatePathway);
-    }
-
-    @AutoLogged(OperationType.UNLOGGED)
+    @AutoLogged(OperationType.MANUALLY_LOGGED)
     @Override
     public Boolean deletePathway(final DeletePathway deletePathway) {
-        return pathwaysServiceProvider.get().deletePathway(deletePathway);
+        try {
+            final Boolean deleted = pathwaysServiceProvider.get().deletePathway(deletePathway);
+            documentEventLogProvider.get()
+                    .delete(deletePathway, DELETE_PATHWAY_EVENT, DELETE_PATHWAY_DESCRIPTION, null);
+            return deleted;
+        } catch (final RuntimeException e) {
+            documentEventLogProvider.get()
+                    .delete(deletePathway, DELETE_PATHWAY_EVENT, DELETE_PATHWAY_DESCRIPTION, e);
+            throw e;
+        }
+    }
+
+    @AutoLogged(OperationType.MANUALLY_LOGGED)
+    @Override
+    public Boolean removeNode(final RemoveNode removeNode) {
+        try {
+            final Boolean removed = pathwaysServiceProvider.get().removeNode(removeNode);
+            documentEventLogProvider.get()
+                    .delete(removeNode, REMOVE_NODE_EVENT, REMOVE_NODE_DESCRIPTION, null);
+            return removed;
+        } catch (final RuntimeException e) {
+            documentEventLogProvider.get()
+                    .delete(removeNode, REMOVE_NODE_EVENT, REMOVE_NODE_DESCRIPTION, e);
+            throw e;
+        }
+    }
+
+    @AutoLogged(OperationType.MANUALLY_LOGGED)
+    @Override
+    public Boolean removeConstraints(final RemoveConstraints removeConstraints) {
+        try {
+            final Boolean removed = pathwaysServiceProvider.get().removeConstraints(removeConstraints);
+            documentEventLogProvider.get()
+                    .delete(removeConstraints, REMOVE_CONSTRAINTS_EVENT, REMOVE_CONSTRAINTS_DESCRIPTION, null);
+            return removed;
+        } catch (final RuntimeException e) {
+            documentEventLogProvider.get()
+                    .delete(removeConstraints, REMOVE_CONSTRAINTS_EVENT, REMOVE_CONSTRAINTS_DESCRIPTION, e);
+            throw e;
+        }
+    }
+
+    @AutoLogged(OperationType.MANUALLY_LOGGED)
+    @Override
+    public Boolean editConstraint(final EditConstraint editConstraint) {
+        try {
+            final Boolean changed = pathwaysServiceProvider.get().editConstraint(editConstraint);
+            documentEventLogProvider.get().update(editConstraint.getPrevious(), editConstraint,
+                    EDIT_CONSTRAINT_EVENT, EDIT_CONSTRAINT_DESCRIPTION, null);
+            return changed;
+        } catch (final RuntimeException e) {
+            documentEventLogProvider.get().update(editConstraint.getPrevious(), editConstraint,
+                    EDIT_CONSTRAINT_EVENT, EDIT_CONSTRAINT_DESCRIPTION, e);
+            throw e;
+        }
+    }
+
+    @AutoLogged(OperationType.MANUALLY_LOGGED)
+    @Override
+    public Boolean editLocks(final EditLocks editLocks) {
+        try {
+            final Boolean changed = pathwaysServiceProvider.get().editLocks(editLocks);
+            documentEventLogProvider.get().update(null, editLocks,
+                    EDIT_LOCKS_EVENT, EDIT_LOCKS_DESCRIPTION, null);
+            return changed;
+        } catch (final RuntimeException e) {
+            documentEventLogProvider.get().update(null, editLocks,
+                    EDIT_LOCKS_EVENT, EDIT_LOCKS_DESCRIPTION, e);
+            throw e;
+        }
+    }
+
+    @AutoLogged(OperationType.MANUALLY_LOGGED)
+    @Override
+    public Boolean rollbackNode(final RollbackNode rollbackNode) {
+        try {
+            final Boolean changed = pathwaysServiceProvider.get().rollbackNode(rollbackNode);
+            documentEventLogProvider.get().update(rollbackNode.getPrevious(), rollbackNode,
+                    ROLLBACK_NODE_EVENT, ROLLBACK_NODE_DESCRIPTION, null);
+            return changed;
+        } catch (final RuntimeException e) {
+            documentEventLogProvider.get().update(rollbackNode.getPrevious(), rollbackNode,
+                    ROLLBACK_NODE_EVENT, ROLLBACK_NODE_DESCRIPTION, e);
+            throw e;
+        }
     }
 }
