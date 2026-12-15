@@ -12,7 +12,17 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 15 December 2026 (6.7, AUDITD).** Built, committed as dcc07875fc and run as LF12-15-A (below): a blocking "grouping" objection from
+> **Latest, 15 December 2026 (6.5).** Built, not committed or run: the line a draft waits with now says what
+> the approver should know first (not worth approving where mostly placeholders, how many placeholders, a failed
+> review even as advice, Unexpected records apart from lost ones, each check below 1). The report's 6.5 says what
+> it says and in what order. Tested with plain `java` and checkstyle run by hand, not Gradle, as Stroom was running.
+> Run LF12-15-B (09:50–10:05 UTC) drafted 39 of 39 for 8.0M tokens; every check a draft did not meet is in its
+> line, and the 30 lines that say only "scored 1.0" hide none. It found two faults, fixed since and not yet run:
+> Unexpected markers counted as records where completeness was met, and "scores below 1" said of a check that
+> does not count towards the score. The Completeness finding no longer says records marked Unexpected "are in
+> the sample", which approvers read of records beyond it. Stroom needs rebuilding to show the fixed wording.
+
+> **15 December 2026 (6.7, AUDITD).** Built, committed as dcc07875fc and run as LF12-15-A (below): a blocking "grouping" objection from
 > the review that names two records or more, each of which made one event or none, sends the next round to the
 > parser rather than the stylesheet, with how to join lines that share a value (a Data Splitter back-reference).
 > Raw text only. The report's 6.7 says why and what LF12-14-E showed. 6.4 is committed as 42bc6ecab3. The

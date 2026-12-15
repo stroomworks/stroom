@@ -88,7 +88,9 @@ class TestCompletenessScorer {
     @Test
     void aSampleRecordMarkedUnexpectedFailsSayingTheTranslationMustDescribeIt() {
         // A record the translation was not learned for is in the very sample it is learning from, so the
-        // translation has to describe it, not mark it
+        // translation has to describe it, not mark it. The same message is read by the person approving a draft
+        // judged over the whole stream, where a record of a kind the sample did not hold is rightly marked, so it
+        // must not claim the record is in the sample
         final String output = """
                 <Events xmlns="event-logging:3">
                   <Event><Id>1</Id></Event>
@@ -101,7 +103,8 @@ class TestCompletenessScorer {
         assertThat(score.value()).isEqualTo(0.0);
         assertThat(score.diagnostics()).extracting(StoredError::getMessage).singleElement().asString()
                 .contains("1 of them were marked Unexpected (table action has no row for \"X\")")
-                .contains("the translation must describe them");
+                .contains("A record of a kind the sample holds must be described, not marked")
+                .doesNotContain("they are in the sample");
     }
 
     @Test

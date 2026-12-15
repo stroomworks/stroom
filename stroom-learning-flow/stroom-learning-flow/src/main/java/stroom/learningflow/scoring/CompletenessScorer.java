@@ -94,8 +94,11 @@ public final class CompletenessScorer implements Scorer {
                + " record(s) declared skipped by the translation.";
     }
 
-    /// What the failure message adds for records the translation marked as ones it was not learned for:
-    /// in a learning run, such a record is in the sample, so the translation must describe it.
+    /// What the failure message adds for records the translation marked as ones it was not learned for. The
+    /// check judges both the sample, where such a record must be described, and the whole stream, where a
+    /// record of a kind the sample did not hold is rightly marked; the message, read by the model in the first
+    /// case and by the person approving a draft in the second, says what is true of both. It said once that
+    /// the records "are in the sample", which LF12-15-A's approver read of six records beyond it.
     private static String unexpected(final List<String> reasons) {
         if (reasons.isEmpty()) {
             return "";
@@ -105,7 +108,9 @@ public final class CompletenessScorer implements Scorer {
                + (reasons.size() > 3
                 ? "; …"
                 : "")
-               + "), but they are in the sample, so the translation must describe them.";
+               + "), of kinds the translation was not learned for. A record of a kind the sample holds must be "
+               + "described, not marked; one of a kind the sample did not hold is rightly marked, for the "
+               + "translation to be learned again with it.";
     }
 
     /// The failure message: what is missing, and what to do about it. The message names the skip marker,

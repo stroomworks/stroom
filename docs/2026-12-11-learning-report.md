@@ -443,6 +443,34 @@ Evidence: reviews 2, 3, 4 and 5.
 - **Consider marking a fallback that is mostly placeholders as not worth approving**, rather than presenting it
   with a score.
 
+> **Built 15 December 2026, run as LF12-15-B.** Every draft's line is now worded by
+> `ForTheApprover` from how the draft was judged over its stream, so "Awaiting review, scored 1.0" is followed by
+> what the person approving it should know first, in this order: that it is **not worth approving as it stands**
+> where half its records or more are placeholders; **how many records are placeholders** (from the Gaps score,
+> e.g. "28 of 30 records are placeholders, written as marked Unknowns rather than translated"); that **the
+> reviewing model objected**, as advice too, unless the session's reason says so already; where completeness
+> falls short, **records marked `Unexpected`, counted apart from records that made nothing**; **each check it
+> falls short on**, by name and score, cut rather than rounded ("Extraction quality (0.44)"), leaving out those
+> the line has explained and any gate the session's reason already names; then the session's own reason, such
+> as a fallback's.
+> Like the rest of the line it gives counts and the checks' names, never the stream's text. A draft that passed
+> everything still reads "Awaiting review, scored 1.0". The Completeness finding said marked records "are in the
+> sample, so the translation must describe them", untrue of records beyond the sample when a draft is judged over
+> the whole stream; it now says they are "of kinds the translation was not learned for. A record of a kind the
+> sample holds must be described, not marked; one of a kind the sample did not hold is rightly marked, for the
+> translation to be learned again with it." The model, judged on the sample, is still told to describe them.
+>
+> **Run LF12-15-B** (09:50–10:05 UTC, set up as LF12-15-A) drafted 39 of 39 for 8.0M tokens. 30 lines read only
+> "scored 1.0", and none of those drafts has a check not met. The other nine name every check their draft did
+> not meet: the review's objection under Standard (APACHE_ACCESS, AUDITD_AUSEARCH, NETFILTER), NETFILTER
+> Lenient "not worth approving as it stands: 17 of 30 records are placeholders", matching Gaps, and the reason
+> for each score below 1. Two faults, fixed since: AUDITD_AUSEARCH Lenient's line said "6 records are marked
+> Unexpected" where its stylesheet writes an event per line of a block and a marker for each line of a kind it
+> does not know, so every record was accounted for and the six markers are lines; the count is now made only
+> where completeness falls short. And SYSLOG Standard read "scored 1.0: it scores below 1 on No data written
+> into the translation (0)", a check that judged only the sample and does not count towards the score; the line
+> now says "it falls short on".
+
 Evidence: reviews 1, 2 and 3.
 
 ### 6.6 Make Gaps see what is lost, and stop it inviting invention

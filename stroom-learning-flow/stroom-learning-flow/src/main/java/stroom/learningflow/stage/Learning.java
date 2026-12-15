@@ -534,7 +534,8 @@ public final class Learning {
                 doc.getRegressionCap());
         if (reviewing.waits() != null || !approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, candidate.score(), reviewing.waits()), learner, null,
+            return new StageRun(doc, new Drafted(draft, candidate.score(),
+                    ForTheApprover.reason(candidate, reviewing.waits())), learner, null,
                     candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
         }
         final Binding rebound = promotion.promote(doc, learner, draft);
@@ -668,7 +669,8 @@ public final class Learning {
             regressionSet.accept(doc.getUuid(), draft.getUuid(), input.feed(), input.type(), entries,
                     doc.getRegressionCap());
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, candidate.score(), reviewing.waits()), learner, null,
+            return new StageRun(doc, new Drafted(draft, candidate.score(),
+                    ForTheApprover.reason(candidate, reviewing.waits())), learner, null,
                     candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
         }
         // A translation in use is revised as it is improved: it goes on serving until the draft is approved.
@@ -678,7 +680,8 @@ public final class Learning {
                 doc.getRegressionCap());
         if (reviewing.waits() != null || !approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, candidate.score(), reviewing.waits()), learner, null,
+            return new StageRun(doc, new Drafted(draft, candidate.score(),
+                    ForTheApprover.reason(candidate, reviewing.waits())), learner, null,
                     candidate.output(), candidate.verdicts(), learned.transcript(), null, List.of());
         }
         final Binding rebound = promotion.promote(doc, learner, draft);
@@ -1487,8 +1490,8 @@ public final class Learning {
         // kept with the session, for the person deciding on the draft, is how the draft was judged
         if (waits != null || !approvesItself(doc)) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return emit(doc, new Drafted(draft, candidate.score(), waits), learner, input,
-                    incumbent, served, learned.transcript()).judging(candidate.verdicts());
+            return emit(doc, new Drafted(draft, candidate.score(), ForTheApprover.reason(candidate, waits)), learner,
+                    input, incumbent, served, learned.transcript()).judging(candidate.verdicts());
         }
         // Promoting resets the learner's state again, now that the new transform is in force. A stream that
         // fell short of the serving binding while the session ran will have marked the learner after the
@@ -1543,9 +1546,11 @@ public final class Learning {
         // to, or could not review, waits for a person too, with why.
         if (waits != null || !approvesItself(doc) || judged.records() < doc.getMinRecordsToLearn()) {
             states.awaitReview(learner, doc.getUuid(), draft.getUuid());
-            return new StageRun(doc, new Drafted(draft, judged.score(), waits == null
+            final String why = ForTheApprover.reason(judged, waits == null
                     ? waitsFor(doc, judged)
-                    : waits), learner, null, null, judged.verdicts(), transcript, null, List.of());
+                    : waits);
+            return new StageRun(doc, new Drafted(draft, judged.score(), why), learner, null, null, judged.verdicts(),
+                    transcript, null, List.of());
         }
         final Binding promoted = promotion.promote(doc, learner, draft);
         return emit(doc, new Promoted(promoted, judged.score()), learner, input, promoted, judged, transcript);
