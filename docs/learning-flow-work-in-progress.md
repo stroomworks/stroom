@@ -12,7 +12,12 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 15 December 2026 (6.6, item 3).** Built, not committed or run: Gaps names the lost fields past the
+> **Latest, 15 December 2026 (performance series).** Runs LF12-15-D, E and F, 18 samples (five new) × 3 presets,
+> 162 sessions, 39.5M tokens: 161 drafted. Written up, not committed, in docs/2026-12-15-learning-performance.md:
+> the 13 established samples are stable; the faults are in Lenient (a refused sudo as a success, errors with no
+> outcome, a whole log as one record from a regex Data Splitter delimiter) and in unlimited declared skips.
+
+> **15 December 2026 (6.6, item 3).** Built, not committed or run: Gaps names the lost fields past the
 > first eight instead of counting them. Compared offline over LF12-15-A–C's 117 drafts with a harness in the
 > session scratchpad (`gapcmp/GapsCompare.java` and `diff.py`; it may not survive the session): 21 drafts change,
 > each only by naming what it counted. The harness is there to try item 1 (whole-value matching) the same way.
