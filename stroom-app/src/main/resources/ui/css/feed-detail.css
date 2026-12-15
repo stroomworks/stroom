@@ -165,12 +165,16 @@
     overflow-wrap: anywhere;
 }
 
-/* What the checks found, unfolded under Before you approve: a note, then what each check found */
+/* What the checks found, unfolded under Before you approve: a note, then what each check found. The disclosure
+   sets it off from what is above it, so it adds no space of its own above its first line */
 .feed-detail__findings {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding-top: 4px;
+}
+
+.feed-detail__findings > .feed-detail__note:first-child {
+    margin-top: 0;
 }
 
 /* Which check it was and how the draft did on it, above what the check found */
