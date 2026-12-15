@@ -47,7 +47,6 @@ import stroom.util.shared.Expander;
 import stroom.util.shared.NullSafe;
 import stroom.util.shared.ResultPage;
 import stroom.widget.button.client.ButtonView;
-import stroom.widget.button.client.InlineSvgToggleButton;
 import stroom.widget.menu.client.presenter.Item;
 import stroom.widget.util.client.HtmlBuilder;
 import stroom.widget.util.client.HtmlBuilder.Attribute;
@@ -57,6 +56,7 @@ import stroom.widget.util.client.SvgImageUtil;
 import com.google.gwt.core.client.GWT;
 import com.google.gwt.dom.client.Document;
 import com.google.gwt.dom.client.Element;
+import com.google.gwt.event.shared.HasHandlers;
 import com.google.gwt.safehtml.shared.SafeHtml;
 import com.google.gwt.safehtml.shared.SafeHtmlBuilder;
 import com.google.gwt.safehtml.shared.SafeHtmlUtils;
@@ -64,7 +64,6 @@ import com.google.gwt.user.cellview.client.Column;
 import com.google.gwt.user.cellview.client.Header;
 import com.google.gwt.user.cellview.client.SafeHtmlHeader;
 import com.google.gwt.user.cellview.client.SortIcon;
-import com.google.gwt.user.client.ui.InsertPanel;
 import com.google.gwt.view.client.HasData;
 import com.google.gwt.view.client.Range;
 import com.google.inject.Inject;
@@ -90,17 +89,11 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     // A span id shows only on a change, and every trace starts closed, so measuring would find nothing
     // there to measure. The change names come from a closed set, the longest being "Constraint
     // Optional".
-    private static final int TRACE_ID_COL = 270;
+    static final int TRACE_ID_COL = 270;
     private static final int SPAN_ID_COL = 150;
-    private static final int CHANGE_COL = 170;
+    static final int CHANGE_COL = 170;
     private static final int SETS_AROUND = 500;
     private static final int SETS_MARGIN = 100;
-
-    // What the button says when there is a filter to take off. It says nothing else, because it is
-    // only there when there is something to undo — the filtering itself is asked for on the drawing,
-    // over the node it is about.
-    private static final String FILTER_ON_TITLE = "Show every change";
-    private static final String FILTER_OFF_TITLE = "Right click a node on the drawing to filter";
 
     private final PagerView pagerView;
     private final DateTimeFormatter dateTimeFormatter;
@@ -110,7 +103,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     private final MultiSelectionModelImpl<MutationRow> selectionModel;
     private final RestDataProvider<MutationRow, ResultPage<MutationRow>> dataProvider;
     private final MutationTreeAction treeAction = new MutationTreeAction();
-    private final InlineSvgToggleButton filterButton;
+    private final NodeFilter filter;
     private final ButtonView expandAllButton;
     private final ButtonView collapseAllButton;
     private final HistogramWidget histogram;
@@ -130,9 +123,6 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     private Runnable placed;
     // Where the traces that taught this model are kept, or null where nothing keeps them.
     private List<String> sources = List.of();
-    private Filter filter = Filter.OFF;
-    // The node picked out on the drawing, by uuid, or null where none is.
-    private String selectedNode;
     private Function<MutationRow, List<Item>> nodeMenu = row -> List.of();
     private Function<MutationRow, List<Item>> constraintMenu = row -> List.of();
 
@@ -152,14 +142,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         selectionModel = dataGrid.addDefaultSelectionModel(true);
         pagerView.setDataWidget(dataGrid);
 
-        filterButton = new InlineSvgToggleButton();
-        filterButton.setSvg(SvgImage.FILTER);
-        filterButton.setTitle(FILTER_OFF_TITLE);
-        // Off and out of reach until there is a filter on. Narrowing is asked for from the drawing,
-        // where the node being narrowed to is the one under the pointer; all this does is undo it,
-        // which is nothing to offer while nothing has been done.
-        filterButton.setEnabled(false);
-        pagerView.addButton(filterButton);
+        filter = new NodeFilter(pagerView, "Show every change", this::reload);
 
         expandAllButton = pagerView.addButton(SvgPresets.EXPAND_ALL);
         collapseAllButton = pagerView.addButton(SvgPresets.COLLAPSE_ALL);
@@ -173,15 +156,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         // the play button does and the same thing clicking down the rows does — by hand, and as fast
         // or as slowly as the reader likes.
         histogram.setScrubHandler(this::selectNearest);
-        // Over the rows, the way the traces list puts one over its own. The pager view takes only a
-        // grid as its data widget, so this goes into the same box in front of it, and that box is made
-        // a column so the strip keeps its height and the rows take what is left.
-        if (dataGrid.getParent() instanceof final InsertPanel above) {
-            dataGrid.getParent().addStyleName("dock-container-vertical");
-            histogram.addStyleName("dock-min");
-            dataGrid.addStyleName("dock-max");
-            above.insert(histogram, 0);
-        }
+        histogram.placeAbove(dataGrid);
 
         addColumns();
         dataProvider = new RestDataProvider<MutationRow, ResultPage<MutationRow>>(eventBus) {
@@ -219,7 +194,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
     @Override
     protected void onBind() {
         super.onBind();
-        registerHandler(filterButton.addClickHandler(e -> setFilter(Filter.OFF)));
+        registerHandler(filter.bind());
         registerHandler(expandAllButton.addClickHandler(event -> openAll(true)));
         registerHandler(collapseAllButton.addClickHandler(event -> openAll(false)));
 
@@ -258,8 +233,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         }
         final MutationRow kept = selectionModel.getSelected();
         if (!sameRange) {
-            filter = Filter.OFF;
-            showFilterState();
+            filter.reset();
             treeAction.setAll(false);
             if (kept != null && !kept.isParent()) {
                 treeAction.setOpen(kept.getSet(), true);
@@ -316,7 +290,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
             dataConsumer.accept(ResultPage.empty());
             return;
         }
-        final FindChangeRowsRequest request = new FindChangeRowsRequest(docRef, name, timeRange, node(), upTo,
+        final FindChangeRowsRequest request = new FindChangeRowsRequest(docRef, name, timeRange, filter.node(), upTo,
                 treeAction.isOpenAll(), treeAction.getOpenSets(), treeAction.getOpenDays(),
                 CriteriaUtil.createPageRequest(range));
         restFactory
@@ -362,7 +336,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         }
         final int asked = ++setsAsked;
         fetchingSets = true;
-        final FindChangeSetsRequest request = new FindChangeSetsRequest(docRef, name, timeRange, node(), upTo,
+        final FindChangeSetsRequest request = new FindChangeSetsRequest(docRef, name, timeRange, filter.node(), upTo,
                 treeAction.isOpenAll(), treeAction.getOpenSets(), treeAction.getOpenDays(),
                 aroundSet, aroundTime, SETS_AROUND, SETS_AROUND);
         restFactory
@@ -621,48 +595,24 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
                 : selected.getSequence();
     }
 
-    /// The node picked out on the drawing, which is what the filter works from.
+    /// The node picked out on the drawing, which is what the filter works from. Moving to another node
+    /// takes the filter off.
     ///
-    /// Moving to another node takes the filter off rather than quietly aiming it somewhere else. A
-    /// filter that re-aimed itself would change what the table was showing while the reader was reading
-    /// it, and leave them no way of telling which node it had settled on.
+    /// @param node the node picked out, or null where none is.
     public void setSelectedNode(final PathNode node) {
-        final String uuid = NullSafe.get(node, PathNode::getUuid);
-        if (!Objects.equals(uuid, selectedNode)) {
-            selectedNode = uuid;
-            if (filter != Filter.OFF) {
-                setFilter(Filter.OFF);
-            }
-        }
+        filter.setSelectedNode(node);
     }
 
-    /// Narrows the table and the plot over it, or stops narrowing them. Asked for from the drawing as
-    /// well as from the button beside the table, so the button is brought into line with whatever was
-    /// asked.
-    public void setFilter(final Filter filter) {
-        final String was = node();
-        this.filter = filter;
-        showFilterState();
-        if (!Objects.equals(was, node())) {
-            reload();
-        }
+    /// Narrows the table and the plot over it to the node picked out on the drawing, or stops
+    /// narrowing them.
+    ///
+    /// @param filter whether to narrow to the node picked out.
+    public void setFilter(final NodeFilter.Filter filter) {
+        this.filter.set(filter);
     }
 
-    private void showFilterState() {
-        final boolean on = node() != null;
-        filterButton.setState(on);
-        filterButton.setEnabled(on);
-        filterButton.setTitle(on
-                ? FILTER_ON_TITLE
-                : FILTER_OFF_TITLE);
-    }
-
-    // The node the table is narrowed to, or null where it is not. A filter with nothing picked out
-    // narrows nothing.
-    private String node() {
-        return filter == Filter.SELECTED_NODE
-                ? selectedNode
-                : null;
+    public NodeFilter.Filter getFilter() {
+        return filter.get();
     }
 
     /// What right clicking a row's node offers, given the row. Supplied from outside because what it
@@ -676,19 +626,42 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         this.constraintMenu = constraintMenu;
     }
 
-    public Filter getFilter() {
-        return filter;
+    private List<Item> traceItems(final MutationRow row) {
+        return traceMenu(this, traceNavigation, sources, row.getSet().getSource(), row.getTraceId(),
+                row.getSet().getTraceTime());
     }
 
-    // Right clicking the trace offers to go there — nothing, where no traces store feeds this pathway
-    // or the row names one the pathway no longer holds.
-    private List<Item> traceItems(final MutationRow row) {
-        final int source = row.getSet().getSource();
+    /// What right clicking a trace offers: to go there. Nothing where no traces store feeds the
+    /// pathway or the row names one the pathway no longer holds.
+    ///
+    /// @param handlers   what the menu's events are fired from.
+    /// @param navigation what builds the menu.
+    /// @param sources    the trace stores the pathway has learnt from, by position.
+    /// @param source     the position in `sources` of the store the trace came from, or -1 for none.
+    /// @param traceId    the trace.
+    /// @param traceTime  when the trace ran, or null where that is not known.
+    /// @return the menu items, empty where there is nowhere to go.
+    static List<Item> traceMenu(final HasHandlers handlers,
+                                final TraceNavigation navigation,
+                                final List<String> sources,
+                                final int source,
+                                final String traceId,
+                                final NanoTime traceTime) {
         final String tracesDoc = source < 0 || source >= sources.size()
                 ? null
                 : sources.get(source);
-        return traceNavigation.getMenuItems(this, tracesDoc, row.getTraceId(),
-                NullSafe.get(row.getSet().getTraceTime(), NanoTime::toEpochMillis));
+        return navigation.getMenuItems(handlers, tracesDoc, traceId,
+                NullSafe.get(traceTime, NanoTime::toEpochMillis));
+    }
+
+    /// A node path written out from the root down.
+    ///
+    /// @param nodePath the names from the root down, or null.
+    /// @return the names joined with " / ", or null where there is no path.
+    static String pathText(final List<String> nodePath) {
+        return nodePath == null
+                ? null
+                : String.join(" / ", nodePath);
     }
 
     private List<Item> nodeItems(final MutationRow row) {
@@ -738,9 +711,7 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
                 SPAN_ID_COL);
 
         addMenuColumn(PathwayMutation.FIELD_PATH,
-                row -> ofRow(row, value -> value.getNodePath() == null
-                        ? null
-                        : String.join(" / ", value.getNodePath())),
+                row -> ofRow(row, value -> pathText(value.getNodePath())),
                 this::nodeItems,
                 400);
         addMenuColumn(PathwayMutation.FIELD_CONSTRAINT,
@@ -828,13 +799,4 @@ public class PathwayMutationListPresenter extends MyPresenterWidget<PagerView> {
         };
         dataGrid.addResizableColumn(column, name, width);
     }
-
-    /// Which changes the table is showing: all of them, or only those made to the node picked out on
-    /// the drawing. There is no counterpart to the paths table's "avoiding" filter, because a change
-    /// is made to one node and the changes that were not made to it are not about it at all.
-    public enum Filter {
-        OFF,
-        SELECTED_NODE
-    }
-
 }

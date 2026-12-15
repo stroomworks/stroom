@@ -98,6 +98,18 @@ class TestMutationRow {
         assertThat(row.valueText(true)).isEqualTo("5 -> 20");
     }
 
+    @Test
+    void aRefusedChangeShowsItsValuesTheSameWay() {
+        assertThat(MutationRow.textOfChange(MutationType.CONSTRAINT_MIN_EXPANDED, false,
+                new LongRange(10L, 20L), false)).isEqualTo("10");
+        assertThat(MutationRow.textOfChange(MutationType.CONSTRAINT_MIN_EXPANDED, false,
+                new LongRange(5L, 20L), true)).isEqualTo("5");
+        assertThat(MutationRow.textOfChange(MutationType.CONSTRAINT_OPTIONAL_EDITED, true,
+                new LongValue(5L), false)).isEqualTo("5, required");
+        assertThat(MutationRow.textOfChange(MutationType.CONSTRAINT_OPTIONAL_EDITED, true,
+                new LongValue(5L), true)).isEqualTo("5, optional");
+    }
+
     private static MutationRow change(final MutationType type,
                                       final boolean optional,
                                       final ConstraintValue oldValue,

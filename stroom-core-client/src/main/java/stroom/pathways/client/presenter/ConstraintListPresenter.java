@@ -73,6 +73,7 @@ public class ConstraintListPresenter
     // A lock here is shown weaker, or greyed, where these already deny what it locks.
     private PathwayLocks ancestorLocks;
     private Set<String> changed = Collections.emptySet();
+    private Set<String> refused = Collections.emptySet();
 
     //    private String filter;
     private boolean readOnly = true;
@@ -117,11 +118,20 @@ public class ConstraintListPresenter
         addColumns();
         // Which rows are marked changes with the selection rather than with the data, so the style is
         // asked for at draw time rather than baked into a row.
-        dataGrid.setRowStyles((constraint, index) ->
-                constraint != null && changed.contains(constraint.getName())
-                        ? "constraint-row--changed"
-                        : "");
+        dataGrid.setRowStyles((constraint, index) -> rowStyle(constraint));
         enableButtons();
+    }
+
+    private String rowStyle(final Constraint constraint) {
+        if (constraint == null) {
+            return "";
+        }
+        if (changed.contains(constraint.getName())) {
+            return "constraint-row--changed";
+        }
+        return refused.contains(constraint.getName())
+                ? "constraint-row--refused"
+                : "";
     }
 
     @Override
@@ -415,6 +425,8 @@ public class ConstraintListPresenter
      * @param changed the constraints the change being looked at moved, which are marked so the reader
      *                can see which of a node's constraints that change was about. Empty where no
      *                change is being looked at.
+     * @param refused the constraints the refused change being looked at tried to move, marked apart from
+     *                the changed ones. Empty where no refused change is being looked at.
      * @param ancestorLocks the locks above the node, combined, which its own locks are shown against.
      */
     public void setData(final PathNode pathNode,
@@ -422,12 +434,14 @@ public class ConstraintListPresenter
                         final boolean readOnly,
                         final boolean editable,
                         final Set<String> changed,
+                        final Set<String> refused,
                         final PathwayLocks ancestorLocks) {
         this.pathNode = pathNode;
         this.constraints = constraints;
         this.readOnly = readOnly;
         this.editable = editable;
         this.changed = NullSafe.set(changed);
+        this.refused = NullSafe.set(refused);
         this.ancestorLocks = ancestorLocks;
         selectionModel.clear(false);
         refresh();

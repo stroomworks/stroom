@@ -44,6 +44,7 @@ import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.query.api.TimeRange;
 import stroom.query.api.TimeRanges;
 import stroom.query.client.view.TimeRangeSelector;
@@ -70,6 +71,7 @@ import com.google.gwt.user.client.Timer;
 import com.google.gwt.user.client.ui.Widget;
 import com.google.inject.Inject;
 import com.google.web.bindery.event.shared.EventBus;
+import com.gwtplatform.mvp.client.Layer;
 import com.gwtplatform.mvp.client.LayerContainer;
 import com.gwtplatform.mvp.client.View;
 
@@ -103,9 +105,9 @@ public class PathwayEditPresenter
     private static final double LOWER_SHARE = 0.4;
 
     private Pathway pathway;
-    // What the two tables were showing when the drawing was last made. Everything the drawing takes
-    // from either of them follows from the one row it has picked, so a row each says whether a
-    // selection event would draw anything different. Written where the drawing is made rather than
+    // What the tables were showing when the drawing was last made: the moment picked on the Changes or
+    // Violations tab, and the path picked on the Paths tab. Each says whether a selection event needs
+    // a model fetched or a path drawn that is not already on show. Written where the drawing is made rather than
     // where a row is clicked, so that a selection cleared without an event — which is how switching
     // tabs starts afresh — leaves nothing stale here to be compared against.
     private Long drawnChange;
@@ -157,9 +159,12 @@ public class PathwayEditPresenter
     private final NodeInfoPresenter nodeInfoPresenter;
     private final PathwayMutationListPresenter mutationListPresenter;
     private final PathwayPathListPresenter pathListPresenter;
+    private final PathwayViolationListPresenter violationListPresenter;
     private final TabData changesTab = new TabDataImpl("Changes");
     private final TabData pathsTab = new TabDataImpl("Paths");
+    private final TabData violationsTab = new TabDataImpl("Violations");
     private TabData selectedTab = changesTab;
+    private boolean violationsDue;
     // The middle panel's own tabs, which say different things about one node rather than different
     // things about the pathway.
     private final TabData constraintsTab = new TabDataImpl("Constraints");
@@ -189,6 +194,7 @@ public class PathwayEditPresenter
                                 final NodeInfoPresenter nodeInfoPresenter,
                                 final PathwayMutationListPresenter mutationListPresenter,
                                 final PathwayPathListPresenter pathListPresenter,
+                                final PathwayViolationListPresenter violationListPresenter,
                                 final RestFactory restFactory) {
         super(eventBus, view);
         this.restFactory = restFactory;
@@ -197,14 +203,16 @@ public class PathwayEditPresenter
         this.nodeInfoPresenter = nodeInfoPresenter;
         this.mutationListPresenter = mutationListPresenter;
         this.pathListPresenter = pathListPresenter;
+        this.violationListPresenter = violationListPresenter;
         view.setTree(pathwayTreePresenter.getView());
         view.getNodeTabBar().addTab(constraintsTab);
         view.getNodeTabBar().addTab(infoTab);
         showNodeTab(constraintsTab);
-        // One at a time rather than side by side. Both are wide tables of the whole pathway and
-        // neither is read while the other is, so sharing the strip left each too narrow to read.
+        // One at a time rather than side by side. Each is a wide table of the whole pathway and none is
+        // read while another is, so sharing the strip left each too narrow to read.
         view.getTabBar().addTab(changesTab);
         view.getTabBar().addTab(pathsTab);
+        view.getTabBar().addTab(violationsTab);
 
         // At the far end of the tab's own toolbar, because it says what the whole tab is showing.
         view.addToolbarWidget(timeRangeSelector);
@@ -234,6 +242,7 @@ public class PathwayEditPresenter
         // looked at.
         registerHandler(mutationListPresenter.getView().getRefreshButton().addClickHandler(e -> refresh()));
         registerHandler(pathListPresenter.getView().getRefreshButton().addClickHandler(e -> refresh()));
+        registerHandler(violationListPresenter.getView().getRefreshButton().addClickHandler(e -> refresh()));
         // Adding, changing and removing a constraint, and setting a lock, are each sent to the server
         // there and then.
         constraintListPresenter.setRemoveHandler(this::removeConstraints);
@@ -252,25 +261,18 @@ public class PathwayEditPresenter
 
         registerHandler(pathwayTreePresenter.getSelectionModel()
                 .addSelectionChangeHandler(e -> {
-                    // Both tables narrow themselves to the node picked out on the drawing, so both
-                    // are told each time that moves.
+                    // Every table narrows itself to the node picked out on the drawing, so each is
+                    // told each time that moves.
                     final PathNode selectedNode =
                             pathwayTreePresenter.getSelectionModel().getSelectedObject();
                     pathListPresenter.setSelectedNode(selectedNode);
                     mutationListPresenter.setSelectedNode(selectedNode);
+                    violationListPresenter.setSelectedNode(selectedNode);
                     showConstraints();
                 }));
 
-        // Clicking the row that is already picked asks for nothing new. Drawing anyway would put the
-        // same model back against a later clock, and a node is coloured by how long since it last
-        // changed — so the whole drawing would come back older without anything having been learnt.
-        registerHandler(mutationListPresenter.getSelectionModel().addSelectionHandler(e -> {
-            if (!Objects.equals(drawnChange, mutationListPresenter.getSelectedSequence())
-                || !Objects.equals(drawnAt, mutationListPresenter.getSelectedTime())) {
-                showAtPosition(mutationListPresenter.getSelectedTime(),
-                        mutationListPresenter.getSelectedSequence());
-            }
-        }));
+        registerHandler(mutationListPresenter.getSelectionModel().addSelectionHandler(e -> showSelected()));
+        registerHandler(violationListPresenter.getSelectionModel().addSelectionHandler(e -> showSelected()));
         registerHandler(pathListPresenter.getSelectionModel().addSelectionHandler(e -> {
             if (!Objects.equals(drawnPath, pathListPresenter.getSelectionModel().getSelected())) {
                 showModel();
@@ -506,9 +508,7 @@ public class PathwayEditPresenter
             return;
         }
         // What the menu offers is what the table under it can do, so it follows whichever tab is up.
-        final List<Item> items = new ArrayList<>(changesTab.equals(selectedTab)
-                ? changeFilterItems()
-                : pathFilterItems());
+        final List<Item> items = new ArrayList<>(filterItems());
         // Not on the root, because removing that is deleting the pathway, which the list does.
         if (!readOnly && NullSafe.list(node.getNodePath()).size() > 1) {
             items.add(new Separator(10));
@@ -877,27 +877,27 @@ public class PathwayEditPresenter
         stopButton.setVisible(stepper.isRunning());
     }
 
-    // The model as it stood at the change being looked at, or as it stands now where none is, and the
-    // constraints of the node picked out on it.
+    // The model as it stood at the change or refused change being looked at, or as it stands now where
+    // none is, and the constraints of the node picked out on it.
     private void showModel() {
         if (pathway == null) {
             return;
         }
 
-        drawnChange = mutationListPresenter.getSelectedSequence();
-        drawnAt = mutationListPresenter.getSelectedTime();
+        drawnChange = selectedSequence();
+        drawnAt = selectedTime();
         drawnPath = pathListPresenter.getSelectionModel().getSelected();
         drawnRequest = asAtRequest;
 
         // Set before the model is read, because the nodes are picked out as the drawing is built. The
         // tab on show decides which selection picks them out, so a path left selected behind the
         // Changes tab does not keep marking the drawing while changes are being clicked through.
-        if (changesTab.equals(selectedTab)) {
-            pathwayTreePresenter.setHighlighted(selectedNodePaths());
-        } else {
+        if (pathsTab.equals(selectedTab)) {
             pathwayTreePresenter.setHighlightedPath(pathListPresenter.getSelectedNodePaths(),
                     pathListPresenter.getSelectedRunStarts(),
                     pathListPresenter.getSelectedHolds());
+        } else {
+            pathwayTreePresenter.setHighlighted(selectedNodePaths());
         }
         // The model on show is whatever came back for the moment asked for, and the figures with it.
         // Neither is worked out here: winding back needs an unbroken run of changes from the newest,
@@ -923,8 +923,43 @@ public class PathwayEditPresenter
         showSettledConstraints();
     }
 
+    // A row at the moment already drawn is drawn again from the model in hand rather than fetched.
+    // Fetching would put the same model back against a later clock, and a node is coloured by how long
+    // since it last changed — so the whole drawing would come back older without anything having been
+    // learnt. Several rows share one moment, such as the violations of one trace, and each still marks
+    // its own node and constraint.
+    private void showSelected() {
+        if (Objects.equals(drawnChange, selectedSequence()) && Objects.equals(drawnAt, selectedTime())) {
+            showModel();
+        } else {
+            showAtPosition(selectedTime(), selectedSequence());
+        }
+    }
+
+    private NanoTime selectedTime() {
+        return violationsTab.equals(selectedTab)
+                ? NullSafe.get(selectedViolation(), PathwayViolation::getTime)
+                : mutationListPresenter.getSelectedTime();
+    }
+
+    private Long selectedSequence() {
+        return violationsTab.equals(selectedTab)
+                ? NullSafe.get(selectedViolation(), PathwayViolation::getSequence)
+                : mutationListPresenter.getSelectedSequence();
+    }
+
+    private PathwayViolation selectedViolation() {
+        return violationListPresenter.getSelectionModel().getSelected();
+    }
+
     // Nothing for the creating set, whose nodes were learnt rather than changed.
     private List<ChangedNode> selectedChanges() {
+        if (violationsTab.equals(selectedTab)) {
+            final PathwayViolation violation = selectedViolation();
+            return violation == null
+                    ? List.of()
+                    : List.of(changedNode(violation.getNodePath(), violation.getConstraint()));
+        }
         final MutationRow row = mutationListPresenter.getSelectionModel().getSelected();
         if (row == null || row.getSet().isCreating()) {
             return List.of();
@@ -936,9 +971,13 @@ public class PathwayEditPresenter
         if (mutation == null) {
             return List.of();
         }
-        return List.of(new ChangedNode(mutation.getNodePath(), mutation.getConstraint() == null
+        return List.of(changedNode(mutation.getNodePath(), mutation.getConstraint()));
+    }
+
+    private static ChangedNode changedNode(final List<String> nodePath, final String constraint) {
+        return new ChangedNode(nodePath, constraint == null
                 ? List.of()
-                : List.of(mutation.getConstraint())));
+                : List.of(constraint));
     }
 
     private List<List<String>> selectedNodePaths() {
@@ -959,26 +998,39 @@ public class PathwayEditPresenter
         return names;
     }
 
-    // A change is made to one node, so there is only the one thing to ask of it. There is no
-    // counterpart to the paths menu's "avoiding", because the changes that were not made to a node are
-    // not about that node at all.
-    private List<Item> changeFilterItems() {
-        final PathwayMutationListPresenter.Filter filter = mutationListPresenter.getFilter();
+    private List<Item> filterItems() {
+        if (changesTab.equals(selectedTab)) {
+            return nodeFilterItems(mutationListPresenter.getFilter(), mutationListPresenter::setFilter,
+                    "Show changes to the selected node", "Show every change");
+        }
+        if (violationsTab.equals(selectedTab)) {
+            return nodeFilterItems(violationListPresenter.getFilter(), violationListPresenter::setFilter,
+                    "Show violations of the selected node", "Show every violation");
+        }
+        return pathFilterItems();
+    }
+
+    // A change, made or refused, is to one node, so there is only the one thing to ask of it. There is
+    // no counterpart to the paths menu's "avoiding", because the changes that were not made to a node
+    // are not about that node at all.
+    private List<Item> nodeFilterItems(final NodeFilter.Filter filter,
+                                       final Consumer<NodeFilter.Filter> setFilter,
+                                       final String narrow,
+                                       final String every) {
         final List<Item> items = new ArrayList<>();
         items.add(new IconMenuItem.Builder()
                 .priority(1)
                 .icon(SvgImage.FILTER)
-                .text("Show changes to the selected node")
-                .command(() -> mutationListPresenter.setFilter(
-                        PathwayMutationListPresenter.Filter.SELECTED_NODE))
-                .enabled(filter != PathwayMutationListPresenter.Filter.SELECTED_NODE)
+                .text(narrow)
+                .command(() -> setFilter.accept(NodeFilter.Filter.SELECTED_NODE))
+                .enabled(filter != NodeFilter.Filter.SELECTED_NODE)
                 .build());
         items.add(new IconMenuItem.Builder()
                 .priority(2)
                 .icon(SvgImage.UNDO)
-                .text("Show every change")
-                .command(() -> mutationListPresenter.setFilter(PathwayMutationListPresenter.Filter.OFF))
-                .enabled(filter != PathwayMutationListPresenter.Filter.OFF)
+                .text(every)
+                .command(() -> setFilter.accept(NodeFilter.Filter.OFF))
+                .enabled(filter != NodeFilter.Filter.OFF)
                 .build());
         return items;
     }
@@ -1070,22 +1122,31 @@ public class PathwayEditPresenter
         }
         selectedTab = tab;
         getView().getTabBar().selectTab(tab);
-        getView().getLayerContainer().show(changesTab.equals(tab)
-                ? mutationListPresenter
-                : pathListPresenter);
+        getView().getLayerContainer().show(listOn(tab));
+        readViolations();
 
         // Stepping through the changes is driven by the list on the Changes tab, and the buttons that
-        // start and stop it sit on that list's own toolbar. Left running behind the other tab it would
+        // start and stop it sit on that list's own toolbar. Left running behind another tab it would
         // go on picking changes with nothing on show to stop it.
         stop();
 
-        // Neither table's selection says anything on the other tab — a change winds the model back
-        // where a path picks nodes out of it as it stands — so the switch starts at the model as it
-        // is with nothing picked out. Cleared without telling anyone, because the read below is the
-        // one the switch asked for rather than the third of three.
+        // No table's selection says anything on another tab — a change or a refused one winds the
+        // model back where a path picks nodes out of it as it stands — so the switch goes back to the
+        // range's own model, already in hand, with nothing picked out. Cleared without telling anyone,
+        // because the drawing below is the one the switch asked for rather than one of several.
         mutationListPresenter.getSelectionModel().clear(false);
         pathListPresenter.getSelectionModel().clear(false);
-        showModel();
+        violationListPresenter.getSelectionModel().clear(false);
+        showAtPosition(null, null);
+    }
+
+    private Layer listOn(final TabData tab) {
+        if (changesTab.equals(tab)) {
+            return mutationListPresenter;
+        }
+        return violationsTab.equals(tab)
+                ? violationListPresenter
+                : pathListPresenter;
     }
 
     /**
@@ -1152,13 +1213,20 @@ public class PathwayEditPresenter
             return;
         }
         listedPath = path;
+        final Set<String> marked = selectedConstraints(path);
+        final boolean refused = violationsTab.equals(selectedTab);
         constraintListPresenter.setData(node,
                 held
                         ? constraints
                         : null,
                 readOnly,
                 !readOnly && latest(),
-                selectedConstraints(path),
+                refused
+                        ? Collections.emptySet()
+                        : marked,
+                refused
+                        ? marked
+                        : Collections.emptySet(),
                 locksAbove(node));
     }
 
@@ -1378,20 +1446,31 @@ public class PathwayEditPresenter
         }
         this.pathway = pathway;
 
-        // Where the pathway has learnt from, which both tables name their rows' stores by position in.
+        // Where the pathway has learnt from, which every table names its rows' stores by position in.
         // It comes with the model rather than from the configuration, so a store pointed elsewhere
         // since does not take its old rows' trace links with it.
         final List<String> sources = NullSafe.get(pathway.getPaths(), Paths::getSources);
         pathListPresenter.setSources(sources);
         mutationListPresenter.setSources(sources);
+        violationListPresenter.setSources(sources);
 
         // The paths arrive on the pathway itself, so they are on show as soon as it is opened.
         pathListPresenter.setData(pathway);
 
         showPlayButtons();
 
+        // Before the changes' read, which can draw at once and must not draw a violation this lets go of.
+        violationsDue = true;
+        readViolations();
         mutationListPresenter.read(docRef, pathway.getName(), timeRange, () ->
-                showAtPosition(mutationListPresenter.getSelectedTime(), mutationListPresenter.getSelectedSequence()));
+                showAtPosition(selectedTime(), selectedSequence()));
+    }
+
+    private void readViolations() {
+        if (violationsDue && violationsTab.equals(selectedTab)) {
+            violationsDue = false;
+            violationListPresenter.read(docRef, pathway.getName(), timeRange);
+        }
     }
 
     /**
@@ -1466,7 +1545,7 @@ public class PathwayEditPresenter
 
         void setTree(View view);
 
-        /** The Changes and Paths tabs. */
+        /** The Changes, Paths and Violations tabs. */
         LinkTabBar getTabBar();
 
         LayerContainer getLayerContainer();

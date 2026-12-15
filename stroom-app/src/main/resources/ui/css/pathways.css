@@ -863,6 +863,16 @@
     box-shadow: inset 3px 0 0 0 rgb(232, 84, 63);
 }
 
+/* The constraint the refused change being looked at tried to move, in orange so it does not read as
+   one that changed. */
+.constraint-row--refused .dataGridCell {
+    background-color: rgba(255, 140, 66, 0.16);
+}
+
+.constraint-row--refused .dataGridCell:first-child {
+    box-shadow: inset 3px 0 0 0 rgb(255, 140, 66);
+}
+
 /* The drawing and what sits beside it, below the list of pathways. Held off the list above so the two
    read as separate panels rather than as one that happens to have a line across it. Border box, so
    the split panel inside still fills what is left rather than overflowing by the size of the gap. */
