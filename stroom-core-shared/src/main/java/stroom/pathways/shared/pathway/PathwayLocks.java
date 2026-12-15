@@ -78,15 +78,6 @@ public class PathwayLocks {
         return allowConstraintMutation;
     }
 
-    /**
-     * Whether any lock is engaged, i.e. any permission is denied. What a lock button shows its set
-     * indication from. A constraint's discovery locks are always allowed, so for one this comes down to
-     * its mutation lock.
-     */
-    public boolean isAnyLocked() {
-        return !allowNodeDiscovery || !allowConstraintDiscovery || !allowConstraintMutation;
-    }
-
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
