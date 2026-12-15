@@ -55,6 +55,32 @@ class TestStopReports {
     private static final TurnScore WHOLE_20 = new TurnScore(Check.YIELD, 0.2, 0.9);
 
     @Test
+    void aChainThatCannotRunIsReportedAsTheChainNotTheStepThatRanIt() {
+        // Runs LF12-11-A, B and C reported a JSON parser given XML as "Couldn't translate what's left as marked
+        // Unknowns", naming a step that never had a record to translate
+        final StopReport report = StopReports.unrunnable(List.of("DSParser", "JSONParser", "XSLTFilter"),
+                "JSONParser", List.of(new StoredError(Severity.FATAL_ERROR, null, null, "Unexpected character '<'")),
+                false);
+
+        assertThat(report.getCause()).isEqualTo(StopCause.STEP_FAILED);
+        assertThat(report.getStep()).isEqualTo("chain");
+        assertThat(report.getError()).isEqualTo("Couldn't run the chain DSParser -> JSONParser -> XSLTFilter: "
+                                                + "JSONParser failed on its input.");
+        assertThat(report.getDetails()).hasSize(2);
+        assertThat(report.getDetails().get(0)).contains("Unexpected character");
+        assertThat(report.getDetails().get(1)).contains("chose another chain");
+        assertThat(report.getSuggestions()).extracting(Suggestion::getAction)
+                .containsExactly(SuggestionAction.CHANGE_STEPS, SuggestionAction.ANSWER);
+    }
+
+    @Test
+    void aChainThatCannotRunWhereItWasTheOnlyOneSaysSo() {
+        final StopReport report = StopReports.unrunnable(List.of("JSONParser"), "JSONParser", List.of(), true);
+
+        assertThat(report.getDetails()).containsExactly("It is the only chain the document allows.");
+    }
+
+    @Test
     void aStepOutOfTriesSaysHowEachAnswerFellShortAndQuotesARefusal() {
         final List<Exchange> transcript = new ArrayList<>();
         transcript.add(answer(CHAIN, 1, StepOutcome.PASSED, null, "DSParser"));

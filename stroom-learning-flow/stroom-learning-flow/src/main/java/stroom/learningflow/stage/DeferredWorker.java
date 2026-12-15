@@ -34,9 +34,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /// The deferred learning worker, run by the Learning Flow Deferred Learning job, which resumes the sessions
 /// that are waiting for the model.
@@ -53,11 +55,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 ///
 /// A pass carries several sessions at once, up to its concurrency, because a session spends nearly all its
 /// time waiting for the model, and one slow session would otherwise hold up every session behind it. Each
-/// runs with a stage of its own from the [SessionScope]. A pass carries at most one session per learner, so
-/// two threads never learn for one learner, and it ends only when every session it started has finished.
+/// runs with a stage of its own from the [SessionScope]. A pass carries one session per learner at a time, so
+/// two threads never learn for one learner; it starts a waiting session whenever a place is free, and ends
+/// only when every session it started has finished.
 public final class DeferredWorker {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(DeferredWorker.class);
+    /// How long a pass goes on looking for more waiting sessions as places free. Long enough for a full run of
+    /// the scenario samples (about 45 minutes) to be carried in one pass, and bounded so that the pass ends,
+    /// its sweep runs, and the job's next pass picks up what arrives after.
+    static final long LOOKS_FOR_MS = 60L * 60L * 1000L;
 
     private final SessionScope sessionScope;
     private final Attempts attempts;
@@ -96,44 +103,79 @@ public final class DeferredWorker {
         this.clock = clock;
     }
 
-    /// Advances up to `limit` sessions, oldest first. These are the sessions waiting for the model, and the
-    /// sessions whose node's claim has expired. A session whose node died is resumed by this node from the
-    /// turns it recorded, rather than started again from nothing.
+    /// Advances the sessions waiting for the model, and the sessions whose node's claim has expired, oldest
+    /// first. A session whose node died is resumed by this node from the turns it recorded, rather than
+    /// started again from nothing.
     ///
     /// Sessions are started oldest first, up to the worker's concurrency at once, and the next starts as soon
-    /// as one finishes. The pass returns when every session it started has finished.
+    /// as one finishes. Whenever a place is free the pass looks again for sessions waiting, so that one that
+    /// was not among the first it took, or that began waiting while the pass ran, starts then rather than
+    /// after the pass: a pass that waited for its slowest session before looking again left nine sessions
+    /// waiting half an hour in run LF12-10-B. Each look takes up to `limit` sessions. A session the pass has
+    /// already carried is not taken again in the same pass, and a learner is carried by one session at a time.
+    /// The pass stops looking after [#LOOKS_FOR_MS], so that its sweep runs and the job can stop it, and
+    /// returns when every session it started has finished.
     ///
     /// A failure affects only its own session. A deleted pipeline or document, a stream removed by
     /// retention, or a model error closes or skips that session and the pass moves on to the next, because a
     /// job that stopped at the first bad session would never reach the good ones behind it.
     ///
-    /// @param limit The maximum number of sessions to advance in this pass.
+    /// @param limit The most sessions one look takes on.
     /// @return How many sessions this pass advanced. A session another node took first, or one that is no
     ///         longer needed for its learner, is not counted, because nothing was learned for it here.
     public int advance(final int limit) {
-        final List<Recorded> waiting = waiting(limit);
+        final long stopLooking = clock.millis() + LOOKS_FOR_MS;
         final List<CompletableFuture<Boolean>> carrying = new ArrayList<>();
         final Semaphore running = new Semaphore(concurrency);
+        // Released each time a session finishes, for a pass with nothing new to start to wait on
+        final Semaphore finished = new Semaphore(0);
+        final AtomicInteger inFlight = new AtomicInteger();
         final AtomicBoolean fatal = new AtomicBoolean();
+        final Set<Long> taken = new HashSet<>();
+        final Set<Learner> busy = ConcurrentHashMap.newKeySet();
         try {
-            for (final Recorded attempt : waiting) {
-                // Taken here, before the session is handed to the executor, so that sessions start in order
-                // and no more than the concurrency run at once whatever the executor allows.
-                running.acquire();
-                // After an Error nothing more is started. A session that ends with one sets the flag before it
-                // gives up its place, so the place taken above is enough to see it.
-                if (fatal.get()) {
-                    running.release();
-                    break;
+            while (!fatal.get()) {
+                final List<Recorded> waiting = clock.millis() < stopLooking
+                        ? waiting(limit, taken, busy)
+                        : List.of();
+                if (waiting.isEmpty()) {
+                    if (inFlight.get() == 0) {
+                        break;
+                    }
+                    // Nothing new to start: wait for a session to finish, then look again
+                    finished.acquire();
+                    continue;
                 }
-                carrying.add(carryAsync(attempt, fatal).whenComplete((advanced, failure) -> running.release()));
+                for (final Recorded attempt : waiting) {
+                    // Taken here, before the session is handed to the executor, so that sessions start in
+                    // order and no more than the concurrency run at once whatever the executor allows.
+                    running.acquire();
+                    // After an Error nothing more is started. A session that ends with one sets the flag before
+                    // it gives up its place, so the place taken above is enough to see it.
+                    if (fatal.get()) {
+                        running.release();
+                        break;
+                    }
+                    final Learner learner = attempt.attempt().learner();
+                    taken.add(attempt.id());
+                    busy.add(learner);
+                    inFlight.incrementAndGet();
+                    carrying.add(carryAsync(attempt, fatal).whenComplete((advanced, failure) -> {
+                        busy.remove(learner);
+                        inFlight.decrementAndGet();
+                        running.release();
+                        finished.release();
+                    }));
+                }
+                // Places taken by sessions that finished while this look's were starting are seen at the next
+                finished.drainPermits();
             }
         } catch (final InterruptedException e) {
             // The job is being stopped. The sessions already started are left to finish, below; the rest wait
             // for the next pass.
             Thread.currentThread().interrupt();
-            LOGGER.warn(() -> LogUtil.message("Deferred learning stopped after starting {} of {} attempts",
-                    carrying.size(), waiting.size()));
+            LOGGER.warn(() -> LogUtil.message("Deferred learning stopped after starting {} attempts",
+                    carrying.size()));
         }
         int count = 0;
         Error error = null;
@@ -159,25 +201,28 @@ public final class DeferredWorker {
         }
         final int advanced = count;
         LOGGER.debug(() -> LogUtil.message("Carried on {} of {} attempts awaiting the model or lapsed",
-                advanced, waiting.size()));
+                advanced, carrying.size()));
         wakeSuperseded();
         return advanced;
     }
 
-    /// Returns the sessions this pass takes on: up to `limit` of those waiting for the model or lapsed, oldest
-    /// first, and only the oldest of any learner's.
-    private List<Recorded> waiting(final int limit) {
+    /// Returns the sessions one look takes on: up to `limit` of those waiting for the model or lapsed, oldest
+    /// first, leaving out those the pass has already taken and those of a learner it is carrying, and only
+    /// the oldest of any learner's.
+    private List<Recorded> waiting(final int limit, final Set<Long> taken, final Set<Learner> busy) {
         // Oldest first across both kinds, because a session with an expired claim has streams waiting on it
         // too, and a cluster that always has a full batch of waiting sessions must not leave it behind for
-        // ever.
-        final List<Recorded> candidates = new ArrayList<>(attempts.awaiting(limit));
-        candidates.addAll(attempts.lapsed(clock.millis(), limit));
+        // ever. The sessions this pass has taken may still be waiting, as one left at a person's question is,
+        // so as many more are asked for, or they would fill the look and hide the newer ones.
+        final int asked = limit + taken.size();
+        final List<Recorded> candidates = new ArrayList<>(attempts.awaiting(asked));
+        candidates.addAll(attempts.lapsed(clock.millis(), asked));
         candidates.sort(Comparator.comparingLong(Recorded::id));
-        // One session per learner, because sessions now run at once and a learner learns in one session at a
-        // time. A learner normally has only one, since opening a session closes the one it replaces; this
-        // keeps a second, however it arose, for the next pass. An attempt in both lists is taken once.
-        final Set<Long> ids = new HashSet<>();
-        final Set<Learner> learners = new HashSet<>();
+        // One session per learner, because sessions run at once and a learner learns in one session at a time.
+        // A learner normally has only one, since opening a session closes the one it replaces; this keeps a
+        // second, however it arose, for a later look. An attempt in both lists is taken once.
+        final Set<Long> ids = new HashSet<>(taken);
+        final Set<Learner> learners = new HashSet<>(busy);
         final List<Recorded> waiting = new ArrayList<>();
         for (final Recorded candidate : candidates) {
             if (waiting.size() < limit

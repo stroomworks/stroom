@@ -1119,6 +1119,26 @@ fixture is there for the client's own job, which is matching and loading.
   cleanup, because the fallback is what makes a step-less document usable until the store fills a new
   document's steps on create.
 
+## U. Comparing presets or prompts with scenario runs (11 December)
+
+Runs LF12-10-A and LF12-10-B ran the same thirteen samples under the same three presets with nothing relevant
+changed between them, and six of the 27 grades that could be compared moved, all downwards; three more sessions
+went from drafting to parking. A single run therefore cannot show a difference smaller than that.
+
+1. **Run each session three times** before comparing presets, prompts or a change to the rounds: three feeds per
+   sample, or three runs of the folder, each with its own feeds so that no run learns from another's corpus.
+2. **Compare the spread before the means.** For each sample and preset, note the three grades and outcomes. A
+   change counts only where it moves the grade or outcome outside the spread of the runs before it. A grade that
+   moves within the spread is not a difference.
+3. **Fix what can be fixed.** The samples are fixed by the scenario files. The model's temperature cannot be set:
+   the model document has no temperature, so every call uses the provider's default. Adding one would change a
+   document every Stroom AI feature uses, and is left for a decision.
+4. **One run is enough only for an effect that is total**, as the times paragraph's was: frequent false objections
+   became none.
+
+A run of 39 sessions spends about 14 million tokens in its first half hour. The default ceiling is now 30 million
+an hour (`spendTokensPerHour`); three runs one after another stay under it, three at once do not.
+
 ## F. What this does not prove
 
 Be clear about the edges:

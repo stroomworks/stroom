@@ -54,6 +54,7 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -82,6 +83,10 @@ final class ModelReview {
     static final String NOT_ASKED = "Not asked: ";
     /// Who a review that was not asked is recorded as answered by: Stroom, since nothing was put to the model.
     static final String NOT_ASKED_BY = "Stroom";
+    /// What a blocking objection starts with, as the person approving reads it, before where it points.
+    static final String BLOCKING = "Blocking, ";
+    /// What any other objection starts with, as the person approving reads it, before where it points.
+    static final String NOT_BLOCKING = "Not blocking, ";
 
     /// The most records outside the sample shown, one of each kind the sample did not hold.
     static final int MOST_BEYOND_SAMPLE = 10;
@@ -91,6 +96,18 @@ final class ModelReview {
     static final int SAMPLES_SHOWN = 6;
 
     private static final ElementId REVIEW = new ElementId("Review");
+    /// What the next round's parser is told where the review found one thing that happened cut into several
+    /// records, where the next round asks the parser again. Data Splitter can join lines that share a value
+    /// with a back-reference: a pattern of this form, over run LF12-14-E's AUDITD sample, makes its 23 lines
+    /// the 8 records of its 8 serials.
+    static final String CUT_APART = "The parser cut one thing that happened into several records, so it is "
+            + "asked again first: a translation reads one record at a time and cannot join records. Make each "
+            + "thing that happened one record. Where its lines follow one another and share a value, such as "
+            + "an event's id or serial number, one record is a line and every line straight after it with the "
+            + "same value: match it with one <regex> over the stream that refers back to that value, e.g. "
+            + "pattern=\"type=\\S+ id=(\\d+) [^\\n]*\\n(?:type=\\S+ id=\\1 [^\\n]*\\n)*\", and within "
+            + "it <group value=\"$\"><split delimiter=\"\\n\">, putting each line's fields in a <data> named "
+            + "after the kind of line.";
     private static final int TRIES = 2;
 
     private ModelReview() {
@@ -106,12 +123,15 @@ final class ModelReview {
     /// @param judged  How it was judged over the whole stream.
     /// @param input   The stream it was learned from.
     /// @param review  Which review of the session this is, counting from 1.
+    /// @param earlier The blocking objections of the session's last review that failed a candidate, a line
+    ///                each, which this review is asked about; empty where none has.
     /// @return The question.
     static Review question(final LearningFlowDoc doc,
                            final Learned learned,
                            final Judged judged,
                            final Input input,
-                           final int review) {
+                           final int review,
+                           final List<String> earlier) {
         final RecordBoundary boundary = Learning.boundary(learned);
         final List<LearnedStep> transforms = Corpus.transforms(learned.chain());
         final int sample = Corpus.records(learned.chain(), boundary,
@@ -143,7 +163,7 @@ final class ModelReview {
                         ? translation
                         : translation.substring(0, LONGEST_TRANSLATION) + "\n(cut after " + LONGEST_TRANSLATION
                           + " of " + translation.length() + " characters)",
-                Findings.of(judged.verdicts()), List.of());
+                Findings.of(judged.verdicts()), earlier, List.of());
     }
 
     /// Chooses the records a review shows: every record of the sample while the budget lasts, and at least
@@ -242,7 +262,7 @@ final class ModelReview {
                     scoreOf(read, setting), advisor.carried(guidance));
             recorder.turn(turn, exchange);
             if (read.reply() != null) {
-                return reviewed(setting, read.reply());
+                return reviewed(setting, read.reply(), question.review(), events);
             }
             problem = read.problem();
             asked = question.again(List.of(new StoredError(Severity.ERROR, null, REVIEW, problem)));
@@ -299,31 +319,40 @@ final class ModelReview {
         return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, 0.0, List.of(
                 new StoredError(setting.isGate()
                         ? Severity.ERROR
-                        : Severity.WARNING, null, REVIEW, said)))), null, why);
+                        : Severity.WARNING, null, REVIEW, said)))), null, why, false);
     }
 
     /// What a review that was read said, as the check's judgement: a pass, unless the reply failed the
     /// candidate with a blocking objection that was kept. Each blocking objection is kept as an error, first,
     /// then the summary as information and each other objection as a warning, with a note of any objection
-    /// left out and why.
+    /// left out and why. Each line says what it is ("Blocking", "Summary", "Not blocking"), since the person
+    /// approving reads them as a list, and a summary of a later review says so, since it may speak of what
+    /// the revision fixed of an earlier review that person is not shown.
     ///
     /// @param setting The Learning Flow's setting of the check.
     /// @param reply   The reply, as it was read.
+    /// @param review  Which review of the session this is, counting from 1.
+    /// @param events  How many events each record shown became, by its number in the stream.
     /// @return The review.
-    static Reviewed reviewed(final CheckSetting setting, final ReviewReply reply) {
+    static Reviewed reviewed(final CheckSetting setting,
+                             final ReviewReply reply,
+                             final int review,
+                             final Map<Integer, Integer> events) {
         // The blocking objections come first, before even the summary: the approver is shown at most
         // Findings.MOST_FINDINGS lines, and these are the ones that held the candidate back. There are never
         // more of them than that, since a reply keeps at most ReviewReply.MOST_OBJECTIONS
         final List<StoredError> said = new ArrayList<>();
         for (final Objection objection : reply.blocking()) {
-            said.add(new StoredError(Severity.ERROR, null, REVIEW, objection.line()));
+            said.add(new StoredError(Severity.ERROR, null, REVIEW, BLOCKING + objection.about() + ": "
+                    + objection.text()));
         }
         if (!reply.summary().isEmpty()) {
-            said.add(new StoredError(Severity.INFO, null, REVIEW, reply.summary()));
+            said.add(new StoredError(Severity.INFO, null, REVIEW, summaryLabel(review) + reply.summary()));
         }
         for (final Objection objection : reply.objections()) {
             if (!objection.blocking()) {
-                said.add(new StoredError(Severity.WARNING, null, REVIEW, objection.line()));
+                said.add(new StoredError(Severity.WARNING, null, REVIEW, NOT_BLOCKING + objection.about() + ": "
+                        + objection.text()));
             }
         }
         final int unusable = reply.dropped() - reply.beyondCap();
@@ -342,7 +371,18 @@ final class ModelReview {
         }
         return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, reply.fails()
                 ? 0.0
-                : 1.0, said)), reply, null);
+                : 1.0, said)), reply, null, reply.cutApart(events));
+    }
+
+    /// What a review's summary starts with: "Summary: " for the session's first review, and for a later one
+    /// which review it is, e.g. "Summary of review 2, of a revised translation: ".
+    ///
+    /// @param review Which review of the session it is, counting from 1.
+    /// @return The label.
+    static String summaryLabel(final int review) {
+        return review <= 1
+                ? "Summary: "
+                : "Summary of review " + review + ", of a revised translation: ";
     }
 
     /// Whether a failure came from the model or the way to it, rather than from Stroom: a langchain4j failure,
@@ -409,16 +449,64 @@ final class ModelReview {
     /// @param judgement The check's judgement of the candidate.
     /// @param reply     The model's reply, where it could be read; otherwise null.
     /// @param couldNot  Why the review could not be done, where it could not; otherwise null.
-    record Reviewed(Judgement judgement, ReviewReply reply, String couldNot) {
+    /// @param cutApart  Whether a blocking objection says one thing that happened is written as several
+    ///                  events from several records ([ReviewReply#cutApart(Map)]), which only the parser can
+    ///                  join, so that the next round starts at the parser.
+    record Reviewed(Judgement judgement, ReviewReply reply, String couldNot, boolean cutApart) {
 
         /// @return Whether the review is a gate and the candidate failed it, with a blocking objection kept.
         boolean objects() {
             return judgement.setting().isGate() && reply != null && reply.fails();
         }
 
+        /// What the next round's parser is told where this review found one thing that happened cut into
+        /// several records ([#cutApart]) and the round asks the parser again.
+        ///
+        /// @return The line to end the opening with.
+        StoredError toTheParser() {
+            return new StoredError(Severity.ERROR, null, REVIEW, CUT_APART);
+        }
+
         /// @return Whether the review is a gate and could not be done.
         boolean unread() {
             return judgement.setting().isGate() && couldNot != null;
+        }
+
+        /// @return Whether the review is only advice and failed the candidate, with a blocking objection kept.
+        boolean advises() {
+            return !judgement.setting().isGate() && reply != null && reply.fails();
+        }
+
+        /// @return How many blocking objections the review kept.
+        int blocking() {
+            return reply == null
+                    ? 0
+                    : reply.blocking().size();
+        }
+
+        /// @return The blocking objections, a line each, as the next review of the session is shown them.
+        List<String> objected() {
+            return reply == null
+                    ? List.of()
+                    : reply.blocking().stream().map(Objection::line).toList();
+        }
+
+        /// The records the blocking objections name, in the order they first name them: an objection's own
+        /// record, then the records it lists.
+        ///
+        /// @param most The most to return.
+        /// @return The records' numbers in the stream.
+        List<Integer> named(final int most) {
+            final Set<Integer> named = new LinkedHashSet<>();
+            for (final Objection objection : reply == null
+                    ? List.<Objection>of()
+                    : reply.blocking()) {
+                if (objection.record() > 0) {
+                    named.add(objection.record());
+                }
+                named.addAll(objection.records());
+            }
+            return named.stream().limit(most).toList();
         }
 
         /// What the next round opens with, after a gate failed it: the reviewer's blocking objections.

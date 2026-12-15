@@ -189,6 +189,23 @@ class TestDeferredLearningConcurrency {
     }
 
     @Test
+    void aPassLooksAgainAsPlacesFreeSoSessionsBeyondItsFirstLookAreCarriedInTheSamePass() throws Exception {
+        // Each look takes two of the five waiting; a pass used to carry only those, leaving the other three for
+        // the job's next pass however soon the first two finished
+        final Scenarios scenarios = new Scenarios();
+        parked(scenarios, 5);
+        final Advisors advisors = document -> learning(scenarios);
+        final DeferredWorker worker = watched(scenarios, advisors, 2);
+
+        final int advanced = CompletableFuture.supplyAsync(() -> worker.advance(2), pool)
+                .get(PATIENCE.toSeconds(), TimeUnit.SECONDS);
+
+        assertThat(advanced).isEqualTo(5);
+        assertThat(mostActive.get()).isBetween(1, 2);
+        assertThat(statuses(scenarios)).hasSize(5).containsOnly(AttemptStatus.PROMOTED);
+    }
+
+    @Test
     void aSessionThatFailsDoesNotStopTheOthers() throws Exception {
         final Scenarios scenarios = new Scenarios();
         parked(scenarios, 4);

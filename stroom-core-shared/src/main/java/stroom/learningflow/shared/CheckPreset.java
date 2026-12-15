@@ -27,7 +27,8 @@ import java.util.List;
 public enum CheckPreset implements HasDisplayValue {
     LENIENT("Lenient",
             "The events must compile, be valid against the event schema, account for every record read, keep what "
-            + "the agreed targets need and do no worse on records accepted before. Reading all the input and "
+            + "the agreed targets need, say a failure where a record does and do no worse on records accepted "
+            + "before. Reading all the input and "
             + "matching the targets are only advice."),
     STANDARD("Standard",
             "As Lenient, and the parser must read nearly all the input and the events must match the agreed "
@@ -127,6 +128,15 @@ public enum CheckPreset implements HasDisplayValue {
             // A gate except under Lenient: it holds a mapping to what its own tables declare, so a
             // stylesheet that does something else with a value the sample did not hold is wrong by
             // definition. It measures nothing for a translation learned as XSLT
+            // Advice in every preset: it lists what a translation leaves out or empty, which the approver and
+            // the model's review read, and scores only the share of records written as marked Unknowns, so that
+            // a draft with placeholders never shows 1.0 (runs LF12-10-A and LF12-10-B). Its other findings are
+            // heuristics, which must never refuse a translation
+            case GAPS -> CheckSetting.of(check, CheckState.ADVICE);
+            // A gate in every preset: a failure written as a success is a false event, not a less complete
+            // one, and it was the commonest serious fault of runs LF12-11-A, B and C (at least 16 of 98
+            // drafts), which scored 1.0 on every other check
+            case OUTCOMES -> CheckSetting.of(check, CheckState.GATE);
             case UNSEEN -> CheckSetting.of(check, this == LENIENT
                     ? CheckState.ADVICE
                     : CheckState.GATE);

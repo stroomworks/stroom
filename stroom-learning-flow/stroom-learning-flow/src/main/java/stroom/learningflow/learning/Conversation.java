@@ -103,6 +103,13 @@ public final class Conversation {
 
     private static final ElementId CONVERSATION = new ElementId("Conversation");
     private static final Set<Check> SPLIT_CHECKS = EnumSet.of(Check.COVERAGE, Check.YIELD, Check.WHOLENESS);
+    /// How many candidates in a row may fall short alike (the same check, the same score, the same messages)
+    /// before a step stops asking: in run LF12-10-A ten attempts in a row scored exactly 83% on yield, and
+    /// twelve 0 on times.
+    static final int MOST_ALIKE = 3;
+    /// The split question asked where the flow has none for the stream's kind of input: XML or JSON read with
+    /// no Data Splitter, where nothing else settles what one record is (runs LF12-11-A, B and C).
+    private static final FlowStep IMPLIED_SPLIT = FlowStep.of(QuestionKind.SPLIT);
 
     private final Advisor advisor;
     private final Map<String, StepRunner> runners;
@@ -121,6 +128,13 @@ public final class Conversation {
     /// Whether a person sent the attempt to the exhaustion step. If so, the next transform question that
     /// would be put to the model is not asked, and the step's spent transition is taken instead.
     private boolean exhaustFirst;
+    /// Whether this round starts at the exhaustion step, because what it continues came from there. Unlike
+    /// [#exhaustFirst], this follows from the round before, so a replay decides it the same way and it applies
+    /// to a replayed walk as well.
+    private boolean admitFirst;
+    /// Whether the exhaustion step is closed to this round: a revision of a reviewed candidate, which is an
+    /// edit of it, stops when its candidates are spent rather than writing marked Unknowns.
+    private boolean noExhaustion;
     private Supplier<List<Given>> guidance = List::of;
     /// The guidance [#guidance] supplied for this walk, read when the walk begins.
     private List<Given> standing = List.of();
@@ -216,6 +230,32 @@ public final class Conversation {
     /// @return This conversation, to be run.
     public Conversation exhaustFirst(final boolean exhaust) {
         this.exhaustFirst = exhaust;
+        return this;
+    }
+
+    /// Starts this round at the exhaustion step rather than at the transform step: the first transform
+    /// question is not asked, and the step's spent transition is taken instead. It is for a round that
+    /// continues a candidate the exhaustion step wrote, whose marked Unknowns the transform step must refuse,
+    /// so that asking the transform step first would only spend its candidates before reaching the same step.
+    /// It is decided from the round before, which a replay re-derives, so it applies whether or not the walk
+    /// is being replayed. A flow whose transform step has no spent transition starts at the transform step.
+    ///
+    /// @param admit Whether to start at the exhaustion step.
+    /// @return This conversation, to be run.
+    public Conversation admitFirst(final boolean admit) {
+        this.admitFirst = admit;
+        return this;
+    }
+
+    /// Closes the exhaustion step to this round: where the transform step's candidates are spent, the round
+    /// stops rather than taking the step's spent transition. It is for a revision of a reviewed candidate,
+    /// which is an edit of that candidate; marked Unknowns would answer the review's objections by giving up
+    /// on the records it named.
+    ///
+    /// @param closed Whether the exhaustion step is closed.
+    /// @return This conversation, to be run.
+    public Conversation noExhaustion(final boolean closed) {
+        this.noExhaustion = closed;
         return this;
     }
 
@@ -440,7 +480,7 @@ public final class Conversation {
             return Visit.next();
         }
         return switch (step.getKind()) {
-            case CHAIN -> chain(step, allowed, walk);
+            case CHAIN -> splitAfter(chain(step, allowed, walk), walk);
             case SPLIT -> split(step, walk);
             case TARGET -> target(step, walk);
             case CONFIGURE -> configure(step, walk, false);
@@ -490,7 +530,16 @@ public final class Conversation {
                 ? walk.opening
                 : walk.carried;
         walk.carried = List.of();
+        // How the last candidates fell short, and how many in a row did so alike
+        Judged last = null;
+        int alike = 0;
         for (int candidate = 1; candidate <= limit; candidate++) {
+            if (exhaustible && admitFirst && opensExhaustion(step)) {
+                // The round continues a candidate the exhaustion step wrote: it starts there. This happens
+                // only once, and whether or not the walk is replayed, since the round before decided it.
+                admitFirst = false;
+                return Visit.take(step.transitionOnSpent(), feedback);
+            }
             if (exhaustible && exhaustFirst && !advisor.replaying()) {
                 // A person sent the attempt to the exhaustion step: this candidate is not asked for, and the
                 // step goes where it would have gone with its candidates spent. This happens only once.
@@ -513,8 +562,51 @@ public final class Conversation {
                         : Visit.take(at, judged.feedback());
             }
             feedback = judged.feedback();
+            alike = last != null && fellShortAlike(last, judged)
+                    ? alike + 1
+                    : 1;
+            last = judged;
+            if (alike >= MOST_ALIKE && candidate < limit) {
+                // The same check has refused the same score several times in a row: the feedback is not
+                // moving the model, and the step's other candidates would most likely go the same way. The
+                // turns, each with its score, show a person why the step stopped early
+                break;
+            }
+        }
+        if (exhaustible && noExhaustion) {
+            // A revision of a reviewed candidate stops here rather than writing marked Unknowns; the session
+            // keeps the candidate that was reviewed
+            return Visit.abandon(StopCause.STEP_SPENT, "This round was revising a reviewed candidate, and a "
+                                                       + "revision does not go to the exhaustion step.",
+                    feedback, FlowExit.PARK);
         }
         return spent(step, feedback, spent, StopCause.STEP_SPENT);
+    }
+
+    // Whether two candidates fell short alike: the same outcome, decided by the same check at the same score,
+    // told to the model in the same words. A model that is stuck repeats its fault, and the messages repeat word
+    // for word, as they did at yields of 0.33 and 0.1 in runs LF12-11-A, B and C; answers with different
+    // faults are still moving, though a score may not show it. A conformance score of 0 is never alike: it
+    // says only that no event is valid yet, which almost every first answer scores, and in those runs three
+    // zeros in a row came with 8, 7 and 11 schema errors and stopped sessions whose next answer passed. A
+    // refusal with no score (a reply in the wrong form) is not counted either, since the next may be read.
+    private static boolean fellShortAlike(final Judged one, final Judged other) {
+        return one.score() != null
+               && one.outcome() == other.outcome()
+               && one.score().equals(other.score())
+               && !(one.score().getCheck() == Check.CONFORMANCE && one.score().getScore() == 0.0)
+               && messages(one.feedback()).equals(messages(other.feedback()));
+    }
+
+    private static List<String> messages(final List<StoredError> feedback) {
+        return feedback.stream().map(StoredError::getMessage).toList();
+    }
+
+    // Whether a step's spent transition leads to another step of the flow, which is the exhaustion step in
+    // every flow that has one
+    private static boolean opensExhaustion(final FlowStep step) {
+        final Transition when = step.transitionOnSpent();
+        return when != null && !when.exits() && !Transition.END.equals(when.getGoTo());
     }
 
     // Decides where a step goes with its candidates spent: the transition on spent if there is one, or else
@@ -555,6 +647,34 @@ public final class Conversation {
                 : exiting.namedExit());
     }
 
+    // Decides where a step goes when an element the model does not configure fell short. Where it failed to
+    // run on its input and the step has no rule of its own for that, the chain is wrong for the stream, and
+    // asking for the next element again, or going on to the exhaustion step, cannot help: both run the same
+    // element on the same input. So the chain question is asked again, once, told why; a chain that fails
+    // again stops the run, reported as the chain that could not run. Where the chain was not asked, because
+    // only one element is allowed, it stops at once. Any other shortfall goes by the step's rules.
+    private Visit notRun(final FlowStep step, final Judged judged, final StepRunner runner, final Walk walk) {
+        final String reason = runner.elementType() + " failed on its input";
+        if (judged.outcome() != StepOutcome.RUN_FAILED || step.transitionOn(StepOutcome.RUN_FAILED) != null) {
+            return runOnly(step, judged, reason);
+        }
+        final List<String> chain = walk.chain;
+        final boolean asked = walk.policy.getAllowedElements().stream().filter(runners::containsKey).count() > 1;
+        if (!asked || !walk.unrunnable.isEmpty()) {
+            walk.unrunnable.add(chain);
+            return Visit.abandonWith(StopReports.unrunnable(chain, runner.elementType(), judged.feedback(),
+                    !asked), FlowExit.PARK, judged.feedback());
+        }
+        walk.unrunnable.add(chain);
+        final List<StoredError> feedback = new ArrayList<>();
+        feedback.add(new StoredError(Severity.ERROR, null, new ElementId(runner.elementId()), "The chain "
+                + String.join(" -> ", chain) + " cannot run on this stream: " + reason + ". Choose a chain "
+                + "whose first element reads the stream as it is written."));
+        feedback.addAll(judged.feedback());
+        return Visit.take(new Transition(StepOutcome.RUN_FAILED,
+                walk.policy.getFlow().getSteps().getFirst().effectiveId()), feedback);
+    }
+
     // Decides where a step goes once every unit of its work has passed: the next step, unless it says
     // `on passed`. A step of several units (a CONFIGURE over the whole chain, a TARGET over several kinds)
     // passes as a whole, not at its first unit.
@@ -579,8 +699,39 @@ public final class Conversation {
                + FlowWords.condition(rule.getOn()) + ", and the step's rule says to " + FlowWords.exit(step, rule);
     }
 
+    // Asks what one record is straight after the chain, where the chain reads XML or JSON and the flow has no
+    // split step for that kind of input. Without a boundary the checks take the document's root to hold the
+    // records, so yield counts one record however many there are, and a translation that writes the right
+    // number of events fails it on every answer. Text needs nothing here: writing the Data Splitter settles
+    // its records. A stop here is reported as the split's, not the chain's.
+    private Visit splitAfter(final Visit chosen, final Walk walk) {
+        if (chosen.kind() != Visit.Kind.NEXT || walk.kind == InputKind.TEXT || walk.split != null
+            || splitStepFor(walk)) {
+            return chosen;
+        }
+        final Visit split = split(IMPLIED_SPLIT, walk);
+        if (split.kind() != Visit.Kind.ABANDON || split.report() != null) {
+            return split;
+        }
+        final FlowExit exit = split.exit() == null
+                ? FlowExit.PARK
+                : split.exit();
+        return Visit.abandonWith(StopReports.ofStep(split.cause(), List.of(IMPLIED_SPLIT), 0, split.reason(),
+                split.feedback(), walk.transcript, exit, walk.sample), exit);
+    }
+
+    // Whether the flow has a split step that applies to the stream's kind of input.
+    private static boolean splitStepFor(final Walk walk) {
+        return walk.policy.getFlow().getSteps().stream()
+                .anyMatch(step -> step.getKind() == QuestionKind.SPLIT
+                                  && (step.getWhen() == StepGuard.ALWAYS
+                                      || step.getWhen().name().equals(walk.kind.name())));
+    }
+
     // Runs the chain step. With only one allowed element there is nothing to choose, so the question is not
-    // asked.
+    // asked. A chain holds at most one parser, and only first: a parser reads the stream and writes XML, so
+    // a second has XML to read, which it cannot (runs LF12-11-A, B and C chose DSParser -> JSONParser for JSON
+    // lines six times, and each failed when run). A chain that has already failed when run is refused too.
     private Visit chain(final FlowStep step, final List<String> allowed, final Walk walk) {
         if (allowed.size() == 1) {
             walk.chosen(allowed, runners);
@@ -592,6 +743,15 @@ public final class Conversation {
             final Optional<List<String>> chain = ChainReply.chain(reply, allowedSet);
             if (chain.isEmpty()) {
                 return Judged.refused("The reply was not a chain of allowed element types: " + allowed);
+            }
+            final Optional<String> misplaced = ChainReply.misplacedParser(chain.get(),
+                    type -> runners.get(type).parser());
+            if (misplaced.isPresent()) {
+                return Judged.refused(misplaced.get());
+            }
+            if (walk.unrunnable.contains(chain.get())) {
+                return Judged.refused("The chain " + String.join(" -> ", chain.get()) + " has already been tried "
+                                      + "and cannot run on this stream. Choose another");
             }
             walk.chosen(chain.get(), runners);
             return Judged.passed();
@@ -747,8 +907,8 @@ public final class Conversation {
                 return Visit.abandonWith(StopReports.oneDocumentTooLarge("JSON", Input.PREFIX_BYTES),
                         FlowExit.PARK);
             }
-            return runOnly(step, Judged.failed(parsed, false),
-                    first.elementType() + " cannot read the sample as JSON");
+            // The parser cannot read the stream, so the chain is wrong for it, as when an element fails later
+            return notRun(step, Judged.failed(parsed, false), first, walk);
         }
         return candidates(step, walk, (candidate, feedback) -> {
             final String reply = ask(walk, step, candidate,
@@ -922,7 +1082,7 @@ public final class Conversation {
                 walk.learn(index, judged.learned());
                 visit = judged.outcome() == StepOutcome.PASSED
                         ? Visit.next()
-                        : runOnly(step, judged, runner.elementType() + " failed on its input");
+                        : notRun(step, judged, runner, walk);
             } else if (configured.isEmpty()) {
                 // Nothing is asked for a run-only element, so it is run once and judged; feedback a
                 // transition carried here is left for the next question asked.
@@ -936,7 +1096,7 @@ public final class Conversation {
                 walk.learn(index, judged.learned());
                 visit = judged.outcome() == StepOutcome.PASSED
                         ? Visit.next()
-                        : runOnly(step, judged, runner.elementType() + " failed on its input");
+                        : notRun(step, judged, runner, walk);
             } else {
                 // A parser must cut the split's records; a transform over XML input is told the record element
                 final boolean carriesSplit = runner.parser()
@@ -1456,7 +1616,12 @@ public final class Conversation {
         // An abandonment whose report the step wrote itself: a stop about the stream rather than about the
         // step's answers, which has its own wording and suggestions.
         static Visit abandonWith(final StopReport report, final FlowExit exit) {
-            return new Visit(Kind.ABANDON, null, report.getError(), List.of(), exit, StopCause.STEP_FAILED,
+            return abandonWith(report, exit, List.of());
+        }
+
+        // The same, keeping what the failure reported, so that it travels with the stop.
+        static Visit abandonWith(final StopReport report, final FlowExit exit, final List<StoredError> feedback) {
+            return new Visit(Kind.ABANDON, null, report.getError(), feedback, exit, StopCause.STEP_FAILED,
                     report);
         }
 
@@ -1475,6 +1640,8 @@ public final class Conversation {
         private final List<StoredError> opening;
         private final List<Exchange> transcript = new ArrayList<>();
         private final Set<String> taken = new HashSet<>();
+        /// The chains that failed when run on this stream, which the chain question refuses if chosen again.
+        private final Set<List<String>> unrunnable = new HashSet<>();
         private List<StoredError> carried = List.of();
         private List<String> chain;
         private InputKind kind;

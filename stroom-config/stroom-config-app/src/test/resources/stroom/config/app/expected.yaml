@@ -816,7 +816,7 @@ appConfig:
       statisticsMode: "INTERNAL"
     sessionLease: "PT10M"
     spendCallsPerHour: 1000
-    spendTokensPerHour: 10000000
+    spendTokensPerHour: 30000000
   lifecycle:
     enabled: true
   lmdbLibrary:

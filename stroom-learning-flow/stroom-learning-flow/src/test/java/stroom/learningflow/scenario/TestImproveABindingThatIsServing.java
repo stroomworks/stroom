@@ -286,7 +286,7 @@ class TestImproveABindingThatIsServing {
                 .expect(QuestionMatcher.review(1)).reply(REVIEW_OBJECTS)
                 .expect(QuestionMatcher.configuration("XSLTFilter")
                         .withFeedbackMentioning("Improving, round 2: a reviewing model objected to the candidate")
-                        .withFeedbackMentioning("Record 2, event 1 (invented), blocking"))
+                        .withFeedbackMentioning("Record 2 (invented): "))
                 .reply(Scenarios.fenced(XSLT))
                 .expect(QuestionMatcher.review(2).withoutFeedback()).reply(REVIEW_PASSES);
         final StageRun improved = scenarios.improved(document -> improving, doc, bound.getUuid(), null, "jo");

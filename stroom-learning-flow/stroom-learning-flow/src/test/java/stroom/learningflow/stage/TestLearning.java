@@ -17,6 +17,8 @@
 package stroom.learningflow.stage;
 
 import stroom.learningflow.learning.InputKind;
+import stroom.learningflow.learning.ReviewReply;
+import stroom.learningflow.learning.ReviewReply.Objection;
 import stroom.learningflow.learning.Settled;
 import stroom.learningflow.mapping.EmbeddedMapping;
 import stroom.learningflow.scoring.Judgement;
@@ -28,11 +30,13 @@ import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.LearnedUnknown;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.stage.Learning.Carried;
+import stroom.learningflow.stage.ModelReview.Reviewed;
 
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -147,6 +151,44 @@ class TestLearning {
         final Settled noParser = new Settled(List.of("XSLTFilter"), InputKind.XML, null, null, List.of(),
                 List.of(), List.of(), -1, 1, false);
         assertThat(Learning.startingFrom(noParser, judged(Check.COVERAGE, 0.5)).reopen()).isFalse();
+    }
+
+    @Test
+    void aLaterRoundStartsAtTheParserWhereTheReviewFoundRecordsCutApart() {
+        // A translation reads one record at a time, so only the parser can join lines that belong together
+        final Judged judged = judged(Check.MODEL_REVIEW, 0.0);
+        final Reviewed cutApart = reviewed(Map.of(3, 1, 4, 1));
+
+        assertThat(Revisions.cutApart(Learning.startingFrom(SETTLED, judged), cutApart).reopen()).isTrue();
+        assertThat(Revisions.cutApart(Learning.startingFrom(SETTLED, judged), reviewed(Map.of(3, 2, 4, 1))).reopen())
+                .describedAs("record 3 made two events: the translation's to put right")
+                .isFalse();
+        assertThat(Revisions.cutApart(Learning.startingFrom(SETTLED, judged), null).reopen())
+                .describedAs("no review")
+                .isFalse();
+        assertThat(Revisions.cutApart(Learning.startingFrom(null, judged), cutApart)).isNull();
+        assertThat(Revisions.toTheParser(cutApart, Revisions.cutApart(SETTLED, cutApart))).hasSize(1);
+        assertThat(Revisions.toTheParser(cutApart, SETTLED))
+                .describedAs("the round starts at the transform, so the parser is told nothing")
+                .isEmpty();
+    }
+
+    @Test
+    void recordsCutApartInXmlDoNotReopenTheParser() {
+        // The split step chose the records of XML or JSON, and a later round does not ask it again
+        final Settled xml = new Settled(List.of("XMLParser", "XSLTFilter"), InputKind.XML, null, null, List.of(),
+                List.of(), List.of(), 0, 1, false);
+
+        assertThat(Revisions.cutApart(Learning.startingFrom(xml, judged(Check.MODEL_REVIEW, 0.0)),
+                reviewed(Map.of(3, 1, 4, 1))).reopen()).isFalse();
+    }
+
+    // A failed review whose one blocking objection says record 3's event belongs with record 4's, with the
+    // events each record made
+    private static Reviewed reviewed(final Map<Integer, Integer> events) {
+        return ModelReview.reviewed(CheckSetting.of(Check.MODEL_REVIEW, CheckState.GATE), new ReviewReply(true, "",
+                List.of(new Objection(3, 1, "grouping", true, "One login is written as two events.",
+                        List.of(4))), 0, 0), 1, events);
     }
 
     // A judgement whose one verdict scores a gate at the value given, against a passing value of 1.0

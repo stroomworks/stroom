@@ -30,6 +30,17 @@
     min-height: 0;
 }
 
+/* What the tab says can be selected and copied: its decision and reasons, what the checks and the reviewing
+   model found, the translation and the transcript. Stroom switches selection off for the whole application
+   (base.css); controls that refuse it in their own sheets, such as buttons, tab bars, grid headers and a
+   disclosure's toggle, go on refusing it */
+.pipeline-ai-tab__detail,
+.pipeline-ai-tab__nothing {
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    user-select: text;
+}
+
 .pipeline-ai-tab__element {
     width: calc(360px * var(--text-scale));
     max-width: 100%;

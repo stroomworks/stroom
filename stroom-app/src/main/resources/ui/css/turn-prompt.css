@@ -20,6 +20,10 @@
 .turn-prompt__said {
     margin-bottom: 8px;
     white-space: normal;
+    /* Can be selected and copied, as the prompt beneath it can */
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    user-select: text;
 }
 
 /* The prompt fills what the dialog leaves it; never so short that it reads as a line */

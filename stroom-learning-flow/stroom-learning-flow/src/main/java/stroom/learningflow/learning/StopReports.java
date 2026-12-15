@@ -298,6 +298,18 @@ public final class StopReports {
                                 SuggestionAction.CHANGE_LIMITS)));
     }
 
+    /// Reports a relearning none of whose candidates cleared the stream and the records the translation in
+    /// use was accepted on. The translation in use goes on serving what it can.
+    ///
+    /// @param reason Why the last candidate was not taken.
+    /// @return The report.
+    public static StopReport relearningShort(final String reason) {
+        return new StopReport(StopCause.OTHER, null,
+                "No candidate of this relearning cleared the stream and the records the translation in use was "
+                + "accepted on, so the translation in use goes on serving.",
+                List.of(sentence(reason)), List.of());
+    }
+
     // ---- The document's setup ----
 
     /// Reports a document that allows no element type this node can learn with.
@@ -379,6 +391,32 @@ public final class StopReports {
                 List.of("The rule \"" + rule + "\" on " + step + " would be followed a second time, and each rule "
                         + "is followed only once in a learning run."),
                 "Change the rule on the Setup tab, so that the steps don't go back round.");
+    }
+
+    /// Reports a chain that cannot run on the stream: an element the model does not configure, such as the JSON
+    /// parser, failed on its input. Its report names the chain and the element, not the step that happened to
+    /// run it, because no answer at that step could have helped.
+    ///
+    /// @param chain    The chain.
+    /// @param element  The element that failed.
+    /// @param feedback What it reported.
+    /// @param only     Whether the chain was the only one possible, the document allowing one element.
+    /// @return The report.
+    public static StopReport unrunnable(final List<String> chain,
+                                        final String element,
+                                        final List<StoredError> feedback,
+                                        final boolean only) {
+        final List<String> details = new ArrayList<>();
+        firstMessage(feedback).ifPresent(details::add);
+        details.add(only
+                ? "It is the only chain the document allows."
+                : "The AI chose another chain after the first could not run, and it could not run either.");
+        final List<Suggestion> suggestions = new ArrayList<>();
+        suggestions.add(new Suggestion("Check the element types the AI may use, on the Setup tab.",
+                SuggestionAction.CHANGE_STEPS));
+        suggestions.add(new Suggestion("Answer this step yourself.", SuggestionAction.ANSWER));
+        return new StopReport(StopCause.STEP_FAILED, "chain", "Couldn't run the chain "
+                + String.join(" -> ", chain) + ": " + element + " failed on its input.", details, suggestions);
     }
 
     /// Reports a run whose steps ended without writing one of its elements.

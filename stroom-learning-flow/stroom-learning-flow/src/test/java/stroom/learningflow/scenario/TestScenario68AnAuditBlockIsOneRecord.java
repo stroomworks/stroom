@@ -160,6 +160,9 @@ class TestScenario68AnAuditBlockIsOneRecord {
                         CheckSetting.of(Check.CONFORMANCE, CheckState.OFF),
                         CheckSetting.of(Check.QUALITY, CheckState.OFF),
                         CheckSetting.of(Check.RULES, CheckState.OFF),
+                        // The stylesheet writes no action, so has no Outcome to say a failure in: this scenario
+                        // is about where a record ends, not what its event says
+                        CheckSetting.of(Check.OUTCOMES, CheckState.OFF),
                         CheckSetting.of(Check.PRESERVATION, CheckState.GATE),
                         CheckSetting.of(Check.FIDELITY, CheckState.GATE),
                         CheckSetting.of(Check.REGRESSION, CheckState.GATE)))

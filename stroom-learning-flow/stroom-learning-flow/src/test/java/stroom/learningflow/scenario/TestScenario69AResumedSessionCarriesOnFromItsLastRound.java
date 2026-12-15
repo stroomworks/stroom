@@ -41,7 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// start where they started the first time, at the transform, or the replay would ask a question the record
 /// did not answer at that turn. Here the second round's transform is answered and the budget runs out, so the
 /// session parks; a person grants it more, the worker resumes it, the second round's answer is replayed, and
-/// only the third round's transform is put to the model.
+/// only the third round's transform is put to the model. That is a relearning's way: a first learning whose
+/// later round runs out drafts the candidate an earlier round passed instead.
 ///
 /// The stream has eight logons, which the sample holds, and four logoffs beyond it. The first two answers
 /// translate only logons, the third translates both.
@@ -56,18 +57,26 @@ class TestScenario69AResumedSessionCarriesOnFromItsLastRound {
     private static final String STREAM = stream();
 
     /// The first round falls short over the whole stream, so the second is asked before anything is bound.
+    /// When the second runs out of tokens the session does not park with nothing: the first round's candidate
+    /// passed on the sample, so it is drafted for a person, saying why it waits.
     @Test
-    void aFirstLearningThatParkedInItsSecondRoundIsResumedThere() {
+    void aFirstLearningWhoseSecondRoundRunsOutDraftsTheFirstRoundsCandidate() {
         final Scenarios scenarios = new Scenarios();
         // The whole stream is in memory, so the first round is judged over the logoffs before it is bound
         final Input input = new Input(1L, FEED, "Raw Events", Map.of(), STREAM, "pipeline-1");
 
-        final Recorded parked = parkInTheSecondRound(scenarios, input);
+        final Recorded drafted = runOutInTheSecondRound(scenarios, input);
 
+        assertThat(drafted.status()).describedAs(String.valueOf(drafted.decision()))
+                .isEqualTo(AttemptStatus.AWAITING_REVIEW);
+        assertThat(drafted.decision())
+                .contains("round 2 stopped without a candidate: Ran out of tokens")
+                .contains("best candidate, from round 1 of 2")
+                .contains("Round 2 began because the candidate of round 1 passed on the sample but failed");
         assertThat(scenarios.learnerBindings.forLearner(Scenarios.LEARNER))
-                .describedAs("nothing is bound while the session is parked")
-                .isEmpty();
-        resumeAndLearnTheLogoffs(scenarios, parked);
+                .describedAs("the first round's candidate is a draft, waiting for a person")
+                .singleElement()
+                .satisfies(binding -> assertThat(binding.isDraft()).isTrue());
     }
 
     /// The first round is bound, and the full pass over the held stream finds the logoffs, so the second is
@@ -89,8 +98,16 @@ class TestScenario69AResumedSessionCarriesOnFromItsLastRound {
     }
 
     // Runs the session until its budget runs out at the second round's transform, which keeps the first
-    // round's chain and parser
+    // round's chain and parser, and checks that it parked
     private static Recorded parkInTheSecondRound(final Scenarios scenarios, final Input input) {
+        final Recorded parked = runOutInTheSecondRound(scenarios, input);
+        assertThat(parked.status()).describedAs(String.valueOf(parked.decision())).isEqualTo(AttemptStatus.PARKED);
+        assertThat(parked.decision()).startsWith("Ran out of tokens");
+        return parked;
+    }
+
+    // Runs the session until its budget runs out at the second round's transform
+    private static Recorded runOutInTheSecondRound(final Scenarios scenarios, final Input input) {
         // One token per question: the first round's four (chain, split, parser and transform) are within
         // it, and the second round's transform goes over it once answered
         final LearningFlowDoc doc = DemoDocument.configure(Scenarios.document())
@@ -112,10 +129,7 @@ class TestScenario69AResumedSessionCarriesOnFromItsLastRound {
         assertThat(scenarios.worker(learning).advance(10)).isEqualTo(1);
 
         learning.verifyExhausted();
-        final Recorded parked = scenarios.attempts.forDocument(DOC, 10).getFirst();
-        assertThat(parked.status()).describedAs(String.valueOf(parked.decision())).isEqualTo(AttemptStatus.PARKED);
-        assertThat(parked.decision()).startsWith("Ran out of tokens");
-        return parked;
+        return scenarios.attempts.forDocument(DOC, 10).getFirst();
     }
 
     // Grants the parked session more, lets the worker resume it, and checks that only the third round's

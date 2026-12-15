@@ -491,6 +491,11 @@ public final class Sessions {
         int reviews;
         /// How many of the session's reviews objected, counted as [#reviews] is.
         int reviewFailures;
+        /// How many rounds a review that is only advice has opened, counted as [#reviews] is.
+        int adviceRevisions;
+        /// The blocking objections of the session's last review that failed its candidate, a line each, which
+        /// the next review is shown so that it can say whether each was answered. Empty until a review fails.
+        List<String> objected = List.of();
 
         Recorder(final LearningFlowDoc doc,
                          final Advisor advisor,

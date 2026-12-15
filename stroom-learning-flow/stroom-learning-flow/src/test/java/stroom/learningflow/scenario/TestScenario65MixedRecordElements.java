@@ -123,6 +123,9 @@ class TestScenario65MixedRecordElements {
                         CheckSetting.of(Check.RULES, CheckState.OFF),
                         CheckSetting.of(Check.TIMES, CheckState.OFF),
                         CheckSetting.of(Check.LITERALS, CheckState.OFF),
+                        // The stylesheet writes every record as an Other process, with no Outcome: this scenario
+                        // is about which elements are records, not what their events say
+                        CheckSetting.of(Check.OUTCOMES, CheckState.OFF),
                         CheckSetting.of(Check.PERMITTED, CheckState.GATE),
                         CheckSetting.of(Check.PRESERVATION, CheckState.GATE),
                         CheckSetting.of(Check.FIDELITY, CheckState.GATE),

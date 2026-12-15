@@ -21,14 +21,18 @@ import stroom.learningflow.extraction.DataSplitterStep;
 import stroom.learningflow.extraction.ExtractionCorpus;
 import stroom.learningflow.extraction.ExtractionCorpus.Failing;
 import stroom.learningflow.extraction.ExtractionCorpus.Golden;
+import stroom.learningflow.extraction.JsonStep;
 import stroom.learningflow.extraction.NodeFixture;
 import stroom.learningflow.learning.Outcome.Abandoned;
 import stroom.learningflow.learning.Outcome.Learned;
 import stroom.learningflow.learning.Question.Chain;
 import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.scenario.Scenarios;
+import stroom.learningflow.scoring.Attempted;
 import stroom.learningflow.scoring.CompileScorer;
+import stroom.learningflow.scoring.Score;
 import stroom.learningflow.scoring.Scorecard;
+import stroom.learningflow.scoring.Scorer;
 import stroom.learningflow.scoring.YieldScorer;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
@@ -40,6 +44,7 @@ import stroom.learningflow.shared.FlowStep;
 import stroom.learningflow.shared.LearningFlow;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.QuestionKind;
+import stroom.learningflow.shared.ScorerParameters;
 import stroom.learningflow.shared.StepOutcome;
 import stroom.learningflow.shared.Transition;
 import stroom.learningflow.transformation.StandInXsltStep;
@@ -58,6 +63,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,6 +81,9 @@ class TestConversation {
     private static final Golden CSV = golden("001_csv_with_header");
     private static final Failing BAD_CSV = failing("008_invalid_xml_FAIL");
     private static final String XSLT = Scenarios.resource("csv-logon.xsl");
+    /// JSON lines, one record a line, and a stylesheet that makes one event of each.
+    private static final String JSON_LINES = Scenarios.resource("records.jsonl");
+    private static final String JSON_XSLT = Scenarios.resource("records.xsl");
     private static final String EXPECTED_EVENTS = Scenarios.resource("csv-logon.events.xml");
     /// A failed logon as the Data Splitter cuts it, which csv-logon.xsl translates as a logoff.
     private static final String FAILED_LOGON = """
@@ -85,6 +95,11 @@ class TestConversation {
     private static final String FAILED_IS_A_LOGON = XSLT.replace("<xsl:otherwise>Logoff</xsl:otherwise>",
             "<xsl:when test=\"data[@name='what']/@value = 'failed'\">Logon</xsl:when>"
             + "<xsl:otherwise>Logoff</xsl:otherwise>");
+    /// A stylesheet that writes no event.
+    private static final String NO_EVENTS = """
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+              <xsl:template match="/"><Events xmlns="event-logging:3"/></xsl:template>
+            </xsl:stylesheet>""";
     /// The sample as the stage would build it: the stream's text plus its feed and type.
     private static final Sample SAMPLE = Sample.of(CSV.input(), "DOOR-ACCESS", "Raw Events");
 
@@ -96,6 +111,82 @@ class TestConversation {
         return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
                 Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE)),
                         List.of(new CompileScorer())), Clock.systemUTC());
+    }
+
+    /// A conversation whose transform must write one event per record, so a transform writing none falls short
+    /// on the yield gate with the same score each time.
+    private static Conversation yieldGated(final Advisor advisor) {
+        return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
+                                new CheckSetting(Check.YIELD, CheckState.GATE, 0.9, null)),
+                        List.of(new CompileScorer(), new YieldScorer())), Clock.systemUTC());
+    }
+
+    /// A model that chooses the CSV chain and parser, then answers with the same stylesheet, numbered in a comment
+    /// so that each candidate differs, six times: five transform candidates and the exhaustion step.
+    private static CannedAdvisor numberedTransforms() {
+        return new CannedAdvisor(Stream.concat(
+                Stream.of("DSParser -> XSLTFilter", CannedAdvisor.fenced(CSV.configuration())),
+                IntStream.rangeClosed(1, 6).mapToObj(i -> CannedAdvisor.fenced(XSLT + "<!-- " + i + " -->"))
+        ).toArray(String[]::new));
+    }
+
+    /// A conversation whose transform is judged by a stand-in for one check, gated at 0.9, that scores every
+    /// candidate the same and says either the same words each time or words naming the candidate.
+    private static Conversation standInGated(final Advisor advisor,
+                                             final Check check,
+                                             final double score,
+                                             final boolean differently) {
+        final Scorer standIn = new Scorer() {
+            @Override
+            public Check type() {
+                return check;
+            }
+
+            @Override
+            public Optional<Score> score(final ScorerParameters parameters,
+                                         final Attempted step,
+                                         final TargetSchema target) {
+                if (step.parser()) {
+                    return Optional.empty();
+                }
+                final String fault = differently
+                        ? "Fault in " + step.configuration().strip().substring(step.configuration().strip()
+                        .lastIndexOf("<!--"))
+                        : "The same fault";
+                return Optional.of(new Score(check, score, List.of(new StoredError(Severity.ERROR, null,
+                        new ElementId("StandIn"), fault))));
+            }
+        };
+        return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
+                                new CheckSetting(check, CheckState.GATE, 0.9, null)),
+                        List.of(new CompileScorer(), standIn)), Clock.systemUTC());
+    }
+
+    /// A conversation over JSON whose transform must write one event per record, as Strict's yield gate asks.
+    private static Conversation jsonYieldGated(final Advisor advisor) {
+        return new Conversation(advisor, List.of(new DataSplitterStep(FIXTURE.compiler()), new JsonStep(),
+                new StandInXsltStep()),
+                Scorecard.of(List.of(CheckSetting.of(Check.COMPILE, CheckState.GATE),
+                                new CheckSetting(Check.YIELD, CheckState.GATE, 0.9, null)),
+                        List.of(new CompileScorer(), new YieldScorer())), Clock.systemUTC());
+    }
+
+    /// A flow whose transform has the given candidates and, when they are spent, goes to an exhaustion step of
+    /// one candidate.
+    private static LearningFlowDoc exhaustible(final int candidates) {
+        return policy().copy()
+                .flow(new LearningFlow(List.of(
+                        FlowStep.of(QuestionKind.CHAIN),
+                        FlowStep.builder(QuestionKind.CONFIGURE).role(ConfigureRole.PARSER).build(),
+                        FlowStep.builder(QuestionKind.CONFIGURE)
+                                .role(ConfigureRole.TRANSFORM)
+                                .candidates(candidates)
+                                .whenSpentGoTo("admit")
+                                .build(),
+                        FlowStep.builder(QuestionKind.ADMIT).candidates(1).build()), null, null))
+                .build();
     }
 
     private static LearningFlowDoc policy() {
@@ -445,12 +536,15 @@ class TestConversation {
 
     @Test
     void theChainQuestionIsSkippedWhenOneElementIsAllowed() {
-        final CannedAdvisor model = new CannedAdvisor(CannedAdvisor.fenced(XSLT));
+        // The stream is XML with no split step in the flow, so what one record is is asked in its place
+        final CannedAdvisor model = new CannedAdvisor("record", CannedAdvisor.fenced(XSLT));
         final LearningFlowDoc transformOnly = policy().copy().allowedElements(List.of("XSLTFilter")).build();
 
         final Outcome outcome = conversation(model).run(transformOnly, Sample.of(CSV.expectedRecords()));
 
-        assertThat(model.questions()).singleElement().isInstanceOf(Configuration.class);
+        assertThat(model.questions()).hasSize(2);
+        assertThat(model.questions().get(0)).isInstanceOf(Question.Split.class);
+        assertThat(model.questions().get(1)).isInstanceOf(Configuration.class);
         assertThat(((Learned) outcome).output()).isEqualTo(EXPECTED_EVENTS);
     }
 
@@ -487,7 +581,7 @@ class TestConversation {
     }
 
     @Test
-    void aRunOnlyElementThatFailsAbandonsWithItsDiagnostics() {
+    void aRunOnlyElementThatFailsSendsTheRunBackToTheChainOnce() {
         final StepRunner passThrough = new StepRunner() {
             @Override
             public String elementType() {
@@ -510,7 +604,9 @@ class TestConversation {
                         Severity.FATAL_ERROR, null, new ElementId(elementId()), "not XML")));
             }
         };
-        final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter");
+        // The first chain fails when run, so the chain question is asked again, once, told why; the same chain
+        // would be refused, so the model chooses another, which fails too
+        final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter", "XMLParser");
         final Conversation conversation = new Conversation(model, List.of(passThrough, new StandInXsltStep()),
                 Scorecard.of(List.of(), List.of()), Clock.systemUTC());
 
@@ -521,13 +617,16 @@ class TestConversation {
 
         assertThat(outcome).isInstanceOf(Abandoned.class);
         final Abandoned abandoned = (Abandoned) outcome;
-        assertThat(abandoned.reason()).endsWith(": XMLParser failed on its input.");
+        assertThat(abandoned.reason()).isEqualTo("Couldn't run the chain XMLParser: XMLParser failed on its input.");
+        assertThat(abandoned.report().getStep()).isEqualTo("chain");
         assertThat(abandoned.diagnostics()).extracting(StoredError::getMessage).containsExactly("not XML");
-        assertThat(model.questions()).hasSize(1);
+        assertThat(model.questions()).hasSize(2).allMatch(question -> question instanceof Question.Chain);
+        assertThat(model.questions().get(1).feedback()).extracting(StoredError::getMessage)
+                .anyMatch(message -> message.contains("The chain XMLParser -> XSLTFilter cannot run on this stream"));
     }
 
     @Test
-    void aRunOnlyElementThatFailsIsARunFailureAndItsStepMayGoOnSpent() {
+    void aRunOnlyElementThatFailsIsARunFailureAndOnlyItsOwnRuleIsFollowed() {
         // No configuration was asked for, so nothing failed to compile and the outcome is run-failed. The one
         // run is the step's only candidate, so the step is then spent and its 'when spent' rule applies too.
         final StepRunner failing = new StepRunner() {
@@ -557,11 +656,13 @@ class TestConversation {
                         Severity.FATAL_ERROR, null, new ElementId(elementId()), "not XML")));
             }
         };
-        // Either rule takes the flow to 'end': the one for a run failure, and the one for when the step's
-        // candidates are spent.
+        // The step's own rule for a run failure takes the flow to 'end'. A rule for when the step's candidates
+        // are spent does not: running the same element on the same input again cannot help, so the chain
+        // question is asked again instead, and the second chain fails too.
         for (final Transition transition : List.of(new Transition(StepOutcome.RUN_FAILED, Transition.END),
                 new Transition(null, Transition.END))) {
-            final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter");
+            final boolean ruled = transition.getOn() == StepOutcome.RUN_FAILED;
+            final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter", "XMLParser");
             final LearningFlowDoc doc = policy().copy().flow(FlowExamples.flow(FlowExample.DIRECT).withSteps(List.of(
                     FlowStep.builder(QuestionKind.CHAIN).elements("XMLParser", "XSLTFilter").build(),
                     new FlowStep(null, QuestionKind.CONFIGURE, ConfigureRole.PARSER, null, null, null,
@@ -572,13 +673,20 @@ class TestConversation {
 
             final Outcome outcome = conversation.run(doc, SAMPLE);
 
-            // The transition was followed: the flow went to 'end', where the missing configurations are
-            // reported, rather than abandoning at the parser.
             assertThat(outcome).describedAs(transition.toString()).isInstanceOf(Abandoned.class);
-            assertThat(((Abandoned) outcome).reason()).describedAs(transition.toString())
-                    .startsWith("The learning steps ended without writing ");
+            if (ruled) {
+                // The transition was followed: the flow went to 'end', where the missing configurations are
+                // reported, rather than abandoning at the parser.
+                assertThat(((Abandoned) outcome).reason()).describedAs(transition.toString())
+                        .startsWith("The learning steps ended without writing ");
+                assertThat(model.questions()).hasSize(1);
+            } else {
+                assertThat(((Abandoned) outcome).reason()).describedAs(transition.toString())
+                        .isEqualTo("Couldn't run the chain XMLParser: XMLParser failed on its input.");
+                assertThat(model.questions()).hasSize(2);
+            }
         }
-        final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter");
+        final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter", "XMLParser");
         final LearningFlowDoc doc = policy().copy().flow(FlowExamples.flow(FlowExample.DIRECT).withSteps(List.of(
                 FlowStep.builder(QuestionKind.CHAIN).elements("XMLParser", "XSLTFilter").build(),
                 FlowStep.builder(QuestionKind.CONFIGURE)
@@ -589,7 +697,7 @@ class TestConversation {
         final Outcome outcome = new Conversation(model, List.of(failing, new StandInXsltStep()),
                 Scorecard.of(List.of(), List.of()), Clock.systemUTC()).run(doc, SAMPLE);
         assertThat(((Abandoned) outcome).reason()).describedAs("nothing was compiled, so compile-failed is not it")
-                .isEqualTo("Couldn't write the parser: XMLParser failed on its input.");
+                .isEqualTo("Couldn't run the chain XMLParser: XMLParser failed on its input.");
     }
 
     @Test
@@ -622,7 +730,8 @@ class TestConversation {
                 return new StepResult("<records xmlns=\"records:2\"><record/></records>", List.of());
             }
         };
-        final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter", "not a stylesheet",
+        // XMLParser writes XML, so what one record is is asked after the chain
+        final CannedAdvisor model = new CannedAdvisor("XMLParser, XSLTFilter", "record", "not a stylesheet",
                 Scenarios.fenced(XSLT));
         final LearningFlowDoc doc = policy().copy().flow(FlowExamples.flow(FlowExample.DIRECT).withSteps(List.of(
                 FlowStep.builder(QuestionKind.CHAIN).elements("XMLParser", "XSLTFilter").build(),
@@ -637,9 +746,84 @@ class TestConversation {
         final Outcome outcome = conversation.run(doc, SAMPLE);
 
         assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
-        assertThat(model.questions()).hasSize(3);
-        assertThat(model.questions().get(2).feedback()).extracting(StoredError::getMessage)
+        assertThat(model.questions()).hasSize(4);
+        assertThat(model.questions().get(3).feedback()).extracting(StoredError::getMessage)
                 .anyMatch(message -> message.contains("was not a single XSLT document"));
+    }
+
+    @Test
+    void jsonReadWithNoSplitStepIsAskedWhatOneRecordIsSoYieldCountsEachRecord() {
+        // Runs LF12-11-A, B and C: a flow with no split step settled no boundary for JSON, so yield counted the
+        // document's root as the one record, scored 0.1 against ten events, and refused every correct answer
+        final CannedAdvisor model = new CannedAdvisor("JSONParser -> XSLTFilter", "root",
+                CannedAdvisor.fenced(JSON_XSLT));
+        final LearningFlowDoc doc = policy().copy().allowedElements(List.of("DSParser", "JSONParser", "XSLTFilter"))
+                .build();
+
+        final Outcome outcome = jsonYieldGated(model).run(doc, Sample.of(JSON_LINES));
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions()).hasSize(3);
+        assertThat(model.questions().get(1)).isInstanceOf(Question.Split.class);
+        assertThat(((Learned) outcome).boundary()).isNotNull();
+    }
+
+    @Test
+    void aFlowWithItsOwnSplitStepIsNotAskedWhatOneRecordIsTwice() {
+        final CannedAdvisor model = new CannedAdvisor("JSONParser -> XSLTFilter", "root",
+                CannedAdvisor.fenced(JSON_XSLT));
+        final LearningFlowDoc doc = policy().copy().allowedElements(List.of("DSParser", "JSONParser", "XSLTFilter"))
+                .flow(new LearningFlow(List.of(
+                        FlowStep.of(QuestionKind.CHAIN),
+                        FlowStep.of(QuestionKind.SPLIT),
+                        FlowStep.builder(QuestionKind.CONFIGURE).role(ConfigureRole.PARSER).build(),
+                        FlowStep.builder(QuestionKind.CONFIGURE).role(ConfigureRole.TRANSFORM).build()), null, null))
+                .build();
+
+        final Outcome outcome = jsonYieldGated(model).run(doc, Sample.of(JSON_LINES));
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions()).hasSize(3)
+                .filteredOn(question -> question instanceof Question.Split).hasSize(1);
+    }
+
+    @Test
+    void aChainThatPutsAParserAfterAnotherIsRefused() {
+        // Runs LF12-11-A, B and C chose DSParser -> JSONParser -> XSLTFilter for JSON lines six times; JSONParser
+        // was then given the Data Splitter's XML, and every session parked
+        final CannedAdvisor model = new CannedAdvisor("DSParser -> JSONParser -> XSLTFilter",
+                "JSONParser -> XSLTFilter", "root", CannedAdvisor.fenced(JSON_XSLT));
+        final LearningFlowDoc doc = policy().copy().allowedElements(List.of("DSParser", "JSONParser", "XSLTFilter"))
+                .build();
+
+        final Outcome outcome = jsonYieldGated(model).run(doc, Sample.of(JSON_LINES));
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions().get(1)).isInstanceOf(Chain.class);
+        assertThat(model.questions().get(1).feedback()).extracting(StoredError::getMessage)
+                .anyMatch(message -> message.contains("A chain has at most one parser, and it comes first"));
+    }
+
+    @Test
+    void aChainThatCannotRunIsNotChosenAgain() {
+        // The model chooses the chain that failed once more: it is refused without being run, and its next
+        // choice, which can run, is learned
+        final CannedAdvisor model = new CannedAdvisor("JSONParser -> XSLTFilter", "JSONParser -> XSLTFilter",
+                "DSParser -> XSLTFilter", CannedAdvisor.fenced(CSV.configuration()), CannedAdvisor.fenced(XSLT));
+        final LearningFlowDoc doc = policy().copy().allowedElements(List.of("DSParser", "JSONParser", "XSLTFilter"))
+                .build();
+
+        final Outcome outcome = new Conversation(model, List.of(new DataSplitterStep(FIXTURE.compiler()),
+                new JsonStep(), new StandInXsltStep()), Scorecard.of(List.of(CheckSetting.of(Check.COMPILE,
+                CheckState.GATE)), List.of(new CompileScorer())), Clock.systemUTC()).run(doc, SAMPLE);
+
+        assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
+        assertThat(model.questions()).hasSize(5);
+        assertThat(model.questions().get(1).feedback()).extracting(StoredError::getMessage)
+                .anyMatch(message -> message.contains("The chain JSONParser -> XSLTFilter cannot run on this "
+                                                      + "stream: JSONParser failed on its input"));
+        assertThat(model.questions().get(2).feedback()).extracting(StoredError::getMessage)
+                .anyMatch(message -> message.contains("has already been tried and cannot run on this stream"));
     }
 
     @Test
@@ -669,6 +853,129 @@ class TestConversation {
 
         assertThat(outcome).describedAs(outcome.toString()).isInstanceOf(Learned.class);
         assertThat(model.questions()).describedAs("the chain, the parser and one transform").hasSize(3);
+    }
+
+    @Test
+    void aStepWhoseCandidatesFallShortAlikeThreeTimesStopsAskingAndGoesOnSpent() {
+        // Each transform writes no event, so each scores 0 on the yield gate: after three alike the step goes to
+        // the exhaustion step rather than asking for its other two candidates
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        final Outcome outcome = yieldGated(model).run(exhaustible(5), SAMPLE);
+
+        assertThat(outcome).isInstanceOf(Abandoned.class);
+        assertThat(model.questions())
+                .extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+        assertThat(Conversation.MOST_ALIKE).isEqualTo(3);
+    }
+
+    @Test
+    void aStepWhoseLastCandidateFallsShortAlikeAsksNoFewerThanItsLimit() {
+        // Three alike on the step's last candidate: the step was spent anyway
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        yieldGated(model).run(exhaustible(3), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void candidatesAtTheSameScoreWithDifferentFaultsAreNotAlike() {
+        // Each candidate scores 0.5, told a different fault each time: the model is still moving, so the step
+        // asks all five before going to the exhaustion step
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.YIELD, 0.5, true).run(exhaustible(5), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void candidatesAtTheSameScoreToldTheSameFaultAreAlike() {
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.YIELD, 0.5, false).run(exhaustible(5), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE,
+                        QuestionKind.CONFIGURE, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
+    }
+
+    @Test
+    void conformanceScoresOfZeroAreNeverAlike() {
+        // Run LF12-11-C's NESTED_AUDIT Strict: three zeros, with 8, 7 and 11 schema errors, stopped the step,
+        // where in run LF12-10-B the fifth answer passed. Even told the same words, a zero only says no event
+        // is valid yet
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.CONFORMANCE, 0.0, false).run(exhaustible(5), SAMPLE);
+
+        // The parser and all five transforms
+        assertThat(model.questions()).extracting(Question::kindOf).filteredOn(kind -> kind == QuestionKind.CONFIGURE)
+                .hasSize(6);
+    }
+
+    @Test
+    void conformanceScoresAboveZeroToldTheSameFaultAreAlike() {
+        final CannedAdvisor model = numberedTransforms();
+
+        standInGated(model, Check.CONFORMANCE, 0.26, false).run(exhaustible(5), SAMPLE);
+
+        // The parser and three transforms
+        assertThat(model.questions()).extracting(Question::kindOf).filteredOn(kind -> kind == QuestionKind.CONFIGURE)
+                .hasSize(4);
+    }
+
+    @Test
+    void aRevisionWhoseCandidatesAreSpentStopsRatherThanWritingMarkedUnknowns() {
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        final Outcome outcome = yieldGated(model).noExhaustion(true).run(exhaustible(1), SAMPLE);
+
+        assertThat(outcome).isInstanceOf(Abandoned.class);
+        final Abandoned abandoned = (Abandoned) outcome;
+        assertThat(abandoned.exit()).isEqualTo(FlowExit.PARK);
+        assertThat(abandoned.report().getDetails())
+                .anyMatch(detail -> detail.contains("a revision does not go to the exhaustion step"));
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .describedAs("no admission question")
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.CONFIGURE);
+    }
+
+    @Test
+    void aRoundContinuingAnExhaustionCandidateStartsAtTheExhaustionStepEvenWhenRevising() {
+        final CannedAdvisor model = new CannedAdvisor(
+                "DSParser -> XSLTFilter",
+                CannedAdvisor.fenced(CSV.configuration()),
+                CannedAdvisor.fenced(NO_EVENTS));
+
+        yieldGated(model).admitFirst(true).noExhaustion(true).run(exhaustible(5), SAMPLE);
+
+        assertThat(model.questions()).extracting(Question::kindOf)
+                .describedAs("the transform is not asked; the admission is")
+                .containsExactly(QuestionKind.CHAIN, QuestionKind.CONFIGURE, QuestionKind.ADMIT);
     }
 
     @Test

@@ -22,6 +22,7 @@ import stroom.learningflow.learning.Question;
 import stroom.learningflow.learning.Question.Chain;
 import stroom.learningflow.learning.Question.Configuration;
 import stroom.learningflow.scoring.Judgement;
+import stroom.learningflow.scoring.Verdict;
 import stroom.learningflow.shared.Binding;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckSetting;
@@ -138,17 +139,26 @@ class TestScenario01LearnsACsvFeed {
                         promoted.binding().getPipeline(), promoted.binding().getRecordBoundary(),
                         promoted.score(), promoted.binding().getSnapshot()));
 
-        // Scored over the whole stream: compile and coverage on the split, and compile, completeness and
-        // yield on the transform.
+        // Scored over the whole stream: compile and coverage on the split, and compile, completeness, yield
+        // and gaps on the transform; then what the checks that judge only the sample said of the transform.
         assertThat(run.verdicts()).hasSize(2);
         assertThat(run.verdicts().get(0).judgements()).extracting(j -> j.setting().getCheck())
                 .containsExactly(Check.COMPILE, Check.COVERAGE);
         assertThat(run.verdicts().get(1).judgements()).extracting(j -> j.setting().getCheck())
-                .containsExactly(Check.COMPILE, Check.COMPLETENESS, Check.YIELD);
-        assertThat(run.verdicts()).allMatch(verdict -> verdict.judgements().stream().allMatch(Judgement::metThreshold));
-        assertThat(run.verdicts().get(1).judgements()).extracting(Judgement::score)
+                .containsExactly(Check.COMPILE, Check.COMPLETENESS, Check.YIELD, Check.GAPS, Check.LITERALS,
+                        Check.PERMITTED);
+        assertThat(run.verdicts()).allMatch(Verdict::gatesPassed);
+        assertThat(run.verdicts().get(1).judgements())
+                .filteredOn(judgement -> judgement.setting().getCheck() != Check.LITERALS)
+                .extracting(Judgement::score)
                 .extracting(score -> score.value())
-                .containsExactly(1.0, 1.0, 1.0);
+                .containsOnly(1.0);
+        // The literals check judges only the sample, and its advice is kept with the rest for the approver:
+        // the translation writes this stream's system name rather than reading it
+        assertThat(run.verdicts().get(1).judgements())
+                .filteredOn(judgement -> judgement.setting().getCheck() == Check.LITERALS)
+                .singleElement()
+                .satisfies(literals -> assertThat(literals.metThreshold()).isFalse());
         // A candidate is promoted when every gate passes, with no overall score threshold to clear. The
         // score is the average of the checks that ran.
         assertThat(promoted.score()).isBetween(0.0, 1.0);

@@ -38,6 +38,8 @@ import java.util.Optional;
 public final class YieldScorer implements Scorer {
 
     private static final ElementId YIELD = new ElementId("Yield");
+    /// Declared skips count as records accounted for up to one in this many records, and always one.
+    private static final int SKIPS_PER = 10;
 
     @Override
     public Check type() {
@@ -55,7 +57,7 @@ public final class YieldScorer implements Scorer {
         }
         // Count by the record boundary at both ends, otherwise the two disagree: a parser's output of one
         // map holding twelve items is twelve records to the stage, but would be one here.
-        final int records = Math.max(0, Records.parsed(output, step.boundary()));
+        final int events = Math.max(0, Records.parsed(output, step.boundary()));
         // The basis describes raw input. A step whose input is already records (a transform after the
         // parser) is judged as one record out per record in, whatever the document's basis; only a basis
         // of records applies the document's expected ratio there (e.g. for a transform that filters out
@@ -64,6 +66,11 @@ public final class YieldScorer implements Scorer {
                 ? Records.parsed(step.input(), step.boundary())
                 : -1;
         final boolean recordsIn = parsed >= 0;
+        final int skips = Records.skips(output);
+        final int counted = recordsIn
+                ? accounted(parsed, skips)
+                : 0;
+        final int records = events + counted;
         final double units = switch (yield.getBasis()) {
             case RECORDS -> recordsIn
                     ? parsed
@@ -93,26 +100,42 @@ public final class YieldScorer implements Scorer {
                         ? YieldBasis.RECORDS
                         : yield.getBasis())
                 + " is " + actual + " per unit against an expected " + expected
-                + skipped(actual < expected, Records.skips(output))))
+                + skipped(actual < expected, skips, counted)))
                 : List.of();
         return Optional.of(new Score(type(), value, diagnostics));
     }
 
-    /// What the yield message adds where too few events came out and some records were declared skipped. A
-    /// declared skip is not an event, so it counts against yield. The model is told so, and told not to invent
-    /// events for records that are not events: the expected yield is a setting for the feed, and a person who
-    /// finds that the feed has fewer events can lower it.
+    /// How many of a translation's declared skips count as records accounted for. A record declared skipped,
+    /// such as a header the parser made a record of, was dealt with, not lost: run LF12-11's CSV_MIXED Strict
+    /// sessions declared the header skipped to read the whole file, and yield then refused them at 6 of 7. But
+    /// were every skip to count, a translation could skip any record it found hard and still pass. A header or
+    /// a trailer is a record or so in a stream, not a share of it, so skips count up to one record in ten, and
+    /// always one: a stream mostly skipped is for a person to judge, by lowering the feed's expected yield.
     ///
-    /// @param fellShort Whether fewer events came out than expected.
+    /// @param recordsIn The records the translation was given.
+    /// @param skips     The records it declared skipped.
+    /// @return The skips that count.
+    static int accounted(final int recordsIn, final int skips) {
+        return Math.min(Math.max(skips, 0), Math.max(1, recordsIn / SKIPS_PER));
+    }
+
+    /// What the yield message adds where too few records came out and some were declared skipped beyond those
+    /// that count. The model is told so, and told not to invent events for records that are not events: the
+    /// expected yield is a setting for the feed, and a person who finds that the feed has fewer events can
+    /// lower it.
+    ///
+    /// @param fellShort Whether fewer records came out than expected.
     /// @param skips     The records declared skipped.
+    /// @param counted   The skips counted as accounted for.
     /// @return The words to add, or an empty string.
-    static String skipped(final boolean fellShort, final int skips) {
-        if (!fellShort || skips <= 0) {
+    static String skipped(final boolean fellShort, final int skips, final int counted) {
+        if (!fellShort || skips <= counted) {
             return "";
         }
-        return ". " + skips + " record(s) were declared skipped, and a declared skip is not an event. Translate "
-               + "any skipped record that is an event. Do not make up events for records that are not: the "
-               + "expected yield is set for this feed, and a person can lower it.";
+        return ". " + skips + " record(s) were declared skipped, and skips count as accounted for only up to one "
+               + "record in ten, here " + counted + ". Translate any skipped record that is an event. Do not make "
+               + "up events for records that are not: the expected yield is set for this feed, and a person can "
+               + "lower it.";
     }
 
     /// Whether text looks like XML. A leading `<` is not enough: syslog's priority prefix, e.g. `<38>`,

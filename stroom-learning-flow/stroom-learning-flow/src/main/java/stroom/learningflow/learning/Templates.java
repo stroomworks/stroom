@@ -41,7 +41,55 @@ public final class Templates {
 
     /// The version of the built-in text. It is raised whenever the built-in text changes in a way that a
     /// stored run should be told apart from.
-    public static final int VERSION = 26;
+    public static final int VERSION = 31;
+
+    /// The event a stylesheet for event-logging is shown, after the passage on the target's structure. Nearly
+    /// every first stylesheet failed the schema in runs LF12-11 and LF12-14: half of them wrote their events in
+    /// no namespace, which fails each record on its first element and leaves the rest of it unchecked, and the
+    /// rest put Client where Generator goes, gave System no Environment or IPAddress children of its own. Each
+    /// mistake cost a turn. The example shows the namespace declared once, on the stylesheet, and each element in
+    /// the schema's order; each … is for the model to fill from the record. It is valid in event-logging 3.0.0
+    /// and 4.1.0, as `TestEventSkeleton` checks.
+    public static final String EVENT_SKELETON = "\n\n" + """
+            Declare xmlns="event-logging:3" on the xsl:stylesheet element, so that every element written, in \
+            every template, is in that namespace: an element in no namespace fails the schema, and nothing \
+            inside it is checked. For example, for records that are logons, each event is written like this, \
+            every element in this order; replace each … with what the record holds, leave out an optional \
+            element the record has nothing for, and choose the EventDetail branch that fits what happened. \
+            IPAddress, HostName, Port and Id hold text only.
+            ```xml
+            <xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                xmlns="event-logging:3" xmlns:stroom="stroom"
+                xpath-default-namespace="records:2" exclude-result-prefixes="stroom">
+              <xsl:template match="record">
+                <Event>
+                  <EventTime>
+                    <TimeCreated><xsl:value-of select="stroom:format-date(data[@name='time']/@value, \
+            'yyyy-MM-dd HH:mm:ss', $zone)"/></TimeCreated>
+                  </EventTime>
+                  <EventSource>
+                    <System><Name>…</Name><Environment>…</Environment></System>
+                    <Generator>…</Generator>
+                    <Device><HostName><xsl:value-of select="data[@name='host']/@value"/></HostName></Device>
+                    <Client><IPAddress><xsl:value-of select="data[@name='ip']/@value"/></IPAddress></Client>
+                    <User><Id><xsl:value-of select="data[@name='user']/@value"/></Id></User>
+                  </EventSource>
+                  <EventDetail>
+                    <TypeId>…</TypeId>
+                    <Description>…</Description>
+                    <Authenticate>
+                      <Action>Logon</Action>
+                      <User><Id><xsl:value-of select="data[@name='user']/@value"/></Id></User>
+                      <xsl:if test="data[@name='result']/@value = 'failed'">
+                        <Outcome><Success>false</Success></Outcome>
+                      </xsl:if>
+                    </Authenticate>
+                  </EventDetail>
+                </Event>
+              </xsl:template>
+            </xsl:stylesheet>
+            ```
+            """;
 
     /// The worked example the mapping rules end with where the target is event-logging, whose paths it
     /// uses: a mapping for another schema is shown none rather than one for the wrong schema.
@@ -99,7 +147,9 @@ public final class Templates {
                 ${sample}
 
                 Raw text needs a parser first, to cut it into records; a stream that is already XML needs \
-                none, and the chain begins with the transform.
+                none, and the chain begins with the transform. JSON, whether one document or one object per \
+                line, is read by JSONParser alone, with no Data Splitter before it. A chain has at most one \
+                parser, and it comes first.
                 ${feedback}
                 Reply with the element names in order, joined by ->, for example "DSParser -> XSLTFilter" \
                 for text or "XSLTFilter" for XML, and nothing else.""");
@@ -188,7 +238,8 @@ public final class Templates {
                 The Data item named ${marker} is what marks the event as a learned admission; without it an \
                 Unknown is refused, and with it the event is accepted and served. Admit only what cannot be \
                 translated. Every match that already translates a record must be kept exactly as it is, and \
-                every record the feedback shows as translating must still translate.
+                every record the feedback shows as translating must still translate. Never admit a header, a \
+                comment or any line that records nothing that happened: declare it skipped instead.
 
                 The element will receive this input:
                 ${input}
@@ -236,19 +287,37 @@ public final class Templates {
                 not object to either. But where the record's time does carry a year, or is a Unix time, the \
                 event's year must be that year: a translation that drops a year the record holds, so that \
                 Stroom supplies another, writes a false time.
-                ${feedback}
+                ${earlier}${feedback}
                 Reply with a single JSON object and nothing else, in this form:
                 {"verdict": "pass", "summary": "...", "objections": [{"record": 3, "event": 1, \
-                "category": "meaning", "blocking": true, "text": "..."}]}
+                "records": [5, 9], "category": "meaning", "blocking": true, "text": "..."}]}
 
                 - verdict is "pass" or "fail". Fail only where at least one objection is blocking.
-                - summary is for the person approving the translation: what it does well and what they \
-                should look at, in at most 300 characters.
-                - Each objection names a record shown above and one of its events, or event 0 where it is \
-                about the record as a whole, such as a record that made no event. Its category is one of \
-                meaning, lost, invented, outcome, grouping or other. It is blocking only where an event says \
-                something false or loses what the record says; a matter of style is not blocking. Its text \
-                says what is wrong in at most 300 characters.
+                - summary is for the person approving the translation, who reads it on its own: what it does \
+                well and what they should look at, in plain words, in at most 300 characters. Where an earlier \
+                review is shown above, say first what the revision fixed.
+                - Give one objection for each fault, not one for each record it appears in. Name the first \
+                record shown above that has it, and one of its events, or event 0 where it is about the record \
+                as a whole, such as a record that made no event; list the other records it applies to in \
+                records. Where a fault is in the translation as a whole, such as a field no event keeps, name \
+                record 0 and list the records it shows in.
+                - Its category is one of meaning, lost, invented, outcome, grouping or other.
+                - An objection is blocking where an event says something false, or loses what the record says: \
+                who did it, what they did, to what, from where, when, or with what outcome. It is blocking too \
+                where one thing that happened is written as several events, where an event is written for \
+                something that did not happen, and where a record states a failure and its event does not \
+                say Success is false: a failure written only in a Description, or no Outcome at all, reads as a \
+                success. Success is an element, <Success>false</Success>, never an attribute. A name, a \
+                style, or a value with no place of its own that is kept in a \
+                Data element is not blocking.
+                - Every event has already been validated against the schema. Do not object to where an \
+                element is or what it is called on the schema's grounds, and do not ask for an element to be \
+                removed for being out of place: one the schema requires (in event-logging, System's \
+                Environment, or EventSource's Generator and Device) would then fail it. Object to what an \
+                element holds.
+                - Its text says what is wrong in plain words, in at most 300 characters, for a person who \
+                reads it on its own: what the event writes, and what the record holds that it should have \
+                written. Do not refer to an earlier review or objection; that person is not shown it.
                 - Give at most 20 objections, the blocking ones first; any more are left out.
                 - Give no objections where you have none.""");
         BUILT_IN.put(Template.SPLIT_RULES, """
@@ -384,7 +453,11 @@ public final class Templates {
             this list and no other: Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, \
             Update, Delete, Process, Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. \
             Authenticate holds Action first (Logon, Logoff, ...), then User with its Id; other branches hold \
-            their own typed elements — a Description is a child of the branch's element, never the branch.""");
+            their own typed elements — a Description is a child of the branch's element, never the branch. \
+            Where a record says the action failed (a result, status or outcome of failed, denied, no or an \
+            error, an HTTP status of 400 or more, a message such as "Failed password"), its event's Outcome \
+            must hold <Success>false</Success>: Success is an element, not an attribute, and an event with no \
+            Success, or with the failure only in a Description, says the action succeeded.""");
         // A mapping is told where values go, not how the schema is built: Stroom writes the root, its
         // attributes and the order of the elements, so the stylesheet's rules on those are not repeated here
         BUILT_IN.put(Template.MAPPING_TARGET, """
@@ -451,7 +524,7 @@ public final class Templates {
         BUILT_IN.put(Template.TRANSFORMATION_RULES, """
             ${readingRule} ${targetNamespace} events: <${targetRoot} xmlns="${targetNamespace}" \
             xsi:schemaLocation="${targetSchemaLocation}" Version="${targetVersion}"> ${targetStructure} \
-            Element order is enforced everywhere. Write every datetime as an ISO 8601 instant in UTC with \
+            Element order is enforced everywhere.${skeleton} Write every datetime as an ISO 8601 instant in UTC with \
             milliseconds, e.g. 2026-11-11T09:18:19.000Z. ${timeRule}\
             Every field the input carries should land in a typed element. ${untypedRule}\
             Every record must be accounted for: produce ${aTargetRecord} for each one. ${recordsRule}""");

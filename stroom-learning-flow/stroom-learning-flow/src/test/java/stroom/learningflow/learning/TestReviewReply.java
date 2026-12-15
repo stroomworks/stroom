@@ -21,6 +21,7 @@ import stroom.learningflow.learning.ReviewReply.Read;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,8 +53,43 @@ class TestReviewReply {
         assertThat(reply.fails()).isTrue();
         assertThat(reply.blocking()).hasSize(1);
         assertThat(reply.objections().get(0).line())
-                .isEqualTo("Record 1, event 2 (grouping), blocking: One SSH login written as two logons.");
-        assertThat(reply.objections().get(1).line()).isEqualTo("Record 7 (lost): The record made no event.");
+                .isEqualTo("Record 1, event 2 (grouping): One SSH login written as two logons.");
+        assertThat(reply.objections().get(1).line()).isEqualTo("Record 7 (detail lost): The record made no event.");
+    }
+
+    @Test
+    void anObjectionToTheWholeTranslationIsRecordZeroAndNamesTheRecordsShown() {
+        final Read read = ReviewReply.read("""
+                {"verdict": "fail", "summary": "Failures are lost.", "objections": [
+                  {"record": 0, "event": 0, "category": "outcome", "blocking": true, "records": [2, 1, 2, 3],
+                   "text": "No event says a logon failed."},
+                  {"record": 1, "event": 1, "category": "lost", "blocking": false, "records": [1, 7],
+                   "text": "The port is lost."}]}""", EVENTS);
+
+        final ReviewReply reply = read.reply();
+        assertThat(reply.dropped()).isZero();
+        assertThat(reply.objections())
+                .describedAs("only records shown are named, once each, and never the objection's own record")
+                .containsExactly(
+                        new Objection(0, 0, "outcome", true, "No event says a logon failed.", List.of(2, 1)),
+                        new Objection(1, 1, "lost", false, "The port is lost.", List.of(7)));
+        assertThat(reply.objections().get(0).line())
+                .isEqualTo("The whole translation, seen in records 2 and 1 (outcome): No event says a logon "
+                           + "failed.");
+        assertThat(reply.objections().get(1).line())
+                .describedAs("a record's first event is not named, since most records make one")
+                .isEqualTo("Records 1 and 7 (detail lost): The port is lost.");
+    }
+
+    @Test
+    void anObjectionToTheWholeTranslationAboutOneOfItsEventsIsDropped() {
+        final Read read = ReviewReply.read("""
+                {"verdict": "fail", "objections": [
+                  {"record": 0, "event": 1, "category": "outcome", "blocking": true, "text": "no such event"}]}""",
+                EVENTS);
+
+        assertThat(read.reply().objections()).isEmpty();
+        assertThat(read.reply().dropped()).isEqualTo(1);
     }
 
     @Test
@@ -176,5 +212,72 @@ class TestReviewReply {
                 .isEqualTo("The reply's \"objections\" must be a list, empty where there are none.");
         assertThat(ReviewReply.read("{\"verdict\": \"pass\", \"objections\": null}", EVENTS).reply())
                 .isNotNull();
+    }
+
+    @Test
+    void anObjectionSaysWhereItPointsInPlainWords() {
+        assertThat(new Objection(5, 1, "lost", true, "Bytes dropped.", List.of(11, 20, 22, 23)).line())
+                .describedAs("the records listed in full, as a person reads them")
+                .isEqualTo("Records 5, 11, 20, 22 and 23 (detail lost): Bytes dropped.");
+        assertThat(new Objection(5, 2, "meaning", false, "Wrong action.", List.of(9)).about())
+                .describedAs("an event other than a record's first is named")
+                .isEqualTo("records 5 (event 2) and 9 (wrong meaning)");
+        assertThat(new Objection(4, 0, "other", false, "Check the device name.").line())
+                .describedAs("other says nothing")
+                .isEqualTo("Record 4: Check the device name.");
+        assertThat(new Objection(0, 0, "outcome", true, "No outcome.", List.of(6)).about())
+                .isEqualTo("the whole translation, seen in record 6 (outcome)");
+        assertThat(new Objection(0, 0, "invented", true, "A host is invented.").about())
+                .isEqualTo("the whole translation (invented)");
+        assertThat(ReviewReply.CATEGORIES)
+                .describedAs("every category has plain words")
+                .allSatisfy(category -> assertThat(ReviewReply.KINDS).containsKey(category));
+    }
+
+    @Test
+    void aGroupingObjectionOverRecordsThatEachMadeOneEventSaysTheParserCutThemApart() {
+        // Run LF12-14-E's AUDITD Standard: one execve's SYSCALL, EXECVE and CWD lines, records 3 to 5, each
+        // made one event, or none once the CWD line was declared skipped
+        final Map<Integer, Integer> events = Map.of(3, 1, 4, 1, 5, 0, 6, 1);
+        final ReviewReply reply = new ReviewReply(true, "", List.of(new Objection(3, 1, "grouping", true,
+                "One execve is written as three events.", List.of(4, 5))), 0, 0);
+
+        assertThat(reply.cutApart(events)).isTrue();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(0, 0, "grouping", true,
+                "Each login is written as two events.", List.of(3, 4))), 0, 0).cutApart(events))
+                .describedAs("about the translation as a whole, seen in records that each made one event")
+                .isTrue();
+    }
+
+    @Test
+    void aGroupingObjectionOverARecordThatMadeSeveralEventsIsTheTranslations() {
+        // Run LF12-14-E's AUDITD_AUSEARCH Lenient: the parser kept a block of six lines whole, and the
+        // translation wrote an event for each line
+        final Map<Integer, Integer> events = Map.of(22, 6, 23, 1, 25, 4);
+
+        assertThat(new ReviewReply(true, "", List.of(new Objection(22, 1, "grouping", true,
+                "One command is written as six events.", List.of(25))), 0, 0).cutApart(events)).isFalse();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(0, 0, "grouping", true,
+                "Lines of one block become events of their own.")), 0, 0).cutApart(events))
+                .describedAs("names no record at all")
+                .isFalse();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(23, 1, "grouping", true,
+                "One login is written as two events.")), 0, 0).cutApart(events))
+                .describedAs("names one record, which made one event: where the rest lies is not said")
+                .isFalse();
+    }
+
+    @Test
+    void onlyABlockingGroupingObjectionSaysRecordsWereCutApart() {
+        final Map<Integer, Integer> events = Map.of(3, 1, 4, 1);
+
+        assertThat(new ReviewReply(true, "", List.of(new Objection(3, 1, "grouping", false,
+                "Consider whether these are one login.", List.of(4))), 0, 0).cutApart(events))
+                .describedAs("not blocking")
+                .isFalse();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(3, 1, "meaning", true,
+                "The action is wrong.", List.of(4))), 0, 0).cutApart(events))
+                .describedAs("not grouping")
+                .isFalse();
     }
 }

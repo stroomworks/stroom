@@ -67,7 +67,11 @@ class TestTheTargetSchemaDrivesTheWords {
             Authenticate, Authorise, Search, Copy, Move, Create, View, Import, Export, Update, Delete, Process, \
             Print, Install, Uninstall, Network, AntiMalware, Alert, Send, Receive. Authenticate holds Action first \
             (Logon, Logoff, ...), then User with its Id; other branches hold their own typed elements — a \
-            Description is a child of the branch's element, never the branch. Element order is enforced everywhere. \
+            Description is a child of the branch's element, never the branch. Where a record says the action \
+            failed (a result, status or outcome of failed, denied, no or an error, an HTTP status of 400 or more, a \
+            message such as "Failed password"), its event's Outcome must hold <Success>false</Success>: Success is \
+            an element, not an attribute, and an event with no Success, or with the failure only in a Description, \
+            says the action succeeded. Element order is enforced everywhere.${skeleton} \
             Write every datetime as an ISO 8601 instant in UTC with milliseconds, e.g. 2026-11-11T09:18:19.000Z. \
             Read every timestamp with stroom:format-date(value, pattern, $zone), declaring xmlns:stroom="stroom" on \
             the stylesheet and <xsl:variable name="zone" select="(stroom:meta('ResolvedTimeZone')[. != ''], \
@@ -129,9 +133,17 @@ class TestTheTargetSchemaDrivesTheWords {
                 .replace("${targetNamespace}", TargetSchema.EVENT_LOGGING)
                 .replace("${targetRoot}", "Events")
                 .replace("${targetSchemaLocation}", TargetSchema.EVENT_LOGGING + " file://event-logging-v3.0.0.xsd")
-                .replace("${targetVersion}", "3.0.0");
+                .replace("${targetVersion}", "3.0.0")
+                // The example event, checked on its own by TestEventSkeleton
+                .replace("${skeleton}", Templates.EVENT_SKELETON);
 
         assertThat(words(null).render(transform())).contains(rules);
+    }
+
+    @Test
+    void onlyAStylesheetForEventLoggingIsShownTheExampleEvent() {
+        assertThat(words(null).render(transform())).contains(Templates.EVENT_SKELETON);
+        assertThat(words(SIGHTINGS).render(transform())).doesNotContain("Declare xmlns=\"event-logging:3\"");
     }
 
     @Test

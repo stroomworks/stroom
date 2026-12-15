@@ -308,6 +308,7 @@ public final class QuestionText {
         variables.put("translation", REVIEW_DATA_OPENS + " TRANSLATION\n```\n" + data(question.translation().strip())
                                      + "\n```\nTRANSLATION " + REVIEW_DATA_CLOSES);
         variables.put("findings", findings(question.findings()));
+        variables.put("earlier", earlier(question.earlier()));
         variables.put("feedback", question.feedback().isEmpty()
                 ? ""
                 : "\nYour last reply could not be used:\n" + question.feedback().stream()
@@ -315,6 +316,23 @@ public final class QuestionText {
                         .collect(Collectors.joining("\n")) + "\n");
         variables.put("targetRecord", targetRecord());
         return templates.render(Template.REVIEW, variables);
+    }
+
+    // The blocking objections an earlier review of the session made, for this one to say whether each is
+    // answered; nothing where no earlier review failed a candidate. They quote the stream, so they are data
+    private static String earlier(final List<String> objections) {
+        if (objections.isEmpty()) {
+            return "";
+        }
+        final StringBuilder text = new StringBuilder("\nAn earlier candidate of this translation was reviewed, "
+                + "and these blocking objections were made to it. The translation above was revised to answer "
+                + "them. Say in your summary which of them it now answers. Make no objection of one that is "
+                + "answered; keep each that is not as a blocking objection, written afresh so that it reads on "
+                + "its own:\n").append(REVIEW_DATA_OPENS).append(" EARLIER\n");
+        for (final String objection : objections) {
+            text.append("- ").append(data(objection.replace("\n", " "))).append('\n');
+        }
+        return text.append("EARLIER ").append(REVIEW_DATA_CLOSES).append('\n').toString();
     }
 
     // Each record between markers that say where data begins and ends, numbered as the stream numbers it,
@@ -494,6 +512,7 @@ public final class QuestionText {
                         ? MAPPING_RECORDS
                         : STYLESHEET_RECORDS),
                 Map.entry("targetStructure", structure()),
+                Map.entry("skeleton", skeleton(template, mapped)),
                 Map.entry("aTargetRecord", aTargetRecord()),
                 Map.entry("untypedRule", untypedRule()),
                 Map.entry("targetNamespace", target == null
@@ -508,6 +527,15 @@ public final class QuestionText {
                 Map.entry("targetRoot", target == null || target.rootElement() == null
                         ? "Events"
                         : target.rootElement())));
+    }
+
+    // The example event a stylesheet for event-logging is shown. A mapping writes no elements, another schema's
+    // events look nothing like it, and a flow that describes its target in its own words has said what it wants.
+    private String skeleton(final Template template, final boolean mapped) {
+        return template == Template.TRANSFORMATION_RULES && !mapped && TargetSchema.isEventLoggingOrNone(target)
+               && !templates.overrides(Template.TARGET_STRUCTURE)
+                ? Templates.EVENT_SKELETON
+                : "";
     }
 
     // Renders what a mapping is told of its target: the target's own guidance and the paths it may write,

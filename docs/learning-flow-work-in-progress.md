@@ -12,7 +12,125 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 10 December 2026 (B).** Run LF12-10-B repeated LF12-10-A with the samples re-dated into the last 180
+> **Latest, 15 December 2026 (6.7, AUDITD).** Built, committed as dcc07875fc and run as LF12-15-A (below): a blocking "grouping" objection from
+> the review that names two records or more, each of which made one event or none, sends the next round to the
+> parser rather than the stylesheet, with how to join lines that share a value (a Data Splitter back-reference).
+> Raw text only. The report's 6.7 says why and what LF12-14-E showed. 6.4 is committed as 42bc6ecab3. The
+> separator check did its job for AUDITD_AUSEARCH (all three presets split on `----`); its Lenient draft's
+> extra events are the stylesheet's, and nothing in Lenient checks that.
+>
+> Run LF12-15-A (6.4 and 6.7, 09:05–09:20 UTC, set up as LF12-14-E in `System / LF12-15-A`) drafted 39 of 39 for
+> 9.3M tokens against E's 6.7M. **AUDITD Standard and Strict went back to the parser after the review's grouping
+> objection, and both new parsers join an event's lines by serial with a back-reference**: 15 records, each one
+> serial, one event each (E: 47 and 66 events from 51 line records). Strict's second review passed; Standard's
+> second still failed, on other points. Their tokens: 265k and 317k against 188k and 518k. Lenient, with no
+> review, still splits a line to a record. The rise in tokens is AUDITD_AUSEARCH (3.4M against 2.0M) and
+> NETFILTER Standard (1.1M against 0.4M), neither from 6.7: no AUSEARCH round reopened the parser. All three
+> AUSEARCH drafts come from round 1, scoring 0.81 to 0.84: 6 of 27 stream records beyond the sample (a
+> connect, an ANOM_ABEND crash, a CONFIG_CHANGE) are written as Unexpected, and rounds 2 and 3 never cleared
+> conformance. Its reviewer filed those lost records as "grouping", one record each, which the two-record
+> rule rightly did not send to the parser. No failing record is written as a success (0 of 267, 21 drafts).
+
+> **14 December 2026 (6.4).** Built, committed as 42bc6ecab3 and run as LF12-14-E (below): an example event in the stylesheet prompt,
+> every schema fault of every record in the conformance feedback (it kept only the first), and the reviewer
+> told the events already validate. Built-ins version 31. The report's 6.4 says what the replay found and what
+> changed. 6.3 is committed as f2ca434a8a.
+>
+> Run LF12-14-E (built-ins 31, 12:45–12:56 UTC, set up as LF12-14-D) drafted 39 of 39 for 6.7M tokens against
+> D's 10.0M (Lenient 1.7M from 2.5M, Standard 1.9M from 3.3M, Strict 3.1M from 4.2M), in 3.5 minutes a session
+> on average against 6.9. First answers still mostly fail the schema (27 of 39, as in D), but the next converge:
+> 18 sessions had a passing transform by their second try, against 6 in D; conformance shortfalls fell from 134
+> of 229 transform turns to 78 of 162. Only 2 sessions used the exhaustion step (D 10) and no draft ended on it
+> (D 7), and no record is written as a marked Unknown (D 85) or Unexpected (D 2). No failing record is written as
+> a success (0 of 275, 21 drafts) and the JSON and XML drafts still write one event per record. No draft copied
+> the example's … or its test of a result. Two drafts to look at: AUDITD Standard declares its four CWD lines
+> skipped as context for an execve (47 events from 51 records; the yield allowance of one skip in ten lets
+> it pass, and the lines are the parser's to join, as the report says under "AUDITD needs its lines joined"), and AUDITD_AUSEARCH Lenient,
+> with no review, writes one event per line of a multi-line record in four records (69 events from 51), where
+> D's wrote one per record.
+
+> **14 December 2026 (6.3).** The three-alike stop now needs the same messages as well as the same
+> score, and never counts a conformance score of 0; built, committed as f2ca434a8a and run as LF12-14-D (below). Expect more transform tries,
+> and so more tokens, in sessions whose first answers fail the schema, and fewer drafts from the exhaustion
+> step. The report's 6.3 says what changed.
+>
+> Run LF12-14-D (all of 6.2 and 6.3, 12:00–12:14 UTC, set up as LF12-14-B) drafted 39 of 39, against B's 38,
+> for 10.0M tokens against 9.7M (Lenient 2.5M from 3.2M, Standard 3.3M from 3.1M, Strict 4.2M from 3.4M, Strict's
+> transform tries 78 from 53). Drafts whose last candidate came from the exhaustion step fell from 13 to 7, and
+> records written as marked Unknowns from 186 to 85 (SYSLOG Lenient 42 to 0, AUDITD Standard and Strict 14 to 0,
+> AUDITD_AUSEARCH Strict 24 to 0, APACHE_ACCESS Lenient 78 to 29). CSV_MIXED Strict drafted, every JSON and XML
+> draft still writes one event per record, and no failing record is written as a success (0 of 269, 21
+> drafts). Three drafts are worse than in B: NETFILTER Standard (36 of 66 records marked Unknown, 1.3M tokens,
+> five transforms short then the exhaustion step), APACHE_ACCESS Standard (6 Unknowns) and AUDITD_AUSEARCH
+> Standard (2 records marked Unexpected). Their answers differ each time, so none is a loop the three-alike rule
+> should have caught. NETFILTER Standard is worth a look: after its first round drafted from the exhaustion
+> step, its next two rounds began at the exhaustion step again (the round continues the exhaustion step's
+> candidate) and never went back to the transform, whereas B's second round did and passed. That rule predates
+> 6.3, so it may be spread, but it can keep a session on marked Unknowns for good.
+
+> **14 December 2026 (evening).** The last two items of 6.2 are built, committed as a1d9090106 and run as
+> LF12-14-C (below): coverage reads a header that names the fields, yield counts a declared skip up to one
+> record in ten, and the literals check lets the Unix epoch through. The report's 6.2 says what changed.
+> Committed as a1d9090106. Run LF12-14-C (CSV_MIXED only, three presets, 11:31–11:33 UTC, ~95k tokens) drafted
+> all three; Strict, abandoned on coverage (0.92 against 0.95) in LF12-14-A and B, scored coverage 1.0 on its
+> first parser, the usual header read into a variable that names the fields. No translation declared a skip
+> and the sample has no epoch times, so the yield and literals changes rest on their unit tests.
+
+> **14 December 2026 (later).** The first two items of 6.2 are built, committed as 6649a44506 and run as
+> LF12-14-B (below): XML and JSON read with no split step are asked what one record is, and a chain with a
+> misplaced parser, or one that cannot run, goes back to the chain question with a truthful stop report. The
+> report's 6.2 says what changed. Built-ins version 30. Scenario 02 and four conversation tests were changed to
+> the new behaviour; eleven tests are new.
+>
+> Run LF12-14-B (built-ins 30, 10:24–10:34 UTC, set up as LF12-14-A) drafted 38 of 39 (13/13/12) against
+> LF12-14-A's 30, for 9.7M tokens. The four sessions 6.2's first two items aimed at all drafted: RECORDS_JSONL
+> Lenient and Standard, RECORDS_JSON Strict and NESTED_ENTRIES Strict. Every JSON and XML session was asked what
+> one record is and answered rightly (`entry`, `events`, `root`), and every draft of those four samples writes one
+> event per record (24 of 24, 3 of 3, 15 of 15); LF12-14-A's RECORDS_JSON drafts saw one record and wrote 10
+> events from 24 objects. All three RECORDS_JSONL sessions chose JSONParser -> XSLTFilter, so the prompt did it:
+> no chain was refused and none failed to run, so the back-to-chain path and its report were not exercised.
+> The other four sessions that drafted this time (APACHE_ACCESS Standard, AUDITD_AUSEARCH Standard and Strict,
+> NESTED_AUDIT Standard) parked on conformance in LF12-14-A, 6.4's ground, so that gain is likely run-to-run
+> spread. The one stop is CSV_MIXED Strict on coverage, 92% against 95%, item 3 of 6.2. Failures are still
+> written as failures: 0 of 260 failing records written as successes, in 19 drafts.
+
+> **14 December 2026.** Section 6.1 of `2026-12-11-learning-report.md` is built, committed as d10448f3df and run as
+> LF12-14-A (below): the `OUTCOMES` check, a gate in every preset, refuses a translation that writes a
+> record's stated failure as a success, judging each record on its own events. The report's 6.1 says what it
+> recognises as a failure and what moved out of Gaps. Built-ins version 29. Three scenario fixtures wrote failures
+> as successes: 65 and 68 now switch the check off (they are about record boundaries), and the revision scenario's
+> stylesheets write `Success` false. The client tests that had not been told about Gaps are updated too.
+>
+> **Run LF12-14-A (14 December, 09:23 to 09:34 UTC, built-ins 29, one run).** Thirteen samples × three presets,
+> set up as LF12-11: 30 drafted (12 / 9 / 9), 8 parked, 1 abandoned, 10.1M tokens. **No drafted record that says it
+> failed is written as a success: 0 of 209, in 0 of 15 drafts**, against 25 of 216 (4 drafts), 99 of 223 (7) and
+> 99 of 200 (6) in LF12-11-A, B and C. The count reads each draft's sample records beside their events, with a
+> failure rule on the raw line broader than the gate's, marked Unknowns left out. APACHE_ACCESS Lenient, wrong in
+> all three LF12-11 runs, is right. **The prompt did it, not the gate:** no turn fell short of `OUTCOMES`, and
+> every draft it judged passed it, so it neither refused nor wrongly refused anything. Gap seen: auditd's
+> `res=failed` sits inside the `msg` text, so the gate does not judge AUDITD (its drafts were right anyway); this
+> is 6.6's "read inside `key=value` strings".
+
+> **11 December 2026.** Items 5.2 to 5.6, 5.8 and 5.9 of LF12-10-B's report are built, committed as
+> 7cec04d33f and run as LF12-11-A, B and C (below): see
+> [2026-12-11-learning-flow-run-fixes-plan.md](2026-12-11-learning-flow-run-fixes-plan.md), which records each
+> part, the decisions and what the plan review changed. A session keeps its best candidate across rounds and
+> drafts it rather than parking with nothing; a revision after the model's review is an edit, and the second
+> review is shown the first's objections; objections may be about the whole translation; a new advice check,
+> `GAPS`, says what a translation leaves out or empty and scores the share of records written as Unknowns; a
+> step stops after three candidates fall short alike; the deferred worker starts a waiting session whenever a
+> place frees; the default spend ceiling is 30 million tokens an hour. Built-ins version 27. Not done: 5.1
+> (times) and 5.7, and the model's temperature (5.8), which the model document cannot set and is the user's to
+> decide. Runs LF12-11-A, B and C (the thirteen samples, three times) are graded in
+> `2026-12-11-learning-report.md`: quality is no better than LF12-10-B, run-to-run spread is large, and section 6
+> lists the next changes (stated failures as `Success` false, the flow faults behind 16 of 19 parks, the
+> three-alike stop comparing messages, schema help for the first answer). The model review's
+> findings now read on their own (labelled lines, plain record numbers, built-ins version 28). The Learning Status
+> tab's text can now be selected and copied.
+> The demo pack test (`TestDemoContentPack`) fails because `smart-pipelines-demo-v1.0.zip`, untracked, records
+> built-ins version 25; it was already stale before this work. Regenerate it with `GenerateDemoContentPack`.
+
+> **10 December 2026 (B).** Run LF12-10-B repeated LF12-10-A with the samples re-dated into the last 180
 > days and a "How Stroom handles times" paragraph in the review prompt (built-ins version 26): see
 > [2026-12-10-B-learning-report.md](2026-12-10-B-learning-report.md). The paragraph ended the false date
 > objections; the re-dating hid the forged-year fault rather than fixing it. Its section 5 updates LF12-10-A's.

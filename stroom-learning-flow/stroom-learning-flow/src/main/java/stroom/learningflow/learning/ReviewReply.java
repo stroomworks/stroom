@@ -32,7 +32,9 @@ import java.util.Set;
 /// approving it, and its objections.
 ///
 /// An objection is kept only if it points at something the model was shown: a record shown, and either one
-/// of that record's events or event 0, the record as a whole. One that points elsewhere, has a category not
+/// of that record's events or event 0, the record as a whole; or record 0, the translation as a whole. It may
+/// list the records it applies to, of which those not shown are left out of the list rather than the objection
+/// dropped, since one fault seen in many records is best given once. One that points elsewhere, has a category not
 /// in [#CATEGORIES] or says nothing is dropped and counted, since an objection that cannot be found in what
 /// was shown cannot be checked by the person reading it. What the model wrote is cut to [#LONGEST]
 /// characters an item, and at most [#MOST_OBJECTIONS] objections are kept, the blocking ones first.
@@ -54,10 +56,17 @@ public record ReviewReply(boolean verdictFail,
     /// The categories an objection may have.
     public static final Set<String> CATEGORIES = Set.of("meaning", "lost", "invented", "outcome", "grouping",
             "other");
+    /// The category of an objection that one thing that happened is written as several events.
+    public static final String GROUPING = "grouping";
+    /// Each category in plain words, as a person approving the translation reads it; "other" says nothing.
+    static final Map<String, String> KINDS = Map.of("meaning", "wrong meaning", "lost", "detail lost",
+            "invented", "invented", "outcome", "outcome", "grouping", "grouping", "other", "");
     /// The most characters kept of the summary or of an objection's text.
     public static final int LONGEST = 300;
     /// The most objections kept.
     public static final int MOST_OBJECTIONS = 20;
+    /// The record number an objection about the translation as a whole names.
+    public static final int WHOLE = 0;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String CUT = "…";
@@ -130,6 +139,34 @@ public record ReviewReply(boolean verdictFail,
         return objections.stream().filter(Objection::blocking).toList();
     }
 
+    /// Whether a blocking objection says that one thing that happened is written as several events, where the
+    /// parser cut it into several records: a "grouping" objection that names two records or more, each of
+    /// which made at most one event. A translation reads one record at a time, so it cannot join them; only
+    /// the parser can. In run LF12-14-E the review of AUDITD Standard and Strict objected so to a parser that
+    /// split the log one line to a record, where an auditd event is every line with the same serial, and the
+    /// objection went to the translation, which could only declare lines skipped. A grouping objection that
+    /// names a record which made several events is the translation's to put right, as when it writes an event
+    /// for each line of a block the parser kept whole.
+    ///
+    /// @param events How many events each record shown became, by its number in the stream.
+    /// @return True where the parser cut a thing that happened apart.
+    public boolean cutApart(final Map<Integer, Integer> events) {
+        return blocking().stream()
+                .filter(objection -> GROUPING.equals(objection.category()))
+                .anyMatch(objection -> eachMadeOneAtMost(objection, events));
+    }
+
+    // Whether the objection names two records or more, and each made one event or none. Where it names one,
+    // nothing says where the rest of the thing that happened lies, and asking the parser again costs a round
+    private static boolean eachMadeOneAtMost(final Objection objection, final Map<Integer, Integer> events) {
+        final List<Integer> named = new ArrayList<>(objection.records());
+        if (objection.record() != WHOLE) {
+            named.add(objection.record());
+        }
+        return named.size() > 1
+               && named.stream().allMatch(record -> events.getOrDefault(record, 0) <= 1);
+    }
+
     // An objection, or null where it points at nothing shown, has an unknown category or says nothing
     private static Objection objection(final JsonNode node, final Map<Integer, Integer> events) {
         if (node == null || !node.isObject()) {
@@ -140,7 +177,10 @@ public record ReviewReply(boolean verdictFail,
         if (record == null || !record.canConvertToInt() || !record.isIntegralNumber()) {
             return null;
         }
-        final Integer made = events.get(record.asInt());
+        // Record 0 is the translation as a whole, which has no events of its own
+        final Integer made = record.asInt() == WHOLE
+                ? Integer.valueOf(0)
+                : events.get(record.asInt());
         if (made == null) {
             return null;
         }
@@ -152,6 +192,16 @@ public record ReviewReply(boolean verdictFail,
         if (eventNumber < 0 || eventNumber > made) {
             return null;
         }
+        final List<Integer> records = new ArrayList<>();
+        final JsonNode listed = node.get("records");
+        if (listed != null && listed.isArray()) {
+            for (final JsonNode each : listed) {
+                if (each.isIntegralNumber() && events.containsKey(each.asInt()) && each.asInt() != record.asInt()
+                    && !records.contains(each.asInt())) {
+                    records.add(each.asInt());
+                }
+            }
+        }
         final String category = text(node.get("category")).strip().toLowerCase(Locale.ROOT);
         if (!CATEGORIES.contains(category)) {
             return null;
@@ -162,7 +212,7 @@ public record ReviewReply(boolean verdictFail,
         }
         final JsonNode blocking = node.get("blocking");
         return new Objection(record.asInt(), eventNumber, category, blocking != null && blocking.asBoolean(),
-                said);
+                said, records);
     }
 
     private static String text(final JsonNode node) {
@@ -213,20 +263,81 @@ public record ReviewReply(boolean verdictFail,
 
     /// One objection the model made and that was kept.
     ///
-    /// @param record   The record it is about, numbered as the stream numbers it.
+    /// @param record   The record it is about, numbered as the stream numbers it; [#WHOLE] for the translation
+    ///                 as a whole.
     /// @param event    The event of that record it is about, from 1; 0 for the record as a whole.
     /// @param category What kind of fault it is, one of [#CATEGORIES].
     /// @param blocking Whether the model said it should stop the translation being used.
     /// @param text     What the model said is wrong.
-    public record Objection(int record, int event, String category, boolean blocking, String text) {
+    /// @param records  The other records shown it applies to, in the order given; empty where it named none.
+    public record Objection(int record, int event, String category, boolean blocking, String text,
+                            List<Integer> records) {
 
-        /// @return The objection as one line, e.g. "Record 3, event 1 (meaning), blocking: …".
+        public Objection {
+            records = List.copyOf(records);
+        }
+
+        /// An objection about one record, or one event of it, alone.
+        public Objection(final int record, final int event, final String category, final boolean blocking,
+                         final String text) {
+            this(record, event, category, blocking, text, List.of());
+        }
+
+        /// The objection as one line, for a person or a model to read on its own: where it points, what kind of
+        /// fault it is, and what the model said, e.g. "Records 5, 11 and 20 (detail lost): …". Whether it is
+        /// blocking is left to whoever shows it.
+        ///
+        /// @return The line.
         public String line() {
-            return "Record " + record + (event == 0
-                    ? ""
-                    : ", event " + event) + " (" + category + ")" + (blocking
-                    ? ", blocking"
-                    : "") + ": " + text;
+            final String about = about();
+            return Character.toUpperCase(about.charAt(0)) + about.substring(1) + ": " + text;
+        }
+
+        /// Where the objection points and what kind of fault it is, in plain words. An event is named only
+        /// where it is not a record's first, since most records make one event.
+        ///
+        /// @return E.g. "record 3, event 2 (wrong meaning)", "records 5, 11 and 20 (detail lost)" or "the
+        ///         whole translation, seen in records 6 and 7 (outcome)".
+        public String about() {
+            final String event = this.event > 1
+                    ? "event " + this.event
+                    : null;
+            final String where;
+            if (record == WHOLE) {
+                where = records.isEmpty()
+                        ? "the whole translation"
+                        : "the whole translation, seen in " + numbered(records);
+            } else if (records.isEmpty()) {
+                where = "record " + record + (event == null
+                        ? ""
+                        : ", " + event);
+            } else {
+                final List<String> named = new ArrayList<>();
+                named.add(record + (event == null
+                        ? ""
+                        : " (" + event + ")"));
+                records.forEach(each -> named.add(String.valueOf(each)));
+                where = "records " + listed(named);
+            }
+            final String kind = KINDS.getOrDefault(category, "");
+            return kind.isEmpty()
+                    ? where
+                    : where + " (" + kind + ")";
+        }
+
+        // "record 6" or "records 6 and 7"
+        private static String numbered(final List<Integer> numbers) {
+            return (numbers.size() == 1
+                    ? "record "
+                    : "records ") + listed(numbers.stream().map(String::valueOf).toList());
+        }
+
+        // "6", "6 and 7" or "6, 7 and 9"
+        private static String listed(final List<String> items) {
+            if (items.size() == 1) {
+                return items.get(0);
+            }
+            return String.join(", ", items.subList(0, items.size() - 1)) + " and " + items.get(items.size() - 1);
         }
     }
 

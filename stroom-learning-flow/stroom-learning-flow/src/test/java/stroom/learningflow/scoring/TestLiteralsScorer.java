@@ -121,6 +121,30 @@ class TestLiteralsScorer {
     }
 
     @Test
+    void theUnixEpochIsAConstantOfTheConversionNotADate() {
+        // Converting a time in seconds needs the epoch it is counted from; run LF12-11 refused it under Strict
+        for (final String epoch : List.of("1970-01-01T00:00:00Z", "1970-01-01T00:00:00.000Z", "1970-01-01",
+                "1970-01-01T00:00:00+00:00")) {
+            assertThat(score("""
+                    <xsl:template match="record">
+                      <TimeCreated><xsl:value-of select="xs:dateTime('%s')
+                          + xs:dayTimeDuration('PT1S') * xs:integer(data[@name='epoch']/@value)"/></TimeCreated>
+                    </xsl:template>""".formatted(epoch)).value()).describedAs(epoch).isEqualTo(1.0);
+        }
+    }
+
+    @Test
+    void aDateThatIsNotTheEpochIsStillReported() {
+        for (final String notEpoch : List.of("1970-01-02T00:00:00Z", "1970-01-01T09:00:00Z",
+                "1970-01-01T00:00:00+01:00")) {
+            assertThat(score("""
+                    <xsl:template match="record">
+                      <TimeCreated><xsl:value-of select="xs:dateTime('%s')"/></TimeCreated>
+                    </xsl:template>""".formatted(notEpoch)).value()).describedAs(notEpoch).isZero();
+        }
+    }
+
+    @Test
     void aDatePatternIsNotADate() {
         // 'yyyy-MM-dd' is a pattern for reading a date, not a date written in. Refusing it would refuse the
         // very fix the check recommends

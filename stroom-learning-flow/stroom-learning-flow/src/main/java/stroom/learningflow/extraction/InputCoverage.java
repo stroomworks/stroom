@@ -21,6 +21,7 @@ import stroom.util.shared.TextRange;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -127,6 +128,10 @@ public record InputCoverage(int charsCovered,
             }
         }
 
+        if (fields != null) {
+            namesRead(input, lineStarts, covered, fields);
+        }
+
         int charsTotal = 0;
         int linesTotal = 0;
         int linesCovered = 0;
@@ -164,6 +169,45 @@ public record InputCoverage(int charsCovered,
 
         return new InputCoverage(covered.cardinality(), charsTotal, linesCovered, linesTotal, linesUncovered,
                 merged);
+    }
+
+    /// Counts as consumed each line that no record took but whose every field is the name of a field the records
+    /// wrote: a header read into a variable that names the fields. Run LF12-14-B's CSV_MIXED Strict session wrote
+    /// such a splitter three times, which read every line, and it scored 0.92 against 0.95 each time because
+    /// the header lay in no record. A header that names only some of the fields is not counted, as its names
+    /// were not all read.
+    private static void namesRead(final String input,
+                                  final int[] lineStarts,
+                                  final BitSet covered,
+                                  final List<RecordFields> fields) {
+        final Set<String> names = new HashSet<>();
+        fields.forEach(record -> names.addAll(record.names()));
+        if (names.isEmpty()) {
+            return;
+        }
+        for (int line = 0; line < lineStarts.length; line++) {
+            final int start = lineStarts[line];
+            final int end = lineEnd(input, lineStarts, line);
+            if (covered.nextSetBit(start) >= 0 && covered.nextSetBit(start) < end) {
+                continue;
+            }
+            final List<String> parts = parts(lineText(input, lineStarts, line));
+            if (parts.size() > 1 && names.containsAll(parts)) {
+                for (int i = start; i < end; i++) {
+                    if (!isLineBreak(input.charAt(i))) {
+                        covered.set(i);
+                    }
+                }
+            }
+        }
+    }
+
+    // A line's fields, without the quotes and brackets around them
+    private static List<String> parts(final String line) {
+        return FIELD_SEPARATORS.splitAsStream(line.strip())
+                .map(part -> ENCLOSING_MARKS.matcher(part).replaceAll(""))
+                .filter(part -> !part.isEmpty())
+                .toList();
     }
 
     /// The share of the input's non-blank lines that a merged record took after its first: lines that should
