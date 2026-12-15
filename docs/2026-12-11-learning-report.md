@@ -483,7 +483,8 @@ Evidence: reviews 1, 2 and 3.
 
 Evidence: reviews 3, 5 and 6.
 
-> **Items 4 and 5 built 15 December 2026, run as LF12-15-C.** Items 1 to 3 are still to do.
+> **Items 4 and 5 built 15 December 2026, run as LF12-15-C.** Item 3 built the same day, in a safe form, and
+> compared offline (below). Items 1 and 2 are still to do.
 >
 > - **Counts with no boundary (item 4).** Where no boundary is settled and the whole document is read as one
 >   record, Gaps now counts events, not records: "1 of 3 events are written as marked Unknowns", and a lost field
@@ -509,6 +510,19 @@ Evidence: reviews 3, 5 and 6.
 > to make, which is right. No Gaps count was made against a whole document read as one record. The lines fixed
 > after LF12-15-B now read as meant: AUDITD_AUSEARCH Lenient "it falls short on Input coverage (0.999)", with no
 > false Unexpected count.
+>
+> **Item 3, built 15 December 2026.** Ranking lost fields by importance would need a list of names that matter,
+> which would be arbitrary and feed by feed. Instead the first eight are still listed with their counts, and the
+> rest are named on one line rather than only counted: "Also in no event: MTU, TYPE, PHYSIN, PHYSOUT, HOPLIMIT,
+> GATEWAY, MARK." (up to 40 names). Nothing is hidden and nothing is judged.
+>
+> **Compared offline** over the 117 drafts of LF12-15-A, B and C, by a harness that rebuilds each draft's records
+> and events from its corpus and runs the committed and the changed Gaps over them with plain `java`. The harness
+> matches the run: of LF12-15-C's 39 drafts, 22 give exactly the findings the run recorded, 12 differ only in
+> counts (the harness reads the whole stream, the run its sample), and 5 only in which fields make the first
+> eight, as the stream holds kinds the sample did not. Item 3 changed 21 of the 117 drafts, each only by naming
+> what it had counted, and moved no score or other finding. What it shows: the NETFILTER drafts lose `GATEWAY`
+> and `MARK`, and AUDITD drafts lose `exe`, `comm` and the file `name`, which were hidden before.
 
 ### 6.7 Already known, and confirmed again
 

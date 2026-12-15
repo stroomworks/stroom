@@ -48,8 +48,9 @@ import java.util.stream.Collectors;
 /// from the records and the events made of them.
 ///
 /// - **Fields that reach no event.** Each field the parser read whose values appear in no event, worst first,
-///   e.g. "PROTO appears in no event (26 of 26 records)". A value appears where it is the text of an element
-///   or an attribute of the output, or, for a value of several words, where most of its longer words do.
+///   e.g. "PROTO appears in no event (26 of 26 records)", and past the first eight, the rest by name. A
+///   value appears where it is the text of an element or an attribute of the output, or, for a value of
+///   several words, where most of its longer words do.
 ///   Values too short to tell apart, and times, which a translation always rewrites, are not looked for.
 /// - **Results no event decides.** A field that seems to state a result (such as `res`, `result` or
 ///   `outcome`) and holds different values, where no event says whether its action succeeded. The outcomes
@@ -73,8 +74,12 @@ import java.util.stream.Collectors;
 public final class GapsScorer implements Scorer {
 
     private static final ElementId GAPS = new ElementId("Gaps");
-    /// The most fields listed as reaching no event; the rest are counted.
+    /// The most fields listed as reaching no event, each with how many records hold it; the rest are named
+    /// on one line.
     private static final int MOST_FIELDS = 8;
+    /// The most fields named on that line; any beyond are counted, so that a record of hundreds of fields
+    /// cannot make the line unreadable.
+    private static final int MOST_NAMED = 40;
     /// Values shorter than this are not looked for: "0", "-" or "ok" appear somewhere in most outputs.
     private static final int SHORTEST = 3;
     /// A word of a value of several words counts only from this length.
@@ -220,8 +225,16 @@ public final class GapsScorer implements Scorer {
                     + "event" + held + ". Where it has no element of its own, keep it in a Data element."));
         }
         if (lost.size() > MOST_FIELDS) {
-            said.add(new StoredError(Severity.WARNING, null, GAPS, (lost.size() - MOST_FIELDS)
-                    + " more fields appear in no event."));
+            // The rest are named, not only counted: run LF12-11's NETFILTER drafts showed TOS and PREC and
+            // hid GATEWAY, GID and MARK behind "7 more fields appear in no event"
+            final List<String> rest = lost.subList(MOST_FIELDS, lost.size()).stream()
+                    .map(Map.Entry::getKey)
+                    .toList();
+            final int named = Math.min(rest.size(), MOST_NAMED);
+            said.add(new StoredError(Severity.WARNING, null, GAPS, "Also in no event: "
+                    + String.join(", ", rest.subList(0, named)) + (rest.size() > named
+                    ? ", and " + (rest.size() - named) + " more"
+                    : "") + "."));
         }
     }
 

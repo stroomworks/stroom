@@ -129,6 +129,26 @@ class TestGapsScorer {
     }
 
     @Test
+    void fieldsBeyondTheFirstEightAreNamedNotOnlyCounted() {
+        // LF12-11's NETFILTER drafts hid GATEWAY, GID and MARK behind "7 more fields appear in no event"
+        final List<String> lost = List.of("IN", "OUT", "TOS", "PREC", "TTL", "WINDOW", "ID", "URGP", "GATEWAY",
+                "GID", "MARK");
+        final String[] fields = new String[lost.size() * 2 + 2];
+        fields[0] = "user";
+        fields[1] = "alice";
+        for (int i = 0; i < lost.size(); i++) {
+            fields[2 + i * 2] = lost.get(i);
+            fields[3 + i * 2] = "value-" + i;
+        }
+
+        final Score score = score(records(record(fields)), events(event("alice", null, true, "web01")))
+                .orElseThrow();
+
+        assertThat(messages(score)).hasSize(9);
+        assertThat(messages(score).getLast()).isEqualTo("Also in no event: GATEWAY, GID, MARK.");
+    }
+
+    @Test
     void anEmptySystemNameIsSaid() {
         final Score score = score(
                 records(record("user", "alice")),
