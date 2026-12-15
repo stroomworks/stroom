@@ -443,6 +443,23 @@ Evidence: reviews 3, 5 and 6.
 
 - **AUDITD needs its lines joined in the parser.** No stylesheet can join them. The reviewer now blocks on the
   split correctly, but the objection goes to a step that cannot act on it.
+
+  > **Built 15 December 2026, not yet run on the development instance.** Run LF12-14-E showed it again: the
+  > review of AUDITD Standard and Strict blocked on "grouping" (one execve's SYSCALL, EXECVE and CWD lines
+  > written as three events), the next rounds went to the stylesheet, and the stylesheet could only declare
+  > the CWD lines skipped (Standard, 47 events from 51 records) or try to skip its way to one event a command,
+  > which Strict's yield gate refused at 0.53. `SeparatorRecords` cannot see this boundary: raw auditd has no
+  > `----` line, only a serial shared by an event's lines. AUDITD_AUSEARCH is different: every preset split on
+  > `----` and kept each block whole, and Lenient's 69 events from 51 records are its stylesheet writing one
+  > event per line of a block, which no check reads in Lenient (yield is off, and there is no review).
+  >
+  > Now a blocking grouping objection that names two records or more, each of which made one event or none,
+  > says the parser cut one thing that happened apart (`ReviewReply.cutApart`), and for raw text the next
+  > round starts at the parser (`Revisions.cutApart`), told to make each thing that happened one record and,
+  > where its lines follow one another and share a value, how: a `<regex>` with a back-reference to the value.
+  > A grouping objection about a record that made several events stays with the stylesheet. Over LF12-14-E's
+  > AUDITD sample a Data Splitter of that form makes the 23 lines the 8 records of the 8 serials. It assumes
+  > an event's lines are adjacent, as they are in the sample; a busy host can interleave them.
 - **The host that wrote the record is the device, not the client.** Five of six NESTED_ENTRIES drafts get it wrong
   although the prompt already says so. It needs a check.
 - **Say exactly what to write in `Environment`.** It is empty, invented or the feed name in most drafts:

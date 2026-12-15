@@ -96,6 +96,18 @@ final class ModelReview {
     static final int SAMPLES_SHOWN = 6;
 
     private static final ElementId REVIEW = new ElementId("Review");
+    /// What the next round's parser is told where the review found one thing that happened cut into several
+    /// records, where the next round asks the parser again. Data Splitter can join lines that share a value
+    /// with a back-reference: a pattern of this form, over run LF12-14-E's AUDITD sample, makes its 23 lines
+    /// the 8 records of its 8 serials.
+    static final String CUT_APART = "The parser cut one thing that happened into several records, so it is "
+            + "asked again first: a translation reads one record at a time and cannot join records. Make each "
+            + "thing that happened one record. Where its lines follow one another and share a value, such as "
+            + "an event's id or serial number, one record is a line and every line straight after it with the "
+            + "same value: match it with one <regex> over the stream that refers back to that value, e.g. "
+            + "pattern=\"type=\\S+ id=(\\d+) [^\\n]*\\n(?:type=\\S+ id=\\1 [^\\n]*\\n)*\", and within "
+            + "it <group value=\"$\"><split delimiter=\"\\n\">, putting each line's fields in a <data> named "
+            + "after the kind of line.";
     private static final int TRIES = 2;
 
     private ModelReview() {
@@ -250,7 +262,7 @@ final class ModelReview {
                     scoreOf(read, setting), advisor.carried(guidance));
             recorder.turn(turn, exchange);
             if (read.reply() != null) {
-                return reviewed(setting, read.reply(), question.review());
+                return reviewed(setting, read.reply(), question.review(), events);
             }
             problem = read.problem();
             asked = question.again(List.of(new StoredError(Severity.ERROR, null, REVIEW, problem)));
@@ -307,7 +319,7 @@ final class ModelReview {
         return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, 0.0, List.of(
                 new StoredError(setting.isGate()
                         ? Severity.ERROR
-                        : Severity.WARNING, null, REVIEW, said)))), null, why);
+                        : Severity.WARNING, null, REVIEW, said)))), null, why, false);
     }
 
     /// What a review that was read said, as the check's judgement: a pass, unless the reply failed the
@@ -320,8 +332,12 @@ final class ModelReview {
     /// @param setting The Learning Flow's setting of the check.
     /// @param reply   The reply, as it was read.
     /// @param review  Which review of the session this is, counting from 1.
+    /// @param events  How many events each record shown became, by its number in the stream.
     /// @return The review.
-    static Reviewed reviewed(final CheckSetting setting, final ReviewReply reply, final int review) {
+    static Reviewed reviewed(final CheckSetting setting,
+                             final ReviewReply reply,
+                             final int review,
+                             final Map<Integer, Integer> events) {
         // The blocking objections come first, before even the summary: the approver is shown at most
         // Findings.MOST_FINDINGS lines, and these are the ones that held the candidate back. There are never
         // more of them than that, since a reply keeps at most ReviewReply.MOST_OBJECTIONS
@@ -355,7 +371,7 @@ final class ModelReview {
         }
         return new Reviewed(new Judgement(setting, new Score(Check.MODEL_REVIEW, reply.fails()
                 ? 0.0
-                : 1.0, said)), reply, null);
+                : 1.0, said)), reply, null, reply.cutApart(events));
     }
 
     /// What a review's summary starts with: "Summary: " for the session's first review, and for a later one
@@ -433,11 +449,22 @@ final class ModelReview {
     /// @param judgement The check's judgement of the candidate.
     /// @param reply     The model's reply, where it could be read; otherwise null.
     /// @param couldNot  Why the review could not be done, where it could not; otherwise null.
-    record Reviewed(Judgement judgement, ReviewReply reply, String couldNot) {
+    /// @param cutApart  Whether a blocking objection says one thing that happened is written as several
+    ///                  events from several records ([ReviewReply#cutApart(Map)]), which only the parser can
+    ///                  join, so that the next round starts at the parser.
+    record Reviewed(Judgement judgement, ReviewReply reply, String couldNot, boolean cutApart) {
 
         /// @return Whether the review is a gate and the candidate failed it, with a blocking objection kept.
         boolean objects() {
             return judgement.setting().isGate() && reply != null && reply.fails();
+        }
+
+        /// What the next round's parser is told where this review found one thing that happened cut into
+        /// several records ([#cutApart]) and the round asks the parser again.
+        ///
+        /// @return The line to end the opening with.
+        StoredError toTheParser() {
+            return new StoredError(Severity.ERROR, null, REVIEW, CUT_APART);
         }
 
         /// @return Whether the review is a gate and could not be done.

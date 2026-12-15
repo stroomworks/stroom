@@ -233,4 +233,51 @@ class TestReviewReply {
                 .describedAs("every category has plain words")
                 .allSatisfy(category -> assertThat(ReviewReply.KINDS).containsKey(category));
     }
+
+    @Test
+    void aGroupingObjectionOverRecordsThatEachMadeOneEventSaysTheParserCutThemApart() {
+        // Run LF12-14-E's AUDITD Standard: one execve's SYSCALL, EXECVE and CWD lines, records 3 to 5, each
+        // made one event, or none once the CWD line was declared skipped
+        final Map<Integer, Integer> events = Map.of(3, 1, 4, 1, 5, 0, 6, 1);
+        final ReviewReply reply = new ReviewReply(true, "", List.of(new Objection(3, 1, "grouping", true,
+                "One execve is written as three events.", List.of(4, 5))), 0, 0);
+
+        assertThat(reply.cutApart(events)).isTrue();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(0, 0, "grouping", true,
+                "Each login is written as two events.", List.of(3, 4))), 0, 0).cutApart(events))
+                .describedAs("about the translation as a whole, seen in records that each made one event")
+                .isTrue();
+    }
+
+    @Test
+    void aGroupingObjectionOverARecordThatMadeSeveralEventsIsTheTranslations() {
+        // Run LF12-14-E's AUDITD_AUSEARCH Lenient: the parser kept a block of six lines whole, and the
+        // translation wrote an event for each line
+        final Map<Integer, Integer> events = Map.of(22, 6, 23, 1, 25, 4);
+
+        assertThat(new ReviewReply(true, "", List.of(new Objection(22, 1, "grouping", true,
+                "One command is written as six events.", List.of(25))), 0, 0).cutApart(events)).isFalse();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(0, 0, "grouping", true,
+                "Lines of one block become events of their own.")), 0, 0).cutApart(events))
+                .describedAs("names no record at all")
+                .isFalse();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(23, 1, "grouping", true,
+                "One login is written as two events.")), 0, 0).cutApart(events))
+                .describedAs("names one record, which made one event: where the rest lies is not said")
+                .isFalse();
+    }
+
+    @Test
+    void onlyABlockingGroupingObjectionSaysRecordsWereCutApart() {
+        final Map<Integer, Integer> events = Map.of(3, 1, 4, 1);
+
+        assertThat(new ReviewReply(true, "", List.of(new Objection(3, 1, "grouping", false,
+                "Consider whether these are one login.", List.of(4))), 0, 0).cutApart(events))
+                .describedAs("not blocking")
+                .isFalse();
+        assertThat(new ReviewReply(true, "", List.of(new Objection(3, 1, "meaning", true,
+                "The action is wrong.", List.of(4))), 0, 0).cutApart(events))
+                .describedAs("not grouping")
+                .isFalse();
+    }
 }

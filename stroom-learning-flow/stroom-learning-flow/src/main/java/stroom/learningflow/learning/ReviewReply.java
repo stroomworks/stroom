@@ -56,6 +56,8 @@ public record ReviewReply(boolean verdictFail,
     /// The categories an objection may have.
     public static final Set<String> CATEGORIES = Set.of("meaning", "lost", "invented", "outcome", "grouping",
             "other");
+    /// The category of an objection that one thing that happened is written as several events.
+    public static final String GROUPING = "grouping";
     /// Each category in plain words, as a person approving the translation reads it; "other" says nothing.
     static final Map<String, String> KINDS = Map.of("meaning", "wrong meaning", "lost", "detail lost",
             "invented", "invented", "outcome", "outcome", "grouping", "grouping", "other", "");
@@ -135,6 +137,34 @@ public record ReviewReply(boolean verdictFail,
     /// @return The blocking objections kept.
     public List<Objection> blocking() {
         return objections.stream().filter(Objection::blocking).toList();
+    }
+
+    /// Whether a blocking objection says that one thing that happened is written as several events, where the
+    /// parser cut it into several records: a "grouping" objection that names two records or more, each of
+    /// which made at most one event. A translation reads one record at a time, so it cannot join them; only
+    /// the parser can. In run LF12-14-E the review of AUDITD Standard and Strict objected so to a parser that
+    /// split the log one line to a record, where an auditd event is every line with the same serial, and the
+    /// objection went to the translation, which could only declare lines skipped. A grouping objection that
+    /// names a record which made several events is the translation's to put right, as when it writes an event
+    /// for each line of a block the parser kept whole.
+    ///
+    /// @param events How many events each record shown became, by its number in the stream.
+    /// @return True where the parser cut a thing that happened apart.
+    public boolean cutApart(final Map<Integer, Integer> events) {
+        return blocking().stream()
+                .filter(objection -> GROUPING.equals(objection.category()))
+                .anyMatch(objection -> eachMadeOneAtMost(objection, events));
+    }
+
+    // Whether the objection names two records or more, and each made one event or none. Where it names one,
+    // nothing says where the rest of the thing that happened lies, and asking the parser again costs a round
+    private static boolean eachMadeOneAtMost(final Objection objection, final Map<Integer, Integer> events) {
+        final List<Integer> named = new ArrayList<>(objection.records());
+        if (objection.record() != WHOLE) {
+            named.add(objection.record());
+        }
+        return named.size() > 1
+               && named.stream().allMatch(record -> events.getOrDefault(record, 0) <= 1);
     }
 
     // An objection, or null where it points at nothing shown, has an unknown category or says nothing

@@ -753,9 +753,10 @@ public final class Learning {
                          + Revisions.records(reviewed.get().blocking(), "blocking objection"));
             final List<StoredError> opening = new ArrayList<>(reviewed.get().opening(learning, rounds.round()));
             opening.addAll(Revisions.revisionEvidence(learned, input, reviewed.get()));
+            final Settled from = Revisions.cutApart(startingFrom(learned.settled(), candidate), reviewed.get());
+            opening.addAll(Revisions.toTheParser(reviewed.get(), from));
             final Outcome next = learn(doc, learner, input, scorecard, opening, List.of(), carriedFrom(learned),
-                    startingFrom(learned.settled(), candidate), flagged, Revisions.fromExhaustion(learned), true,
-                    recorder);
+                    from, flagged, Revisions.fromExhaustion(learned), true, recorder);
             if (next instanceof final Abandoned abandoned) {
                 final Rounds.Offered best = rounds.best().orElseThrow();
                 return new Reviewing(best.learned(), best.judged(), null, Revisions.fellBack(best, best.judged(),
@@ -857,6 +858,8 @@ public final class Learning {
             final List<StoredError> opening = new ArrayList<>();
             final List<String> held;
             final boolean revising;
+            // The review the round answers, where it answers one
+            Reviewed objected = null;
             if (!judged.clearsGates()) {
                 if (rounds.round() >= MOST_ROUNDS) {
                     return keepBest(doc, learner, input, recorder, rounds, MOST_ROUNDS + " rounds were used "
@@ -910,10 +913,12 @@ public final class Learning {
                 opening.addAll(Revisions.revisionEvidence(learned, input, reviewed.get()));
                 held = rounds.held();
                 revising = true;
+                objected = reviewed.get();
             }
+            final Settled from = Revisions.cutApart(startingFrom(learned.settled(), judged), objected);
+            opening.addAll(Revisions.toTheParser(objected, from));
             final Outcome next = learn(doc, learner, input, scorecard, opening, held, carriedFrom(learned),
-                    startingFrom(learned.settled(), judged), List.of(), Revisions.fromExhaustion(learned), revising,
-                    recorder);
+                    from, List.of(), Revisions.fromExhaustion(learned), revising, recorder);
             if (next instanceof final Abandoned abandoned) {
                 return keepBest(doc, learner, input, recorder, rounds, "round " + rounds.round() + " stopped "
                         + "without a candidate: " + abandoned.reason(), !Revisions.outOfBudget(abandoned));
@@ -1344,6 +1349,8 @@ public final class Learning {
             final List<StoredError> next = new ArrayList<>();
             final List<String> held;
             final boolean revising;
+            // The review the round answers, where it answers one
+            Reviewed objected = null;
             if (shortfall != null) {
                 if (shortfall.held().isEmpty()) {
                     waits = shortfall.reason();
@@ -1397,10 +1404,12 @@ public final class Learning {
                 next.addAll(Revisions.revisionEvidence(learned, input, reviewed.get()));
                 held = rounds.held();
                 revising = true;
+                objected = reviewed.get();
             }
+            final Settled from = Revisions.cutApart(startingFrom(learned.settled(), candidate), objected);
+            next.addAll(Revisions.toTheParser(objected, from));
             final Outcome again = learn(doc, learner, input, scorecard, next, held, carriedFrom(learned),
-                    startingFrom(learned.settled(), candidate), List.of(), Revisions.fromExhaustion(learned), revising,
-                    recorder);
+                    from, List.of(), Revisions.fromExhaustion(learned), revising, recorder);
             if (again instanceof final Abandoned abandoned) {
                 waits = "round " + rounds.round() + " stopped without a candidate: " + abandoned.reason();
                 stopped = abandoned;

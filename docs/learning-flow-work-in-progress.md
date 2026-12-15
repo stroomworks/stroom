@@ -12,7 +12,26 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 14 December 2026 (6.4).** Built, not committed or run: an example event in the stylesheet prompt,
+> **Latest, 15 December 2026 (6.7, AUDITD).** Built, not committed or run: a blocking "grouping" objection from
+> the review that names two records or more, each of which made one event or none, sends the next round to the
+> parser rather than the stylesheet, with how to join lines that share a value (a Data Splitter back-reference).
+> Raw text only. The report's 6.7 says why and what LF12-14-E showed. 6.4 is not committed yet either. The
+> separator check did its job for AUDITD_AUSEARCH (all three presets split on `----`); its Lenient draft's
+> extra events are the stylesheet's, and nothing in Lenient checks that.
+>
+> Run LF12-15-A (6.4 and 6.7, 09:05–09:20 UTC, set up as LF12-14-E in `System / LF12-15-A`) drafted 39 of 39 for
+> 9.3M tokens against E's 6.7M. **AUDITD Standard and Strict went back to the parser after the review's grouping
+> objection, and both new parsers join an event's lines by serial with a back-reference**: 15 records, each one
+> serial, one event each (E: 47 and 66 events from 51 line records). Strict's second review passed; Standard's
+> second still failed, on other points. Their tokens: 265k and 317k against 188k and 518k. Lenient, with no
+> review, still splits a line to a record. The rise in tokens is AUDITD_AUSEARCH (3.4M against 2.0M) and
+> NETFILTER Standard (1.1M against 0.4M), neither from 6.7: no AUSEARCH round reopened the parser. All three
+> AUSEARCH drafts come from round 1, scoring 0.81 to 0.84: 6 of 27 stream records beyond the sample (a
+> connect, an ANOM_ABEND crash, a CONFIG_CHANGE) are written as Unexpected, and rounds 2 and 3 never cleared
+> conformance. Its reviewer filed those lost records as "grouping", one record each, which the two-record
+> rule rightly did not send to the parser. No failing record is written as a success (0 of 267, 21 drafts).
+
+> **14 December 2026 (6.4).** Built, not committed or run: an example event in the stylesheet prompt,
 > every schema fault of every record in the conformance feedback (it kept only the first), and the reviewer
 > told the events already validate. Built-ins version 31. The report's 6.4 says what the replay found and what
 > changed. 6.3 is committed as f2ca434a8a.

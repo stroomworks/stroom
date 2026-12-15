@@ -279,6 +279,55 @@ class TestScenario72AModelReviewsTheTranslation {
     }
 
     @Test
+    void asAGateRecordsCutApartSendTheNextRoundToTheParser() {
+        // Run LF12-14-E's AUDITD: the review found one thing that happened written as events of several
+        // records, each of which made one. A translation reads one record at a time and cannot join them, so
+        // the next round asks the parser first, telling it how, then the transform
+        final String cutApart = """
+                {"verdict": "fail", "summary": "Each logon is split over two records.",
+                 "objections": [{"record": 1, "event": 1, "records": [2], "category": "grouping",
+                                 "blocking": true, "text": "One logon is written as two events."}]}""";
+        final Scenarios scenarios = new Scenarios();
+        final Script script = learning(scenarios, FOUR_FIELDS)
+                .expect(QuestionMatcher.review(1)).reply(cutApart)
+                .expect(QuestionMatcher.configuration("DSParser")
+                        .withFeedbackMentioning("Records 1 and 2 (grouping): One logon is written as two events.")
+                        .withFeedbackMentioning("The parser cut one thing that happened into several records"))
+                .reply(Scenarios.fenced(FOUR_FIELDS))
+                .expect(QuestionMatcher.configuration("XSLTFilter")).reply(Scenarios.fenced(XSLT))
+                .expect(QuestionMatcher.review(2)).reply(PASSES);
+
+        final StageRun learned = scenarios.process(script, document(CheckState.GATE), stream(1, lines(7)))
+                .learned();
+
+        script.verifyExhausted();
+        assertThat(learned.decision()).isInstanceOf(Drafted.class);
+    }
+
+    @Test
+    void asAGateAGroupingObjectionThatNamesOneRecordGoesToTheTransform() {
+        // Nothing says the rest of the thing that happened lies in another record, so the next round asks the
+        // transform alone, as for any other objection
+        final String grouping = """
+                {"verdict": "fail", "summary": "One record is written as two events.",
+                 "objections": [{"record": 1, "event": 1, "category": "grouping", "blocking": true,
+                                 "text": "One logon is written as two events."}]}""";
+        final Scenarios scenarios = new Scenarios();
+        final Script script = learning(scenarios, FOUR_FIELDS)
+                .expect(QuestionMatcher.review(1)).reply(grouping)
+                .expect(QuestionMatcher.configuration("XSLTFilter")
+                        .withFeedbackMentioning("Record 1 (grouping): One logon is written as two events."))
+                .reply(Scenarios.fenced(XSLT))
+                .expect(QuestionMatcher.review(2)).reply(PASSES);
+
+        final StageRun learned = scenarios.process(script, document(CheckState.GATE), stream(1, lines(7)))
+                .learned();
+
+        script.verifyExhausted();
+        assertThat(learned.decision()).isInstanceOf(Drafted.class);
+    }
+
+    @Test
     void asAGateItStillObjectsAndTheCandidateWaitsForAPersonWhateverTheMode() {
         final Scenarios scenarios = new Scenarios();
         final Script script = againAfterObjection(againAfterObjection(learning(scenarios, FOUR_FIELDS)

@@ -17,9 +17,11 @@
 package stroom.learningflow.stage;
 
 import stroom.learningflow.learning.FlaggedRecord;
+import stroom.learningflow.learning.InputKind;
 import stroom.learningflow.learning.LearnedStep;
 import stroom.learningflow.learning.Outcome.Abandoned;
 import stroom.learningflow.learning.Outcome.Learned;
+import stroom.learningflow.learning.Settled;
 import stroom.learningflow.scoring.ConfinedXml;
 import stroom.learningflow.scoring.DeclaredSkips;
 import stroom.learningflow.scoring.Judgement;
@@ -66,6 +68,35 @@ final class Revisions {
     static final int ADVICE_REVISIONS = 1;
 
     private Revisions() {
+    }
+
+    /// Where the next round starts once the review it answers is known: at the parser where the review found
+    /// one thing that happened cut into several records ([Reviewed#cutApart()]), since a translation reads one
+    /// record at a time and only the parser can join them; otherwise where [Learning#startingFrom] put it.
+    /// That is so only for raw text, whose records the parser cuts; the records of XML or JSON are chosen by
+    /// the split step, which a later round does not ask again.
+    ///
+    /// @param from     Where the round starts as the last candidate's shortfall decides, or null for the
+    ///                 flow's first step.
+    /// @param reviewed The review the round answers, or null where it answers none.
+    /// @return Where the round starts, or null for the flow's first step.
+    static Settled cutApart(final Settled from, final Reviewed reviewed) {
+        return from != null && from.kind() == InputKind.TEXT && reviewed != null && reviewed.cutApart()
+                ? from.reopeningTheParser()
+                : from;
+    }
+
+    /// What the opening of a round that asks the parser again because the review found records cut apart
+    /// ends with: what the parser is to do. Nothing where the round starts elsewhere, as it does for a chain
+    /// with no parser.
+    ///
+    /// @param reviewed The review the round answers, or null where it answers none.
+    /// @param from     Where the round starts.
+    /// @return The line for the parser, or nothing.
+    static List<StoredError> toTheParser(final Reviewed reviewed, final Settled from) {
+        return reviewed != null && reviewed.cutApart() && from != null && from.reopen()
+                ? List.of(reviewed.toTheParser())
+                : List.of();
     }
 
     /// Decides what follows a review that was read and did not stop the session at once.
