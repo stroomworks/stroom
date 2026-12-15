@@ -308,7 +308,7 @@ Most valuable first. Each names the evidence in the reviews.
 
 ### 6.1 Make a stated failure a failure (gate)
 
-> **Built 14 December 2026, not yet run on the development instance.** A new check, `OUTCOMES`, *Failures are
+> **Built 14 December 2026 (d10448f3df), run as LF12-14-A.** A new check, `OUTCOMES`, *Failures are
 > written as failures* (`OutcomesScorer`), is a gate in every preset at 1.0. It reads which records state a failure
 > from the records (`StatedFailures`): a result field (`res`, `result`, `outcome`, `success`, ...) holding a failure
 > word, `no` or `false`, with quotes stripped; a status field of 400 to 599; or any field beginning `Failed`,
@@ -320,6 +320,9 @@ Most valuable first. Each names the evidence in the reviews.
 > and that `Success` is an element. Built-ins version 29. **Not done:** the inference of a failure from a field
 > whose values merely vary is advice in Gaps, not part of the gate, because it would refuse correct translations
 > of fields that are not outcomes.
+>
+> **Run LF12-14-A:** no drafted record that says it failed is written as a success (0 of 209, against 25, 99 and 99
+> in LF12-11-A, B and C). The prompt did it, not the gate: no turn fell short of `OUTCOMES`.
 
 The commonest serious fault, in at least 16 of the 98 drafts.
 
@@ -346,7 +349,7 @@ Sixteen of the nineteen sessions that did not draft.
 - **Make the chain question structural.** Allow at most one parser, and only first; say what to use for JSON lines.
   Send a run-only failure back to the chain question rather than on to the exhaustion step. Report truthfully
   which step failed (`StopReports.doing`). Six parks.
-> **Built 14 December 2026, the first two items, not yet run on the development instance.** (1) Where the
+> **Built 14 December 2026, the first two items (6649a44506), run as LF12-14-B.** (1) Where the
 > chain reads XML or JSON and the flow has no split step for that kind of input, the split question is asked
 > straight after the chain (`Conversation.splitAfter`); a stop there is reported as the split's. (2) The chain
 > question refuses a chain with a parser anywhere but first (`ChainReply.misplacedParser`), and its prompt says
@@ -357,13 +360,16 @@ Sixteen of the nineteen sessions that did not draft.
 > rule for `run-failed` is still followed; its rule for when it is spent is not, for this. Built-ins version 30.
 > The last two items (coverage of a header, yield of a skip, and the epoch) are not done. Run LF12-14-B drafted
 > all four sessions these items aimed at, each writing one event per record; see the work-in-progress note.
+>
+> **Run LF12-14-B:** the four sessions these items aimed at all drafted, and every JSON and XML draft writes one
+> event per record. No chain was refused, so the path back to the chain question was not exercised.
 
 - **Coverage should count a header read as field names as read, and yield should count a declared `Skipped` record
   as accounted for.** Three parks.
 - **Exempt the epoch origin from the literals check**, or judge literals from the output rather than the
   stylesheet. One park, and one draft that hid the constant.
 
-> **Built 14 December 2026, the last two items, not yet run on the development instance.** (3) Coverage counts as
+> **Built 14 December 2026, the last two items (a1d9090106), run as LF12-14-C.** (3) Coverage counts as
 > read a line no record took whose every field is the name of a field the records wrote: a header read into a
 > variable that names the fields (`InputCoverage.namesRead`). A header that names only some is still unread.
 > Yield counts a declared skip as a record accounted for, up to one record in ten and always one
@@ -372,6 +378,10 @@ Sixteen of the nineteen sessions that did not draft.
 > offset, through (`LiteralsScorer.EPOCH`); any other date is still reported. No prompt text changed, so the
 > built-ins version stays 30.
 > Run LF12-14-C drafted CSV_MIXED in all three presets, Strict with coverage 1.0 on its first parser.
+>
+> **Run LF12-14-C** (CSV_MIXED only): Strict, abandoned on coverage in LF12-14-A and B, scored coverage 1.0 and
+> drafted. No translation declared a skip and the sample has no epoch times, so the yield and literals changes rest
+> on their unit tests.
 
 Evidence: reviews 2, 4, 5 and 6.
 
@@ -383,11 +393,14 @@ Evidence: reviews 2, 4, 5 and 6.
 Real loops still stop: their messages repeat word for word, at yield scores of 0.33 and 0.1. SYSLOG,
 AUDITD_AUSEARCH C and NESTED_AUDIT C would no longer be cut short.
 
-> **Built 14 December 2026, not yet run on the development instance.** `Conversation.fellShortAlike` now also
+> **Built 14 December 2026 (f2ca434a8a), run as LF12-14-D.** `Conversation.fellShortAlike` now also
 > asks that the messages the model was told match word for word, and never counts a conformance score of 0. In
 > run LF12-14-B eight sessions were cut short after three conformance zeros and drafted from the exhaustion step
 > (SYSLOG Lenient and Standard, FIXED_WIDTH Strict, NESTED_AUDIT Standard, NESTED_ENTRIES Lenient, NETFILTER
 > Lenient and Standard, APACHE_ACCESS Lenient); they would now ask up to the step's limit.
+>
+> **Run LF12-14-D:** 39 of 39 drafted for 10.0M tokens; drafts whose last candidate came from the exhaustion step
+> fell from 13 to 7, and records written as marked Unknowns from 186 to 85.
 
 Evidence: reviews 1, 2 and 5.
 
@@ -401,7 +414,7 @@ The first transform answer failed conformance in nearly every session, at a cost
   C Strict each failed on one such mistake.
 - **Give the reviewer the same information**, so it stops advising the removal of required elements.
 
-> **Built 14 December 2026, not yet run on the development instance.** A replay of run LF12-14-D's first
+> **Built 14 December 2026 (42bc6ecab3), run as LF12-14-E.** A replay of run LF12-14-D's first
 > stylesheets found why the schema's hints did not help: the scorer kept only each record's first error. SYSLOG
 > and APACHE_ACCESS wrote their events in no namespace, one error a record that leaves the rest unchecked; with
 > the namespace right, each record had four to six faults (System without Environment, Client where Generator
@@ -414,6 +427,9 @@ The first transform answer failed conformance in nearly every session, at a cost
 > given children where it holds a value is said to hold a value only. (3) The review prompt says the events
 > already validate, so the reviewer objects to what an element holds, not to its place, and never asks for a
 > required element to go. Built-ins version 31.
+>
+> **Run LF12-14-E:** 39 of 39 drafted for 6.7M tokens against D's 10.0M; 18 sessions had a passing transform by
+> their second try, against 6 in D, and no draft ended on the exhaustion step.
 
 Evidence: reviews 2, 3, 4 and 5.
 
@@ -444,7 +460,7 @@ Evidence: reviews 3, 5 and 6.
 - **AUDITD needs its lines joined in the parser.** No stylesheet can join them. The reviewer now blocks on the
   split correctly, but the objection goes to a step that cannot act on it.
 
-  > **Built 15 December 2026, not yet run on the development instance.** Run LF12-14-E showed it again: the
+  > **Built 15 December 2026 (dcc07875fc), run as LF12-15-A.** Run LF12-14-E showed it again: the
   > review of AUDITD Standard and Strict blocked on "grouping" (one execve's SYSCALL, EXECVE and CWD lines
   > written as three events), the next rounds went to the stylesheet, and the stylesheet could only declare
   > the CWD lines skipped (Standard, 47 events from 51 records) or try to skip its way to one event a command,
@@ -460,6 +476,10 @@ Evidence: reviews 3, 5 and 6.
   > A grouping objection about a record that made several events stays with the stylesheet. Over LF12-14-E's
   > AUDITD sample a Data Splitter of that form makes the 23 lines the 8 records of the 8 serials. It assumes
   > an event's lines are adjacent, as they are in the sample; a busy host can interleave them.
+  >
+  > **Run LF12-15-A:** AUDITD Standard and Strict went back to the parser after the review's grouping objection, and
+  > both new parsers join an event's lines by serial: 15 records of one serial each, one event each, against 47 and
+  > 66 events from 51 line records in LF12-14-E. Lenient, with no review, still splits a line to a record.
 - **The host that wrote the record is the device, not the client.** Five of six NESTED_ENTRIES drafts get it wrong
   although the prompt already says so. It needs a check.
 - **Say exactly what to write in `Environment`.** It is empty, invented or the feed name in most drafts:

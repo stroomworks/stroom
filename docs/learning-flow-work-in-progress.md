@@ -12,10 +12,10 @@
 > `App/Editors/LearningFlow…`; `docs/shapeshifter-ai-…` is `docs/learning-flow-…` and `docs/ai-translations/` is
 > `docs/smart-pipelines/`; the pipeline element *AI Translator* is now *Smart Pipeline*.
 
-> **Latest, 15 December 2026 (6.7, AUDITD).** Built, not committed or run: a blocking "grouping" objection from
+> **Latest, 15 December 2026 (6.7, AUDITD).** Built, committed as dcc07875fc and run as LF12-15-A (below): a blocking "grouping" objection from
 > the review that names two records or more, each of which made one event or none, sends the next round to the
 > parser rather than the stylesheet, with how to join lines that share a value (a Data Splitter back-reference).
-> Raw text only. The report's 6.7 says why and what LF12-14-E showed. 6.4 is not committed yet either. The
+> Raw text only. The report's 6.7 says why and what LF12-14-E showed. 6.4 is committed as 42bc6ecab3. The
 > separator check did its job for AUDITD_AUSEARCH (all three presets split on `----`); its Lenient draft's
 > extra events are the stylesheet's, and nothing in Lenient checks that.
 >
@@ -31,7 +31,7 @@
 > conformance. Its reviewer filed those lost records as "grouping", one record each, which the two-record
 > rule rightly did not send to the parser. No failing record is written as a success (0 of 267, 21 drafts).
 
-> **14 December 2026 (6.4).** Built, not committed or run: an example event in the stylesheet prompt,
+> **14 December 2026 (6.4).** Built, committed as 42bc6ecab3 and run as LF12-14-E (below): an example event in the stylesheet prompt,
 > every schema fault of every record in the conformance feedback (it kept only the first), and the reviewer
 > told the events already validate. Built-ins version 31. The report's 6.4 says what the replay found and what
 > changed. 6.3 is committed as f2ca434a8a.
@@ -50,7 +50,7 @@
 > D's wrote one per record.
 
 > **14 December 2026 (6.3).** The three-alike stop now needs the same messages as well as the same
-> score, and never counts a conformance score of 0; built, not committed or run. Expect more transform tries,
+> score, and never counts a conformance score of 0; built, committed as f2ca434a8a and run as LF12-14-D (below). Expect more transform tries,
 > and so more tokens, in sessions whose first answers fail the schema, and fewer drafts from the exhaustion
 > step. The report's 6.3 says what changed.
 >
@@ -68,16 +68,16 @@
 > candidate) and never went back to the transform, whereas B's second round did and passed. That rule predates
 > 6.3, so it may be spread, but it can keep a session on marked Unknowns for good.
 
-> **14 December 2026 (evening).** The last two items of 6.2 are built, not committed or run on the
-> development instance: coverage reads a header that names the fields, yield counts a declared skip up to one
+> **14 December 2026 (evening).** The last two items of 6.2 are built, committed as a1d9090106 and run as
+> LF12-14-C (below): coverage reads a header that names the fields, yield counts a declared skip up to one
 > record in ten, and the literals check lets the Unix epoch through. The report's 6.2 says what changed.
 > Committed as a1d9090106. Run LF12-14-C (CSV_MIXED only, three presets, 11:31–11:33 UTC, ~95k tokens) drafted
 > all three; Strict, abandoned on coverage (0.92 against 0.95) in LF12-14-A and B, scored coverage 1.0 on its
 > first parser, the usual header read into a variable that names the fields. No translation declared a skip
 > and the sample has no epoch times, so the yield and literals changes rest on their unit tests.
 
-> **14 December 2026 (later).** The first two items of 6.2 are built, not committed or run on the
-> development instance: XML and JSON read with no split step are asked what one record is, and a chain with a
+> **14 December 2026 (later).** The first two items of 6.2 are built, committed as 6649a44506 and run as
+> LF12-14-B (below): XML and JSON read with no split step are asked what one record is, and a chain with a
 > misplaced parser, or one that cannot run, goes back to the chain question with a truthful stop report. The
 > report's 6.2 says what changed. Built-ins version 30. Scenario 02 and four conversation tests were changed to
 > the new behaviour; eleven tests are new.
@@ -94,8 +94,8 @@
 > spread. The one stop is CSV_MIXED Strict on coverage, 92% against 95%, item 3 of 6.2. Failures are still
 > written as failures: 0 of 260 failing records written as successes, in 19 drafts.
 
-> **14 December 2026.** Section 6.1 of `2026-12-11-learning-report.md` is built, not committed or run on
-> the development instance: the `OUTCOMES` check, a gate in every preset, refuses a translation that writes a
+> **14 December 2026.** Section 6.1 of `2026-12-11-learning-report.md` is built, committed as d10448f3df and run as
+> LF12-14-A (below): the `OUTCOMES` check, a gate in every preset, refuses a translation that writes a
 > record's stated failure as a success, judging each record on its own events. The report's 6.1 says what it
 > recognises as a failure and what moved out of Gaps. Built-ins version 29. Three scenario fixtures wrote failures
 > as successes: 65 and 68 now switch the check off (they are about record boundaries), and the revision scenario's
@@ -111,8 +111,8 @@
 > `res=failed` sits inside the `msg` text, so the gate does not judge AUDITD (its drafts were right anyway); this
 > is 6.6's "read inside `key=value` strings".
 
-> **11 December 2026.** Items 5.2 to 5.6, 5.8 and 5.9 of LF12-10-B's report are built, not yet
-> committed or run on the development instance: see
+> **11 December 2026.** Items 5.2 to 5.6, 5.8 and 5.9 of LF12-10-B's report are built, committed as
+> 7cec04d33f and run as LF12-11-A, B and C (below): see
 > [2026-12-11-learning-flow-run-fixes-plan.md](2026-12-11-learning-flow-run-fixes-plan.md), which records each
 > part, the decisions and what the plan review changed. A session keeps its best candidate across rounds and
 > drafts it rather than parking with nothing; a revision after the model's review is an edit, and the second
