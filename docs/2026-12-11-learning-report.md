@@ -517,11 +517,13 @@ Evidence: reviews 3, 5 and 6.
 > GATEWAY, MARK." (up to 40 names). Nothing is hidden and nothing is judged.
 >
 > **Compared offline** over the 117 drafts of LF12-15-A, B and C, by a harness that rebuilds each draft's records
-> and events from its corpus and runs the committed and the changed Gaps over them with plain `java`. The harness
-> matches the run: of LF12-15-C's 39 drafts, 22 give exactly the findings the run recorded, 12 differ only in
-> counts (the harness reads the whole stream, the run its sample), and 5 only in which fields make the first
-> eight, as the stream holds kinds the sample did not. Item 3 changed 21 of the 117 drafts, each only by naming
-> what it had counted, and moved no score or other finding. What it shows: the NETFILTER drafts lose `GATEWAY`
+> and events from its regression corpus and runs the committed and the changed Gaps over them with plain `java`.
+> The corpus holds the records the draft was learned for, which can be fewer than the sample's (APACHE_ACCESS: 28
+> of 35). The harness matches the run: of LF12-15-C's 39 drafts, 19 give exactly the findings the run recorded, 18
+> differ only in counts, and 2 in which rare fields are listed, where the corpus lacks the few records that hold
+> them. (A first version of this note said the harness read the whole stream. It did not: reading the corpus
+> stream back repeated some records, which inflated its counts; it now counts each record once.) Item 3 changed
+> 21 of the 117 drafts, each only by naming what it had counted, and moved no score or other finding. What it shows: the NETFILTER drafts lose `GATEWAY`
 > and `MARK`, and AUDITD drafts lose `exe`, `comm` and the file `name`, which were hidden before.
 
 ### 6.7 Already known, and confirmed again
