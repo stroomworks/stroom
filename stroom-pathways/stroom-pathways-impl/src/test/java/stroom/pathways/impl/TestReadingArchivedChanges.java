@@ -30,6 +30,7 @@ import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoDuration;
 import stroom.pathways.shared.otel.trace.Span;
@@ -37,6 +38,7 @@ import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.Constraint;
 import stroom.pathways.shared.pathway.DeniedLock;
+import stroom.pathways.shared.pathway.HistoryBar;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathUse;
@@ -72,6 +74,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -525,9 +528,159 @@ class TestReadingArchivedChanges {
         assertThat(Pathway.hasModel(reader.fetchPathway(doc, OPERATION).orElseThrow())).isFalse();
     }
 
+    @Test
+    void aViolationOutsideTheRangeIsNotListed() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+        final long refusedAt = violations().get(0).getTime().toEpochMillis();
+
+        assertThat(violations(range(refusedAt - 1), null, null).getValues())
+                .as("a range ending before the refusal")
+                .isEmpty();
+        assertThat(violations(new TimeRange("Test", iso(refusedAt), iso(refusedAt)), null, null).getValues())
+                .as("a range holding the refusal")
+                .isNotEmpty();
+    }
+
+    @Test
+    void aViolationOutsideTheRangeStaysOutOfTheBars() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+        final long firstRefusedAt = violations().get(0).getTime().toEpochMillis();
+        waitPast(firstRefusedAt);
+        apply(trace("c", 1900));
+        final String end = iso(System.currentTimeMillis() + DAY_MS);
+        assertThat(height(violations(new TimeRange("Test", null, end), null, null)))
+                .as("the premise: both refused traces are counted when the range holds them")
+                .isEqualTo(2L);
+
+        final PathwayViolationResultPage later =
+                violations(new TimeRange("Test", iso(firstRefusedAt + 1), end), null, null);
+
+        assertThat(height(later)).isEqualTo(1L);
+        assertThat(later.getBars().get(0).getFromMs()).isGreaterThan(firstRefusedAt);
+    }
+
+    @Test
+    void noViolationsGiveAnEmptyPageWithNoBars() throws IOException {
+        apply(trace("a", 10));
+
+        final PathwayViolationResultPage page = violations(null, null, null);
+
+        assertThat(page.getValues()).isEmpty();
+        assertThat(page.getPageResponse().getTotal()).isZero();
+        assertThat(page.getBars()).isEmpty();
+        assertThat(page.getUpTo()).as("no violation has been numbered yet").isZero();
+    }
+
+    @Test
+    void aNodeFilterListsOnlyThatNodesViolations() throws IOException {
+        refuseOnFetchThenOnCommitAndAChild();
+        final String fetch = childOf(asAt(null), "Fetch").getUuid();
+
+        assertThat(violations())
+                .as("with no node, the refused child is listed")
+                .anySatisfy(v -> {
+                    assertThat(v.getNodeUuid()).isNull();
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.NODE_ADDED);
+                });
+        assertThat(violations(null, fetch, null).getValues())
+                .isNotEmpty()
+                .allSatisfy(v -> assertThat(v.getNodeUuid()).isEqualTo(fetch));
+    }
+
+    @Test
+    void violationsPastUpToAreLeftOut() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+        final PathwayViolationResultPage first = violations(null, null, null);
+        apply(trace("c", 1900));
+        assertThat(violations(null, null, null).getPageResponse().getTotal())
+                .as("the premise: the later trace was refused too")
+                .isGreaterThan(first.getPageResponse().getTotal());
+
+        final PathwayViolationResultPage upToFirst = violations(null, null, first.getUpTo());
+
+        assertThat(upToFirst.getUpTo()).isEqualTo(first.getUpTo());
+        assertThat(upToFirst.getPageResponse().getTotal()).isEqualTo(first.getPageResponse().getTotal());
+        assertThat(upToFirst.getValues()).isEqualTo(first.getValues());
+    }
+
+    @Test
+    void violationBarsCountTracesAndANodeFilterMovesOnlyTheirHeights() throws IOException {
+        refuseOnFetchThenOnCommitAndAChild();
+        final String commit = childOf(asAt(null), "Commit").getUuid();
+        final TimeRange range = range(System.currentTimeMillis() + DAY_MS);
+
+        final PathwayViolationResultPage all = violations(range, null, null);
+        final PathwayViolationResultPage onCommit = violations(range, commit, null);
+        assertThat(all.getPageResponse().getTotal())
+                .as("the premise: a trace can leave more than one violation")
+                .isGreaterThan(traces(all));
+        assertThat(traces(onCommit))
+                .as("the premise: not every refused trace touched Commit")
+                .isLessThan(traces(all));
+        assertThat(earliest(onCommit))
+                .as("the premise: the filter takes out the oldest violation, which places the first bar")
+                .isGreaterThan(earliest(all));
+
+        assertThat(height(all)).isEqualTo(traces(all));
+        assertThat(height(onCommit)).isEqualTo(traces(onCommit));
+        assertThat(onCommit.getBars())
+                .extracting(bar -> bar.getFromMs() + "-" + bar.getToMs())
+                .containsExactlyElementsOf(all.getBars().stream()
+                        .map(bar -> bar.getFromMs() + "-" + bar.getToMs())
+                        .toList());
+    }
+
+    private void refuseOnFetchThenOnCommitAndAChild() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        doc = doc.copy().locks(PathwayLocks.builder()
+                .allowConstraintMutation(false)
+                .allowNodeDiscovery(false)
+                .build()).build();
+        apply(withChildren("b", 20, 9, 7));
+        waitPast(System.currentTimeMillis());
+        final Map<String, Integer> withPush = new LinkedHashMap<>();
+        withPush.put("Fetch", 5);
+        withPush.put("Commit", 20);
+        withPush.put("Push", 3);
+        apply(withChildren("c", 10, withPush));
+    }
+
+    private static long traces(final PathwayViolationResultPage page) {
+        return page.getValues().stream().map(PathwayViolation::getTraceId).distinct().count();
+    }
+
+    private static long earliest(final PathwayViolationResultPage page) {
+        return page.getValues().stream().mapToLong(v -> v.getTime().toEpochMillis()).min().orElseThrow();
+    }
+
+    // Bars are placed in whole milliseconds, so two traces only land apart once the clock has moved on.
+    private static void waitPast(final long millis) {
+        while (System.currentTimeMillis() <= millis) {
+            Thread.onSpinWait();
+        }
+    }
+
+    private static long height(final PathwayViolationResultPage page) {
+        return page.getBars().stream().mapToLong(HistoryBar::getCount).sum();
+    }
+
+    private static String iso(final long millis) {
+        return Instant.ofEpochMilli(millis).toString();
+    }
+
     private List<PathwayViolation> violations() {
+        return violations(null, null, null).getValues();
+    }
+
+    private PathwayViolationResultPage violations(final TimeRange timeRange, final String node, final Long upTo) {
         return reader.findViolations(doc, new FindPathwayViolationCriteria(new PageRequest(0, 100), List.of(),
-                doc.asDocRef(), OPERATION)).getValues();
+                doc.asDocRef(), OPERATION, timeRange, node, upTo));
     }
 
     private void deletePathway() {
@@ -1147,14 +1300,26 @@ class TestReadingArchivedChanges {
                                       final int rootMillis,
                                       final int firstMillis,
                                       final int secondMillis) {
+        final Map<String, Integer> children = new LinkedHashMap<>();
+        children.put("Fetch", firstMillis);
+        children.put("Commit", secondMillis);
+        return withChildren(id, rootMillis, children);
+    }
+
+    private static Trace withChildren(final String id,
+                                      final int rootMillis,
+                                      final Map<String, Integer> childMillis) {
         final long start = System.currentTimeMillis() * 1_000_000L;
         final String root = "r" + id;
+        final List<Span> children = new ArrayList<>();
+        childMillis.forEach((name, millis) -> children.add(span(name,
+                name.substring(0, 1).toLowerCase(Locale.ROOT) + id,
+                root,
+                start + NanoDuration.ofMillis(children.size() + 1L).getNanos(),
+                millis)));
         final Map<String, List<Span>> byParent = new HashMap<>();
         byParent.put("", List.of(span(OPERATION, root, "", start, rootMillis)));
-        byParent.put(root, List.of(
-                span("Fetch", "f" + id, root, start + NanoDuration.ofMillis(1L).getNanos(), firstMillis),
-                span("Commit", "c" + id, root, start + NanoDuration.ofMillis(2L).getNanos(),
-                        secondMillis)));
+        byParent.put(root, children);
         return new Trace(id + "0".repeat(31), byParent);
     }
 

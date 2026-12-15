@@ -17,6 +17,7 @@
 package stroom.pathways.shared;
 
 import stroom.docref.DocRef;
+import stroom.query.api.TimeRange;
 import stroom.util.shared.BaseCriteria;
 import stroom.util.shared.CriteriaFieldSort;
 import stroom.util.shared.PageRequest;
@@ -40,15 +41,30 @@ public class FindPathwayViolationCriteria extends BaseCriteria {
     private final DocRef pathwaysDocRef;
     @JsonProperty
     private final String pathwayName;
+    /** Which span of time to list, or null for all of it. */
+    @JsonProperty
+    private final TimeRange timeRange;
+    /** The uuid of the node to list violations of, or null for every node. */
+    @JsonProperty
+    private final String node;
+    /** The highest violation number to list, or null for no limit. */
+    @JsonProperty
+    private final Long upTo;
 
     @JsonCreator
     public FindPathwayViolationCriteria(@JsonProperty("pageRequest") final PageRequest pageRequest,
                                         @JsonProperty("sortList") final List<CriteriaFieldSort> sortList,
                                         @JsonProperty("pathwaysDocRef") final DocRef pathwaysDocRef,
-                                        @JsonProperty("pathwayName") final String pathwayName) {
+                                        @JsonProperty("pathwayName") final String pathwayName,
+                                        @JsonProperty("timeRange") final TimeRange timeRange,
+                                        @JsonProperty("node") final String node,
+                                        @JsonProperty("upTo") final Long upTo) {
         super(pageRequest, sortList);
         this.pathwaysDocRef = pathwaysDocRef;
         this.pathwayName = pathwayName;
+        this.timeRange = timeRange;
+        this.node = node;
+        this.upTo = upTo;
     }
 
     public DocRef getPathwaysDocRef() {
@@ -57,6 +73,18 @@ public class FindPathwayViolationCriteria extends BaseCriteria {
 
     public String getPathwayName() {
         return pathwayName;
+    }
+
+    public TimeRange getTimeRange() {
+        return timeRange;
+    }
+
+    public String getNode() {
+        return node;
+    }
+
+    public Long getUpTo() {
+        return upTo;
     }
 
     @Override
@@ -69,17 +97,21 @@ public class FindPathwayViolationCriteria extends BaseCriteria {
         }
         final FindPathwayViolationCriteria that = (FindPathwayViolationCriteria) o;
         return Objects.equals(pathwaysDocRef, that.pathwaysDocRef)
-               && Objects.equals(pathwayName, that.pathwayName);
+               && Objects.equals(pathwayName, that.pathwayName)
+               && Objects.equals(timeRange, that.timeRange)
+               && Objects.equals(node, that.node)
+               && Objects.equals(upTo, that.upTo);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(super.hashCode(), pathwaysDocRef, pathwayName);
+        return Objects.hash(super.hashCode(), pathwaysDocRef, pathwayName, timeRange, node, upTo);
     }
 
     @Override
     public String toString() {
         return "FindPathwayViolationCriteria{pathwaysDocRef=" + pathwaysDocRef
-               + ", pathwayName='" + pathwayName + "'}";
+               + ", pathwayName='" + pathwayName + "', timeRange=" + timeRange + ", node='" + node
+               + "', upTo=" + upTo + "}";
     }
 }

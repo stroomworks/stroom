@@ -54,8 +54,8 @@ public class PathwayViolation {
     /**
      * The sequence of the last mutation applied to the pathway when this violation was generated, so the
      * model it was refused against can be found. Unlike {@link PathwayMutation#getSequence()} this is not
-     * this violation's own place in a history — a violation changes nothing and so has none — it is the
-     * model's version at the moment of the attempt, and several violations can share it.
+     * this violation's own place among the others, which is {@link #number}; it is the model's version at
+     * the moment of the attempt, and several violations can share it.
      */
     @JsonProperty
     private final long sequence;
@@ -100,6 +100,12 @@ public class PathwayViolation {
     /** Which lock refused the change. */
     @JsonProperty
     private final DeniedLock deniedLock;
+    /**
+     * This violation's own number among its pathway's violations, rising in the order they were written.
+     * Taken from where it is stored rather than stored in it, so 0 until it has been read back.
+     */
+    @JsonProperty
+    private final long number;
 
     @JsonCreator
     public PathwayViolation(@JsonProperty("sequence") final long sequence,
@@ -115,7 +121,8 @@ public class PathwayViolation {
                             @JsonProperty("optional") final boolean optional,
                             @JsonProperty("currentValue") final ConstraintValue currentValue,
                             @JsonProperty("attemptedValue") final ConstraintValue attemptedValue,
-                            @JsonProperty("deniedLock") final DeniedLock deniedLock) {
+                            @JsonProperty("deniedLock") final DeniedLock deniedLock,
+                            @JsonProperty("number") final long number) {
         this.sequence = sequence;
         this.time = time;
         this.traceTime = traceTime;
@@ -130,6 +137,7 @@ public class PathwayViolation {
         this.currentValue = currentValue;
         this.attemptedValue = attemptedValue;
         this.deniedLock = deniedLock;
+        this.number = number;
     }
 
     /**
@@ -177,12 +185,21 @@ public class PathwayViolation {
     }
 
     /**
-     * The same violation, numbered and attributed. Used when writing, where both the model's version at
-     * the attempt and the store its trace came from are known.
+     * The same violation, stamped with the model's version at the attempt and attributed to the store its
+     * trace came from. Used when writing, where both are known.
      */
     public PathwayViolation withSequence(final long sequence, final int source) {
         return new PathwayViolation(sequence, time, traceTime, source, traceId, spanId, nodePath,
-                nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock);
+                nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock, number);
+    }
+
+    /**
+     * The same violation with its own number among its pathway's violations. Used when reading, where the
+     * number is the one it is stored under.
+     */
+    public PathwayViolation withNumber(final long number) {
+        return new PathwayViolation(sequence, time, traceTime, source, traceId, spanId, nodePath,
+                nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock, number);
     }
 
     public long getSequence() {
@@ -245,6 +262,10 @@ public class PathwayViolation {
         return deniedLock;
     }
 
+    public long getNumber() {
+        return number;
+    }
+
     @Override
     public boolean equals(final Object o) {
         if (this == o) {
@@ -267,13 +288,14 @@ public class PathwayViolation {
                && optional == that.optional
                && Objects.equals(currentValue, that.currentValue)
                && Objects.equals(attemptedValue, that.attemptedValue)
-               && deniedLock == that.deniedLock;
+               && deniedLock == that.deniedLock
+               && number == that.number;
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(sequence, time, traceTime, source, traceId, spanId, nodePath, nodeUuid,
-                constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock);
+                constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock, number);
     }
 
     @Override

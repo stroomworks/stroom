@@ -606,7 +606,7 @@ public class PathwaySerde {
         final DeniedLock deniedLock =
                 DeniedLock.PRIMITIVE_VALUE_CONVERTER.fromPrimitiveValue(input.readByte());
         return new PathwayViolation(sequence, time, traceTime, source, traceId, spanId, nodePath,
-                nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock);
+                nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue, deniedLock, 0L);
     }
 
     /**

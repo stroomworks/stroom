@@ -87,6 +87,10 @@ class TestViolationLog {
                 .as("a second batch adds to the first rather than overwriting it")
                 .extracting(PathwayViolation::getConstraint)
                 .containsExactly("a", "b");
+        assertThat(read(dir))
+                .as("each carries the number it is stored under, rising in the order written")
+                .extracting(PathwayViolation::getNumber)
+                .containsExactly(1L, 2L);
     }
 
     @Test
@@ -169,6 +173,6 @@ class TestViolationLog {
                                               final DeniedLock deniedLock) {
         return new PathwayViolation(0L, NanoTime.ofMillis(10), NanoTime.ofMillis(5), -1,
                 "trace-abc", "span-1", List.of("GET /orders"), "node-uuid", constraint, attemptedType,
-                false, currentValue, attemptedValue, deniedLock);
+                false, currentValue, attemptedValue, deniedLock, 0L);
     }
 }

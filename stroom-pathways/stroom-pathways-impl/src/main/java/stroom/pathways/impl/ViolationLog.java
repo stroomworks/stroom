@@ -87,13 +87,14 @@ public class ViolationLog {
     }
 
     /**
-     * One pathway's violations, in the order they were tried. A shard with no violations table has none.
+     * One pathway's violations, in the order they were tried, each carrying the number it is stored
+     * under. A shard with no violations table has none.
      */
     List<PathwayViolation> read(final SimpleDb db, final byte[] pathwayKey) {
         final List<PathwayViolation> violations = new ArrayList<>();
         if (db != null) {
             db.iteratePrefix(prefixOf(pathwayKey), (key, value) ->
-                    violations.add(pathwaySerde.readViolation(value)));
+                    violations.add(pathwaySerde.readViolation(value).withNumber(numberOf(key))));
         }
         return violations;
     }
@@ -116,7 +117,11 @@ public class ViolationLog {
                                 final byte[] pathwayKey) {
         return db.lastPrefixed(writer.getWriteTxn(), prefixOf(pathwayKey), key -> key == null
                 ? 0L
-                : key.getLong(key.limit() - Long.BYTES));
+                : numberOf(key));
+    }
+
+    private static long numberOf(final ByteBuffer key) {
+        return key.getLong(key.limit() - Long.BYTES);
     }
 
     private static byte[] violationKey(final byte[] pathwayKey, final long number) {

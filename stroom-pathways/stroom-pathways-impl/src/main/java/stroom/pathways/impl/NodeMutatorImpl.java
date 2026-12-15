@@ -232,7 +232,7 @@ public class NodeMutatorImpl {
                 : attemptedType0;
         violations.add(new PathwayViolation(0L, time, traceTime, -1, traceId, spanId,
                 nodePath, nodeUuid, constraint, attemptedType, optional, currentValue, attemptedValue,
-                deniedLock));
+                deniedLock, 0L));
     }
 
     // The counterpart to recordMutation for a change a lock refused: the attempt is kept so it can be

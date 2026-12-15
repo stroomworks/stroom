@@ -55,7 +55,8 @@ class TestViolationSerde {
                 true,
                 new StringValue("GET"),
                 new StringValue("POST"),
-                DeniedLock.CONSTRAINT_MUTATION);
+                DeniedLock.CONSTRAINT_MUTATION,
+                0L);
 
         assertThat(roundTrip(violation)).isEqualTo(violation);
     }
@@ -77,7 +78,8 @@ class TestViolationSerde {
                 false,
                 null,
                 null,
-                DeniedLock.NODE_DISCOVERY);
+                DeniedLock.NODE_DISCOVERY,
+                0L);
 
         assertThat(roundTrip(violation)).isEqualTo(violation);
     }
@@ -87,7 +89,7 @@ class TestViolationSerde {
         final ByteBuffer stored = write(new PathwayViolation(
                 1L, NanoTime.ofMillis(1), NanoTime.ofMillis(1), -1, "t", "s",
                 List.of("root"), null, null, MutationType.NODE_ADDED, false, null, null,
-                DeniedLock.NODE_DISCOVERY));
+                DeniedLock.NODE_DISCOVERY, 0L));
 
         final ByteBuffer foreign = stored.duplicate();
         foreign.put(0, (byte) (foreign.get(0) + 1));
