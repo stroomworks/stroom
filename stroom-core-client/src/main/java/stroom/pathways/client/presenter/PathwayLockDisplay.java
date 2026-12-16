@@ -67,7 +67,7 @@ public final class PathwayLockDisplay {
 
     /** Colour/shape for a level that governs all three properties: the document, a pathway or a node. */
     public static State forNode(final PathwayLocks own, final PathwayLocks ancestors) {
-        return state(PROPERTIES, selfDenied(own), ancestorDenied(ancestors));
+        return state(PROPERTIES, denied(own), denied(ancestors));
     }
 
     /** Colour/shape for a constraint, which governs only mutation. */
@@ -87,8 +87,8 @@ public final class PathwayLockDisplay {
      * flags. A constraint governs one property, so its upper lock is all-or-nothing and never partial.
      */
     public static boolean partialFromAbove(final PathwayLocks ancestors) {
-        final int denied = ancestorDenied(ancestors);
-        return denied > 0 && denied < PROPERTIES;
+        final int deniedAbove = denied(ancestors);
+        return deniedAbove > 0 && deniedAbove < PROPERTIES;
     }
 
     public static SvgImage icon(final State state) {
@@ -161,20 +161,10 @@ public final class PathwayLockDisplay {
         };
     }
 
-    private static int selfDenied(final PathwayLocks own) {
+    private static int denied(final PathwayLocks locks) {
         int denied = 0;
         for (int property = 0; property < PROPERTIES; property++) {
-            if (denies(own, property)) {
-                denied++;
-            }
-        }
-        return denied;
-    }
-
-    private static int ancestorDenied(final PathwayLocks ancestors) {
-        int denied = 0;
-        for (int property = 0; property < PROPERTIES; property++) {
-            if (denies(ancestors, property)) {
+            if (denies(locks, property)) {
                 denied++;
             }
         }
