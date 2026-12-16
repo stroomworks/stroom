@@ -1,0 +1,30 @@
+2026-12-15 08:00:01,104 INFO  [main] c.e.shop.Application - Started Application in 7.412 seconds (process running for 8.03)
+2026-12-15 08:00:12,330 INFO  [http-nio-8080-exec-1] c.e.shop.auth.LoginController - Login succeeded for user=alice ip=10.50.2.15 session=S-71a2
+2026-12-15 08:00:47,902 WARN  [http-nio-8080-exec-4] c.e.shop.auth.LoginController - Login failed for user=mallory ip=203.0.113.45 reason=BAD_PASSWORD attempts=3
+2026-12-15 08:01:05,511 INFO  [http-nio-8080-exec-2] c.e.shop.orders.OrderService - Order 1182 placed by user=alice total=59.90 currency=GBP items=3
+2026-12-15 08:01:33,017 ERROR [http-nio-8080-exec-7] c.e.shop.payments.PaymentClient - Payment authorisation failed for order 1183 user=bob
+java.net.SocketTimeoutException: Read timed out
+	at java.base/sun.nio.ch.NioSocketImpl.timedRead(NioSocketImpl.java:278)
+	at java.base/java.net.Socket$SocketInputStream.read(Socket.java:1099)
+	at com.example.shop.payments.PaymentClient.authorise(PaymentClient.java:142)
+	at com.example.shop.orders.OrderService.place(OrderService.java:88)
+	... 41 common frames omitted
+2026-12-15 08:02:10,640 INFO  [http-nio-8080-exec-3] c.e.shop.admin.UserAdminController - Role ADMIN granted to user=carol by user=dave
+2026-12-15 08:02:58,218 INFO  [http-nio-8080-exec-1] c.e.shop.auth.LoginController - Logout for user=alice session=S-71a2
+2026-12-15 08:03:40,775 ERROR [scheduling-1] c.e.shop.reports.NightlyExport - Export of report sales-daily failed
+java.io.IOException: No space left on device
+	at java.base/java.io.FileOutputStream.writeBytes(Native Method)
+	at java.base/java.io.FileOutputStream.write(FileOutputStream.java:367)
+	at com.example.shop.reports.NightlyExport.write(NightlyExport.java:61)
+Caused by: java.nio.file.FileSystemException: /data/exports/sales-daily-20261215.csv: No space left on device
+	at java.base/sun.nio.fs.UnixException.translateToIOException(UnixException.java:100)
+	... 12 more
+2026-12-15 08:04:22,091 WARN  [http-nio-8080-exec-6] c.e.shop.security.CsrfFilter - Rejected request without CSRF token path=/api/account/email ip=198.51.100.23 user=bob
+2026-12-15 08:05:09,456 INFO  [http-nio-8080-exec-8] c.e.shop.auth.LoginController - Login succeeded for user=bob ip=10.50.3.22 session=S-88c0
+2026-12-15 08:05:51,302 INFO  [http-nio-8080-exec-8] c.e.shop.orders.OrderService - Order 1184 cancelled by user=bob reason=CUSTOMER_REQUEST
+2026-12-15 08:06:30,880 ERROR [http-nio-8080-exec-5] c.e.shop.catalogue.StockService - Stock update failed for sku=SKU-4471 user=dave
+org.springframework.dao.OptimisticLockingFailureException: Row was updated or deleted by another transaction
+	at org.springframework.orm.jpa.EntityManagerFactoryUtils.convertJpaAccessException(EntityManagerFactoryUtils.java:402)
+	at com.example.shop.catalogue.StockService.update(StockService.java:57)
+2026-12-15 08:07:14,662 WARN  [http-nio-8080-exec-2] c.e.shop.auth.LoginController - Login failed for user=alice ip=10.50.2.15 reason=ACCOUNT_LOCKED attempts=5
+2026-12-15 08:08:02,019 INFO  [http-nio-8080-exec-3] c.e.shop.admin.UserAdminController - User erin deleted by user=dave

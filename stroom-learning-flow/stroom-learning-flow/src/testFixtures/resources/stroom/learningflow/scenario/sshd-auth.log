@@ -1,0 +1,36 @@
+Dec 15 08:00:03 bastion01 sshd[4121]: Accepted publickey for deploy from 10.20.1.15 port 52214 ssh2: ED25519 SHA256:k3Jd9QpL2vXa8mN4tR7wY1zB6cF0hG5sE2uI9oP3qA
+Dec 15 08:00:03 bastion01 sshd[4121]: pam_unix(sshd:session): session opened for user deploy(uid=1002) by (uid=0)
+Dec 15 08:01:17 bastion01 sshd[4188]: Failed password for alice from 198.51.100.23 port 40112 ssh2
+Dec 15 08:01:21 bastion01 sshd[4188]: Accepted password for alice from 198.51.100.23 port 40112 ssh2
+Dec 15 08:01:21 bastion01 sshd[4188]: pam_unix(sshd:session): session opened for user alice(uid=1001) by (uid=0)
+Dec 15 08:02:45 bastion01 sudo:    alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/systemctl restart nginx
+Dec 15 08:03:09 bastion01 sshd[4230]: Invalid user oracle from 203.0.113.77 port 61022
+Dec 15 08:03:09 bastion01 sshd[4230]: Failed password for invalid user oracle from 203.0.113.77 port 61022 ssh2
+Dec 15 08:03:12 bastion01 sshd[4230]: Connection closed by invalid user oracle 203.0.113.77 port 61022 [preauth]
+Dec 15 08:04:30 bastion01 sshd[4121]: Received disconnect from 10.20.1.15 port 52214:11: disconnected by user
+Dec 15 08:04:30 bastion01 sshd[4121]: pam_unix(sshd:session): session closed for user deploy
+Dec 15 08:05:02 bastion01 sudo:      bob : user NOT in sudoers ; TTY=pts/1 ; PWD=/home/bob ; USER=root ; COMMAND=/bin/cat /etc/shadow
+Dec 15 08:05:40 bastion01 sshd[4302]: Accepted publickey for bob from 10.20.4.8 port 50990 ssh2: RSA SHA256:Zx8cV2bN7mQ1wE4rT6yU9iO0pA3sD5fG7hJ2kL4zX6c
+Dec 15 08:05:40 bastion01 sshd[4302]: pam_unix(sshd:session): session opened for user bob(uid=1003) by (uid=0)
+Dec 15 08:06:11 bastion01 sshd[4340]: Failed password for root from 203.0.113.77 port 61140 ssh2
+Dec 15 08:06:14 bastion01 sshd[4340]: Failed password for root from 203.0.113.77 port 61140 ssh2
+Dec 15 08:06:17 bastion01 sshd[4340]: error: maximum authentication attempts exceeded for root from 203.0.113.77 port 61140 ssh2 [preauth]
+Dec 15 08:06:17 bastion01 sshd[4340]: Disconnecting authenticating user root 203.0.113.77 port 61140: Too many authentication failures [preauth]
+Dec 15 08:07:55 bastion01 sudo:      bob : TTY=pts/1 ; PWD=/srv/app ; USER=postgres ; COMMAND=/usr/bin/psql -c select\x201
+Dec 15 08:09:02 bastion01 sshd[4188]: Received disconnect from 198.51.100.23 port 40112:11: disconnected by user
+Dec 15 08:09:02 bastion01 sshd[4188]: pam_unix(sshd:session): session closed for user alice
+Dec 15 08:10:44 bastion01 sshd[4411]: Accepted keyboard-interactive/pam for carol from 10.20.7.31 port 53380 ssh2
+Dec 15 08:10:44 bastion01 sshd[4411]: pam_unix(sshd:session): session opened for user carol(uid=1004) by (uid=0)
+Dec 15 08:12:19 bastion01 sshd[4450]: Invalid user admin from 192.0.2.140 port 33410
+Dec 15 08:12:19 bastion01 sshd[4450]: Connection closed by invalid user admin 192.0.2.140 port 33410 [preauth]
+Dec 15 08:13:37 bastion01 sudo:    carol : TTY=pts/2 ; PWD=/home/carol ; USER=root ; COMMAND=/usr/bin/apt-get update
+Dec 15 08:14:58 bastion01 sshd[4302]: Received disconnect from 10.20.4.8 port 50990:11: disconnected by user
+Dec 15 08:14:58 bastion01 sshd[4302]: pam_unix(sshd:session): session closed for user bob
+Dec 15 08:15:20 bastion01 sshd[4502]: Did not receive identification string from 192.0.2.201 port 44012
+Dec 15 08:16:03 bastion01 sshd[4519]: Accepted publickey for deploy from 10.20.1.15 port 52890 ssh2: ED25519 SHA256:k3Jd9QpL2vXa8mN4tR7wY1zB6cF0hG5sE2uI9oP3qA
+Dec 15 08:16:03 bastion01 sshd[4519]: pam_unix(sshd:session): session opened for user deploy(uid=1002) by (uid=0)
+Dec 15 08:17:41 bastion01 sshd[4411]: Received disconnect from 10.20.7.31 port 53380:11: disconnected by user
+Dec 15 08:17:41 bastion01 sshd[4411]: pam_unix(sshd:session): session closed for user carol
+Dec 15 08:18:09 bastion01 sshd[4560]: Failed publickey for deploy from 10.20.9.2 port 51002 ssh2: ED25519 SHA256:Qw1eR2tY3uI4oP5aS6dF7gH8jK9lZ0xC1vB2nM3qW4e
+Dec 15 08:19:30 bastion01 sshd[4519]: Received disconnect from 10.20.1.15 port 52890:11: disconnected by user
+Dec 15 08:19:30 bastion01 sshd[4519]: pam_unix(sshd:session): session closed for user deploy

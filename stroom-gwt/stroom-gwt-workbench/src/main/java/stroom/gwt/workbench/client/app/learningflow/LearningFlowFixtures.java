@@ -383,6 +383,27 @@ final class LearningFlowFixtures {
             .replace("\"turns\": ", "\"score\": 1.0, \"bindingUuid\": \"b-7\", " + EVIDENCE_OBJECTED
                                     + "\"turns\": ");
 
+    /// What the checks said about the firewall's draft when a reviewing model, given as advice, passed it with
+    /// a comment; the times advice fell short as in [#FINDINGS].
+    static final String FINDINGS_REVIEWED = """
+            {"checks": [
+              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
+              {"check": "TIMES", "state": "ADVICE", "met": false,
+                "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
+            stream was received."], "more": 41},
+              {"check": "MODEL_REVIEW", "state": "ADVICE", "met": true,
+                "findings": ["Each connection is one Network event with its source and destination.",
+                  "Record 4, event 1 (other): The rule name is written as the device; check that is wanted."],
+                "more": 0}]}""";
+
+    /// What the checks said about the draft the reviewing model still objected to.
+    static final String FINDINGS_OBJECTED = """
+            {"checks": [
+              {"check": "MODEL_REVIEW", "state": "GATE", "met": false,
+                "findings": ["Denied connections are written as successes.",
+                  "Record 2, event 1 (outcome), blocking: The action is DENY, but the outcome says success."],
+                "more": 0}]}""";
+
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft`: what the firewall's draft is made of, a
     /// fragment for raw text that starts with its parser, so it can be stepped through.
     static final String DRAFT = """
@@ -398,6 +419,33 @@ final class LearningFlowFixtures {
             {"fragment": {"type": "Pipeline", "uuid": "f-7", "name": "FIREWALL learned 2"},
               "documents": [{"type": "XSLT", "uuid": "x-7", "name": "FIREWALL learned 2-xsltFilter"}],
               "steppable": false}""";
+
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings`: what the checks said about the
+    /// firewall's draft when it was learned. The times advice fell short on more records than are listed,
+    /// completeness passed but says what was skipped, and compile had nothing to say.
+    static final String FINDINGS = """
+            {"checks": [
+              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
+              {"check": "COMPLETENESS", "state": "GATE", "met": true,
+                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
+              {"check": "TIMES", "state": "ADVICE", "met": false,
+                "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
+            stream was received."], "more": 41}]}""";
+
+    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings/judgedAgain`: what today's checks
+    /// find when the firewall's draft is judged again, by which time the times advice is met.
+    static final String FINDINGS_JUDGED_AGAIN = """
+            {"checks": [
+              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
+              {"check": "COMPLETENESS", "state": "GATE", "met": true,
+                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
+              {"check": "TIMES", "state": "ADVICE", "met": true, "findings": [], "more": 0}],
+              "judgedAgain": true}""";
+
+    /// The reply to the same request from someone who may not view data.
+    static final String FINDINGS_REFUSED = """
+            {"refusal": "What the checks found quotes the stream's own text, so it is shown only to someone \
+            who may view data."}""";
 
     /// The same run after a person approved it, recording who approved it and when.
     static final String APPROVED = firewallRun("Promoted", "Approved", "null")
@@ -539,7 +587,7 @@ final class LearningFlowFixtures {
                                                final String doc,
                                                final String firewall,
                                                final String firewallLearners) {
-        return pipelineRoutes(builder, doc, firewall, firewallLearners, DRAFT);
+        return pipelineRoutes(builder, doc, firewall, firewallLearners, DRAFT, FINDINGS);
     }
 
     /// As [#pipelineRoutes(RestFixtures.Builder, String, String, String)], but with the given reply about
@@ -550,13 +598,19 @@ final class LearningFlowFixtures {
     /// @param firewall         The firewall's learning run, as JSON, e.g. [#AWAITING_REVIEW].
     /// @param firewallLearners The firewall's pipeline's learners, as JSON, e.g. `[FIREWALL_LEARNER]`.
     /// @param draft            What the firewall run's draft is made of, as JSON, e.g. [#DRAFT] or [#XML_DRAFT].
+    /// @param findings         What the checks said when it was learned, as JSON, e.g. [#FINDINGS] or
+    ///                         [#FINDINGS_REFUSED]. Judging it again replies [#FINDINGS_JUDGED_AGAIN].
     /// @return The builder.
     static RestFixtures.Builder pipelineRoutes(final RestFixtures.Builder builder,
                                                final String doc,
                                                final String firewall,
                                                final String firewallLearners,
-                                               final String draft) {
+                                               final String draft,
+                                               final String findings) {
         return editorRoutes(builder, doc, firewall)
+                .get("/learningFlowSupervisor/v1/attempts/7/findings", RestReply.json(findings))
+                .get("/learningFlowSupervisor/v1/attempts/7/findings/judgedAgain",
+                        RestReply.json(FINDINGS_JUDGED_AGAIN))
                 .get("/learningFlowSupervisor/v1/attempts/7/draft", RestReply.json(draft))
                 .get("/learningFlowSupervisor/v1/pipelines/p-1/learners", RestReply.json(firewallLearners))
                 .get("/learningFlowSupervisor/v1/pipelines/p-3/learners",

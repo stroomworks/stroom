@@ -48,7 +48,6 @@ public class Disclosure extends Composite implements HasWidgets.ForIsWidget {
         final FlowPanel root = new FlowPanel();
         root.setStyleName("disclosure");
         toggle.addStyleName("disclosure__toggle");
-        body.setStyleName("disclosure__body");
         final String id = Document.get().createUniqueId();
         body.getElement().setId(id);
         toggle.setAriaControls(id);

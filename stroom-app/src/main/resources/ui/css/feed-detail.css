@@ -166,6 +166,30 @@
     overflow-wrap: anywhere;
 }
 
+/* What the checks found, unfolded under Before you approve: a note, then what each check found. The disclosure
+   sets it off from what is above it, so it adds no space of its own above its first line */
+.feed-detail__findings {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.feed-detail__findings > .feed-detail__note:first-child {
+    margin-top: 0;
+}
+
+/* The link to judge it again, only as wide as its text, so that only its text can be pressed */
+.feed-detail__findings > .feed-detail__review-link {
+    align-self: flex-start;
+}
+
+/* Which check it was and how the draft did on it, above what the check found */
+.feed-detail__finding-heading {
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 /* A suggestion the tab can act on, or a link to look at a draft before approving it, drawn as the link it is */
 .feed-detail .feed-detail__suggestion-link,
 .feed-detail .feed-detail__review-link {

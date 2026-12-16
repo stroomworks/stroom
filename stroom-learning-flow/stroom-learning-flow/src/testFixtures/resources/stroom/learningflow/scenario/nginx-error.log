@@ -1,0 +1,17 @@
+2026/12/15 08:00:02 [notice] 1180#1180: signal process started
+2026/12/15 08:00:14 [error] 1182#1182: *5512 open() "/var/www/shop/favicon.ico" failed (2: No such file or directory), client: 203.0.113.9, server: shop.example.org, request: "GET /favicon.ico HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:01:40 [warn] 1183#1183: *5530 an upstream response is buffered to a temporary file /var/cache/nginx/proxy_temp/4/02/0000000024 while reading upstream, client: 198.51.100.40, server: shop.example.org, request: "GET /api/catalogue?page=3 HTTP/1.1", upstream: "http://10.0.5.21:8080/api/catalogue?page=3", host: "shop.example.org"
+2026/12/15 08:02:05 [error] 1182#1182: *5541 upstream timed out (110: Connection timed out) while reading response header from upstream, client: 192.0.2.55, server: shop.example.org, request: "POST /api/checkout HTTP/1.1", upstream: "http://10.0.5.22:8080/api/checkout", host: "shop.example.org", referrer: "https://shop.example.org/basket"
+2026/12/15 08:02:33 [error] 1184#1184: *5560 limiting requests, excess: 20.140 by zone "perip", client: 203.0.113.200, server: shop.example.org, request: "GET /login HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:03:01 [error] 1182#1182: *5571 access forbidden by rule, client: 203.0.113.200, server: shop.example.org, request: "GET /admin/ HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:03:48 [crit] 1183#1183: *5588 SSL_do_handshake() failed (SSL: error:0A00006C:SSL routines::bad key share) while SSL handshaking, client: 192.0.2.17, server: 0.0.0.0:443
+2026/12/15 08:04:20 [error] 1184#1184: *5597 connect() failed (111: Connection refused) while connecting to upstream, client: 198.51.100.40, server: shop.example.org, request: "GET /api/stock/4471 HTTP/1.1", upstream: "http://10.0.5.23:8080/api/stock/4471", host: "shop.example.org"
+2026/12/15 08:05:12 [warn] 1182#1182: *5610 client intended to send too large body: 15728640 bytes, client: 192.0.2.88, server: shop.example.org, request: "POST /api/upload HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:06:30 [error] 1183#1183: *5622 open() "/var/www/shop/.env" failed (2: No such file or directory), client: 203.0.113.200, server: shop.example.org, request: "GET /.env HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:07:02 [alert] 1180#1180: worker process 1184 exited on signal 11 (core dumped)
+2026/12/15 08:07:02 [notice] 1180#1180: start worker process 1201
+2026/12/15 08:08:15 [error] 1201#1201: *5650 upstream prematurely closed connection while reading response header from upstream, client: 198.51.100.61, server: shop.example.org, request: "GET /api/orders/1182 HTTP/1.1", upstream: "http://10.0.5.21:8080/api/orders/1182", host: "shop.example.org"
+2026/12/15 08:09:44 [error] 1182#1182: *5667 directory index of "/var/www/shop/static/" is forbidden, client: 192.0.2.55, server: shop.example.org, request: "GET /static/ HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:10:30 [warn] 1183#1183: *5680 using uninitialized "tenant" variable, client: 198.51.100.40, server: shop.example.org, request: "GET /api/tenant HTTP/1.1", host: "shop.example.org"
+2026/12/15 08:11:51 [emerg] 1180#1180: bind() to 0.0.0.0:8443 failed (98: Address already in use)
+2026/12/15 08:12:40 [error] 1201#1201: *5701 no live upstreams while connecting to upstream, client: 192.0.2.91, server: shop.example.org, request: "GET /api/catalogue HTTP/1.1", upstream: "http://backend/api/catalogue", host: "shop.example.org"

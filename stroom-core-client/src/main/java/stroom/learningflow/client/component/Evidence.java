@@ -121,6 +121,14 @@ public final class Evidence {
                 : "The reviewing model did not pass it: read what it said first.";
     }
 
+    /// Whether a translation fell short of any check, gate or advice.
+    ///
+    /// @param results The translation's result on each check, or null for none.
+    /// @return Whether any check wasn't met.
+    public static boolean fellShort(final List<CheckResult> results) {
+        return !shortOf(results, true).isEmpty() || !shortOf(results, false).isEmpty();
+    }
+
     /// The plain names of the checks a translation met but that still said something about it, such as the
     /// records it declared skipped, gates before advice.
     ///

@@ -64,7 +64,6 @@ is slow or cannot be reached.
 - [ ] **Use the model the 15 December runs used.** Which one that was is not confirmed: the 11 December runs used
   Haiku, and the demo pack names `claude-sonnet-5-5`. With another model, these results may not hold.
 - [ ] **Freeze the build**, and note its commit.
-- [ ] **Keep copies of the `K8S_AUDIT` and `CSV_MIXED` samples** as the runs used them (see below).
 - [ ] **Use a non-production instance**, and only data that may be sent to the model's provider. Samples are not
   redacted.
 - [ ] **Check the connections:** Stroom to the model, and the MCP server to Stroom if it is used. Its login
@@ -96,10 +95,16 @@ stream is served without learning. If one sample fails, drop it; `CSV_MIXED` and
 
 ## Where the samples are
 
-Three are in `stroom-learning-flow/stroom-learning-flow/src/testFixtures/resources/stroom/learningflow/scenario/`,
-identical to the files the runs used: `syslog.log`, `windows-security.xml` and `fixed-width.log`.
+All five are in `stroom-learning-flow/stroom-learning-flow/src/testFixtures/resources/stroom/learningflow/scenario/`,
+identical to the files the runs used:
 
-`K8S_AUDIT.txt` and `CSV_MIXED.txt`, as the runs used them, are in a session scratchpad, which may be cleared:
-`/tmp/claude-0/s/519565450623/scratchpad/lf1215a/inputs-perf/`. The `csv-mixed.csv` beside the three above is a
-different file, so do not use it in place of `CSV_MIXED.txt`. The figures in this proposal are from `sessions.csv`
-in the folder above.
+| Sample | File |
+|---|---|
+| `CSV_MIXED` | `csv-mixed-demo.csv` (not `csv-mixed.csv`, which is a different file) |
+| `SYSLOG` | `syslog.log` |
+| `K8S_AUDIT` | `k8s-audit.jsonl` |
+| `WINDOWS_SECURITY` | `windows-security.xml` |
+| `FIXED_WIDTH` | `fixed-width.log` |
+
+The figures in this proposal are from `sessions.csv`, which is only in a session scratchpad that may be cleared:
+`/tmp/claude-0/s/519565450623/scratchpad/lf1215a/sessions.csv`.
