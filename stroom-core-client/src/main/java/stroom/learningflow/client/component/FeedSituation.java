@@ -233,23 +233,25 @@ public final class FeedSituation {
                 available, List.of());
     }
 
-    /// Says which time zone the pipeline reads timestamps without an offset in, and what set it, so that a
-    /// surprising date can be traced to its cause. Any problem with the zone is added.
+    /// Says which time zone the pipeline reads timestamps without an offset in, where the pipeline sets one,
+    /// so that a surprising date can be traced to its cause. Any problem with the zone is added. Nothing is
+    /// said where the pipeline sets no time zone and the default is read without a problem.
     ///
     /// @param learner A feed's learner row, as its pipeline's Learning Status tab lists it.
-    /// @return The sentence, or null if the row has no time zone.
+    /// @return The sentence, or null if there is nothing to say.
     public static String timeZone(final SupervisorLearner learner) {
         if (learner == null || learner.getTimeZone() == null) {
             return null;
         }
-        final String where = learner.getTimeZoneSource() == TimeZoneSource.PIPELINE
-                ? "Timestamps with no offset are read in " + learner.getTimeZone() + ", this pipeline's time zone"
-                : "Timestamps with no offset are read as " + learner.getTimeZone()
-                  + ", as this pipeline sets no time zone";
-        final String said = where + ", unless a stream's TimeZone header says otherwise.";
-        return learner.getTimeZoneProblem() == null
+        final String problem = learner.getTimeZoneProblem();
+        if (learner.getTimeZoneSource() != TimeZoneSource.PIPELINE) {
+            return problem;
+        }
+        final String said = "Timestamps with no offset are read in " + learner.getTimeZone()
+                            + ", this pipeline's time zone, unless a stream's TimeZone header says otherwise.";
+        return problem == null
                 ? said
-                : said + " " + learner.getTimeZoneProblem();
+                : said + " " + problem;
     }
 
     /// @param learner A feed's learner row.

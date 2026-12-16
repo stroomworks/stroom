@@ -27,8 +27,8 @@ import stroom.learningflow.shared.CheckSetting;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningMode;
-import stroom.learningflow.shared.RecordFilter;
 import stroom.learningflow.shared.RecordOutcome;
+import stroom.learningflow.shared.ReviewedMapping;
 import stroom.learningflow.shared.ReviewedRecord;
 import stroom.pipeline.shared.PipelineDoc;
 
@@ -40,9 +40,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// Tests replaying a translation record by record for a person reviewing it ([RecordReviews], through
-/// [Stage#review]).
+/// [Stage#review]), and grouping what it made of them by mapping ([RecordMappings]).
 ///
 /// The translation learned here writes `Logoff` for every record whose action isn't `logon`, which is the
 /// fault a person reviewing it is there to see: a failed logon becomes a valid event that says something
@@ -94,6 +95,35 @@ class TestRecordReviews {
                 .isNull();
     }
 
+    /// The fault is one row among the stream's mappings, not one record among many: six logons share a row,
+    /// and the failed logon written as a logoff has its own.
+    @Test
+    void theRecordWrittenWronglyIsAMappingOfItsOwn() {
+        final Scenarios scenarios = new Scenarios();
+        final Binding bound = learn(scenarios, XSLT);
+
+        final Stage.Review review = scenarios.stage(document -> null, scenarios.learnerBindings)
+                .review(doc(), bound, stream(2L, CSV.input().strip() + "\n" + FAILED + "\n"), false);
+        final RecordMappings.Mapped mapped = RecordMappings.group(review.records());
+
+        assertThat(mapped.mappings())
+                .extracting(ReviewedMapping::getTypeId, ReviewedMapping::getSchemaAction,
+                        ReviewedMapping::getEventOutcome, ReviewedMapping::getRecords)
+                .containsExactly(
+                        tuple("logon", "Authenticate / Logon", "Success", 6),
+                        tuple("failed", "Authenticate / Logoff", "Success", 1));
+        final ReviewedMapping logoff = mapped.mappings().get(1);
+        assertThat(logoff.getExamples()).containsExactly(7);
+        assertThat(logoff.getSeenByAi()).isNull();
+        assertThat(mapped.mappings().get(0).getExamples())
+                .describedAs("at most three records go to the AI for a mapping")
+                .containsExactly(1, 2, 3);
+        assertThat(review.records())
+                .filteredOn(record -> mapped.isOf(record, logoff.getKey()))
+                .extracting(ReviewedRecord::getNumber)
+                .containsExactly(7);
+    }
+
     @Test
     void theRecordsTheAiWasShownAreMarkedOnTheStreamItLearnedFrom() {
         final Scenarios scenarios = new Scenarios();
@@ -107,10 +137,17 @@ class TestRecordReviews {
         assertThat(review.records().get(5).getSeenByAi())
                 .describedAs("half the records are held out, so the last was never shown")
                 .isFalse();
-        assertThat(review.records().stream().filter(RecordFilter.NOT_SEEN_BY_AI::admits))
-                .describedAs("and those are what the filter shows")
-                .isNotEmpty()
-                .allSatisfy(record -> assertThat(record.getSeenByAi()).isFalse());
+        final ReviewedMapping logons = RecordMappings.group(review.records()).mappings().get(0);
+        assertThat(logons.getSeenByAi())
+                .describedAs("the mapping counts the records of it the AI was shown")
+                .isEqualTo((int) review.records().stream()
+                        .filter(record -> Boolean.TRUE.equals(record.getSeenByAi()))
+                        .count())
+                .isLessThan(logons.getRecords());
+        assertThat(logons.seen()).isEqualTo(ReviewedMapping.SEEN_SOME);
+        assertThat(logons.getExamples())
+                .describedAs("those it wasn't shown are sent first")
+                .allSatisfy(number -> assertThat(review.records().get(number - 1).getSeenByAi()).isFalse());
     }
 
     @Test
@@ -126,8 +163,11 @@ class TestRecordReviews {
         assertThat(heartbeat.getOutcome()).isEqualTo(RecordOutcome.SKIPPED);
         assertThat(heartbeat.getEvents()).isZero();
         assertThat(heartbeat.getSkipReason()).isEqualTo("a heartbeat");
-        assertThat(RecordFilter.NO_EVENT.admits(heartbeat)).isTrue();
-        assertThat(RecordFilter.NO_EVENT.admits(review.records().get(0))).isFalse();
+        final ReviewedMapping skipped = RecordMappings.group(review.records()).mappings().get(1);
+        assertThat(skipped.getOutcome()).isEqualTo(RecordOutcome.SKIPPED);
+        assertThat(skipped.action()).isEqualTo("Skipped: a heartbeat");
+        assertThat(skipped.getTypeId()).isNull();
+        assertThat(skipped.getExamples()).containsExactly(7);
     }
 
     @Test
@@ -145,9 +185,13 @@ class TestRecordReviews {
 
         assertThat(review.records().get(0).getShortfalls()).isEmpty();
         assertThat(review.records().get(6).getShortfalls()).containsExactly(Check.CONFORMANCE.getDisplayValue());
-        assertThat(review.records().stream().filter(RecordFilter.FELL_SHORT::admits))
-                .extracting(ReviewedRecord::getNumber)
-                .containsExactly(7);
+        final ReviewedMapping logons = RecordMappings.group(review.records()).mappings().get(0);
+        assertThat(logons.getRecords())
+                .describedAs("a logon with a bad time is still a logon")
+                .isEqualTo(7);
+        assertThat(logons.getFellShort()).isEqualTo(1);
+        assertThat(logons.getShortfalls()).containsExactly(Check.CONFORMANCE.getDisplayValue());
+        assertThat(logons.checks()).isEqualTo(ReviewedMapping.CHECKS_SHORT);
     }
 
     @Test

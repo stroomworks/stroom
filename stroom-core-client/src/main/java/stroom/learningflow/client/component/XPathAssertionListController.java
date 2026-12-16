@@ -19,6 +19,7 @@ package stroom.learningflow.client.component;
 
 import stroom.alert.client.event.AlertEvent;
 import stroom.alert.client.event.ConfirmEvent;
+import stroom.docref.DocRef;
 import stroom.learningflow.shared.XPathAssertion;
 import stroom.widget.component.client.Contexts;
 import stroom.widget.component.client.Controller;
@@ -42,6 +43,7 @@ public class XPathAssertionListController extends Controller {
     private final Provider<XPathAssertionEditorController> editorProvider;
     private final List<XPathAssertion> assertions = new ArrayList<>();
     private XPathAssertionList view;
+    private DocRef targetSchema;
     private boolean readOnly = true;
 
     /// Made by GIN. Call [#attach(XPathAssertionList)] to give it the list to manage.
@@ -73,6 +75,12 @@ public class XPathAssertionListController extends Controller {
         return this;
     }
 
+    /// @param targetSchema The Learning Flow's target schema, which a rule's paths are chosen from; null where
+    ///                     it has none, when they are typed.
+    public void setTargetSchema(final DocRef targetSchema) {
+        this.targetSchema = targetSchema;
+    }
+
     /// Shows the given assertions, with none selected.
     ///
     /// @param assertions The assertions, or null for none.
@@ -92,7 +100,7 @@ public class XPathAssertionListController extends Controller {
 
     private void onAdd() {
         if (!readOnly) {
-            editorProvider.get().edit(this, new XPathAssertion("", ""), assertion -> {
+            editorProvider.get().edit(this, new XPathAssertion("", ""), targetSchema, assertion -> {
                 assertions.add(assertion);
                 update();
             });
@@ -102,7 +110,7 @@ public class XPathAssertionListController extends Controller {
     private void onEdit() {
         final XPathAssertion existing = view.getSelected();
         if (!readOnly && existing != null) {
-            editorProvider.get().edit(this, existing, assertion -> {
+            editorProvider.get().edit(this, existing, targetSchema, assertion -> {
                 final int index = assertions.indexOf(existing);
                 if (index < 0) {
                     AlertEvent.fireWarn(this,

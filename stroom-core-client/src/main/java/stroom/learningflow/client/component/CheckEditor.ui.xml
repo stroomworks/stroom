@@ -3,6 +3,7 @@
      or a gate, its threshold where it has one, then its own settings, one panel shown at a time -->
 <ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
              xmlns:g="urn:import:com.google.gwt.user.client.ui"
+             xmlns:b="urn:import:stroom.widget.button.client"
              xmlns:form="urn:import:stroom.widget.form.client"
              xmlns:l="urn:import:stroom.widget.selection.client"
              xmlns:tickbox="urn:import:stroom.widget.tickbox.client"
@@ -45,9 +46,10 @@
             </form:FormGroup>
             <form:FormGroup identity="qualityRequiredFields"
                             label="Required fields"
-                            helpText="XPaths, one per line, that every record must populate, e.g. /Event/EventSource/User/Id."
-                            screenReaderText="One XPath per line.">
-                <form:TextArea ui:field="requiredFields" addStyleNames="check-editor__lines"/>
+                            helpText="The fields every record must have text in, each chosen from the target schema, e.g. EventSource/User/Id.">
+                <g:SimplePanel addStyleNames="control-box dock-container-vertical check-editor__fields">
+                    <s:RequiredFieldList ui:field="requiredFields"/>
+                </g:SimplePanel>
             </form:FormGroup>
         </g:FlowPanel>
         <!-- Time plausibility -->
@@ -58,12 +60,16 @@
                 <v:ValueSpinner ui:field="afterDays" addStyleNames="value-spinner--narrow"
                                 minValue="0" maxValue="36500"/>
             </form:FormGroup>
-            <form:FormGroup identity="timesTimeField"
-                            label="Time field"
-                            helpText="An XPath, from a record, to the time to judge. Leave it empty for event-logging's EventTime/TimeCreated; for another target schema the check doesn't run until it names one.">
-                <form:TextBox ui:field="timeField" addStyleNames="check-editor__text"
-                              placeholder="EventTime/TimeCreated"/>
-            </form:FormGroup>
+            <g:FlowPanel styleName="check-editor__field-row">
+                <form:FormGroup identity="timesTimeField"
+                                label="Time field"
+                                helpText="The time to judge, chosen from the target schema's dates and times. Leave it empty for event-logging's EventTime/TimeCreated; for another target schema the check doesn't run until it names one.">
+                    <form:TextBox ui:field="timeField" addStyleNames="check-editor__text"
+                                  placeholder="EventTime/TimeCreated"/>
+                </form:FormGroup>
+                <b:Button ui:field="chooseTimeField" text="Choose" opensDialog="true"
+                          ariaLabel="Choose the time field"/>
+            </g:FlowPanel>
         </g:FlowPanel>
         <!-- Business rules -->
         <g:FlowPanel ui:field="businessRulesParameters" styleName="form">

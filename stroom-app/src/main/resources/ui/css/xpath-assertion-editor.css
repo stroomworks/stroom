@@ -20,3 +20,15 @@
 .xpath-assertion-editor__text {
     width: calc(500px * var(--text-scale));
 }
+
+/* A path's form group with the button beside it that chooses the path from the target schema */
+.xpath-assertion-editor__field-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+.xpath-assertion-editor__path {
+    width: calc(400px * var(--text-scale));
+    max-width: 100%;
+}

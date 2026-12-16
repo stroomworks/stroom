@@ -1,0 +1,30 @@
+<!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
+<!-- The content of the dialog that chooses a check's path from the target schema (schema-path-picker.css): where in
+     the record the path has got to, each step back a link; a filter; what the schema allows there, opened a step
+     at a time; and the path chosen, which may also be typed -->
+<ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
+             xmlns:g="urn:import:com.google.gwt.user.client.ui"
+             xmlns:b="urn:import:stroom.widget.button.client"
+             xmlns:c="urn:import:stroom.widget.component.client"
+             xmlns:dg="urn:import:stroom.widget.datagrid.client"
+             xmlns:form="urn:import:stroom.widget.form.client"
+             xmlns:q="urn:import:stroom.widget.quickfilter.client">
+    <g:FlowPanel styleName="max dock-container-vertical schema-path-picker">
+        <c:AriaPanel ui:field="trail" styleName="dock-min schema-path-picker__trail" role="navigation"
+                     ariaLabel="Where in the record"/>
+        <q:QuickFilter ui:field="filter" addStyleNames="dock-min"
+                       accessibleName="Filter fields" placeholder="Filter by name"/>
+        <g:SimplePanel styleName="dock-max control-box dock-container-vertical schema-path-picker__list">
+            <dg:PagerPanel toolbarName="Field actions">
+                <b:ToolbarButton ui:field="openButton" svg="OPEN" title="Open the selected field" enabled="false"/>
+                <dg:DataGrid ui:field="grid" tableName="Fields"/>
+            </dg:PagerPanel>
+        </g:SimplePanel>
+        <g:FlowPanel styleName="dock-min form">
+            <form:FormGroup identity="schemaPathPath" label="Path"
+                            helpText="Where in each record, from the record itself. Choosing a field above writes it; you can also type one.">
+                <form:TextBox ui:field="path" addStyleNames="w-100"/>
+            </form:FormGroup>
+        </g:FlowPanel>
+    </g:FlowPanel>
+</ui:UiBinder>

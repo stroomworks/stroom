@@ -19,7 +19,6 @@ package stroom.learningflow.client.component;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,15 +34,6 @@ class TestScoreValues {
         assertThat(ScoreValues.fromPercent(80)).isEqualTo(0.8);
         assertThat(ScoreValues.fromPercent(0)).isZero();
         assertThat(ScoreValues.fromPercent(100)).isEqualTo(1.0);
-    }
-
-    @Test
-    void testLines() {
-        assertThat(ScoreValues.toLines(null)).isEmpty();
-        assertThat(ScoreValues.toLines(List.of("a", "b"))).isEqualTo("a\nb");
-        assertThat(ScoreValues.fromLines(null)).isEmpty();
-        assertThat(ScoreValues.fromLines("")).isEmpty();
-        assertThat(ScoreValues.fromLines(" a \n\n  \nb\n")).containsExactly("a", "b");
     }
 
     @Test

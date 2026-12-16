@@ -158,18 +158,26 @@ class TestFeedSituation {
     }
 
     @Test
-    void theTimeZoneSaysWhereItComesFromAndWhatIsWrongWithIt() {
-        // Say which setting the time zone came from, so a person can trace a surprising date to its cause
+    void theTimeZoneIsSaidOnlyWhereThePipelineSetsItOrSomethingIsWrongWithIt() {
+        // Say the pipeline's own time zone, so a person can trace a surprising date to its cause, but not the
+        // default
         final SupervisorLearner learner = learner(LearnerState.SERVING, "b-1", 0);
 
         assertThat(FeedSituation.timeZone(learner.withTimeZone("Europe/London", TimeZoneSource.PIPELINE, null)))
                 .isEqualTo("Timestamps with no offset are read in Europe/London, this pipeline's time zone, "
                            + "unless a stream's TimeZone header says otherwise.");
+        assertThat(FeedSituation.timeZone(learner.withTimeZone("Europe/London", TimeZoneSource.PIPELINE,
+                "Some problem.")))
+                .endsWith("unless a stream's TimeZone header says otherwise. Some problem.");
+        assertThat(FeedSituation.timeZone(learner.withTimeZone("UTC", TimeZoneSource.DEFAULT, null)))
+                .describedAs("the default, read without a problem, says nothing")
+                .isNull();
         assertThat(FeedSituation.timeZone(learner.withTimeZone("UTC", TimeZoneSource.DEFAULT,
                 "The pipeline's time zone is \"Mars/Olympus\", which is not a time zone. Times with no offset "
                 + "are being read as UTC.")))
-                .startsWith("Timestamps with no offset are read as UTC, as this pipeline sets no time zone, ")
-                .endsWith("which is not a time zone. Times with no offset are being read as UTC.");
+                .describedAs("only the problem is said")
+                .isEqualTo("The pipeline's time zone is \"Mars/Olympus\", which is not a time zone. Times with no "
+                           + "offset are being read as UTC.");
         assertThat(FeedSituation.timeZone(learner)).describedAs("a row that wasn't asked says nothing").isNull();
     }
 

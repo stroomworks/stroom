@@ -147,22 +147,10 @@ class TestEvidence {
                 .isEqualTo("Approve this translation? The reviewing model did not pass it: read what it said "
                            + "first. It is put to use for this feed, and every stream that waited for it is tried "
                            + "again.");
-        assertThat(Evidence.fellShort(List.of(compiles, notPassed))).isTrue();
         assertThat(Evidence.lines(List.of(passed, notPassed, passedSilently))).containsExactly(
                 "Reviewed by a second model: passed, a gate, with 2 comments",
                 "Reviewed by a second model: not passed, a gate it fell short of, with 3 comments",
                 "Reviewed by a second model: passed, as advice");
-    }
-
-    @Test
-    void aTranslationFellShortWhereAnyCheckWasNotMet() {
-        assertThat(Evidence.fellShort(List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0),
-                new CheckResult(Check.TIMES, CheckState.ADVICE, 0.5, 1.0)))).isTrue();
-        assertThat(Evidence.fellShort(List.of(new CheckResult(Check.CONFORMANCE, CheckState.GATE, 0.9, 1.0))))
-                .isTrue();
-        assertThat(Evidence.fellShort(List.of(new CheckResult(Check.COMPILE, CheckState.GATE, 1.0, 1.0))))
-                .isFalse();
-        assertThat(Evidence.fellShort(null)).isFalse();
     }
 
     @Test

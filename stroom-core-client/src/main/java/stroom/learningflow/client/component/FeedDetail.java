@@ -21,8 +21,6 @@ import stroom.learningflow.client.component.ConversationList.Row;
 import stroom.learningflow.client.component.FeedProgress.Item;
 import stroom.learningflow.client.component.FeedProgress.State;
 import stroom.learningflow.client.component.FeedSituation.Tone;
-import stroom.learningflow.shared.CheckFinding;
-import stroom.learningflow.shared.DraftFindings;
 import stroom.learningflow.shared.DraftSummary;
 import stroom.learningflow.shared.Suggestion;
 import stroom.learningflow.shared.SuggestionAction;
@@ -105,19 +103,9 @@ public class FeedDetail extends Component {
     @UiField
     Label reviewed;
     @UiField
-    Label findingsHint;
-    @UiField
     FlowPanel reviewPart;
     @UiField
     AriaPanel review;
-    @UiField
-    Disclosure findings;
-    @UiField
-    Label findingsNote;
-    @UiField
-    AriaPanel findingsList;
-    @UiField
-    LinkButton judgeAgain;
     @UiField
     AriaPanel details;
     @UiField
@@ -179,10 +167,6 @@ public class FeedDetail extends Component {
     };
     private Consumer<DocRef> onOpenDocument = document -> {
     };
-    private Runnable onFindingsOpened = () -> {
-    };
-    private Runnable onJudgeAgain = () -> {
-    };
     private String toneClass;
     private String chipClass;
 
@@ -196,12 +180,6 @@ public class FeedDetail extends Component {
         run.setOnChange(chosen -> onRun.accept(chosen));
         sendNote.setOnClick(() -> onSendNote.accept(note.getValue()));
         showNotes.setOnClick(() -> onShowNotes.run());
-        findings.setOnToggle(open -> {
-            if (open) {
-                onFindingsOpened.run();
-            }
-        });
-        judgeAgain.setOnClick(() -> onJudgeAgain.run());
         history.setOnToggle(open -> {
             if (open && isWaitingShown()) {
                 onWaitingShown.run();
@@ -253,13 +231,13 @@ public class FeedDetail extends Component {
             if (first) {
                 button.addStyleName("button--contained-primary");
             }
-            button.setOpensDialog(action.getLabel().endsWith("…"));
+            button.setOpensDialog(action.isOpensDialog());
             button.setOnClick(() -> onAction.accept(action));
             actions.add(button);
             first = false;
         }
         if (!situation.getMore().isEmpty()) {
-            final Button more = new Button("More…");
+            final Button more = new Button("More");
             more.addStyleName("feed-detail__more");
             more.getElement().setAttribute("aria-haspopup", "menu");
             more.setOnClick(() -> onMore.accept(more.getElement()));
@@ -321,112 +299,6 @@ public class FeedDetail extends Component {
         for (final DocRef document : draft.getDocuments()) {
             review.add(item(link(DraftReview.openDocument(document), () -> onOpenDocument.accept(document))));
         }
-    }
-
-    /// Offers *What the checks found* under the scores, or hides it, with a hint saying what to open it for.
-    ///
-    /// @param wanted      Whether what the checks said about the run's translation can be asked for.
-    /// @param hint        What to open it for, e.g. where a check fell short, or null for no hint.
-    /// @param judgeAgain  Whether the translation can also be judged again by today's checks.
-    public void setFindingsWanted(final boolean wanted, final String hint, final boolean judgeAgain) {
-        findings.setVisible(wanted);
-        findingsHint.setText(hint == null
-                ? ""
-                : hint);
-        findingsHint.setVisible(wanted && hint != null);
-        this.judgeAgain.setVisible(wanted && judgeAgain);
-    }
-
-    /// Folds *What the checks found* and empties it, for another run's translation, or for the same run since
-    /// it has moved on.
-    public void resetFindings() {
-        findings.setOpen(false);
-        findingsNote.setText("");
-        findingsList.clear();
-        setJudgedAgainShown(false);
-    }
-
-    /// Says which the link under *What the checks found* offers: to judge the translation again by today's
-    /// checks, or, once it has been, to go back to what they said when it was learned.
-    ///
-    /// @param judgedAgain Whether what is shown, or being worked out, is the translation judged again.
-    public void setJudgedAgainShown(final boolean judgedAgain) {
-        judgeAgain.setText(judgedAgain
-                ? DraftReview.AS_LEARNED
-                : DraftReview.JUDGE_AGAIN);
-    }
-
-    /// Unfolds *What the checks found*, as when a person does. Its controller asks for what they said itself,
-    /// since unfolding it here tells nobody.
-    public void openFindings() {
-        findings.setOpen(true);
-    }
-
-    /// Says what the checks said is being read.
-    public void setFindingsReading() {
-        findingsList.clear();
-        findingsNote.setText(DraftReview.READING);
-    }
-
-    /// Says the draft is being judged again, while what the checks found is fetched.
-    public void setFindingsJudging() {
-        findingsList.clear();
-        findingsNote.setText(DraftReview.JUDGING);
-    }
-
-    /// Shows what each check said about the translation, what fell short first, or why it can't be shown:
-    /// what they said when it was learned, or what they found when it was judged again just now.
-    ///
-    /// @param found         What the checks found, or why it can't be shown.
-    /// @param asLearnedNote What to say above what the checks said when the run judged it, e.g.
-    ///                      [DraftReview#AS_LEARNED_NOTE].
-    public void setFindings(final DraftFindings found, final String asLearnedNote) {
-        findingsList.clear();
-        if (found.getRefusal() != null) {
-            findingsNote.setText(found.getRefusal());
-            return;
-        }
-        final List<CheckFinding> ordered = DraftReview.ordered(found.getChecks());
-        findingsNote.setText(ordered.isEmpty()
-                ? DraftReview.NOTHING_FOUND
-                : found.isJudgedAgain()
-                        ? DraftReview.FINDINGS_NOTE
-                        : asLearnedNote);
-        for (final CheckFinding finding : ordered) {
-            final FlowPanel check = new FlowPanel();
-            final Label heading = new Label(DraftReview.findingHeading(finding));
-            heading.setStyleName("feed-detail__finding-heading");
-            check.add(heading);
-            final String note = DraftReview.findingNote(finding);
-            if (note != null) {
-                final Label noted = new Label(note);
-                noted.setStyleName("feed-detail__note");
-                check.add(noted);
-            }
-            final AriaPanel said = new AriaPanel();
-            said.setRole("list");
-            said.setAriaLabel(PlainWords.checkName(finding.getCheck()));
-            said.addStyleName("feed-detail__report-list");
-            for (final String line : finding.getFindings()) {
-                said.add(item(text(line)));
-            }
-            final String more = DraftReview.more(finding.getMore());
-            if (more != null) {
-                said.add(item(text(more)));
-            }
-            check.add(said);
-            findingsList.add(item(check));
-        }
-    }
-
-    /// @param onFindingsOpened Run when *What the checks found* is unfolded, to fetch what they found.
-    public void setOnFindingsOpened(final Runnable onFindingsOpened) {
-        this.onFindingsOpened = Objects.requireNonNull(onFindingsOpened, "onFindingsOpened");
-    }
-
-    /// @param onJudgeAgain Run when the link that judges the translation again by today's checks is pressed.
-    public void setOnJudgeAgain(final Runnable onJudgeAgain) {
-        this.onJudgeAgain = Objects.requireNonNull(onJudgeAgain, "onJudgeAgain");
     }
 
     /// @param onStep Run when the link that steps through the draft is pressed.

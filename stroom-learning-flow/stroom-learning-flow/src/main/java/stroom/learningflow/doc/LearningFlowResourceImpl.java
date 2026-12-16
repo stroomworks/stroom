@@ -28,16 +28,20 @@ import stroom.learningflow.shared.BuiltInFlow;
 import stroom.learningflow.shared.BuiltInTemplates;
 import stroom.learningflow.shared.LearningFlowDoc;
 import stroom.learningflow.shared.LearningFlowResource;
+import stroom.learningflow.shared.TargetSchemaLevel;
+import stroom.learningflow.shared.TargetSchemaNode;
 import stroom.learningflow.shared.TargetSchemaSummary;
 import stroom.security.api.SecurityContext;
 import stroom.security.shared.DocumentPermission;
 import stroom.util.shared.EntityServiceException;
+import stroom.util.shared.NullSafe;
 import stroom.util.shared.PermissionException;
 import stroom.xmlschema.shared.XmlSchemaDoc;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
+import java.util.Arrays;
 import java.util.List;
 
 /// The REST resource for the Learning Flow document itself: reading and writing it, and the built-in
@@ -96,6 +100,30 @@ public class LearningFlowResourceImpl implements LearningFlowResource {
         return targetSchemasProvider.get().resolve(docRef)
                 .map(target -> new TargetSchemaSummary(target.name(), target.isEventLogging(),
                         target.rootElement(), TargetStructure.rootChildren(target)))
+                .orElse(null);
+    }
+
+    @Override
+    @AutoLogged(OperationType.VIEW)
+    public TargetSchemaLevel targetSchemaChildren(final String uuid, final String path) {
+        final DocRef docRef = new DocRef(XmlSchemaDoc.TYPE, uuid);
+        final SecurityContext securityContext = securityContextProvider.get();
+        if (!securityContext.hasDocumentPermission(docRef, DocumentPermission.USE)) {
+            throw new PermissionException(securityContext.getUserRef(),
+                    "You do not have permission to use this schema");
+        }
+        final List<String> steps = NullSafe.isBlankString(path)
+                ? List.of()
+                : Arrays.stream(path.split("/"))
+                        .map(String::trim)
+                        .filter(step -> !step.isEmpty())
+                        .toList();
+        return targetSchemasProvider.get().resolve(docRef)
+                .map(target -> new TargetSchemaLevel(TargetStructure.recordElements(target),
+                        TargetStructure.childrenAt(target, steps).stream()
+                                .map(child -> new TargetSchemaNode(child.name(), child.attribute(), child.text(),
+                                        child.holds(), child.dateTime(), child.documentation()))
+                                .toList()))
                 .orElse(null);
     }
 

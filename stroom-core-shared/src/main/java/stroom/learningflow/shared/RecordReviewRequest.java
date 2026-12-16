@@ -14,18 +14,20 @@
  * limitations under the License.
  */
 
-
 package stroom.learningflow.shared;
 
+import stroom.util.shared.CriteriaFieldSort;
 import stroom.util.shared.PageRequest;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.List;
 import java.util.Objects;
 
-/// Asks for a page of a stream's records, each with what a translation made of it.
+/// Asks for what a translation learned from a stream, one row per mapping ([ReviewedMapping]), filtered and
+/// sorted; and for a page of the records of one of them, each with what the translation made of it.
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class RecordReviewRequest {
 
@@ -34,7 +36,11 @@ public class RecordReviewRequest {
     @JsonProperty
     private final Long streamId;
     @JsonProperty
-    private final RecordFilter filter;
+    private final String quickFilter;
+    @JsonProperty
+    private final List<CriteriaFieldSort> sortList;
+    @JsonProperty
+    private final String mappingKey;
     @JsonProperty
     private final PageRequest pageRequest;
 
@@ -42,16 +48,27 @@ public class RecordReviewRequest {
     ///                    translation in use where it has no draft.
     /// @param streamId    The stream to review it over; null for the stream it learned from, or the first
     ///                    stream offered where that isn't known.
-    /// @param filter      Which records; null for all of them.
-    /// @param pageRequest Which page of them; null for the first.
+    /// @param quickFilter Which mappings to list, in the quick filter's terms over
+    ///                    [ReviewedMapping#FIELD_DEFINITIONS]; null or blank for all of them.
+    /// @param sortList    How to sort them, by the `FIELD_` names of [ReviewedMapping]; null or empty for the
+    ///                    riskiest first.
+    /// @param mappingKey  The mapping whose records to page through; null, or one no longer listed, for the
+    ///                    first listed.
+    /// @param pageRequest Which page of its records; null for the first.
     @JsonCreator
     public RecordReviewRequest(@JsonProperty("bindingUuid") final String bindingUuid,
                                @JsonProperty("streamId") final Long streamId,
-                               @JsonProperty("filter") final RecordFilter filter,
+                               @JsonProperty("quickFilter") final String quickFilter,
+                               @JsonProperty("sortList") final List<CriteriaFieldSort> sortList,
+                               @JsonProperty("mappingKey") final String mappingKey,
                                @JsonProperty("pageRequest") final PageRequest pageRequest) {
         this.bindingUuid = bindingUuid;
         this.streamId = streamId;
-        this.filter = Objects.requireNonNullElse(filter, RecordFilter.ALL);
+        this.quickFilter = quickFilter;
+        this.sortList = sortList == null
+                ? List.of()
+                : List.copyOf(sortList);
+        this.mappingKey = mappingKey;
         this.pageRequest = pageRequest;
     }
 
@@ -65,12 +82,22 @@ public class RecordReviewRequest {
         return streamId;
     }
 
-    /// @return Which records.
-    public RecordFilter getFilter() {
-        return filter;
+    /// @return Which mappings to list; null or blank for all of them.
+    public String getQuickFilter() {
+        return quickFilter;
     }
 
-    /// @return Which page of them; null for the first.
+    /// @return How to sort them; empty for the riskiest first.
+    public List<CriteriaFieldSort> getSortList() {
+        return sortList;
+    }
+
+    /// @return The mapping whose records to page through; null for the first listed.
+    public String getMappingKey() {
+        return mappingKey;
+    }
+
+    /// @return Which page of its records; null for the first.
     public PageRequest getPageRequest() {
         return pageRequest;
     }
@@ -86,12 +113,14 @@ public class RecordReviewRequest {
         final RecordReviewRequest that = (RecordReviewRequest) o;
         return Objects.equals(bindingUuid, that.bindingUuid)
                && Objects.equals(streamId, that.streamId)
-               && filter == that.filter
+               && Objects.equals(quickFilter, that.quickFilter)
+               && Objects.equals(sortList, that.sortList)
+               && Objects.equals(mappingKey, that.mappingKey)
                && Objects.equals(pageRequest, that.pageRequest);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(bindingUuid, streamId, filter, pageRequest);
+        return Objects.hash(bindingUuid, streamId, quickFilter, sortList, mappingKey, pageRequest);
     }
 }

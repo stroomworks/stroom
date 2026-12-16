@@ -16,6 +16,7 @@
 
 package stroom.learningflow.client.component;
 
+import stroom.docref.DocRef;
 import stroom.learningflow.shared.CheckSetting;
 import stroom.widget.component.client.Contexts;
 import stroom.widget.component.client.Controller;
@@ -26,6 +27,7 @@ import com.google.web.bindery.event.shared.EventBus;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /// Wires the grid of a Learning Flow's quality checks ([CheckList]) on the Setup tab, opening a
 /// [CheckEditorController] dialog to edit a check. Every check always has a setting ([CheckSet]), so checks
@@ -39,6 +41,7 @@ public class CheckListController extends Controller {
     private boolean readOnly = true;
     private Runnable onChange = () -> {
     };
+    private Supplier<DocRef> targetSchema = () -> null;
 
     /// Created by GIN; [#attach(CheckList)] then gives it its grid.
     ///
@@ -80,6 +83,12 @@ public class CheckListController extends Controller {
         return checks.write();
     }
 
+    /// @param targetSchema Gives the Learning Flow's target schema as it is chosen now, which a check's paths
+    ///                     are chosen from.
+    public void setTargetSchema(final Supplier<DocRef> targetSchema) {
+        this.targetSchema = targetSchema;
+    }
+
     /// @param onChange Run when a check's setting is changed.
     public void setOnChange(final Runnable onChange) {
         this.onChange = onChange;
@@ -90,7 +99,7 @@ public class CheckListController extends Controller {
         if (readOnly || existing == null) {
             return;
         }
-        editorProvider.get().edit(this, existing, setting -> {
+        editorProvider.get().edit(this, existing, targetSchema.get(), setting -> {
             if (readOnly) {
                 return;
             }

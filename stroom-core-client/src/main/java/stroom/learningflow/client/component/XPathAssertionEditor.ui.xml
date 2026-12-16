@@ -1,18 +1,57 @@
 <!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
-<!-- The content of the dialog that adds or edits one business rule (xpath-assertion-editor.css) -->
+<!-- The content of the dialog that adds or edits one business rule (xpath-assertion-editor.css): its name; then
+     the rule built from the target schema (which records, which field, what it must do, and the value); or, ticked,
+     its XPath written by hand. The XPath is always shown -->
 <ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
              xmlns:g="urn:import:com.google.gwt.user.client.ui"
-             xmlns:form="urn:import:stroom.widget.form.client">
+             xmlns:b="urn:import:stroom.widget.button.client"
+             xmlns:form="urn:import:stroom.widget.form.client"
+             xmlns:l="urn:import:stroom.widget.selection.client"
+             xmlns:tickbox="urn:import:stroom.widget.tickbox.client">
     <g:FlowPanel styleName="max form">
         <form:FormGroup identity="assertionName"
                         label="Name"
-                        helpText="How a failure of this rule is described to the model, e.g. 'interactive events name the user'.">
+                        helpText="How a failure of this rule is described to the model, e.g. 'interactive events name the user'. Left empty, the rule's own words name it.">
             <form:TextBox ui:field="name" addStyleNames="xpath-assertion-editor__text"/>
+        </form:FormGroup>
+        <g:FlowPanel ui:field="builder" styleName="form">
+            <g:FlowPanel styleName="xpath-assertion-editor__field-row">
+                <form:FormGroup identity="assertionWhen"
+                                label="Only for records with"
+                                helpText="Leave it empty for the rule to apply to every record. Otherwise it applies only to records that have this, e.g. EventDetail/Authenticate for logons and logoffs; the rest keep it.">
+                    <form:TextBox ui:field="when" addStyleNames="xpath-assertion-editor__path"
+                                  placeholder="Every record"/>
+                </form:FormGroup>
+                <b:Button ui:field="chooseWhen" text="Choose" opensDialog="true"
+                          ariaLabel="Choose the records the rule is for"/>
+            </g:FlowPanel>
+            <g:FlowPanel styleName="xpath-assertion-editor__field-row">
+                <form:FormGroup identity="assertionField"
+                                label="Field"
+                                helpText="What the rule checks in each record, chosen from the target schema.">
+                    <form:TextBox ui:field="field" addStyleNames="xpath-assertion-editor__path"/>
+                </form:FormGroup>
+                <b:Button ui:field="chooseField" text="Choose" opensDialog="true"
+                          ariaLabel="Choose the field the rule checks"/>
+            </g:FlowPanel>
+            <form:FormGroup identity="assertionTest"
+                            label="Must"
+                            helpText="Have text: it is there and not blank. Be empty: it is missing or blank. Equal: its text is exactly the value. Match the pattern: its text matches the regular expression somewhere.">
+                <l:SelectionBox ui:field="test"/>
+            </form:FormGroup>
+            <form:FormGroup ui:field="valueGroup"
+                            identity="assertionValue"
+                            label="Value"
+                            helpText="The text it must equal, or the regular expression it must match.">
+                <form:TextBox ui:field="value" addStyleNames="xpath-assertion-editor__text"/>
+            </form:FormGroup>
+        </g:FlowPanel>
+        <form:FormGroup helpText="For a rule the fields above can't build. The XPath is evaluated against each record; the record keeps the rule when the result is true or non-empty.">
+            <tickbox:TickBox ui:field="writing" identity="assertionWriting" label="Write the XPath myself"/>
         </form:FormGroup>
         <form:FormGroup identity="assertionXpath"
                         label="XPath"
-                        required="true"
-                        helpText="Evaluated against each record; the record passes when the result is true or non-empty. Example: not(EventDetail/Authenticate) or EventDetail/Authenticate/User/Id != ''">
+                        helpText="What the rule is stored as. Example: not(EventDetail/Authenticate) or EventDetail/Authenticate/User/Id != ''">
             <form:TextBox ui:field="xpath" addStyleNames="xpath-assertion-editor__text"/>
         </form:FormGroup>
     </g:FlowPanel>

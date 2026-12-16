@@ -46,6 +46,8 @@ public final class TargetStructure {
     /// The maximum number of description lines, whatever the character budget; this many is enough to show
     /// the model the overall structure.
     static final int LINES = 12;
+    /// The element one event-logging record is.
+    private static final String EVENT = "Event";
 
     private TargetStructure() {
     }
@@ -99,6 +101,32 @@ public final class TargetStructure {
             return List.of();
         }
         return new ContentModels(List.of(target.text())).childrenOf(root);
+    }
+
+    /// Returns the elements a record may be: event-logging's `Event`, or for any other schema every element
+    /// its root may hold, since each child of the root is read as one record.
+    ///
+    /// @param target The schema, never null.
+    /// @return Their local names; empty where the XSD declares no root, or the root holds no elements.
+    public static List<String> recordElements(final TargetSchema target) {
+        return target.isEventLogging()
+                ? List.of(EVENT)
+                : rootChildren(target);
+    }
+
+    /// Lists what the schema allows at a path within a record, as a check's path is written: from the record,
+    /// e.g. `EventDetail/Authenticate` for event-logging. This is what someone choosing a check's path is
+    /// offered, a level at a time.
+    ///
+    /// @param target The schema, never null.
+    /// @param steps  The path's steps below the record; empty for what a record itself holds.
+    /// @return What may be there, in schema order, elements before attributes; empty where the XSD can't be
+    ///         read, declares no such path, or the path ends at something that holds nothing.
+    public static List<ContentModels.Child> childrenAt(final TargetSchema target, final List<String> steps) {
+        if (target.text() == null) {
+            return List.of();
+        }
+        return new ContentModels(List.of(target.text())).childrenAt(recordElements(target), steps);
     }
 
     // Describes the content models from the root outwards, breadth first, until the character budget or the

@@ -19,10 +19,10 @@ package stroom.learningflow.client.component;
 import stroom.learningflow.shared.Check;
 import stroom.learningflow.shared.CheckState;
 import stroom.learningflow.shared.YieldBasis;
+import stroom.widget.button.client.Button;
 import stroom.widget.component.client.Component;
 import stroom.widget.form.client.FormGroup;
 import stroom.widget.form.client.InputChecks;
-import stroom.widget.form.client.TextArea;
 import stroom.widget.form.client.TextBox;
 import stroom.widget.selection.client.SelectionBox;
 import stroom.widget.tickbox.client.TickBox;
@@ -33,8 +33,6 @@ import com.google.gwt.uibinder.client.UiBinder;
 import com.google.gwt.uibinder.client.UiField;
 import com.google.gwt.user.client.ui.FlowPanel;
 import com.google.gwt.user.client.ui.Widget;
-
-import java.util.List;
 
 /// The content of the dialog that edits one of a Learning Flow's quality checks. It shows whether the check is
 /// Off, Advice or a Gate, its threshold if it has one, and beneath them the panel of settings specific to that
@@ -66,9 +64,11 @@ public class CheckEditor extends Component {
     @UiField
     TextBox timeField;
     @UiField
+    Button chooseTimeField;
+    @UiField
     TickBox allowUnknownEventDetail;
     @UiField
-    TextArea requiredFields;
+    RequiredFieldList requiredFields;
     @UiField
     FlowPanel businessRulesParameters;
     @UiField
@@ -85,6 +85,28 @@ public class CheckEditor extends Component {
         // Only validated while the yield panel is shown, because hidden fields are not validated
         expectedRatio.setInvalidReason(ScoreValues.aboveZero());
         showCheck(null);
+    }
+
+    /// @return The list of an extraction quality check's required fields, for the controller to attach its own
+    ///         controller to.
+    public RequiredFieldList getRequiredFields() {
+        return requiredFields;
+    }
+
+    /// @param onChooseTimeField Run when Choose is pressed beside the time field (never when read-only).
+    public void setOnChooseTimeField(final Runnable onChooseTimeField) {
+        chooseTimeField.setOnClick(() -> {
+            if (!isReadOnly()) {
+                onChooseTimeField.run();
+            }
+        });
+    }
+
+    /// @param field The XPath of the time to check, or null to use the event-logging schema's event time.
+    public void setTimeField(final String field) {
+        timeField.setValue(field == null
+                ? ""
+                : field);
     }
 
     /// @return The list of a business rules check's assertions, for the controller to attach its own
@@ -164,9 +186,7 @@ public class CheckEditor extends Component {
     /// @param field The XPath of the time to check, or null to use the event-logging schema's event time.
     public void setTimes(final int after, final String field) {
         afterDays.setValue(after);
-        timeField.setValue(field == null
-                ? ""
-                : field);
+        setTimeField(field);
     }
 
     /// @return Whether records classified as Unknown are tolerated.
@@ -177,16 +197,6 @@ public class CheckEditor extends Component {
     /// @param value Whether records classified as Unknown are tolerated.
     public void setAllowUnknownEventDetail(final boolean value) {
         allowUnknownEventDetail.setValue(value);
-    }
-
-    /// @return The required fields' XPaths, one per line in the box; never null, blank lines dropped.
-    public List<String> getRequiredFields() {
-        return ScoreValues.fromLines(requiredFields.getValue());
-    }
-
-    /// @param values The required fields' XPaths, shown one per line.
-    public void setRequiredFields(final List<String> values) {
-        requiredFields.setValue(ScoreValues.toLines(values));
     }
 
     /// @return Whether messages the XSLT itself produces count as failed rules.
@@ -204,7 +214,7 @@ public class CheckEditor extends Component {
         state.focus();
     }
 
-    // The assertions list is not set read only here; its own controller does that
+    // The lists of required fields and assertions are not set read only here; their own controllers do that
     @Override
     protected void onReadOnlyChange(final boolean readOnly) {
         state.setReadOnly(readOnly);
@@ -212,9 +222,9 @@ public class CheckEditor extends Component {
         expectedRatio.setReadOnly(readOnly);
         basis.setReadOnly(readOnly);
         allowUnknownEventDetail.setReadOnly(readOnly);
-        requiredFields.setReadOnly(readOnly);
         afterDays.setReadOnly(readOnly);
         timeField.setReadOnly(readOnly);
+        chooseTimeField.setEnabled(!readOnly);
         includeTransformMessages.setReadOnly(readOnly);
     }
 

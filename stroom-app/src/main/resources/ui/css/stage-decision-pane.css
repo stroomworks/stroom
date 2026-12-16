@@ -23,6 +23,10 @@
     overflow: auto;
     padding: 8px;
     box-sizing: border-box;
+    /* Can be selected and copied, which Stroom switches off for the whole application (base.css) */
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    user-select: text;
 }
 
 .stage-decision-pane__decision {

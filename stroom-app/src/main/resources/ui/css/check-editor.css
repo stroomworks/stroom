@@ -27,9 +27,18 @@
 }
 
 /* A list typed one item per line: required fields' XPaths, recognised type ids */
-.check-editor__lines {
+/* The required fields' list, a fixed height inside the dialog */
+.check-editor__fields {
     width: calc(500px * var(--text-scale));
-    height: 100px;
+    max-width: 100%;
+    height: 150px;
+}
+
+/* A path's form group with the button beside it that chooses the path from the target schema */
+.check-editor__field-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
 }
 
 /* The business rules' list of assertions, framed as a control in the form */

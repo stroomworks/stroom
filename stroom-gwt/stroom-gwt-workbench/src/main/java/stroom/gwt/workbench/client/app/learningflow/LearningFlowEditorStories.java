@@ -73,6 +73,12 @@ public final class LearningFlowEditorStories {
     private static final String RULES = "Meets the business rules";
     private static final String TIMES = "Event times are plausible";
     private static final String TIME_FIELD = "#timesTimeField";
+    private static final String QUALITY = "Events carry real content";
+    private static final String FIELD_PICKER = "Choose a Field";
+    private static final String BUILT_XPATH = "not(EventDetail/Authenticate) or EventSource/User/Id"
+                                              + "[normalize-space(.) != '']";
+    private static final String BUILT_NAME = "EventSource/User/Id must have text where there is "
+                                             + "EventDetail/Authenticate";
     // All the fixture's checks, as a save sends them: the Standard set, with business rules as advice.
     private static final List<CheckSetting> DOC_CHECKS = CheckSettings.complete(List.of(
             CheckSetting.of(Check.COMPILE, CheckState.GATE),
@@ -535,25 +541,152 @@ public final class LearningFlowEditorStories {
                     play.expect(threshold).toHaveValue("most");
                     DocEditors.expectNoProblems(play);
                 })
-                // A business rule's assertion is added in its own dialog, opened from the check's dialog.
+                // A business rule is built in its own dialog, opened from the check's dialog, each path chosen
+                // from the target schema a step at a time. Left without a name, the rule is named by its own
+                // words. OK, OK and Save write the XPath built.
                 .story("AssertionDialogOk", context -> render(context, false, LearningFlowFixtures.DOC))
                 .withPlay(play -> {
                     final Play screen = play.screen();
                     openCheckDialog(play, RULES);
                     play.click(screen.getByRole("button", "Add assertion"));
-                    play.expect(screen.findByText("Assertion", StroomDom.DIALOG_TITLE)).toBeInTheDocument();
-                    play.type(screen.getByLabelText("Name"), "events have a time");
-                    play.type(screen.getByLabelText("XPath"), "EventTime/TimeCreated");
-                    play.tab();
-                    final Play assertion = play.within(screen.getByText("Assertion", StroomDom.DIALOG_TITLE)
-                            .closest(StroomDom.DIALOG));
+                    final Play assertion = dialog(screen, "Assertion");
+                    play.click(assertion.getByRole("button", "Choose the records the rule is for"));
+                    pick(play, FIELD_PICKER, "EventDetail", "Authenticate");
+                    play.click(assertion.getByRole("button", "Choose the field the rule checks"));
+                    pick(play, FIELD_PICKER, "EventSource", "User", "Id");
+                    play.expect(assertion.getByLabelText("XPath")).toHaveValue(BUILT_XPATH);
                     play.click(assertion.getByRole("button", StroomDom.button("OK")));
-                    play.waitFor(() -> play.expect(screen.getByText("events have a time")).toBeInTheDocument());
+                    play.waitFor(() -> play.expect(screen.getByText(BUILT_NAME)).toBeInTheDocument());
                     play.click(screen.getByRole("button", StroomDom.button("OK")));
                     play.waitFor(() -> play.expect(screen.queryByText(RULES, StroomDom.DIALOG_TITLE)).toBeNull());
                     save(play, checks(DOC_CHECKS, Map.of(Check.RULES, "{\"check\": \"RULES\", "
                                + "\"parameters\": {\"assertions\": [{\"name\": \"users are named\"}, "
-                               + "{\"name\": \"events have a time\", \"xpath\": \"EventTime/TimeCreated\"}]}}")));
+                               + "{\"name\": \"" + BUILT_NAME + "\", \"xpath\": \"" + BUILT_XPATH + "\"}]}}")));
+                })
+                // A rule the fields can't build opens written by hand, its XPath as it was.
+                .story("AssertionDialogWrittenByHand", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, RULES);
+                    play.click(screen.getByText("users are named"));
+                    play.click(screen.getByRole("button", "Edit selected assertion"));
+                    final Play assertion = dialog(screen, "Assertion");
+                    play.expect(assertion.getByRole("checkbox", "Write the XPath myself")).toBeChecked();
+                    play.expect(assertion.getByLabelText("XPath"))
+                            .toHaveValue("EventDetail/Authenticate/User/Id != ''");
+                    play.expect(assertion.queryByLabelText("Field")).not().toBeVisible();
+                    play.click(assertion.getByRole("button", StroomDom.button("Cancel")));
+                    play.waitFor(() -> play.expect(screen.queryByText("Assertion", StroomDom.DIALOG_TITLE)).toBeNull());
+                    DocEditors.expectNoProblems(play);
+                })
+                // A required field is chosen from the target schema: each field with more inside is opened,
+                // and the last one chosen. OK and Save write it.
+                .story("RequiredFieldDialogOk", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, QUALITY);
+                    play.click(screen.getByRole("button", "Add a required field"));
+                    final Play picker = dialog(screen, FIELD_PICKER);
+                    play.expect(picker.findByRole("navigation", "Where in the record")).toHaveTextContent("Event");
+                    play.dblClick(picker.findByText("EventSource"));
+                    play.dblClick(picker.findByText("User"));
+                    play.click(picker.findByText("Id"));
+                    play.expect(picker.getByLabelText("Path")).toHaveValue("EventSource/User/Id");
+                    play.expect(picker.getByText("The user's unique id.")).toBeInTheDocument();
+                    play.click(picker.getByRole("button", StroomDom.button("OK")));
+                    waitClosed(play, FIELD_PICKER);
+                    play.expect(screen.findByText("EventSource/User/Id")).toBeInTheDocument();
+                    play.click(screen.getByRole("button", StroomDom.button("OK")));
+                    play.waitFor(() -> play.expect(screen.queryByText(QUALITY, StroomDom.DIALOG_TITLE)).toBeNull());
+                    save(play, checks(DOC_CHECKS, Map.of(Check.QUALITY, "{\"check\": \"QUALITY\", "
+                               + "\"parameters\": {\"requiredFields\": [\"EventSource/User/Id\"]}}")));
+                })
+                // Cancelling the picker adds nothing, and the trail leads back up from where it was opened to.
+                .story("RequiredFieldDialogCancel", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, QUALITY);
+                    play.click(screen.getByRole("button", "Add a required field"));
+                    final Play picker = dialog(screen, FIELD_PICKER);
+                    play.dblClick(picker.findByText("EventSource"));
+                    play.expect(picker.findByText("Device")).toBeInTheDocument();
+                    play.click(picker.getByRole("button", "Back to Event"));
+                    play.expect(picker.findByText("EventDetail")).toBeInTheDocument();
+                    play.click(picker.getByRole("button", StroomDom.button("Cancel")));
+                    waitClosed(play, FIELD_PICKER);
+                    play.expect(screen.getByText("No required fields")).toBeInTheDocument();
+                    play.click(screen.getByRole("button", StroomDom.button("Cancel")));
+                    play.waitFor(() -> play.expect(screen.queryByText(QUALITY, StroomDom.DIALOG_TITLE)).toBeNull());
+                    play.expect(play.getByRole("button", "Save")).toHaveAttribute("aria-disabled", "true");
+                    DocEditors.expectNoProblems(play);
+                })
+                // The time check's field is chosen from the schema's dates and times: opening one that holds
+                // nothing more chooses it.
+                .story("TimeFieldChosen", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, TIMES);
+                    play.click(screen.getByRole("button", "Choose the time field"));
+                    final Play picker = dialog(screen, "Choose a Time Field");
+                    play.dblClick(picker.findByText("EventTime"));
+                    play.dblClick(picker.findByText("TimeCreated"));
+                    play.waitFor(() -> play.expect(screen.queryByText("Choose a Time Field", StroomDom.DIALOG_TITLE))
+                            .toBeNull());
+                    play.expect(screen.querySelector(TIME_FIELD)).toHaveValue("EventTime/TimeCreated");
+                    play.click(screen.getByRole("button", StroomDom.button("OK")));
+                    play.waitFor(() -> play.expect(screen.queryByText(TIMES, StroomDom.DIALOG_TITLE)).toBeNull());
+                    save(play, checks(DOC_CHECKS, Map.of(Check.TIMES,
+                            "{\"check\": \"TIMES\", \"parameters\": {\"type\": \"times\", "
+                            + "\"afterDays\": 1, \"timeField\": \"EventTime/TimeCreated\"}}")));
+                })
+                // The picker part way into a path: the trail back to the record, what the schema allows at
+                // the step with what each holds and what the schema says of it, and the path chosen so far.
+                .story("RequiredFieldPicker", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, QUALITY);
+                    play.click(screen.getByRole("button", "Add a required field"));
+                    final Play picker = dialog(screen, FIELD_PICKER);
+                    play.dblClick(picker.findByText("EventSource"));
+                    play.dblClick(picker.findByText("User"));
+                    play.click(picker.findByText("Id"));
+                    play.expect(picker.getByRole("button", "Back to EventSource")).toBeVisible();
+                    play.expect(picker.getByText("More inside")).toBeVisible();
+                    play.expect(picker.getByLabelText("Path")).toHaveValue("EventSource/User/Id");
+                    DocEditors.expectNoProblems(play);
+                })
+                // A business rule built from the schema, the XPath it is stored as shown beneath; a test that
+                // compares the field with a value asks for the value.
+                .story("AssertionDialogBuilt", context -> render(context, false, LearningFlowFixtures.DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, RULES);
+                    play.click(screen.getByRole("button", "Add assertion"));
+                    final Play assertion = dialog(screen, "Assertion");
+                    play.expect(assertion.queryByLabelText("Value")).not().toBeVisible();
+                    play.click(assertion.getByRole("button", "Choose the records the rule is for"));
+                    pick(play, FIELD_PICKER, "EventDetail", "Authenticate");
+                    play.click(assertion.getByRole("button", "Choose the field the rule checks"));
+                    pick(play, FIELD_PICKER, "EventSource", "User", "Id");
+                    play.expect(assertion.getByLabelText("XPath")).toHaveValue(BUILT_XPATH);
+                    play.expect(assertion.getByLabelText("XPath")).toHaveAttribute("readonly");
+                    DocEditors.expectNoProblems(play);
+                })
+                // Where the target schema can't be read, the picker says so and the path is typed.
+                .story("RequiredFieldSchemaUnreadable",
+                        context -> render(context, false, LearningFlowFixtures.OTHER_SCHEMA_DOC))
+                .withPlay(play -> {
+                    final Play screen = play.screen();
+                    openCheckDialog(play, QUALITY);
+                    play.click(screen.getByRole("button", "Add a required field"));
+                    final Play picker = dialog(screen, FIELD_PICKER);
+                    play.expect(picker.findByText("The target schema can't be read. Type the path below."))
+                            .toBeInTheDocument();
+                    play.type(picker.getByLabelText("Path"), "Where/Grid");
+                    play.click(picker.getByRole("button", StroomDom.button("OK")));
+                    waitClosed(play, FIELD_PICKER);
+                    play.expect(screen.findByText("Where/Grid")).toBeInTheDocument();
+                    DocEditors.expectNoProblems(play);
                 })
                 // Cancelling an assertion's dialog leaves the check with its one existing assertion.
                 .story("AssertionDialogCancel", context -> render(context, false, LearningFlowFixtures.DOC))
@@ -955,6 +1088,30 @@ public final class LearningFlowEditorStories {
         final Query advanced = play.findByRole("button", "Advanced options");
         play.click(advanced);
         play.waitFor(() -> play.expect(advanced).toHaveAttribute("aria-expanded", "true"));
+    }
+
+    // The dialog with the given title, once it is shown
+    private static Play dialog(final Play screen, final String title) {
+        return screen.within(screen.findByText(title, StroomDom.DIALOG_TITLE).closest(StroomDom.DIALOG));
+    }
+
+    // Chooses a path in the path picker with the given title: opens each step but the last, selects the last,
+    // and presses OK
+    private static void pick(final Play play, final String title, final String... steps) {
+        final Play screen = play.screen();
+        final Play picker = dialog(screen, title);
+        for (int i = 0; i < steps.length - 1; i++) {
+            play.dblClick(picker.findByText(steps[i]));
+        }
+        play.click(picker.findByText(steps[steps.length - 1]));
+        play.click(picker.getByRole("button", StroomDom.button("OK")));
+        waitClosed(play, title);
+    }
+
+    // Waits for the dialog with the given title to close
+    private static void waitClosed(final Play play, final String title) {
+        final Play screen = play.screen();
+        play.waitFor(() -> play.expect(screen.queryByText(title, StroomDom.DIALOG_TITLE)).toBeNull());
     }
 
     // Selects a check's row on the Setup tab and opens its dialog with Edit.

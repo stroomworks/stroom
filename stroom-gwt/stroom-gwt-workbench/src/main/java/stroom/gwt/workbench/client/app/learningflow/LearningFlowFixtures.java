@@ -22,6 +22,10 @@ import stroom.gwt.workbench.client.app.rest.RestFixtures;
 import stroom.gwt.workbench.client.app.rest.RestReply;
 import stroom.learningflow.shared.LearningFlowDoc;
 
+import com.google.gwt.http.client.URL;
+
+import java.util.Map;
+
 /// The fake REST replies shared by the Learning Flow stories: a document, the built-in texts the node
 /// serves, and the Supervisor's replies about the document's feeds and learning runs.
 final class LearningFlowFixtures {
@@ -81,6 +85,28 @@ final class LearningFlowFixtures {
     private static final String BATCHES_SCHEMA = """
             {"name": "batches v1", "eventLogging": false, "rootElement": "Batch",
               "rootChildren": ["Header", "Record"]}""";
+
+    /// What event-logging allows a few steps into a record, by path, as
+    /// `GET /learningFlow/v1/targetSchema/schema-1/children?path=...` replies: enough to choose
+    /// `EventSource/User/Id`, `EventTime/TimeCreated` and `EventDetail/Authenticate` with the path picker.
+    private static final Map<String, String> EVENT_LOGGING_CHILDREN = Map.of(
+            "", """
+                    [{"name": "EventTime", "holds": true}, {"name": "EventSource", "holds": true},
+                     {"name": "EventDetail", "holds": true}]""",
+            "EventTime", """
+                    [{"name": "TimeCreated", "text": true, "dateTime": true,
+                      "documentation": "When the event happened."},
+                     {"name": "TimeSource", "holds": true}]""",
+            "EventSource", """
+                    [{"name": "System", "holds": true}, {"name": "Device", "holds": true},
+                     {"name": "User", "holds": true}]""",
+            "EventSource/User", """
+                    [{"name": "Id", "text": true, "documentation": "The user's unique id."},
+                     {"name": "Name", "text": true}, {"name": "Data", "holds": true}]""",
+            "EventDetail", """
+                    [{"name": "Authenticate", "holds": true}, {"name": "Process", "holds": true}]""",
+            "EventDetail/Authenticate", """
+                    [{"name": "Action", "text": true}, {"name": "User", "holds": true}]""");
 
     /// A newly created document where no event-logging schema is installed: learning off, no model, no target
     /// schema, the Standard checks and the Direct flow. It won't learn anything, and its Pipelines tab says so.
@@ -357,27 +383,6 @@ final class LearningFlowFixtures {
             .replace("\"turns\": ", "\"score\": 1.0, \"bindingUuid\": \"b-7\", " + EVIDENCE_OBJECTED
                                     + "\"turns\": ");
 
-    /// What the checks said about the firewall's draft when a reviewing model, given as advice, passed it with
-    /// a comment; the times advice fell short as in [#FINDINGS].
-    static final String FINDINGS_REVIEWED = """
-            {"checks": [
-              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
-              {"check": "TIMES", "state": "ADVICE", "met": false,
-                "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
-            stream was received."], "more": 41},
-              {"check": "MODEL_REVIEW", "state": "ADVICE", "met": true,
-                "findings": ["Each connection is one Network event with its source and destination.",
-                  "Record 4, event 1 (other): The rule name is written as the device; check that is wanted."],
-                "more": 0}]}""";
-
-    /// What the checks said about the draft the reviewing model still objected to.
-    static final String FINDINGS_OBJECTED = """
-            {"checks": [
-              {"check": "MODEL_REVIEW", "state": "GATE", "met": false,
-                "findings": ["Denied connections are written as successes.",
-                  "Record 2, event 1 (outcome), blocking: The action is DENY, but the outcome says success."],
-                "more": 0}]}""";
-
     /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/draft`: what the firewall's draft is made of, a
     /// fragment for raw text that starts with its parser, so it can be stepped through.
     static final String DRAFT = """
@@ -393,33 +398,6 @@ final class LearningFlowFixtures {
             {"fragment": {"type": "Pipeline", "uuid": "f-7", "name": "FIREWALL learned 2"},
               "documents": [{"type": "XSLT", "uuid": "x-7", "name": "FIREWALL learned 2-xsltFilter"}],
               "steppable": false}""";
-
-    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings`: what the checks said about the
-    /// firewall's draft when it was learned. The times advice fell short on more records than are listed,
-    /// completeness passed but says what was skipped, and compile had nothing to say.
-    static final String FINDINGS = """
-            {"checks": [
-              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
-              {"check": "COMPLETENESS", "state": "GATE", "met": true,
-                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
-              {"check": "TIMES", "state": "ADVICE", "met": false,
-                "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
-            stream was received."], "more": 41}]}""";
-
-    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings/judgedAgain`: what today's checks
-    /// find when the firewall's draft is judged again, by which time the times advice is met.
-    static final String FINDINGS_JUDGED_AGAIN = """
-            {"checks": [
-              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
-              {"check": "COMPLETENESS", "state": "GATE", "met": true,
-                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
-              {"check": "TIMES", "state": "ADVICE", "met": true, "findings": [], "more": 0}],
-              "judgedAgain": true}""";
-
-    /// The reply to the same request from someone who may not view data.
-    static final String FINDINGS_REFUSED = """
-            {"refusal": "What the checks found quotes the stream's own text, so it is shown only to someone \
-            who may view data."}""";
 
     /// The same run after a person approved it, recording who approved it and when.
     static final String APPROVED = firewallRun("Promoted", "Approved", "null")
@@ -524,7 +502,11 @@ final class LearningFlowFixtures {
                 .get("/learningFlow/v1/flowExamples", RestReply.json(FLOW_EXAMPLES))
                 .get("/learningFlow/v1/ss-1", RestReply.json(doc))
                 .get("/learningFlow/v1/targetSchema/schema-1", RestReply.json(EVENT_LOGGING_SCHEMA))
+                .get("/learningFlow/v1/targetSchema/schema-1/children", request -> RestReply.json(
+                        "{\"records\": [\"Event\"], \"children\": "
+                        + EVENT_LOGGING_CHILDREN.getOrDefault(pathAsked(request.getQuery()), "[]") + "}"))
                 .get("/learningFlow/v1/targetSchema/schema-2", RestReply.json(SIGHTINGS_SCHEMA))
+                .get("/learningFlow/v1/targetSchema/schema-2/children", RestReply.json("null"))
                 .get("/learningFlow/v1/targetSchema/schema-3", RestReply.json(BATCHES_SCHEMA))
                 .put("/learningFlow/v1/ss-1", request -> RestReply.json(request.getBody()))
                 .post("/learningFlowSupervisor/v1/learners/find", RestReply.json(learners))
@@ -557,7 +539,7 @@ final class LearningFlowFixtures {
                                                final String doc,
                                                final String firewall,
                                                final String firewallLearners) {
-        return pipelineRoutes(builder, doc, firewall, firewallLearners, DRAFT, FINDINGS);
+        return pipelineRoutes(builder, doc, firewall, firewallLearners, DRAFT);
     }
 
     /// As [#pipelineRoutes(RestFixtures.Builder, String, String, String)], but with the given reply about
@@ -568,19 +550,13 @@ final class LearningFlowFixtures {
     /// @param firewall         The firewall's learning run, as JSON, e.g. [#AWAITING_REVIEW].
     /// @param firewallLearners The firewall's pipeline's learners, as JSON, e.g. `[FIREWALL_LEARNER]`.
     /// @param draft            What the firewall run's draft is made of, as JSON, e.g. [#DRAFT] or [#XML_DRAFT].
-    /// @param findings         What the checks said when it was learned, as JSON, e.g. [#FINDINGS] or
-    ///                         [#FINDINGS_REFUSED]. Judging it again replies [#FINDINGS_JUDGED_AGAIN].
     /// @return The builder.
     static RestFixtures.Builder pipelineRoutes(final RestFixtures.Builder builder,
                                                final String doc,
                                                final String firewall,
                                                final String firewallLearners,
-                                               final String draft,
-                                               final String findings) {
+                                               final String draft) {
         return editorRoutes(builder, doc, firewall)
-                .get("/learningFlowSupervisor/v1/attempts/7/findings", RestReply.json(findings))
-                .get("/learningFlowSupervisor/v1/attempts/7/findings/judgedAgain",
-                        RestReply.json(FINDINGS_JUDGED_AGAIN))
                 .get("/learningFlowSupervisor/v1/attempts/7/draft", RestReply.json(draft))
                 .get("/learningFlowSupervisor/v1/pipelines/p-1/learners", RestReply.json(firewallLearners))
                 .get("/learningFlowSupervisor/v1/pipelines/p-3/learners",
@@ -595,5 +571,17 @@ final class LearningFlowFixtures {
     private static String page(final String run) {
         return "{\"values\": [" + run + "], "
                + "\"pageResponse\": {\"offset\": 0, \"length\": 1, \"total\": 1, \"exact\": true}}";
+    }
+
+    // The path a request for what a schema allows asks about: its `path` parameter, decoded; empty for none
+    private static String pathAsked(final String query) {
+        if (query != null) {
+            for (final String param : query.split("&")) {
+                if (param.startsWith("path=")) {
+                    return URL.decodeQueryString(param.substring("path=".length()));
+                }
+            }
+        }
+        return "";
     }
 }
