@@ -178,11 +178,6 @@
     margin-top: 0;
 }
 
-/* The link to judge it again, only as wide as its text, so that only its text can be pressed */
-.feed-detail__findings > .feed-detail__review-link {
-    align-self: flex-start;
-}
-
 /* Which check it was and how the draft did on it, above what the check found */
 .feed-detail__finding-heading {
     font-weight: 600;

@@ -61,26 +61,6 @@ class TestDraftReview {
         assertThat(DraftReview.findingsWanted(null)).isFalse();
     }
 
-    /// Judging again is offered for a draft and for a translation a run put to use, so long as the run
-    /// learned from a stream to judge it over again and has scores to explain.
-    @Test
-    void judgingAgainIsOfferedForADraftOrATranslationPutToUse() {
-        assertThat(DraftReview.judgingAgainWanted(judged(AttemptStatus.AWAITING_REVIEW, "b-1", 1L))).isTrue();
-        assertThat(DraftReview.judgingAgainWanted(judged(AttemptStatus.PROMOTED, "b-1", 1L))).isTrue();
-        assertThat(DraftReview.judgingAgainWanted(judged(AttemptStatus.REJECTED, "b-1", 1L))).isFalse();
-        assertThat(DraftReview.judgingAgainWanted(judged(AttemptStatus.RETRACTED, "b-1", 1L))).isFalse();
-        assertThat(DraftReview.judgingAgainWanted(judged(AttemptStatus.PROMOTED, null, 1L)))
-                .describedAs("it wrote no translation")
-                .isFalse();
-        assertThat(DraftReview.judgingAgainWanted(judged(AttemptStatus.PROMOTED, "b-1", null)))
-                .describedAs("an improvement learns from no stream")
-                .isFalse();
-        assertThat(DraftReview.judgingAgainWanted(run(AttemptStatus.PROMOTED, "b-1")))
-                .describedAs("it has no scores")
-                .isFalse();
-        assertThat(DraftReview.judgingAgainWanted(null)).isFalse();
-    }
-
     /// What the checks said is about the translation a run wrote, or, for a run that wrote none, such as one
     /// that parked and then kept the translation in use, about the last candidate it judged.
     @Test

@@ -116,8 +116,6 @@ public class FeedDetailController extends Controller {
     /// another run is shown, or the same run moves on, as when a parked run resumes and its findings are
     /// replaced.
     private String findingsFor;
-    /// Whether what *What the checks found* shows is the translation judged again, rather than as learned.
-    private boolean judgedAgain;
     /// A counter identifying the latest request for findings, so that a reply about an earlier run is ignored.
     private int findingsAsked;
     /// Whether the feed's Learning history needed to be expanded when it was last shown. It is expanded
@@ -200,7 +198,6 @@ public class FeedDetailController extends Controller {
         view.setOnOpenStream(this::openStream);
         view.setOnOpenDocument(document -> OpenDocumentEvent.fire(this, document, true));
         view.setOnFindingsOpened(this::readFindings);
-        view.setOnJudgeAgain(this::judgeAgainOrBack);
         // Read only when the user can't edit the pipeline, so that nothing is offered that the server would
         // refuse
         watch(Contexts.READ_ONLY, readOnly -> {
@@ -251,7 +248,6 @@ public class FeedDetailController extends Controller {
             draftRun = null;
             findingsRun = null;
             findingsFor = null;
-            judgedAgain = false;
             findingsAsked++;
             runs = new ArrayList<>();
             view.showNothing();
@@ -374,8 +370,6 @@ public class FeedDetailController extends Controller {
         final SupervisorAttempt whose = run;
         final int request = ++findingsAsked;
         findingsRun = findingsKey(whose);
-        judgedAgain = false;
-        view.setJudgedAgainShown(false);
         view.setFindingsReading();
         restFactory
                 .create(SUPERVISOR_RESOURCE)
@@ -399,49 +393,6 @@ public class FeedDetailController extends Controller {
                 .exec();
     }
 
-    // Judges the shown run's translation again, by today's checks, and shows what each found in place of what
-    // they said when it was learned. It runs the translation over the whole stream, so only when asked
-    private void judgeAgain() {
-        if (!DraftReview.judgingAgainWanted(run)) {
-            return;
-        }
-        final SupervisorAttempt whose = run;
-        final int request = ++findingsAsked;
-        findingsRun = findingsKey(whose);
-        judgedAgain = true;
-        view.setJudgedAgainShown(true);
-        view.setFindingsJudging();
-        restFactory
-                .create(SUPERVISOR_RESOURCE)
-                .method(resource -> resource.fetchFindingsJudgedAgain(whose.getId()))
-                .onSuccess(found -> {
-                    if (request == findingsAsked) {
-                        view.setFindings(found, DraftReview.asLearnedNote(whose));
-                    }
-                })
-                .onFailure(error -> {
-                    if (request == findingsAsked) {
-                        view.setFindings(DraftFindings.refused("It couldn't be judged again: "
-                                                               + error.getMessage()),
-                                DraftReview.asLearnedNote(whose));
-                    }
-                })
-                .owner(this)
-                .taskMonitorFactory(taskMonitor())
-                .exec();
-    }
-
-    // The link under What the checks found judges the translation again, or, once it has been, goes back to
-    // what the checks said when it was learned
-    private void judgeAgainOrBack() {
-        if (judgedAgain) {
-            findingsRun = null;
-            readFindings();
-        } else {
-            judgeAgain();
-        }
-    }
-
     // Which run the findings are for, as it stood: its id, its status and its scores, since a run that moves
     // on, such as a parked run that resumes and is drafted, has its findings replaced
     private static String findingsKey(final SupervisorAttempt run) {
@@ -460,13 +411,11 @@ public class FeedDetailController extends Controller {
         if (!Objects.equals(findingsFor, shown)) {
             findingsFor = shown;
             findingsRun = null;
-            judgedAgain = false;
             findingsAsked++;
             view.resetFindings();
         }
         view.setFindingsWanted(DraftReview.findingsWanted(run),
-                DraftReview.hint(NullSafe.get(run, SupervisorAttempt::getEvidence)),
-                DraftReview.judgingAgainWanted(run));
+                DraftReview.hint(NullSafe.get(run, SupervisorAttempt::getEvidence)));
     }
 
     private void show(final boolean fresh) {

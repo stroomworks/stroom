@@ -432,16 +432,6 @@ final class LearningFlowFixtures {
                 "findings": ["Record 3's EventTime/TimeCreated is 2027-01-04T09:12:00Z, about a year after the \
             stream was received."], "more": 41}]}""";
 
-    /// The reply to `GET /learningFlowSupervisor/v1/attempts/7/findings/judgedAgain`: what today's checks
-    /// find when the firewall's draft is judged again, by which time the times advice is met.
-    static final String FINDINGS_JUDGED_AGAIN = """
-            {"checks": [
-              {"check": "COMPILE", "state": "GATE", "met": true, "findings": [], "more": 0},
-              {"check": "COMPLETENESS", "state": "GATE", "met": true,
-                "findings": ["12 of 400 records were declared skipped: blank lines."], "more": 0},
-              {"check": "TIMES", "state": "ADVICE", "met": true, "findings": [], "more": 0}],
-              "judgedAgain": true}""";
-
     /// The reply to the same request from someone who may not view data.
     static final String FINDINGS_REFUSED = """
             {"refusal": "What the checks found quotes the stream's own text, so it is shown only to someone \
@@ -599,7 +589,7 @@ final class LearningFlowFixtures {
     /// @param firewallLearners The firewall's pipeline's learners, as JSON, e.g. `[FIREWALL_LEARNER]`.
     /// @param draft            What the firewall run's draft is made of, as JSON, e.g. [#DRAFT] or [#XML_DRAFT].
     /// @param findings         What the checks said when it was learned, as JSON, e.g. [#FINDINGS] or
-    ///                         [#FINDINGS_REFUSED]. Judging it again replies [#FINDINGS_JUDGED_AGAIN].
+    ///                         [#FINDINGS_REFUSED].
     /// @return The builder.
     static RestFixtures.Builder pipelineRoutes(final RestFixtures.Builder builder,
                                                final String doc,
@@ -609,8 +599,6 @@ final class LearningFlowFixtures {
                                                final String findings) {
         return editorRoutes(builder, doc, firewall)
                 .get("/learningFlowSupervisor/v1/attempts/7/findings", RestReply.json(findings))
-                .get("/learningFlowSupervisor/v1/attempts/7/findings/judgedAgain",
-                        RestReply.json(FINDINGS_JUDGED_AGAIN))
                 .get("/learningFlowSupervisor/v1/attempts/7/draft", RestReply.json(draft))
                 .get("/learningFlowSupervisor/v1/pipelines/p-1/learners", RestReply.json(firewallLearners))
                 .get("/learningFlowSupervisor/v1/pipelines/p-3/learners",

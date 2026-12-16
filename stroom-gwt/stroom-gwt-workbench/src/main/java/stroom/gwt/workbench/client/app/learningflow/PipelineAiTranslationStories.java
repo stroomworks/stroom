@@ -394,8 +394,7 @@ public final class PipelineAiTranslationStories {
                 })
                 // What the checks said when the draft was learned is folded away until asked for, even where
                 // advice fell short, when a hint says to open it. It shows what fell short first, then what
-                // passed but still had something to say, with what isn't listed counted. Nothing is judged
-                // again until asked.
+                // passed but still had something to say, with what isn't listed counted.
                 .story("ChecksFound", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
                 .withPlay(play -> {
                     play.expect(play.findByText(TextMatch.startingWith("Open What the checks found")))
@@ -411,31 +410,6 @@ public final class PipelineAiTranslationStories {
                             "Every record becomes an event or a declared skip: a gate it passed"))
                             .toBeInTheDocument();
                     play.expect(found.queryByText(TextMatch.startingWith("Compiles"))).toBeNull();
-                    play.expect(play.spy(ScreenHarness.REQUEST_SPY)).not().toHaveBeenCalledWith(
-                            RequestMatcher.get("/learningFlowSupervisor/v1/attempts/7/findings/judgedAgain")
-                                    .toSpyMatcher());
-                    DocEditors.expectNoProblems(play);
-                })
-                // Judging the draft again by today's checks replaces what they said when it was learned, and
-                // says so, until the person goes back to what they said then.
-                .story("ChecksFoundJudgedAgain", context -> runRender(context, LearningFlowFixtures.AWAITING_REVIEW))
-                .withPlay(play -> {
-                    openFindings(play).findByText("Event times are plausible: advice it fell short of");
-                    play.click(play.getByRole("button", "Judge it again with today's checks"));
-                    play.expect(play.findByText(TextMatch.startingWith("Judged again just now")))
-                            .toBeInTheDocument();
-                    final Play found = play.within(play.getByRole("list", "What the checks found"));
-                    play.expect(found.queryByText("Event times are plausible: advice it fell short of")).toBeNull();
-                    play.expect(found.getByText(
-                            "Every record becomes an event or a declared skip: a gate it passed"))
-                            .toBeInTheDocument();
-                    // The same link then goes back to what they said when it was learned
-                    play.click(play.getByRole("button", "Show what the checks said when it was learned"));
-                    play.expect(found.findByText("Event times are plausible: advice it fell short of"))
-                            .toBeInTheDocument();
-                    play.expect(play.queryByText(TextMatch.startingWith("Judged again just now"))).toBeNull();
-                    play.expect(play.getByRole("button", "Judge it again with today's checks"))
-                            .toBeInTheDocument();
                     DocEditors.expectNoProblems(play);
                 })
                 // A draft that met every check, but one of whose gates said something, is noted in its line,

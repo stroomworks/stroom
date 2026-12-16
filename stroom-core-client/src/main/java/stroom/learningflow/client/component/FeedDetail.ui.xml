@@ -53,8 +53,6 @@
                             <tx:Label ui:field="findingsNote" styleName="feed-detail__note"/>
                             <c:AriaPanel ui:field="findingsList" styleName="feed-detail__report-list" role="list"
                                          ariaLabel="What the checks found"/>
-                            <b:LinkButton ui:field="judgeAgain" addStyleNames="feed-detail__review-link"
-                                          text="Judge it again with today's checks" visible="false"/>
                         </g:FlowPanel>
                     </s:Disclosure>
                     <tx:Label ui:field="reviewed" styleName="feed-detail__note" visible="false"/>

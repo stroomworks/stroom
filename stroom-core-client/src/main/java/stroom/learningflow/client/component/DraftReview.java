@@ -30,7 +30,7 @@ import java.util.List;
 
 /// The words of the *Before you approve* section on the Learning Status tab, which links a draft translation
 /// to everything a person needs to look at before approving it: stepping through it, the stream it learned
-/// from, the documents it is made of, and what the checks found when it was judged again. It is a plain class
+/// from, the documents it is made of, and what the checks found when it was learned. It is a plain class
 /// so that the wording can be tested without a browser.
 public final class DraftReview {
 
@@ -48,18 +48,6 @@ public final class DraftReview {
     /// or kept the translation in use: what they said is about the last candidate it judged.
     public static final String LAST_JUDGED_NOTE = "What the checks said about the last candidate this run "
                                                   + "judged. It wrote no translation.";
-    /// The link that judges the translation again, by today's checks.
-    public static final String JUDGE_AGAIN = "Judge it again with today's checks";
-    /// The same link once it has been judged again, which goes back to what the checks said when it was
-    /// learned.
-    public static final String AS_LEARNED = "Show what the checks said when it was learned";
-    /// Said while the draft is being judged again.
-    public static final String JUDGING = "Judging it again over the stream it learned from…";
-    /// Said above what the checks found when it was judged again, since it was worked out just now rather than
-    /// when it was learned.
-    public static final String FINDINGS_NOTE = "Judged again just now over the stream it learned from, by the "
-                                               + "Learning Flow's checks as they are now and against today's "
-                                               + "regression set, so it can differ from the scores above.";
     /// Said where no check had anything to say.
     public static final String NOTHING_FOUND = "None of the checks had anything to say about it.";
     /// Said under the scores where a check fell short, since what it said is folded away.
@@ -204,20 +192,6 @@ public final class DraftReview {
         return run != null && run.getBindingUuid() != null
                 ? null
                 : LAST_JUDGED_NOTE;
-    }
-
-    /// Whether a run's translation can be judged again by today's checks: its draft while that waits for
-    /// review, or the translation it put to use. Either way it must have learned from a stream, to be judged
-    /// over it again, and been judged. The server may still refuse, e.g. where a later run has replaced what
-    /// this one put to use, and says why.
-    ///
-    /// @param run The run shown, or null.
-    /// @return Whether to offer [#JUDGE_AGAIN].
-    public static boolean judgingAgainWanted(final SupervisorAttempt run) {
-        return findingsWanted(run)
-               && (run.getStatus() == AttemptStatus.AWAITING_REVIEW || run.getStatus() == AttemptStatus.PROMOTED)
-               && run.getBindingUuid() != null
-               && run.getInputId() != null;
     }
 
     /// Whether a run has a draft waiting for someone to approve or reject it, which is when the section is
