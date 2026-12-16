@@ -120,7 +120,7 @@ final class PathwayFold {
         // than learnt, and a made-up instant would put an arrival time in a field that says when
         // work ran.
         return new Pathway(name, null, null, latestUse(), spansUsed(), 0L, pathKey,
-                tree(root), renamedPaths());
+                tree(root), renamedPaths(), null);
     }
 
     /**
@@ -177,7 +177,7 @@ final class PathwayFold {
         node.children.forEach(child -> below.add(tree(child)));
         // Nothing has changed until the differences between days exist to count.
         return new PathNode(node.identity, node.path.get(node.path.size() - 1), node.path, below,
-                constraints(node), node.seen.timesUsed(), 0L, node.lastUsed, null);
+                constraints(node), node.seen.timesUsed(), 0L, node.lastUsed, null, null);
     }
 
     private Map<String, Constraint> constraints(final Node node) {

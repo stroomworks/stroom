@@ -29,6 +29,8 @@ import stroom.pathways.shared.pathway.PathStep;
 import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
+import stroom.pathways.shared.pathway.StringValue;
 
 import org.junit.jupiter.api.Test;
 
@@ -191,6 +193,92 @@ class TestStoredFormats {
     }
 
     @Test
+    void aLockFreePathwayStoresNoLocks() {
+        // The common case: with nothing locked every lock byte is zero, so every lock reads back as
+        // absent.
+        final Pathway read = new PathwaySerde(BYTE_BUFFER_FACTORY).readPathway(write());
+
+        assertThat(read.getLocks()).isNull();
+        assertThat(read.getRoot().getLocks()).isNull();
+        assertThat(read.getRoot().getChildren()).allSatisfy(child ->
+                assertThat(child.getLocks()).isNull());
+    }
+
+    @Test
+    void theSummaryCarriesThePathwaysLocks() {
+        final PathwayLocks locks = PathwayLocks.builder()
+                .allowConstraintDiscovery(false)
+                .allowConstraintMutation(false)
+                .build();
+        final Pathway pathway = Pathway.builder()
+                .name("GET /orders")
+                .createTime(NanoTime.ofMillis(1))
+                .updateTime(NanoTime.ofMillis(2))
+                .lastUsedTime(NanoTime.ofMillis(3))
+                .pathKey(new NamePathKey("GET /orders"))
+                .root(new PathNode("GET /orders"))
+                .locks(locks)
+                .build();
+
+        final PathwaySummary summary = new PathwaySerde(BYTE_BUFFER_FACTORY).readSummary(copied(pathway));
+
+        assertThat(summary.getLocks()).isEqualTo(locks);
+        assertThat(new PathwaySerde(BYTE_BUFFER_FACTORY).readSummary(write()).getLocks())
+                .as("a pathway with nothing locked has no locks to show")
+                .isNull();
+    }
+
+    @Test
+    void locksAtEveryLevelSurviveTheRoundTrip() {
+        final Constraint lockedConstraint = Constraint.builder()
+                .name("attribute.http.method")
+                .value(new StringValue("GET"))
+                .optional(false)
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
+        final PathNode child = PathNode.builder()
+                .uuid(UUID.randomUUID().toString())
+                .name("Commit")
+                .nodePath(List.of("GET /orders", "Commit"))
+                .constraints(Map.of(lockedConstraint.getName(), lockedConstraint))
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
+        final Pathway pathway = Pathway.builder()
+                .name("GET /orders")
+                .createTime(NanoTime.ofMillis(1))
+                .updateTime(NanoTime.ofMillis(2))
+                .lastUsedTime(NanoTime.ofMillis(3))
+                .pathKey(new NamePathKey("GET /orders"))
+                .root(PathNode.builder()
+                        .uuid(UUID.randomUUID().toString())
+                        .name("GET /orders")
+                        .nodePath(List.of("GET /orders"))
+                        .children(List.of(child))
+                        .locks(PathwayLocks.builder().allowNodeDiscovery(false).build())
+                        .build())
+                .locks(PathwayLocks.builder()
+                        .allowNodeDiscovery(false)
+                        .allowConstraintMutation(false)
+                        .build())
+                .build();
+
+        final Pathway read = new PathwaySerde(BYTE_BUFFER_FACTORY).readPathway(copied(pathway));
+
+        assertThat(read.getLocks())
+                .as("the pathway's own locks")
+                .isEqualTo(pathway.getLocks());
+        final PathNode readRoot = read.getRoot();
+        assertThat(readRoot.getLocks())
+                .as("a node's locks")
+                .isEqualTo(pathway.getRoot().getLocks());
+        final PathNode readChild = readRoot.getChildren().getFirst();
+        assertThat(readChild.getLocks()).isEqualTo(child.getLocks());
+        assertThat(readChild.getConstraints().get("attribute.http.method").getLocks())
+                .as("a constraint keeps the only lock that means anything to it")
+                .isEqualTo(lockedConstraint.getLocks());
+    }
+
+    @Test
     void aNodeKeepsWhenItLastChanged() {
         final PathNode changed = new PathNode("Commit").copy()
                 .timesChanged(3)
@@ -219,7 +307,7 @@ class TestStoredFormats {
 
     @Test
     void aPathwayWrittenInAnEarlierFormatIsRefused() {
-        for (final byte earlier : new byte[]{1, 2}) {
+        for (final byte earlier : new byte[]{1, 2, 3}) {
             final ByteBuffer stored = write();
             stored.put(0, earlier);
 

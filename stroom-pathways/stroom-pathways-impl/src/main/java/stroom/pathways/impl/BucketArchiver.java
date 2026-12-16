@@ -68,12 +68,13 @@ public class BucketArchiver {
      * over again is skipped rather than counted twice.
      */
     PathwayNarrower.ExpiredArchiver forShard(final PathwaysDoc doc, final int shardIndex) {
-        return (dateLabel, dayRecords, logRows) -> {
+        return (dateLabel, dayRecords, logRows, violationRows) -> {
             try {
                 shardStore.withBucket(doc, shardIndex, dateLabel, db -> {
                     try (final LmdbWriter writer = db.createWriter()) {
                         dayRecords.forEach(row -> take(writer, db, row));
                         put(writer, db.getMutations(), logRows);
+                        put(writer, db.getViolations(), violationRows);
                         writer.commit();
                     }
                     return true;

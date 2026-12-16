@@ -58,6 +58,7 @@ public class PathwaysDb implements AutoCloseable {
     protected final SimpleDb pathways;
     protected final SimpleDb mutations;
     protected final SimpleDb observedValues;
+    protected final SimpleDb violations;
     protected final SimpleDb dayIndex;
     protected final SimpleDb archivedDays;
 
@@ -86,9 +87,10 @@ public class PathwaysDb implements AutoCloseable {
                 env,
                 env.openDbi("observed-values", DbiFlags.MDB_CREATE),
                 new PutFlags[]{});
-        // The two tables an environment is allowed not to have. Only a writer creates them, so one
-        // written by a build without them opens here with neither rather than refusing to open at
+        // The tables an environment is allowed not to have. Only a writer creates them, so one
+        // written by a build without them opens here without them rather than refusing to open at
         // all - and a missing table reads as nothing recorded, which is what it is.
+        violations = openOptional(env, "violations", readOnly);
         dayIndex = openOptional(env, "day-index", readOnly);
         archivedDays = openOptional(env, "archived-days", readOnly);
     }
@@ -140,6 +142,16 @@ public class PathwaysDb implements AutoCloseable {
     }
 
     /**
+     * Every change a trace tried to make to a model that a lock refused, in its own table so a
+     * pathway's violations are a single run of keys apart from the mutations that did happen. In the
+     * same environment as the models, so a trace's refused changes and the changes it did make are
+     * written in one transaction. Null where a shard opened read only has no such table.
+     */
+    public SimpleDb getViolations() {
+        return violations;
+    }
+
+    /**
      * Which days each model has a record for once that record has gone to a bucket, a bit apiece.
      *
      * <p>A bucket is a week compressed into one file, so asking it anything means copying it down
@@ -187,9 +199,10 @@ public class PathwaysDb implements AutoCloseable {
      * Opens the environment at a path, making it where it is not there.
      *
      * @param readOnly whether to open for reading only. A writer makes every table it needs; a
-     *                 reader takes the tables it finds, so one opened for reading may have no day
-     *                 index or record of archived days, and answers {@link #getDayIndex()} or
-     *                 {@link #getArchivedDays()} with null.
+     *                 reader takes the tables it finds, so one opened for reading may have no
+     *                 violations table, day index or record of archived days, and answers
+     *                 {@link #getViolations()}, {@link #getDayIndex()} or {@link #getArchivedDays()}
+     *                 with null.
      */
     public static PathwaysDb create(final Path path,
                                     final ByteBuffers byteBuffers,

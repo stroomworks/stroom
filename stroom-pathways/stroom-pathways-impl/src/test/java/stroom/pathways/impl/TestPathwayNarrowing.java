@@ -39,6 +39,7 @@ import stroom.pathways.shared.pathway.NanoTimeValue;
 import stroom.pathways.shared.pathway.NodeChange;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
@@ -92,6 +93,14 @@ class TestPathwayNarrowing {
     private static final String OPERATION = "ProcessorTaskCreatorJob.run";
     private static final long DAY_MS = 86_400_000L;
     private static final long BASE = 1_700_000_000_000L / DAY_MS * DAY_MS;
+    private static final PathwayLocks ALL_LOCKED = PathwayLocks.builder()
+            .allowNodeDiscovery(false)
+            .allowConstraintDiscovery(false)
+            .allowConstraintMutation(false)
+            .build();
+    private static final PathwayLocks MUTATION_LOCKED = PathwayLocks.builder()
+            .allowConstraintMutation(false)
+            .build();
 
     @Test
     void anOutlierThatHasFallenOutOfTheWindowIsNoLongerAllowedFor(@TempDir final Path tempDir) {
@@ -116,9 +125,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20)));
         narrow(tempDir, day(1));
 
-        final List<PathwayMutation> narrowed = mutations(tempDir).stream()
-                .filter(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()))
-                .toList();
+        final List<PathwayMutation> narrowed = narrowings(tempDir);
 
         assertThat(narrowed).hasSize(1);
         assertThat(narrowed.getFirst().getConstraint()).isEqualTo("duration");
@@ -455,7 +462,7 @@ class TestPathwayNarrowing {
 
     private static boolean removeFromModel(final Path dir, final String uuid) {
         final String name = onlyPathway(dir).getName();
-        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), serde(), null)
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
                 .removeFromModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid);
     }
 
@@ -527,7 +534,7 @@ class TestPathwayNarrowing {
 
     private static boolean constraintsRemoved(final Path dir, final String uuid, final String... constraints) {
         final String name = onlyPathway(dir).getName();
-        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), serde(), null)
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
                 .removeConstraintsFromModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid,
                         List.of(constraints));
     }
@@ -687,7 +694,7 @@ class TestPathwayNarrowing {
                                   final Constraint previous,
                                   final Constraint constraint) {
         final String name = onlyPathway(dir).getName();
-        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), serde(), null)
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
                 .editConstraintInModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid, previous,
                         constraint);
     }
@@ -846,9 +853,144 @@ class TestPathwayNarrowing {
                                       final Map<String, Constraint> previous,
                                       final long toSequence) {
         final String name = onlyPathway(dir).getName();
-        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), serde(), null)
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
                 .rollbackNodeInModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid, previous,
                         toSequence, List.of(), List.of());
+    }
+
+    @Test
+    void settingLocksReachesThePathwayANodeAndAConstraintAndWritesNoChangeRows(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final int rows = mutations(tempDir).size();
+        final PathNode commit = child(tempDir, "Commit");
+        final String constraint = firstConstraint(commit).getName();
+
+        assertThat(locksSet(tempDir, null, null, ALL_LOCKED)).isTrue();
+        assertThat(locksSet(tempDir, commit.getUuid(), null, ALL_LOCKED)).isTrue();
+        assertThat(locksSet(tempDir, commit.getUuid(), constraint, MUTATION_LOCKED)).isTrue();
+
+        assertThat(onlyPathway(tempDir).getLocks()).isEqualTo(ALL_LOCKED);
+        assertThat(child(tempDir, "Commit").getLocks()).isEqualTo(ALL_LOCKED);
+        assertThat(child(tempDir, "Commit").getConstraints().get(constraint).getLocks())
+                .isEqualTo(MUTATION_LOCKED);
+        assertThat(mutations(tempDir))
+                .as("a lock is not a change to what the model has learnt")
+                .hasSize(rows);
+        assertThat(locksSet(tempDir, commit.getUuid(), null, ALL_LOCKED))
+                .as("setting the locks a node already holds changes nothing")
+                .isFalse();
+    }
+
+    @Test
+    void aConstraintTakesOnlyItsMutationLock(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode commit = child(tempDir, "Commit");
+        final String constraint = firstConstraint(commit).getName();
+        final PathwayLocks discoveryOnly = PathwayLocks.builder()
+                .allowNodeDiscovery(false)
+                .allowConstraintDiscovery(false)
+                .build();
+
+        assertThat(locksSet(tempDir, commit.getUuid(), constraint, discoveryOnly))
+                .as("discovery means nothing to a constraint, so this is no change")
+                .isFalse();
+        assertThat(child(tempDir, "Commit").getConstraints().get(constraint).getLocks()).isNull();
+
+        assertThat(locksSet(tempDir, commit.getUuid(), constraint, ALL_LOCKED)).isTrue();
+        assertThat(child(tempDir, "Commit").getConstraints().get(constraint).getLocks())
+                .isEqualTo(MUTATION_LOCKED);
+    }
+
+    @Test
+    void aConstraintNamedWithoutItsNodeIsRefused(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+
+        assertThatThrownBy(() -> locksSet(tempDir, null, "duration", MUTATION_LOCKED))
+                .isInstanceOf(EntityServiceException.class);
+        assertThat(onlyPathway(tempDir).getLocks())
+                .as("the pathway's own locks are left alone")
+                .isNull();
+    }
+
+    @Test
+    void aConstraintLockedAgainstChangeIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+        locksSet(tempDir, onlyPathway(tempDir).getRoot().getUuid(), "duration", MUTATION_LOCKED);
+
+        narrow(tempDir, day(1));
+
+        final Constraint duration = onlyPathway(tempDir).getRoot().getConstraints().get("duration");
+        assertThat(duration.getValue()).isEqualTo(new NanoTimeRange(millis(20), millis(900)));
+        assertThat(duration.getLocks()).isEqualTo(MUTATION_LOCKED);
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    @Test
+    void aConstraintUnderALockedNodeIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(timed(0, 20, 50, "Ping"), timed(1, 20, 1, "Ping"), timed(2, 20, 2, "Ping")));
+        final Map<String, Constraint> before = child(tempDir, "Ping").getConstraints();
+        locksSet(tempDir, onlyPathway(tempDir).getRoot().getUuid(), null, MUTATION_LOCKED);
+
+        narrow(tempDir, day(1));
+
+        assertThat(child(tempDir, "Ping").getConstraints())
+                .as("the root's lock reaches every node below it")
+                .isEqualTo(before);
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    @Test
+    void aConstraintInALockedPathwayIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+        locksSet(tempDir, null, null, MUTATION_LOCKED);
+
+        narrow(tempDir, day(1));
+
+        assertThat(duration(tempDir)).isEqualTo(new NanoTimeRange(millis(20), millis(900)));
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    @Test
+    void aConstraintInALockedDocumentIsNotNarrowed(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
+
+        narrow(tempDir, day(1), MUTATION_LOCKED, quiet(), PathwayNarrower.ExpiredArchiver.DISCARD);
+
+        assertThat(duration(tempDir)).isEqualTo(new NanoTimeRange(millis(20), millis(900)));
+        assertThat(narrowings(tempDir)).isEmpty();
+    }
+
+    private static List<PathwayMutation> narrowings(final Path dir) {
+        return mutations(dir).stream()
+                .filter(m -> MutationType.CONSTRAINT_NARROWED.equals(m.getType()))
+                .toList();
+    }
+
+    @Test
+    void aConstraintKeepsItsLockWhenItsNodeIsRolledBack(@TempDir final Path tempDir) {
+        applied(tempDir, List.of(withChildren(0, "Ping", "Commit")));
+        final PathNode was = child(tempDir, "Commit");
+        final long at = lastSequence(tempDir);
+        final Constraint before = firstConstraint(was);
+        locksSet(tempDir, was.getUuid(), before.getName(), MUTATION_LOCKED);
+        edited(tempDir, was.getUuid(), before, before.copy().value(new IntegerRange(1, 5)).build());
+        final PathNode live = child(tempDir, "Commit");
+
+        assertThat(rolledBack(tempDir, live.getUuid(), live.getConstraints(), at)).isTrue();
+
+        final Constraint after = child(tempDir, "Commit").getConstraints().get(before.getName());
+        assertThat(after.getValue()).isEqualTo(before.getValue());
+        assertThat(after.getLocks()).isEqualTo(MUTATION_LOCKED);
+    }
+
+    private static boolean locksSet(final Path dir,
+                                    final String uuid,
+                                    final String constraint,
+                                    final PathwayLocks locks) {
+        final String name = onlyPathway(dir).getName();
+        return new PathwaysService(null, null, null, null, BYTE_BUFFERS, mutationLog(), null, serde(), null)
+                .editLocksInModel(dir, null, name, name.getBytes(StandardCharsets.UTF_8), uuid, constraint,
+                        locks);
     }
 
     @Test
@@ -890,7 +1032,8 @@ class TestPathwayNarrowing {
     void aDocumentThatRefusesToLearnIsNotTaughtOvernight(@TempDir final Path tempDir) {
         // Learnt while it was allowed to, then locked and given a value well outside what it holds.
         applied(tempDir, List.of(trace(0, 20)), doc());
-        applied(tempDir, List.of(trace(1, 900)), doc().copy().allowPathwayMutation(false).build());
+        applied(tempDir, List.of(trace(1, 900)), doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build());
 
         assertThat(duration(tempDir))
                 .as("the trace was refused, as the document asked")
@@ -1039,7 +1182,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
 
         final Map<String, Integer> handedOver = new LinkedHashMap<>();
-        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 handedOver.merge(dateLabel, dayRecords.size(), Integer::sum));
 
         assertThat(handedOver.values().stream().mapToInt(Integer::intValue).sum())
@@ -1055,12 +1198,12 @@ class TestPathwayNarrowing {
         // failure has to leave the shard as it was and let the next pass try again.
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
 
-        assertThatThrownBy(() -> narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) -> {
+        assertThatThrownBy(() -> narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows, violationRows) -> {
             throw new IllegalStateException("the shared store is unreachable");
         })).isInstanceOf(IllegalStateException.class);
 
         final Map<String, Integer> handedOver = new LinkedHashMap<>();
-        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, day(1), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 handedOver.merge(dateLabel, dayRecords.size(), Integer::sum));
         assertThat(handedOver.values().stream().mapToInt(Integer::intValue).sum())
                 .as("still there to be handed over on the next pass")
@@ -1078,7 +1221,7 @@ class TestPathwayNarrowing {
         // of them to have fallen out.
         final Map<String, Integer> logRowsByWeek = new LinkedHashMap<>();
         final Map<String, Integer> dayRecordsByWeek = new LinkedHashMap<>();
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) -> {
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) -> {
             logRowsByWeek.merge(dateLabel, logRows.size(), Integer::sum);
             dayRecordsByWeek.merge(dateLabel, dayRecords.size(), Integer::sum);
         });
@@ -1109,7 +1252,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
         final List<PathwayUsage> before = usage(tempDir);
 
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) -> {
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) -> {
         });
 
         assertThat(before).as("there were readings to split").isNotEmpty();
@@ -1128,7 +1271,7 @@ class TestPathwayNarrowing {
         final int everyNode = before.get(before.size() - 1).getNodes().size();
 
         final List<PathwaySerde.StoredUsage> handedOver = new ArrayList<>();
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 logRows.forEach(row -> {
                     if (isUsage(row)) {
                         handedOver.add(readUsage(row));
@@ -1151,7 +1294,7 @@ class TestPathwayNarrowing {
         applied(tempDir, List.of(trace(0, 900), trace(1, 20), trace(2, 25)));
 
         final List<MutationLog.Row> handedOver = new ArrayList<>();
-        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows) ->
+        narrow(tempDir, tomorrow(), quiet(), (dateLabel, dayRecords, logRows, violationRows) ->
                 handedOver.addAll(logRows));
 
         assertThat(handedOver).as("something was handed over").isNotEmpty();
@@ -1226,8 +1369,16 @@ class TestPathwayNarrowing {
                                   final int oldestDay,
                                   final MessageReceiver messages,
                                   final PathwayNarrower.ExpiredArchiver archiver) {
-        return new PathwayNarrower(serde(), mutationLog(), BYTE_BUFFERS)
-                .narrow(dir, oldestDay, messages, archiver);
+        return narrow(dir, oldestDay, doc().getLocks(), messages, archiver);
+    }
+
+    private static boolean narrow(final Path dir,
+                                  final int oldestDay,
+                                  final PathwayLocks docLocks,
+                                  final MessageReceiver messages,
+                                  final PathwayNarrower.ExpiredArchiver archiver) {
+        return new PathwayNarrower(serde(), mutationLog(), new ViolationLog(BYTE_BUFFERS, serde()), BYTE_BUFFERS)
+                .narrow(dir, oldestDay, docLocks, messages, archiver);
     }
 
     // Applies each trace as the processor would, so the model and the day by day account are built the
@@ -1262,7 +1413,8 @@ class TestPathwayNarrowing {
                                  final int oldestDay) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
-                final TraceProcessor processor = new TraceProcessor(mutationLog(), BYTE_BUFFERS, serde(),
+                final TraceProcessor processor = new TraceProcessor(mutationLog(),
+                        new ViolationLog(BYTE_BUFFERS, serde()), BYTE_BUFFERS, serde(),
                         new IgnoredAttributes(doc.getIgnoredAttributes()),
                         new IgnoredSpans(List.of()));
                 for (final Trace trace : traces) {
@@ -1631,10 +1783,6 @@ class TestPathwayNarrowing {
         return PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                .allowPathwayCreation(true)
-                .allowPathwayMutation(true)
-                .allowConstraintCreation(true)
-                .allowConstraintMutation(true)
                 .build();
     }
 

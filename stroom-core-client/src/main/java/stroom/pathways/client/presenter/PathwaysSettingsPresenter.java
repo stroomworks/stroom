@@ -123,14 +123,6 @@ public class PathwaysSettingsPresenter extends DocPresenter<PathwaysSettingsView
 
         void setIgnoredAttributes(List<String> ignoredAttributes);
 
-
-
-
-
-
-
-
-
         SharedFileStoreSettings getSharedFileStore();
 
         void setSharedFileStore(SharedFileStoreSettings sharedFileStore);

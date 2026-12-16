@@ -28,17 +28,24 @@ import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoDuration;
 import stroom.pathways.shared.otel.trace.Span;
 import stroom.pathways.shared.otel.trace.SpanKind;
 import stroom.pathways.shared.otel.trace.Trace;
 import stroom.pathways.shared.pathway.Constraint;
+import stroom.pathways.shared.pathway.DeniedLock;
+import stroom.pathways.shared.pathway.HistoryBar;
 import stroom.pathways.shared.pathway.MutationType;
 import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathUse;
+import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.planb.impl.PlanBPaths;
 import stroom.planb.impl.dao.LmdbWriter;
 import stroom.planb.impl.dao.ShardKeyRouter;
@@ -67,6 +74,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -102,6 +110,7 @@ class TestReadingArchivedChanges {
     private PathwaysShardStore shardStore;
     private ShardedPathwayReader reader;
     private MutationLog mutationLog;
+    private ViolationLog violationLog;
     private BucketArchiver bucketArchiver;
 
     @BeforeEach
@@ -110,10 +119,6 @@ class TestReadingArchivedChanges {
         doc = PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                .allowPathwayCreation(true)
-                .allowPathwayMutation(true)
-                .allowConstraintCreation(true)
-                .allowConstraintMutation(true)
                 .sharedFileStore(new SharedFileStoreSettings(SHARD_COUNT, shared.toString()))
                 .build();
         shardStore = new PathwaysShardStore(
@@ -127,7 +132,8 @@ class TestReadingArchivedChanges {
                 new SimplePathCreator(() -> tempDir.resolve("local"), () -> tempDir.resolve("temp")));
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
         mutationLog = new MutationLog(BYTE_BUFFERS, serde);
-        reader = new ShardedPathwayReader(shardStore, serde, mutationLog);
+        violationLog = new ViolationLog(BYTE_BUFFERS, serde);
+        reader = new ShardedPathwayReader(shardStore, serde, mutationLog, violationLog);
         bucketArchiver = new BucketArchiver(shardStore, BYTE_BUFFERS, serde);
     }
 
@@ -366,7 +372,7 @@ class TestReadingArchivedChanges {
         when(store.readDocument(any())).thenReturn(doc);
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
         return new PathwaysService(reader, store, null, null, BYTE_BUFFERS, new MutationLog(BYTE_BUFFERS, serde),
-                serde, null);
+                new ViolationLog(BYTE_BUFFERS, serde), serde, null);
     }
 
     @Test
@@ -415,8 +421,8 @@ class TestReadingArchivedChanges {
         final DayRecord handedOver = onlyDayRecordOnShard();
         final PathwayNarrower.ExpiredArchiver archiver = bucketArchiver.forShard(doc, shard());
 
-        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows) -> {
-            archiver.archive(dateLabel, dayRecords, logRows);
+        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows, violationRows) -> {
+            archiver.archive(dateLabel, dayRecords, logRows, violationRows);
             throw new IllegalStateException("Lost the shard after the bucket was published");
         })).hasMessageContaining("Lost the shard");
         narrow(archiver);
@@ -481,6 +487,288 @@ class TestReadingArchivedChanges {
                 .as("the premise: the bucket remembers the day it took")
                 .isEqualTo(1);
 
+        deletePathway();
+
+        assertThat(archivedDaysIn(todaysWeek())).isZero();
+    }
+
+    @Test
+    void aTraceALockRefusesLeavesViolationsThatDeletingThePathwayRemoves() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+
+        assertThat(violations())
+                .as("the widening the lock refused is kept")
+                .isNotEmpty()
+                .allSatisfy(v -> assertThat(v.getDeniedLock()).isEqualTo(DeniedLock.CONSTRAINT_MUTATION));
+
+        deletePathway();
+
+        assertThat(violations()).isEmpty();
+    }
+
+    @Test
+    void aViolationTheWindowHasPassedMovesToItsWeekAndIsStillListed() throws IOException {
+        refuseAWidening();
+        final List<PathwayViolation> before = violations();
+        assertThat(before).as("the premise: the lock refused something").isNotEmpty();
+
+        narrow(bucketArchiver.forShard(doc, shard()));
+
+        assertThat(liveViolations()).as("the live shard no longer holds them").isEmpty();
+        assertThat(violationsIn(todaysWeek()))
+                .extracting(PathwayViolation::getNumber)
+                .containsExactlyInAnyOrderElementsOf(before.stream().map(PathwayViolation::getNumber).toList());
+        final long refusedAt = before.get(0).getTime().toEpochMillis();
+        assertThat(violations(new TimeRange("Test", iso(refusedAt), iso(refusedAt)), null, null).getValues())
+                .as("a range holding the refusal reads it out of the bucket")
+                .extracting(PathwayViolation::getNumber)
+                .containsExactlyInAnyOrderElementsOf(before.stream().map(PathwayViolation::getNumber).toList());
+    }
+
+    @Test
+    void aViolationAfterArchivingIsNumberedPastTheArchivedOnes() throws IOException {
+        refuseAWidening();
+        final long highestArchived = violations().stream()
+                .mapToLong(PathwayViolation::getNumber)
+                .max()
+                .orElseThrow();
+
+        narrow(bucketArchiver.forShard(doc, shard()));
+        assertThat(liveViolations()).isEmpty();
+        apply(trace("c", 1900));
+
+        assertThat(liveViolations())
+                .as("the premise: the later trace was refused too")
+                .isNotEmpty()
+                .allSatisfy(v -> assertThat(v.getNumber()).isGreaterThan(highestArchived));
+    }
+
+    @Test
+    void aViolationInBothTheBucketAndTheShardIsListedOnce() throws IOException {
+        refuseAWidening();
+        final List<PathwayViolation> before = violations();
+        final PathwayNarrower.ExpiredArchiver archiver = bucketArchiver.forShard(doc, shard());
+
+        assertThatThrownBy(() -> narrow((dateLabel, dayRecords, logRows, violationRows) -> {
+            archiver.archive(dateLabel, dayRecords, logRows, violationRows);
+            throw new IllegalStateException("Lost the shard after the bucket was published");
+        })).hasMessageContaining("Lost the shard");
+        assertThat(violationsIn(todaysWeek())).as("the premise: the bucket took them").isNotEmpty();
+        assertThat(liveViolations()).as("the premise: and the shard still has them").isNotEmpty();
+
+        assertThat(violations())
+                .extracting(PathwayViolation::getNumber)
+                .containsExactlyInAnyOrderElementsOf(before.stream().map(PathwayViolation::getNumber).toList());
+    }
+
+    @Test
+    void deletingAPathwayRemovesItsArchivedViolations() throws IOException {
+        refuseAWidening();
+        narrow(bucketArchiver.forShard(doc, shard()));
+        assertThat(violationsIn(todaysWeek())).as("the premise: the bucket holds them").isNotEmpty();
+
+        deletePathway();
+
+        assertThat(violationsIn(todaysWeek())).isEmpty();
+        assertThat(violations()).isEmpty();
+    }
+
+    private void refuseAWidening() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+    }
+
+    private List<PathwayViolation> liveViolations() throws IOException {
+        return shardStore.readShard(doc, shard(), db -> violationLog.read(db.getViolations(), keyBytes()))
+                .orElseThrow();
+    }
+
+    private List<PathwayViolation> violationsIn(final String week) throws IOException {
+        return shardStore.readBucket(doc, shard(), week, db -> violationLog.read(db.getViolations(), keyBytes()))
+                .orElseThrow();
+    }
+
+    @Test
+    void aTraceRefusedAPathwayLeavesNoViolations() throws IOException {
+        doc = doc.copy().locks(PathwayLocks.builder().allowNodeDiscovery(false).build()).build();
+        apply(trace("a", 10));
+
+        assertThat(violations()).isEmpty();
+    }
+
+    @Test
+    void aTraceRefusedAPathwayWithOnlyANameLeavesNoViolations() throws IOException {
+        apply(trace("a", 10), today() + 1);
+        assertThat(Pathway.hasModel(reader.fetchPathway(doc, OPERATION).orElseThrow()))
+                .as("the premise: a trace from before the window leaves a row holding only the name")
+                .isFalse();
+
+        doc = doc.copy().locks(PathwayLocks.builder().allowNodeDiscovery(false).build()).build();
+        apply(trace("b", 10));
+
+        assertThat(violations()).isEmpty();
+        assertThat(Pathway.hasModel(reader.fetchPathway(doc, OPERATION).orElseThrow())).isFalse();
+    }
+
+    @Test
+    void aViolationOutsideTheRangeIsNotListed() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+        final long refusedAt = violations().get(0).getTime().toEpochMillis();
+
+        assertThat(violations(range(refusedAt - 1), null, null).getValues())
+                .as("a range ending before the refusal")
+                .isEmpty();
+        assertThat(violations(new TimeRange("Test", iso(refusedAt), iso(refusedAt)), null, null).getValues())
+                .as("a range holding the refusal")
+                .isNotEmpty();
+    }
+
+    @Test
+    void aViolationOutsideTheRangeStaysOutOfTheBars() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+        final long firstRefusedAt = violations().get(0).getTime().toEpochMillis();
+        waitPast(firstRefusedAt);
+        apply(trace("c", 1900));
+        final String end = iso(System.currentTimeMillis() + DAY_MS);
+        assertThat(height(violations(new TimeRange("Test", null, end), null, null)))
+                .as("the premise: both refused traces are counted when the range holds them")
+                .isEqualTo(2L);
+
+        final PathwayViolationResultPage later =
+                violations(new TimeRange("Test", iso(firstRefusedAt + 1), end), null, null);
+
+        assertThat(height(later)).isEqualTo(1L);
+        assertThat(later.getBars().get(0).getFromMs()).isGreaterThan(firstRefusedAt);
+    }
+
+    @Test
+    void noViolationsGiveAnEmptyPageWithNoBars() throws IOException {
+        apply(trace("a", 10));
+
+        final PathwayViolationResultPage page = violations(null, null, null);
+
+        assertThat(page.getValues()).isEmpty();
+        assertThat(page.getPageResponse().getTotal()).isZero();
+        assertThat(page.getBars()).isEmpty();
+        assertThat(page.getUpTo()).as("no violation has been numbered yet").isZero();
+    }
+
+    @Test
+    void aNodeFilterListsOnlyThatNodesViolations() throws IOException {
+        refuseOnFetchThenOnCommitAndAChild();
+        final String fetch = childOf(asAt(null), "Fetch").getUuid();
+
+        assertThat(violations())
+                .as("with no node, the refused child is listed")
+                .anySatisfy(v -> {
+                    assertThat(v.getNodeUuid()).isNull();
+                    assertThat(v.getAttemptedType()).isEqualTo(MutationType.NODE_ADDED);
+                });
+        assertThat(violations(null, fetch, null).getValues())
+                .isNotEmpty()
+                .allSatisfy(v -> assertThat(v.getNodeUuid()).isEqualTo(fetch));
+    }
+
+    @Test
+    void violationsPastUpToAreLeftOut() throws IOException {
+        apply(trace("a", 10));
+        doc = doc.copy().locks(PathwayLocks.builder().allowConstraintMutation(false).build()).build();
+        apply(trace("b", 900));
+        final PathwayViolationResultPage first = violations(null, null, null);
+        apply(trace("c", 1900));
+        assertThat(violations(null, null, null).getPageResponse().getTotal())
+                .as("the premise: the later trace was refused too")
+                .isGreaterThan(first.getPageResponse().getTotal());
+
+        final PathwayViolationResultPage upToFirst = violations(null, null, first.getUpTo());
+
+        assertThat(upToFirst.getUpTo()).isEqualTo(first.getUpTo());
+        assertThat(upToFirst.getPageResponse().getTotal()).isEqualTo(first.getPageResponse().getTotal());
+        assertThat(upToFirst.getValues()).isEqualTo(first.getValues());
+    }
+
+    @Test
+    void violationBarsCountTracesAndANodeFilterMovesOnlyTheirHeights() throws IOException {
+        refuseOnFetchThenOnCommitAndAChild();
+        final String commit = childOf(asAt(null), "Commit").getUuid();
+        final TimeRange range = range(System.currentTimeMillis() + DAY_MS);
+
+        final PathwayViolationResultPage all = violations(range, null, null);
+        final PathwayViolationResultPage onCommit = violations(range, commit, null);
+        assertThat(all.getPageResponse().getTotal())
+                .as("the premise: a trace can leave more than one violation")
+                .isGreaterThan(traces(all));
+        assertThat(traces(onCommit))
+                .as("the premise: not every refused trace touched Commit")
+                .isLessThan(traces(all));
+        assertThat(earliest(onCommit))
+                .as("the premise: the filter takes out the oldest violation, which places the first bar")
+                .isGreaterThan(earliest(all));
+
+        assertThat(height(all)).isEqualTo(traces(all));
+        assertThat(height(onCommit)).isEqualTo(traces(onCommit));
+        assertThat(onCommit.getBars())
+                .extracting(bar -> bar.getFromMs() + "-" + bar.getToMs())
+                .containsExactlyElementsOf(all.getBars().stream()
+                        .map(bar -> bar.getFromMs() + "-" + bar.getToMs())
+                        .toList());
+    }
+
+    private void refuseOnFetchThenOnCommitAndAChild() throws IOException {
+        apply(withChildren("a", 10, 5, 7));
+        doc = doc.copy().locks(PathwayLocks.builder()
+                .allowConstraintMutation(false)
+                .allowNodeDiscovery(false)
+                .build()).build();
+        apply(withChildren("b", 20, 9, 7));
+        waitPast(System.currentTimeMillis());
+        final Map<String, Integer> withPush = new LinkedHashMap<>();
+        withPush.put("Fetch", 5);
+        withPush.put("Commit", 20);
+        withPush.put("Push", 3);
+        apply(withChildren("c", 10, withPush));
+    }
+
+    private static long traces(final PathwayViolationResultPage page) {
+        return page.getValues().stream().map(PathwayViolation::getTraceId).distinct().count();
+    }
+
+    private static long earliest(final PathwayViolationResultPage page) {
+        return page.getValues().stream().mapToLong(v -> v.getTime().toEpochMillis()).min().orElseThrow();
+    }
+
+    // Bars are placed in whole milliseconds, so two traces only land apart once the clock has moved on.
+    private static void waitPast(final long millis) {
+        while (System.currentTimeMillis() <= millis) {
+            Thread.onSpinWait();
+        }
+    }
+
+    private static long height(final PathwayViolationResultPage page) {
+        return page.getBars().stream().mapToLong(HistoryBar::getCount).sum();
+    }
+
+    private static String iso(final long millis) {
+        return Instant.ofEpochMilli(millis).toString();
+    }
+
+    private List<PathwayViolation> violations() {
+        return violations(null, null, null).getValues();
+    }
+
+    private PathwayViolationResultPage violations(final TimeRange timeRange, final String node, final Long upTo) {
+        return reader.findViolations(doc, new FindPathwayViolationCriteria(new PageRequest(0, 100), List.of(),
+                doc.asDocRef(), OPERATION, timeRange, node, upTo));
+    }
+
+    private void deletePathway() {
         final SecurityContext securityContext = mock(SecurityContext.class);
         when(securityContext.hasDocumentPermission(any(), any())).thenReturn(true);
         final ClusterLockService lockService = mock(ClusterLockService.class);
@@ -491,10 +779,9 @@ class TestReadingArchivedChanges {
         final PathwaysStore store = mock(PathwaysStore.class);
         when(store.readDocument(any())).thenReturn(doc);
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
-        new PathwaysService(reader, store, shardStore, lockService, BYTE_BUFFERS, mutationLog, serde,
-                securityContext).deletePathway(new DeletePathway(doc.asDocRef(), OPERATION));
-
-        assertThat(archivedDaysIn(todaysWeek())).isZero();
+        new PathwaysService(reader, store, shardStore, lockService, BYTE_BUFFERS, mutationLog,
+                new ViolationLog(BYTE_BUFFERS, serde), serde, securityContext)
+                .deletePathway(new DeletePathway(doc.asDocRef(), OPERATION));
     }
 
     @Test
@@ -885,8 +1172,8 @@ class TestReadingArchivedChanges {
     private void narrow(final PathwayNarrower.ExpiredArchiver archiver) throws IOException {
         final int tomorrow = (int) ((System.currentTimeMillis() + DAY_MS) / DAY_MS);
         final PathwayNarrower narrower = new PathwayNarrower(
-                new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, BYTE_BUFFERS);
-        shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow,
+                new PathwaySerde(BYTE_BUFFER_FACTORY), mutationLog, violationLog, BYTE_BUFFERS);
+        shardStore.withShard(doc, shard(), localDir -> narrower.narrow(localDir, tomorrow, doc.getLocks(),
                 (severity, message) -> {
                 }, archiver));
     }
@@ -945,7 +1232,7 @@ class TestReadingArchivedChanges {
                 mutationLog.expired(writer, db.getMutations(), keyBytes(), tomorrow,
                                 PathwayNarrower::weekOf)
                         .toStore()
-                        .forEach((week, rows) -> archiver.archive(week, List.of(), rows));
+                        .forEach((week, rows) -> archiver.archive(week, List.of(), rows, List.of()));
                 writer.commit();
             }
             return true;
@@ -1026,7 +1313,7 @@ class TestReadingArchivedChanges {
                     final LmdbWriter writer = db.createWriter()) {
                 final MutationLog.Expired expired = mutationLog.expired(
                         writer, db.getMutations(), keyBytes(), tomorrow, PathwayNarrower::weekOf);
-                expired.toStore().forEach((week, rows) -> archiver.archive(week, List.of(), rows));
+                expired.toStore().forEach((week, rows) -> archiver.archive(week, List.of(), rows, List.of()));
                 expired.toDrop().values()
                         .forEach(rows -> mutationLog.drop(writer, db.getMutations(), rows));
                 writer.commit();
@@ -1035,22 +1322,27 @@ class TestReadingArchivedChanges {
         });
     }
 
-    // Applies one trace through the shard store, as a hold does: copied down, applied, pushed back.
     private void apply(final Trace trace) throws IOException {
+        apply(trace, TraceLoader.WITHIN_THE_WINDOW);
+    }
+
+    private void apply(final Trace trace, final int oldestDayInWindow) throws IOException {
         shardStore.withShard(doc, shard(), localDir -> {
             try (final PathwaysDb db = PathwaysDb.create(localDir, BYTE_BUFFERS, false);
                     final LmdbWriter writer = db.createWriter()) {
                 final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
                 final TraceProcessor processor = new TraceProcessor(
                         new MutationLog(BYTE_BUFFERS, serde),
+                        new ViolationLog(BYTE_BUFFERS, serde),
                         BYTE_BUFFERS,
                         serde,
                         new IgnoredAttributes(doc.getIgnoredAttributes()),
                         new IgnoredSpans(List.of()));
                 processor.processTrace(writer, db, idBytes(trace), id -> Optional.of(trace), doc,
                         (severity, message) -> {
-                        }, null, TraceLoader.WITHIN_THE_WINDOW);
+                        }, null, oldestDayInWindow);
                 processor.writeObservedValues(writer, db);
+                processor.writeNames(writer, db);
                 writer.commit();
             }
             return true;
@@ -1093,14 +1385,26 @@ class TestReadingArchivedChanges {
                                       final int rootMillis,
                                       final int firstMillis,
                                       final int secondMillis) {
+        final Map<String, Integer> children = new LinkedHashMap<>();
+        children.put("Fetch", firstMillis);
+        children.put("Commit", secondMillis);
+        return withChildren(id, rootMillis, children);
+    }
+
+    private static Trace withChildren(final String id,
+                                      final int rootMillis,
+                                      final Map<String, Integer> childMillis) {
         final long start = System.currentTimeMillis() * 1_000_000L;
         final String root = "r" + id;
+        final List<Span> children = new ArrayList<>();
+        childMillis.forEach((name, millis) -> children.add(span(name,
+                name.substring(0, 1).toLowerCase(Locale.ROOT) + id,
+                root,
+                start + NanoDuration.ofMillis(children.size() + 1L).getNanos(),
+                millis)));
         final Map<String, List<Span>> byParent = new HashMap<>();
         byParent.put("", List.of(span(OPERATION, root, "", start, rootMillis)));
-        byParent.put(root, List.of(
-                span("Fetch", "f" + id, root, start + NanoDuration.ofMillis(1L).getNanos(), firstMillis),
-                span("Commit", "c" + id, root, start + NanoDuration.ofMillis(2L).getNanos(),
-                        secondMillis)));
+        byParent.put(root, children);
         return new Trace(id + "0".repeat(31), byParent);
     }
 

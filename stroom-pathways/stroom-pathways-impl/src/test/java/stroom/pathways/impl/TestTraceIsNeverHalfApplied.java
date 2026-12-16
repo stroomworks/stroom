@@ -351,7 +351,8 @@ class TestTraceIsNeverHalfApplied {
     private static void hold(final Path dir, final MutationLog mutationLog, final Consumer<Hold> work) {
         try (final PathwaysDb db = PathwaysDb.create(dir, BYTE_BUFFERS, false);
                 final LmdbWriter writer = db.createWriter()) {
-            final TraceProcessor processor = new TraceProcessor(mutationLog, BYTE_BUFFERS, SERDE,
+            final TraceProcessor processor = new TraceProcessor(mutationLog,
+                    new ViolationLog(BYTE_BUFFERS, SERDE), BYTE_BUFFERS, SERDE,
                     new IgnoredAttributes(List.of()), new IgnoredSpans(List.of()));
             work.accept(new Hold(processor, db, writer));
             processor.writeHistories(writer, db);
@@ -367,10 +368,6 @@ class TestTraceIsNeverHalfApplied {
                 PathwaysDoc.builder()
                         .uuid(UUID.randomUUID().toString())
                         .name("Test Pathways")
-                        .allowPathwayCreation(true)
-                        .allowPathwayMutation(true)
-                        .allowConstraintCreation(true)
-                        .allowConstraintMutation(true)
                         .build(),
                 (severity, message) -> {
                 },

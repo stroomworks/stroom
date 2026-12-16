@@ -24,13 +24,16 @@ import stroom.pathways.shared.ChangeRowPage;
 import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.EditConstraint;
+import stroom.pathways.shared.EditLocks;
 import stroom.pathways.shared.FetchConstraintsRequest;
 import stroom.pathways.shared.FetchPathwayRequest;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwayResultPage;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.RemoveConstraints;
 import stroom.pathways.shared.RemoveNode;
@@ -51,6 +54,7 @@ import stroom.pathways.shared.pathway.PathStep;
 import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
@@ -103,6 +107,7 @@ public class PathwaysService {
     private final ClusterLockService clusterLockService;
     private final ByteBuffers byteBuffers;
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
     private final PathwaySerde pathwaySerde;
     private final SecurityContext securityContext;
 
@@ -113,6 +118,7 @@ public class PathwaysService {
                            final ClusterLockService clusterLockService,
                            final ByteBuffers byteBuffers,
                            final MutationLog mutationLog,
+                           final ViolationLog violationLog,
                            final PathwaySerde pathwaySerde,
                            final SecurityContext securityContext) {
         this.shardedPathwayReader = shardedPathwayReader;
@@ -121,6 +127,7 @@ public class PathwaysService {
         this.clusterLockService = clusterLockService;
         this.byteBuffers = byteBuffers;
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
         this.pathwaySerde = pathwaySerde;
         this.securityContext = securityContext;
     }
@@ -145,6 +152,10 @@ public class PathwaysService {
             throw new DocumentNotFoundException(docRef);
         }
         return pathwaysDoc;
+    }
+
+    public PathwayViolationResultPage findViolations(final FindPathwayViolationCriteria criteria) {
+        return shardedPathwayReader.findViolations(doc(criteria.getPathwaysDocRef()), criteria);
     }
 
     /**
@@ -248,6 +259,16 @@ public class PathwaysService {
         return doc;
     }
 
+    // The editable document, once it is also known to name a shared file store for the edit to reach.
+    private PathwaysDoc editableShared(final DocRef docRef) {
+        final PathwaysDoc doc = editable(docRef);
+        final SharedFileStoreSettings settings = doc.getSharedFileStore();
+        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())) {
+            throw new EntityServiceException("'" + doc.getName() + "' names no shared file store");
+        }
+        return doc;
+    }
+
     // Runs the work, given the shard the pathway's name routes to, while holding that shard's cluster
     // lock. The document must name a shared file store.
     private void locked(final PathwaysDoc doc,
@@ -264,9 +285,9 @@ public class PathwaysService {
         });
     }
 
-    // Everything the live shard holds about this pathway: what it learnt and all of its history. Said
-    // to have changed the shard only where something was actually taken out, so a pathway that was
-    // not there does not have the model written back for nothing.
+    // Everything the live shard holds about this pathway: what it learnt and all of its history,
+    // violations included. Said to have changed the shard only where something was actually taken
+    // out, so a pathway that was not there does not have the model written back for nothing.
     private boolean removeFromShard(final Path localDir,
                                     final String docUuid,
                                     final String name,
@@ -345,12 +366,8 @@ public class PathwaysService {
                             final String uuid) {
         try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
-                final Pathway[] found = {null};
-                withKey(pathwayKey, key -> found[0] = db.getPathways().get(writer.getWriteTxn(), key,
-                        value -> value == null
-                                ? null
-                                : pathwaySerde.readPathway(value)));
-                final PathNode root = NullSafe.get(found[0], Pathway::getRoot);
+                final Pathway pathway = stored(writer, db, pathwayKey);
+                final PathNode root = NullSafe.get(pathway, Pathway::getRoot);
                 if (root == null || uuid.equals(root.getUuid())) {
                     return false;
                 }
@@ -360,7 +377,7 @@ public class PathwaysService {
                 }
 
                 final List<PathwayMutation> mutations = new ArrayList<>();
-                final Pathway updated = removed(found[0], target, NanoTimeUtil.fromInstant(Instant.now()),
+                final Pathway updated = removed(pathway, target, NanoTimeUtil.fromInstant(Instant.now()),
                         mutations);
                 save(writer, db, pathwayKey, updated, mutations);
                 LOGGER.info(() -> LogUtil.message("Removed {} node(s) from pathway {} in document {} at node {}",
@@ -385,6 +402,16 @@ public class PathwaysService {
         uuids.add(node.getUuid());
         NullSafe.list(node.getChildren()).forEach(child -> uuids.addAll(uuids(child)));
         return uuids;
+    }
+
+    // Read on the write transaction, so what is changed is what this transaction goes on to write over.
+    private Pathway stored(final LmdbWriter writer, final PathwaysDb db, final byte[] pathwayKey) {
+        final Pathway[] found = {null};
+        withKey(pathwayKey, key -> found[0] = db.getPathways().get(writer.getWriteTxn(), key,
+                value -> value == null
+                        ? null
+                        : pathwaySerde.readPathway(value)));
+        return found[0];
     }
 
     private void save(final LmdbWriter writer,
@@ -442,12 +469,8 @@ public class PathwaysService {
                                        final List<String> names) {
         try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
-                final Pathway[] found = {null};
-                withKey(pathwayKey, key -> found[0] = db.getPathways().get(writer.getWriteTxn(), key,
-                        value -> value == null
-                                ? null
-                                : pathwaySerde.readPathway(value)));
-                final PathNode root = NullSafe.get(found[0], Pathway::getRoot);
+                final Pathway pathway = stored(writer, db, pathwayKey);
+                final PathNode root = NullSafe.get(pathway, Pathway::getRoot);
                 final PathNode target = root == null
                         ? null
                         : find(root, uuid);
@@ -470,7 +493,7 @@ public class PathwaysService {
 
                 final PathNode changed = target.copy().constraints(kept).build();
                 final PathNode newRoot = MutationLog.counted(replace(root, uuid, changed), mutations);
-                save(writer, db, pathwayKey, found[0].copy().root(newRoot).build(), mutations);
+                save(writer, db, pathwayKey, pathway.copy().root(newRoot).build(), mutations);
                 LOGGER.info(() -> LogUtil.message(
                         "Removed {} constraint(s) from pathway {} in document {} at node {}",
                         mutations.size(), name, docUuid, uuid));
@@ -490,13 +513,9 @@ public class PathwaysService {
      * @throws EntityServiceException when the edit is refused, with the reason as its message.
      */
     public Boolean editConstraint(final EditConstraint editConstraint) {
-        final PathwaysDoc doc = editable(editConstraint.getDocRef());
+        final PathwaysDoc doc = editableShared(editConstraint.getDocRef());
         final String name = editConstraint.getName();
         final String uuid = editConstraint.getNodeUuid();
-        final SharedFileStoreSettings settings = doc.getSharedFileStore();
-        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())) {
-            throw new EntityServiceException("'" + doc.getName() + "' names no shared file store");
-        }
         if (NullSafe.isBlankString(name) || NullSafe.isBlankString(uuid)) {
             throw new EntityServiceException("No pathway or node was named");
         }
@@ -524,12 +543,8 @@ public class PathwaysService {
         check(previous, constraint);
         try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
             try (final LmdbWriter writer = db.createWriter()) {
-                final Pathway[] found = {null};
-                withKey(pathwayKey, key -> found[0] = db.getPathways().get(writer.getWriteTxn(), key,
-                        value -> value == null
-                                ? null
-                                : pathwaySerde.readPathway(value)));
-                final PathNode root = NullSafe.get(found[0], Pathway::getRoot);
+                final Pathway pathway = stored(writer, db, pathwayKey);
+                final PathNode root = NullSafe.get(pathway, Pathway::getRoot);
                 final PathNode target = root == null
                         ? null
                         : find(root, uuid);
@@ -562,12 +577,121 @@ public class PathwaysService {
                 put(target, constraints, constraint, now, mutations);
                 final PathNode edited = target.copy().constraints(constraints).build();
                 final PathNode newRoot = MutationLog.counted(replace(root, uuid, edited), mutations);
-                save(writer, db, pathwayKey, found[0].copy().root(newRoot).build(), mutations);
+                save(writer, db, pathwayKey, pathway.copy().root(newRoot).build(), mutations);
                 LOGGER.info(() -> LogUtil.message("Edited constraint {} of pathway {} in document {} at node {}",
                         constraintName, name, docUuid, uuid));
                 return true;
             }
         }
+    }
+
+    /**
+     * Sets the locks of a learnt pathway, of one of its nodes, or of one constraint of a node. Locks are
+     * not part of the change history, so no change row is written.
+     *
+     * <p>Takes the same shard lock as {@link #removeNode}.
+     *
+     * @return whether anything changed. False when the target already holds these locks.
+     * @throws EntityServiceException when the edit is refused, with the reason as its message.
+     */
+    public Boolean editLocks(final EditLocks editLocks) {
+        final PathwaysDoc doc = editableShared(editLocks.getDocRef());
+        final String name = editLocks.getName();
+        if (NullSafe.isBlankString(name)) {
+            throw new EntityServiceException("No pathway was named");
+        }
+        checkLockTarget(editLocks.getNodeUuid(), editLocks.getConstraint());
+
+        final byte[] pathwayKey = name.getBytes(StandardCharsets.UTF_8);
+        final AtomicBoolean changed = new AtomicBoolean();
+        locked(doc, name, shard -> shardStore.withShard(doc, shard, localDir -> {
+            changed.set(editLocksInModel(localDir, doc.getUuid(), name, pathwayKey, editLocks.getNodeUuid(),
+                    editLocks.getConstraint(), editLocks.getLocks()));
+            return changed.get();
+        }));
+        return changed.get();
+    }
+
+    // Not private so that what it does to a shard can be tested without a cluster lock and a document
+    // store standing behind it.
+    boolean editLocksInModel(final Path localDir,
+                             final String docUuid,
+                             final String name,
+                             final byte[] pathwayKey,
+                             final String uuid,
+                             final String constraintName,
+                             final PathwayLocks locks) {
+        checkLockTarget(uuid, constraintName);
+        try (final PathwaysDb db = PathwaysDb.create(localDir, byteBuffers, false)) {
+            try (final LmdbWriter writer = db.createWriter()) {
+                final Pathway pathway = stored(writer, db, pathwayKey);
+                if (pathway == null) {
+                    throw new EntityServiceException("There is no pathway '" + name + "'");
+                }
+                final Optional<Pathway> updated = withLocks(pathway, name, uuid, constraintName, locks);
+                if (updated.isEmpty()) {
+                    return false;
+                }
+                save(writer, db, pathwayKey, updated.get(), List.of());
+                LOGGER.info(() -> LogUtil.message("Set locks of pathway {} in document {} at node {}, constraint {}",
+                        name, docUuid, uuid, constraintName));
+                return true;
+            }
+        }
+    }
+
+    // A constraint is named on a node, so naming one without a node names nothing.
+    private static void checkLockTarget(final String uuid, final String constraintName) {
+        if (NullSafe.isBlankString(uuid) && constraintName != null) {
+            throw new EntityServiceException("Constraint '" + constraintName + "' was named without its node");
+        }
+    }
+
+    // A constraint keeps only its mutation lock, the only one that means anything to it.
+    private static PathwayLocks constraintLocks(final PathwayLocks locks) {
+        return locks == null || locks.isAllowConstraintMutation()
+                ? null
+                : PathwayLocks.builder().allowConstraintMutation(false).build();
+    }
+
+    private static Optional<Pathway> withLocks(final Pathway pathway,
+                                               final String name,
+                                               final String uuid,
+                                               final String constraintName,
+                                               final PathwayLocks locks) {
+        if (uuid == null) {
+            return Objects.equals(pathway.getLocks(), locks)
+                    ? Optional.empty()
+                    : Optional.of(pathway.copy().locks(locks).build());
+        }
+        final PathNode root = pathway.getRoot();
+        final PathNode target = root == null
+                ? null
+                : find(root, uuid);
+        if (target == null) {
+            throw new EntityServiceException("The node is no longer in pathway '" + name + "'");
+        }
+        final PathNode edited;
+        if (constraintName == null) {
+            if (Objects.equals(target.getLocks(), locks)) {
+                return Optional.empty();
+            }
+            edited = target.copy().locks(locks).build();
+        } else {
+            final Map<String, Constraint> constraints = new HashMap<>(NullSafe.map(target.getConstraints()));
+            final Constraint held = constraints.get(constraintName);
+            if (held == null) {
+                throw new EntityServiceException("The node '" + target.getName()
+                                                 + "' no longer has a constraint named '" + constraintName + "'");
+            }
+            final PathwayLocks wanted = constraintLocks(locks);
+            if (Objects.equals(constraintLocks(held.getLocks()), wanted)) {
+                return Optional.empty();
+            }
+            constraints.put(constraintName, held.copy().locks(wanted).build());
+            edited = target.copy().constraints(constraints).build();
+        }
+        return Optional.of(pathway.copy().root(replace(root, uuid, edited)).build());
     }
 
     /**
@@ -588,13 +712,9 @@ public class PathwaysService {
      * @throws EntityServiceException when the rollback is refused, with the reason as its message.
      */
     public Boolean rollbackNode(final RollbackNode rollbackNode) {
-        final PathwaysDoc doc = editable(rollbackNode.getDocRef());
+        final PathwaysDoc doc = editableShared(rollbackNode.getDocRef());
         final String name = rollbackNode.getName();
         final String uuid = rollbackNode.getNodeUuid();
-        final SharedFileStoreSettings settings = doc.getSharedFileStore();
-        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())) {
-            throw new EntityServiceException("'" + doc.getName() + "' names no shared file store");
-        }
         if (NullSafe.isBlankString(name) || NullSafe.isBlankString(uuid)) {
             throw new EntityServiceException("No pathway or node was named");
         }
@@ -639,12 +759,8 @@ public class PathwaysService {
             final List<PathwayUsage> usage = ShardedPathwayReader.joinedUsage(
                     mutationLog.readUsage(db.getMutations(), pathwayKey), archivedUsage);
             try (final LmdbWriter writer = db.createWriter()) {
-                final Pathway[] found = {null};
-                withKey(pathwayKey, key -> found[0] = db.getPathways().get(writer.getWriteTxn(), key,
-                        value -> value == null
-                                ? null
-                                : pathwaySerde.readPathway(value)));
-                final PathNode root = NullSafe.get(found[0], Pathway::getRoot);
+                final Pathway pathway = stored(writer, db, pathwayKey);
+                final PathNode root = NullSafe.get(pathway, Pathway::getRoot);
                 final PathNode then = root == null
                         ? null
                         : PathwayReplay.rewind(root, ShardedPathwayReader.after(rows, toSequence));
@@ -667,7 +783,7 @@ public class PathwaysService {
                 final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
                 final List<PathwayMutation> mutations = new ArrayList<>();
                 final int first = missing(root, chain);
-                Pathway updated = found[0];
+                Pathway updated = pathway;
                 if (first < chain.size()) {
                     final PathNode inTheWay = child(find(root, chain.get(first - 1).getUuid()),
                             chain.get(first).getName());
@@ -726,7 +842,8 @@ public class PathwaysService {
                     node.getUuid(), constraintName, MutationType.CONSTRAINT_OPTIONAL_EDITED,
                     constraint.isOptional(), constraint.getValue(), constraint.getValue()));
         }
-        constraints.put(constraintName, new Constraint(constraintName, constraint.getValue(), constraint.isOptional()));
+        constraints.put(constraintName,
+                Constraint.rebuilt(held, constraintName, constraint.getValue(), constraint.isOptional()));
     }
 
     private static void constraintRows(final PathNode was,
@@ -931,12 +1048,13 @@ public class PathwaysService {
         return result;
     }
 
-    // Every row about one pathway other than its model: each change and usage reading, each day's
-    // record of what went through it, the index of which of those days are in a bucket, and the
+    // Every row about one pathway other than its model: each change, usage reading and violation, each
+    // day's record of what went through it, the index of which of those days are in a bucket, and the
     // fingerprints of the days a bucket took. The day-index is filled only in the shard and
     // archived-days only in buckets, so in each place one of those deletes finds nothing.
     private int removeHistory(final LmdbWriter writer, final PathwaysDb db, final byte[] pathwayKey) {
         int rows = mutationLog.removeAll(writer, db.getMutations(), pathwayKey);
+        rows += violationLog.removeAll(writer, db.getViolations(), pathwayKey);
         rows += db.getObservedValues().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
         rows += db.getArchivedDays().deletePrefixed(writer, TraceProcessor.observedValuesPrefix(pathwayKey));
         final boolean[] indexed = {false};

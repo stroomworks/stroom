@@ -53,6 +53,8 @@ public class PathNode {
     private final NanoTime lastUsedTime;
     @JsonProperty
     private final NanoTime lastChangedTime;
+    @JsonProperty
+    private final PathwayLocks locks;
 
     @JsonCreator
     public PathNode(@JsonProperty("uuid") final String uuid,
@@ -63,7 +65,8 @@ public class PathNode {
                     @JsonProperty("timesUsed") final Long timesUsed,
                     @JsonProperty("timesChanged") final Long timesChanged,
                     @JsonProperty("lastUsedTime") final NanoTime lastUsedTime,
-                    @JsonProperty("lastChangedTime") final NanoTime lastChangedTime) {
+                    @JsonProperty("lastChangedTime") final NanoTime lastChangedTime,
+                    @JsonProperty("locks") final PathwayLocks locks) {
         this.uuid = uuid;
         this.name = name;
         this.nodePath = nodePath;
@@ -75,6 +78,7 @@ public class PathNode {
         this.timesChanged = Objects.requireNonNullElse(timesChanged, 0L);
         this.lastUsedTime = lastUsedTime;
         this.lastChangedTime = lastChangedTime;
+        this.locks = locks;
     }
 
     /**
@@ -85,7 +89,7 @@ public class PathNode {
                     final List<String> nodePath,
                     final List<PathNode> children,
                     final Map<String, Constraint> constraints) {
-        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null);
+        this(uuid, name, nodePath, children, constraints, 0L, 0L, null, null, null);
     }
 
     public PathNode(final String name,
@@ -99,6 +103,7 @@ public class PathNode {
         this.timesChanged = 0L;
         this.lastUsedTime = null;
         this.lastChangedTime = null;
+        this.locks = null;
     }
 
     public PathNode(final String name) {
@@ -111,6 +116,7 @@ public class PathNode {
         this.timesChanged = 0L;
         this.lastUsedTime = null;
         this.lastChangedTime = null;
+        this.locks = null;
     }
 
     /**
@@ -185,6 +191,10 @@ public class PathNode {
         return constraints;
     }
 
+    public PathwayLocks getLocks() {
+        return locks;
+    }
+
     /**
      * Two nodes are the same node when they carry the same uuid.
      *
@@ -245,6 +255,7 @@ public class PathNode {
         private long timesChanged;
         private NanoTime lastUsedTime;
         private NanoTime lastChangedTime;
+        private PathwayLocks locks;
 
         public Builder() {
         }
@@ -259,6 +270,7 @@ public class PathNode {
             this.timesChanged = pathNode.timesChanged;
             this.lastUsedTime = pathNode.lastUsedTime;
             this.lastChangedTime = pathNode.lastChangedTime;
+            this.locks = pathNode.locks;
         }
 
         public Builder uuid(final String uuid) {
@@ -306,6 +318,11 @@ public class PathNode {
             return self();
         }
 
+        public Builder locks(final PathwayLocks locks) {
+            this.locks = locks;
+            return self();
+        }
+
         @Override
         protected Builder self() {
             return this;
@@ -321,7 +338,8 @@ public class PathNode {
                     timesUsed,
                     timesChanged,
                     lastUsedTime,
-                    lastChangedTime);
+                    lastChangedTime,
+                    locks);
         }
     }
 }

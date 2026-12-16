@@ -123,10 +123,6 @@ class TestLoadingOldTraces {
         doc = PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                .allowPathwayCreation(true)
-                .allowPathwayMutation(true)
-                .allowConstraintCreation(true)
-                .allowConstraintMutation(true)
                 .narrowingWindow(new SimpleDuration(7L, TimeUnit.DAYS))
                 .sharedFileStore(new SharedFileStoreSettings(1, shared.toString()))
                 .build();
@@ -146,10 +142,12 @@ class TestLoadingOldTraces {
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
         processor = new PathwaysProcessor(
                 new MutationLog(BYTE_BUFFERS, serde),
+                new ViolationLog(BYTE_BUFFERS, serde),
                 shardStore,
                 null,
                 serde,
-                new PathwayNarrower(serde, new MutationLog(BYTE_BUFFERS, serde), BYTE_BUFFERS),
+                new PathwayNarrower(serde, new MutationLog(BYTE_BUFFERS, serde), new ViolationLog(BYTE_BUFFERS, serde),
+                        BYTE_BUFFERS),
                 new BucketArchiver(shardStore, BYTE_BUFFERS, serde),
                 BYTE_BUFFERS,
                 BYTE_BUFFER_FACTORY,
@@ -534,7 +532,7 @@ class TestLoadingOldTraces {
         when(store.readDocument(any())).thenReturn(doc);
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
         final PathwaysService service = new PathwaysService(reader(), store, null, null, BYTE_BUFFERS,
-                new MutationLog(BYTE_BUFFERS, serde), serde, null);
+                new MutationLog(BYTE_BUFFERS, serde), new ViolationLog(BYTE_BUFFERS, serde), serde, null);
         final FetchPathwayRequest request = FetchPathwayRequest.over(doc.asDocRef(), OPERATION,
                 new TimeRange(null, null, null, ran.toString()));
 
@@ -795,7 +793,7 @@ class TestLoadingOldTraces {
                 .orElseThrow().getPathway().getRoot().getChildren().getFirst();
         shardStore.withShard(doc, 0, localDir ->
                 new PathwaysService(null, null, null, null, BYTE_BUFFERS,
-                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)), null,
                         new PathwaySerde(BYTE_BUFFER_FACTORY), null)
                         .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit.getUuid()));
 
@@ -824,7 +822,7 @@ class TestLoadingOldTraces {
                 .orElseThrow();
         shardStore.withShard(doc, 0, localDir ->
                 new PathwaysService(null, null, null, null, BYTE_BUFFERS,
-                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)),
+                        new MutationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY)), null,
                         new PathwaySerde(BYTE_BUFFER_FACTORY), null)
                         .removeFromModel(localDir, doc.getUuid(), OPERATION, keyBytes(), commit.getUuid()));
 
@@ -921,7 +919,8 @@ class TestLoadingOldTraces {
 
     private ShardedPathwayReader reader() {
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
-        return new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde));
+        return new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde),
+                new ViolationLog(BYTE_BUFFERS, serde));
     }
 
     private static byte[] keyBytes() {

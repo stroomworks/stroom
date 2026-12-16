@@ -50,6 +50,7 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     String FETCH_CONSTRAINTS_SUB_PATH = "/fetchConstraints";
     String FIND_CHANGE_SETS_SUB_PATH = "/findChangeSets";
     String FIND_CHANGE_ROWS_SUB_PATH = "/findChangeRows";
+    String FIND_VIOLATIONS_SUB_PATH = "/findViolations";
 
     @GET
     @Path("/{uuid}")
@@ -106,6 +107,14 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
     ChangeRowPage findChangeRows(
             @Parameter(description = "request", required = true) FindChangeRowsRequest request);
 
+    @POST
+    @Path(FIND_VIOLATIONS_SUB_PATH)
+    @Operation(
+            summary = "Find the changes a lock refused on one learnt pathway",
+            operationId = "findPathwayViolations")
+    PathwayViolationResultPage findViolations(
+            @Parameter(description = "criteria", required = true) FindPathwayViolationCriteria criteria);
+
     @DELETE
     @Path("/deletePathway")
     @Operation(
@@ -137,6 +146,14 @@ public interface PathwaysResource extends RestResource, DirectRestService, Fetch
             operationId = "editPathwayConstraint")
     Boolean editConstraint(
             @Parameter(description = "change", required = true) EditConstraint editConstraint);
+
+    @POST
+    @Path("/editLocks")
+    @Operation(
+            summary = "Set the locks of a learnt pathway, one of its nodes or one of a node's constraints",
+            operationId = "editPathwayLocks")
+    Boolean editLocks(
+            @Parameter(description = "change", required = true) EditLocks editLocks);
 
     @POST
     @Path("/rollbackNode")

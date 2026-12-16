@@ -34,14 +34,41 @@ public class Constraint {
     private final ConstraintValue value;
     @JsonProperty
     private final boolean optional;
+    @JsonProperty
+    private final PathwayLocks locks;
 
     @JsonCreator
     public Constraint(@JsonProperty("name") final String name,
                       @JsonProperty("value") final ConstraintValue value,
-                      @JsonProperty("optional") final Boolean optional) {
+                      @JsonProperty("optional") final Boolean optional,
+                      @JsonProperty("locks") final PathwayLocks locks) {
         this.name = name;
         this.value = value;
         this.optional = Objects.requireNonNullElse(optional, false);
+        this.locks = locks;
+    }
+
+    public Constraint(final String name, final ConstraintValue value, final boolean optional) {
+        this(name, value, optional, null);
+    }
+
+    /**
+     * A constraint with the given value and optional flag, built from the one held where there is one so
+     * that its locks are kept.
+     *
+     * @param held     the constraint held now, or null where there is none.
+     * @param name     the constraint's name, used only where nothing is held.
+     * @param value    the value the constraint is to have.
+     * @param optional whether the constraint is to be optional.
+     * @return the constraint with the given value and flag.
+     */
+    public static Constraint rebuilt(final Constraint held,
+                                     final String name,
+                                     final ConstraintValue value,
+                                     final boolean optional) {
+        return held == null
+                ? new Constraint(name, value, optional)
+                : held.copy().value(value).optional(optional).build();
     }
 
     public String getName() {
@@ -54,6 +81,10 @@ public class Constraint {
 
     public boolean isOptional() {
         return optional;
+    }
+
+    public PathwayLocks getLocks() {
+        return locks;
     }
 
     @Override
@@ -97,6 +128,7 @@ public class Constraint {
         private String name;
         private ConstraintValue value;
         private boolean optional;
+        private PathwayLocks locks;
 
         public Builder() {
         }
@@ -105,6 +137,7 @@ public class Constraint {
             this.name = constraint.name;
             this.value = constraint.value;
             this.optional = constraint.optional;
+            this.locks = constraint.locks;
         }
 
         public Builder name(final String name) {
@@ -122,6 +155,11 @@ public class Constraint {
             return self();
         }
 
+        public Builder locks(final PathwayLocks locks) {
+            this.locks = locks;
+            return self();
+        }
+
         @Override
         protected Builder self() {
             return this;
@@ -131,7 +169,8 @@ public class Constraint {
             return new Constraint(
                     name,
                     value,
-                    optional);
+                    optional,
+                    locks);
         }
     }
 }

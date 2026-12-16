@@ -92,6 +92,7 @@ public class PathwaysProcessor implements MergeStrategy {
     private final MessageReceiverFactory messageReceiverFactory;
     private final PathwaySerde pathwaySerde;
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
     private final PathwayNarrower pathwayNarrower;
     private final BucketArchiver bucketArchiver;
     private final ByteBuffers byteBuffers;
@@ -109,6 +110,7 @@ public class PathwaysProcessor implements MergeStrategy {
 
     @Inject
     public PathwaysProcessor(final MutationLog mutationLog,
+                             final ViolationLog violationLog,
                              final PathwaysShardStore shardStore,
                              final MessageReceiverFactory messageReceiverFactory,
                              final PathwaySerde pathwaySerde,
@@ -118,6 +120,7 @@ public class PathwaysProcessor implements MergeStrategy {
                              final ByteBufferFactory byteBufferFactory,
                              final Metrics metrics) {
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
         this.shardStore = shardStore;
         this.messageReceiverFactory = messageReceiverFactory;
         this.pathwaySerde = pathwaySerde;
@@ -282,6 +285,7 @@ public class PathwaysProcessor implements MergeStrategy {
         final List<String> lines = new ArrayList<>();
         final boolean changed = pathwayNarrower.narrow(localDir,
                 PathwayNarrower.oldestDayInWindow(doc, Instant.now()),
+                doc.getLocks(),
                 (severity, message) -> lines.add(message.get()),
                 bucketArchiver.forShard(doc, shardIndex));
         if (!lines.isEmpty()) {
@@ -309,7 +313,7 @@ public class PathwaysProcessor implements MergeStrategy {
         try (final PathwaysDb pathwaysDb = PathwaysDb.create(localDir, byteBuffers, false)) {
             withMessageReceiver(messageReceiverFactory, doc, messageReceiver -> {
                 try (final LmdbWriter writer = pathwaysDb.createWriter()) {
-                    final TraceProcessor traceProcessor = new TraceProcessor(mutationLog, byteBuffers,
+                    final TraceProcessor traceProcessor = new TraceProcessor(mutationLog, violationLog, byteBuffers,
                             pathwaySerde,
                             new IgnoredAttributes(doc.getIgnoredAttributes()),
                             new IgnoredSpans(doc.getIgnoredSpanNames()));

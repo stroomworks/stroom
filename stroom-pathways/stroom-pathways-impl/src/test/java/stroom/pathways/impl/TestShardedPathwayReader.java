@@ -28,13 +28,16 @@ import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.Pathway;
 import stroom.planb.impl.PlanBConstants;
 import stroom.planb.impl.PlanBPaths;
+import stroom.planb.impl.dao.HashClashCommitRunnable;
 import stroom.planb.impl.dao.LmdbWriter;
+import stroom.planb.impl.dao.PlanBEnv;
 import stroom.planb.impl.dao.ShardKeyRouter;
 import stroom.planb.impl.dao.trace.NanoTimeUtil;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.planb.impl.fs.MergeCompletionStrategy;
 import stroom.planb.impl.fs.SharedFileStorePublisher;
 import stroom.planb.shared.SharedFileStoreSettings;
+import stroom.planb.shared.StateSettings;
 import stroom.planb.shared.StateType;
 import stroom.util.io.SimplePathCreator;
 import stroom.util.shared.CriteriaFieldSort;
@@ -43,6 +46,7 @@ import stroom.util.shared.PageRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.lmdbjava.DbiFlags;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -98,7 +102,8 @@ class TestShardedPathwayReader {
                 BYTE_BUFFERS,
                 new SimplePathCreator(() -> tempDir.resolve("local"), () -> tempDir.resolve("temp")));
         final PathwaySerde serde = new PathwaySerde(BYTE_BUFFER_FACTORY);
-        reader = new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde));
+        reader = new ShardedPathwayReader(shardStore, serde, new MutationLog(BYTE_BUFFERS, serde),
+                new ViolationLog(BYTE_BUFFERS, serde));
     }
 
     @Test
@@ -294,6 +299,28 @@ class TestShardedPathwayReader {
                 .resolve(PlanBConstants.SHARDS_DIR_NAME)
                 .resolve(doc.getUuid())
                 .resolve(PlanBConstants.formatShardIndex(shardOf(name)));
+    }
+
+    @Test
+    void aShardWithNoViolationsTableHasNoViolations() throws IOException {
+        final String name = "GET /no-violations";
+        shardStore.withShard(doc, shardOf(name), localDir -> {
+            try (final PlanBEnv env = new PlanBEnv(localDir,
+                    new StateSettings.Builder().build().getMaxStoreSize(),
+                    20,
+                    false,
+                    new HashClashCommitRunnable())) {
+                for (final String table : List.of("processing-status", "pathways", "mutations", "observed-values")) {
+                    env.openDbi(table, DbiFlags.MDB_CREATE);
+                }
+            }
+            try (final PathwaysDb db = PathwaysDb.create(localDir, BYTE_BUFFERS, true)) {
+                assertThat(new ViolationLog(BYTE_BUFFERS, new PathwaySerde(BYTE_BUFFER_FACTORY))
+                        .read(db.getViolations(), name.getBytes(StandardCharsets.UTF_8)))
+                        .isEmpty();
+            }
+            return false;
+        });
     }
 
     private int shardOf(final String name) {

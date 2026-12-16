@@ -25,9 +25,11 @@ import stroom.pathways.shared.ChangeSetPage;
 import stroom.pathways.shared.FindChangeRowsRequest;
 import stroom.pathways.shared.FindChangeSetsRequest;
 import stroom.pathways.shared.FindPathwayCriteria;
+import stroom.pathways.shared.FindPathwayViolationCriteria;
 import stroom.pathways.shared.PathwayAsAt;
 import stroom.pathways.shared.PathwayResultPage;
 import stroom.pathways.shared.PathwaySummary;
+import stroom.pathways.shared.PathwayViolationResultPage;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.otel.trace.NanoTime;
 import stroom.pathways.shared.pathway.ChangedNode;
@@ -43,6 +45,7 @@ import stroom.pathways.shared.pathway.PathwayDifference;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.PathwayReplay;
 import stroom.pathways.shared.pathway.PathwayUsage;
+import stroom.pathways.shared.pathway.PathwayViolation;
 import stroom.planb.impl.dao.ShardKeyRouter;
 import stroom.planb.impl.dao.trace.PathwaysDb;
 import stroom.planb.impl.dao.trace.PathwaysDb.SimpleDb;
@@ -83,6 +86,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
 /**
@@ -126,14 +130,17 @@ public class ShardedPathwayReader {
     private final PathwaysShardStore shardStore;
     private final PathwaySerde pathwaySerde;
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
 
     @Inject
     public ShardedPathwayReader(final PathwaysShardStore shardStore,
                                 final PathwaySerde pathwaySerde,
-                                final MutationLog mutationLog) {
+                                final MutationLog mutationLog,
+                                final ViolationLog violationLog) {
         this.shardStore = shardStore;
         this.pathwaySerde = pathwaySerde;
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
     }
 
     public PathwayResultPage findPathways(final PathwaysDoc doc, final FindPathwayCriteria criteria) {
@@ -281,6 +288,77 @@ public class ShardedPathwayReader {
                 history.upTo());
     }
 
+    /**
+     * The changes a lock refused on one learnt pathway within the range, up to the violation number
+     * {@code upTo} and on the node filtered on, newest first unless the criteria sort them otherwise,
+     * with the plot over every one in the range counted over that node. Only that pathway's shard and
+     * the week buckets the range touches are opened, and only its own run of keys is walked in each.
+     */
+    public PathwayViolationResultPage findViolations(final PathwaysDoc doc,
+                                                     final FindPathwayViolationCriteria criteria) {
+        final SharedFileStoreSettings settings = doc.getSharedFileStore();
+        final String name = criteria.getPathwayName();
+        if (settings == null || NullSafe.isBlankString(settings.getSharedPath())
+            || NullSafe.isBlankString(name)) {
+            return new PathwayViolationResultPage(List.of(), PageResponse.empty(), criteria.getUpTo(), List.of());
+        }
+
+        final int shard = ShardKeyRouter.computeShardIndex(name, shardCountOf(settings));
+        final byte[] keyBytes = name.getBytes(StandardCharsets.UTF_8);
+        final List<PathwayViolation> live = new ArrayList<>();
+        readShard(doc, shard, db -> {
+            live.addAll(violationLog.read(db.getViolations(), keyBytes));
+            return null;
+        });
+
+        final TimeFilter window = TraceHistograms.resolveTimeFilter(criteria.getTimeRange());
+        final List<PathwayViolation> archived = new ArrayList<>();
+        eachWeekIn(doc, shard, window, db -> archived.addAll(violationLog.read(db.getViolations(), keyBytes)));
+
+        final List<PathwayViolation> violations =
+                new ArrayList<>(joined(live, archived, PathwayViolation::getNumber));
+        final long limit = upTo(violations, PathwayViolation::getNumber, criteria.getUpTo());
+        if (window != null) {
+            violations.removeIf(violation -> outside(violation.getTime(), window));
+        }
+        final String node = criteria.getNode();
+        final Predicate<PathwayViolation> onNode = violation -> node == null
+                                                                || node.equals(violation.getNodeUuid());
+        final List<HistoryBar> bars = timeBars(violations, PathwayViolation::getTime,
+                PathwayViolation::getTraceId, onNode, window);
+        violations.removeIf(onNode.negate());
+
+        violations.sort(violationComparator(criteria.getSortList()));
+        final PageRequest pageRequest = criteria.getPageRequest();
+        final List<PathwayViolation> page = page(violations, pageRequest);
+        return new PathwayViolationResultPage(page,
+                response(pageRequest.getOffset(), page.size(), violations.size()), limit, bars);
+    }
+
+    private static <T> long upTo(final List<T> items, final ToLongFunction<T> number, final Long upTo) {
+        if (upTo != null) {
+            items.removeIf(item -> number.applyAsLong(item) > upTo);
+            return upTo;
+        }
+        return items.isEmpty()
+                ? 0L
+                : number.applyAsLong(items.get(items.size() - 1));
+    }
+
+    private static Comparator<PathwayViolation> violationComparator(final List<CriteriaFieldSort> sortList) {
+        Comparator<PathwayViolation> comparator = null;
+        for (final CriteriaFieldSort sort : NullSafe.list(sortList)) {
+            final Comparator<PathwayViolation> field =
+                    PathwayViolation.comparator(sort.getId(), sort.isDesc());
+            comparator = comparator == null
+                    ? field
+                    : comparator.thenComparing(field);
+        }
+        return comparator == null
+                ? PathwayViolation.comparator(PathwayViolation.FIELD_TIME, true)
+                : comparator;
+    }
+
     private History history(final PathwaysDoc doc,
                             final String name,
                             final TimeRange timeRange,
@@ -317,27 +395,12 @@ public class ShardedPathwayReader {
         // covers both. Only the weeks the range touches are opened; a range left open touches them
         // all, which is what asking for every change there has ever been costs.
         final List<SetChange> archived = new ArrayList<>();
-        eachWeekIn(doc, shard,
-                window == null
-                        ? 0L
-                        : window.getFrom(),
-                window == null
-                        ? System.currentTimeMillis()
-                        : window.getTo(),
-                db -> archived.addAll(mutationLog.readSets(db.getMutations(), keyBytes)));
+        eachWeekIn(doc, shard, window, db -> archived.addAll(mutationLog.readSets(db.getMutations(), keyBytes)));
 
         final List<SetChange> changes = new ArrayList<>(joined(live, archived, SetChange::sequence));
-        final long limit;
-        if (upTo != null) {
-            changes.removeIf(change -> change.sequence() > upTo);
-            limit = upTo;
-        } else {
-            limit = changes.isEmpty()
-                    ? 0L
-                    : changes.get(changes.size() - 1).sequence();
-        }
+        final long limit = upTo(changes, SetChange::sequence, upTo);
         if (window != null) {
-            changes.removeIf(change -> outside(change.change(), window));
+            changes.removeIf(change -> outside(change.change().getTime(), window));
         }
         return new History(found[0], window, changes, differences(doc, shard, keyBytes, found[0], window),
                 limit);
@@ -666,7 +729,8 @@ public class ShardedPathwayReader {
         // node takes changes out of the list and leaves the days alone, and a plot that answered
         // differently from the rows under it would be the thing this was meant to fix.
         final List<HistoryBar> bars = new ArrayList<>(dayBars(rows, pathway));
-        bars.addAll(changeBars(rows, window, plotNode));
+        bars.addAll(timeBars(rows, ShardedPathwayReader::appliedAt,
+                row -> PathwayMutation.groupOf((PathwayMutation) row), row -> touches(row, plotNode), window));
         return bars;
     }
 
@@ -725,52 +789,53 @@ public class ShardedPathwayReader {
         return bars;
     }
 
-    private static List<HistoryBar> changeBars(final List<HistoryRow> rows,
-                                               final TimeFilter window,
-                                               final String plotNode) {
-        // Where the slices fall is worked out over every row, narrowed or not, so that turning the
+    private static <T> List<HistoryBar> timeBars(final List<T> items,
+                                                 final Function<T, NanoTime> timeOf,
+                                                 final Function<T, String> groupOf,
+                                                 final Predicate<T> counted,
+                                                 final TimeFilter window) {
+        // Where the slices fall is worked out over every item, counted or not, so that turning the
         // filter on changes the heights and leaves the bars themselves where they were. Worked out
-        // over the narrowed rows instead, the plot would rescale under the reader and the bar they
+        // over the counted items instead, the plot would rescale under the reader and the bar they
         // were looking at would move.
         long first = Long.MAX_VALUE;
         long last = Long.MIN_VALUE;
-        for (final HistoryRow row : rows) {
-            final Long at = appliedAt(row);
+        for (final T item : items) {
+            final NanoTime at = timeOf.apply(item);
             if (at != null) {
-                first = Math.min(first, at);
-                last = Math.max(last, at);
+                first = Math.min(first, at.toEpochMillis());
+                last = Math.max(last, at.toEpochMillis());
             }
         }
         if (first > last) {
             return List.of();
         }
-        // Out to the end asked for, or to now where the range was left open. A model nothing has
-        // taught for an hour then reads as an hour of quiet rather than as one busy to the last bar.
+        // Out to the end asked for, or to now where the range was left open, so an hour with nothing
+        // in it reads as an hour of quiet rather than as one busy to the last bar.
         final long to = window == null || window.getTo() == Long.MAX_VALUE
                 ? Math.max(last, System.currentTimeMillis())
                 : window.getTo();
 
-        // Always the same number of slices, however little time the changes cover. Fitting the
-        // slices to the history instead would leave a model taught by a single trace with one bar
-        // across the whole of its side, which reads as a model changing steadily throughout when
-        // what happened was one change at one moment.
+        // Always the same number of slices, however little time the items cover. Fitting the slices
+        // to the items instead would give a single item one bar across the whole plot, which reads
+        // as something steady throughout when what happened was one thing at one moment.
         final long span = Math.max(1L, (to - first) + 1);
         final long width = Math.max(1L, ((span + CHANGE_BARS) - 1) / CHANGE_BARS);
-        final List<Set<String>> counted = new ArrayList<>(CHANGE_BARS);
+        final List<Set<String>> groups = new ArrayList<>(CHANGE_BARS);
         for (int i = 0; i < CHANGE_BARS; i++) {
-            counted.add(new HashSet<>());
+            groups.add(new HashSet<>());
         }
-        for (final HistoryRow row : rows) {
-            final Long at = appliedAt(row);
-            if (at != null && touches(row, plotNode)) {
-                final int i = (int) Math.min(CHANGE_BARS - 1, (at - first) / width);
-                counted.get(i).add(PathwayMutation.groupOf((PathwayMutation) row));
+        for (final T item : items) {
+            final NanoTime at = timeOf.apply(item);
+            if (at != null && counted.test(item)) {
+                final int i = (int) Math.min(CHANGE_BARS - 1, (at.toEpochMillis() - first) / width);
+                groups.get(i).add(groupOf.apply(item));
             }
         }
         final List<HistoryBar> bars = new ArrayList<>(CHANGE_BARS);
         for (int i = 0; i < CHANGE_BARS; i++) {
             final long start = first + ((long) i * width);
-            bars.add(new HistoryBar(start, (start + width) - 1, (long) counted.get(i).size(), false));
+            bars.add(new HistoryBar(start, (start + width) - 1, (long) groups.get(i).size(), false));
         }
         return bars;
     }
@@ -778,11 +843,10 @@ public class ShardedPathwayReader {
     // When the learner took a change in, or null for anything that is not a change. The plot runs on
     // that clock because the list does, and because it is the only order a model can be wound back
     // along.
-    private static Long appliedAt(final HistoryRow row) {
-        if (row instanceof final PathwayMutation mutation && mutation.getTime() != null) {
-            return mutation.getTime().toEpochMillis();
-        }
-        return null;
+    private static NanoTime appliedAt(final HistoryRow row) {
+        return row instanceof final PathwayMutation mutation
+                ? mutation.getTime()
+                : null;
     }
 
     /**
@@ -1210,6 +1274,20 @@ public class ShardedPathwayReader {
         usage.addAll(allUsage);
     }
 
+    private void eachWeekIn(final PathwaysDoc doc,
+                            final int shard,
+                            final TimeFilter window,
+                            final Consumer<PathwaysDb> work) {
+        eachWeekIn(doc, shard,
+                window == null
+                        ? 0L
+                        : window.getFrom(),
+                window == null
+                        ? System.currentTimeMillis()
+                        : window.getTo(),
+                work);
+    }
+
     /**
      * Runs {@code work} against each week bucket the given span touches, oldest first.
      *
@@ -1516,6 +1594,7 @@ public class ShardedPathwayReader {
                         .toList())
                 .timesUsed(node.getTimesUsed())
                 .lastUsedTime(node.getLastUsedTime())
+                .locks(node.getLocks())
                 .build();
     }
 
@@ -1540,8 +1619,7 @@ public class ShardedPathwayReader {
         return null;
     }
 
-    private static boolean outside(final PathwayMutation mutation, final TimeFilter window) {
-        final NanoTime time = mutation.getTime();
+    private static boolean outside(final NanoTime time, final TimeFilter window) {
         if (time == null) {
             return false;
         }

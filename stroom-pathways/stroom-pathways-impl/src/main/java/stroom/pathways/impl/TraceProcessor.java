@@ -59,17 +59,20 @@ public class TraceProcessor {
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(TraceProcessor.class);
 
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
     private final ByteBuffers byteBuffers;
     private final PathwaySerde pathwaySerde;
     private final IgnoredAttributes ignoredAttributes;
     private final IgnoredSpans ignoredSpans;
 
     public TraceProcessor(final MutationLog mutationLog,
+                          final ViolationLog violationLog,
                           final ByteBuffers byteBuffers,
                           final PathwaySerde pathwaySerde,
                           final IgnoredAttributes ignoredAttributes,
                           final IgnoredSpans ignoredSpans) {
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
         this.byteBuffers = byteBuffers;
         this.pathwaySerde = pathwaySerde;
         this.ignoredAttributes = ignoredAttributes;
@@ -483,10 +486,10 @@ public class TraceProcessor {
             }
 
             final PathNode pathNode = nodeMutator.process(trace, pathKey, pathway.getRoot(),
-                    messageReceiver, doc);
+                    messageReceiver, doc, pathway.getLocks());
             if (pathNode == null) {
-                // The document does not allow a pathway to be created and there was none, so there is
-                // nothing to write. The mutator has already said so.
+                // The locks do not allow a model to be created and there was none, so nothing is
+                // written: no model, and no violation, as there is no model for it to belong to.
                 return;
             }
 
@@ -543,8 +546,15 @@ public class TraceProcessor {
 
             // In the same transaction as the model change they describe, so the two cannot disagree
             // and a batch that fails leaves neither.
+            // Taken before the mutations are appended, so a refused change is stamped with the model as
+            // it stood when the trace met it rather than with what this same trace went on to change.
+            final long modelSequence = mutationLog.currentSequence(writer, pathwaysDb, keyBytes);
             mutationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getMutations(), pathNode, source,
                     history);
+            // The changes this trace tried to make that a lock refused, in their own table and in the same
+            // transaction as the mutations.
+            violationLog.append(writer, pathwaysDb, keyBytes, nodeMutator.getViolations(), modelSequence,
+                    source);
 
             // Held a day at a time, because that is the smallest step the narrowing moves the
             // window by. Gathered beside the model change it caused rather than in a pass of its own,

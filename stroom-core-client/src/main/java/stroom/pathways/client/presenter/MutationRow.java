@@ -145,28 +145,37 @@ class MutationRow implements TreeRow {
         if (mutation == null) {
             return NullSafe.toString(value);
         }
-        return textOfChange(mutation, value, after);
+        return textOfChange(mutation.getType(), mutation.isOptional(), value, after);
     }
 
-    // A change to the optional flag holds the same value either side, so the flag before or after is
-    // shown beside it.
-    private static String textOfChange(final PathwayMutation mutation,
-                                       final ConstraintValue value,
-                                       final boolean after) {
-        if (MutationType.CONSTRAINT_OPTIONAL_EDITED.equals(mutation.getType())) {
-            final boolean optional = after
-                    ? mutation.isOptional()
-                    : !mutation.isOptional();
-            return NullSafe.toString(value) + (optional
+    /**
+     * How one side of a change made, or tried, is shown. A change to the optional flag holds the same
+     * value either side, so the flag before or after is shown beside it.
+     *
+     * @param type     what the change was.
+     * @param optional whether the constraint is optional once the change is made.
+     * @param value    the constraint's value on the side shown, or null where it held none.
+     * @param after    whether {@code value} is the side after the change rather than before it.
+     * @return the text shown for that side.
+     */
+    static String textOfChange(final MutationType type,
+                               final boolean optional,
+                               final ConstraintValue value,
+                               final boolean after) {
+        if (MutationType.CONSTRAINT_OPTIONAL_EDITED.equals(type)) {
+            final boolean side = after
+                    ? optional
+                    : !optional;
+            return NullSafe.toString(value) + (side
                     ? ", optional"
                     : ", required");
         }
         if (value instanceof AbstractRange) {
             final AbstractRange<?> range = (AbstractRange<?>) value;
             final Object end;
-            if (MutationType.CONSTRAINT_MIN_EXPANDED.equals(mutation.getType())) {
+            if (MutationType.CONSTRAINT_MIN_EXPANDED.equals(type)) {
                 end = range.getMin();
-            } else if (MutationType.CONSTRAINT_MAX_EXPANDED.equals(mutation.getType())) {
+            } else if (MutationType.CONSTRAINT_MAX_EXPANDED.equals(type)) {
                 end = range.getMax();
             } else {
                 end = null;

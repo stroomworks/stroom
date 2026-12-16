@@ -1,0 +1,25 @@
+<!DOCTYPE ui:UiBinder SYSTEM "http://dl.google.com/gwt/DTD/xhtml.ent">
+<ui:UiBinder xmlns:ui="urn:ui:com.google.gwt.uibinder"
+             xmlns:g="urn:import:com.google.gwt.user.client.ui"
+             xmlns:form="urn:import:stroom.widget.form.client"
+             xmlns:tickbox="urn:import:stroom.widget.tickbox.client.view">
+    <g:FlowPanel styleName="max form dock-container-vertical">
+        <form:FormGroup ui:field="lockNodeDiscoveryGroup"
+                        identity="lockNodeDiscovery"
+                        label="Lock Node Discovery"
+                        helpText="Stop traces adding a node the model has not seen beneath this one.">
+            <tickbox:CustomCheckBox ui:field="lockNodeDiscovery"/>
+        </form:FormGroup>
+        <form:FormGroup ui:field="lockConstraintDiscoveryGroup"
+                        identity="lockConstraintDiscovery"
+                        label="Lock Constraint Discovery"
+                        helpText="Stop traces adding a constraint the model has not held here.">
+            <tickbox:CustomCheckBox ui:field="lockConstraintDiscovery"/>
+        </form:FormGroup>
+        <form:FormGroup identity="lockConstraintMutation"
+                        label="Lock Constraint Mutation"
+                        helpText="Stop traces loosening a constraint already here to admit a value it did not before.">
+            <tickbox:CustomCheckBox ui:field="lockConstraintMutation"/>
+        </form:FormGroup>
+    </g:FlowPanel>
+</ui:UiBinder>

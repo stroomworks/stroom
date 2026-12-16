@@ -41,6 +41,7 @@ import stroom.pathways.shared.pathway.PathNode;
 import stroom.pathways.shared.pathway.PathUse;
 import stroom.pathways.shared.pathway.Paths;
 import stroom.pathways.shared.pathway.Pathway;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.StringSet;
 import stroom.planb.impl.dao.LmdbWriter;
@@ -124,14 +125,17 @@ public class PathwayNarrower {
 
     private final PathwaySerde pathwaySerde;
     private final MutationLog mutationLog;
+    private final ViolationLog violationLog;
     private final ByteBuffers byteBuffers;
 
     @Inject
     public PathwayNarrower(final PathwaySerde pathwaySerde,
                            final MutationLog mutationLog,
+                           final ViolationLog violationLog,
                            final ByteBuffers byteBuffers) {
         this.pathwaySerde = pathwaySerde;
         this.mutationLog = mutationLog;
+        this.violationLog = violationLog;
         this.byteBuffers = byteBuffers;
     }
 
@@ -165,10 +169,11 @@ public class PathwayNarrower {
     }
 
     // Returns whether anything changed, which is what decides whether the shard is worth pushing back.
-    // Not private so that what it does to a shard can be tested without a cluster lock and a document
-    // store standing behind it.
+    // Not private, and handed the document's locks rather than finding the document, so that what it
+    // does to a shard can be tested without a cluster lock and a document store standing behind it.
     boolean narrow(final Path localDir,
                    final int oldestDay,
+                   final PathwayLocks docLocks,
                    final MessageReceiver messages,
                    final ExpiredArchiver archiver) {
         boolean changed = false;
@@ -191,17 +196,19 @@ public class PathwayNarrower {
                 final Map<String, Window> byPathway =
                         valuesInWindow(writer, pathwaysDb, oldestDay, expiredDays);
 
-                // The log rows the window has passed, gathered before anything is narrowed so a week
-                // is stored once with everything that belongs to it rather than opened twice.
+                // The change and violation rows the window has passed, gathered before anything is
+                // narrowed so a week is stored once with everything that belongs to it rather than
+                // opened twice.
                 final Map<String, List<Row>> expiredRows = new LinkedHashMap<>();
                 final Map<String, List<Row>> droppableRows = new LinkedHashMap<>();
+                final Map<String, List<Row>> expiredViolations = new LinkedHashMap<>();
                 keys.forEach(key -> {
                     final MutationLog.Expired expired = mutationLog.expired(
                             writer, pathwaysDb.getMutations(), key, oldestDay, PathwayNarrower::weekOf);
-                    expired.toStore().forEach((week, rows) ->
-                            expiredRows.computeIfAbsent(week, w -> new ArrayList<>()).addAll(rows));
-                    expired.toDrop().forEach((week, rows) ->
-                            droppableRows.computeIfAbsent(week, w -> new ArrayList<>()).addAll(rows));
+                    addTo(expiredRows, expired.toStore());
+                    addTo(droppableRows, expired.toDrop());
+                    addTo(expiredViolations, violationLog.expired(
+                            writer, pathwaysDb.getViolations(), key, oldestDay, PathwayNarrower::weekOf));
                 });
 
                 // Stored first, dropped second. A failure between the two leaves the same records to
@@ -210,11 +217,13 @@ public class PathwayNarrower {
                 // fingerprint of each day record it took, so the same record handed over again adds
                 // nothing. Accepted gap: if the window is lengthened and a new trace lands on that day
                 // before the retry, the record differs and its earlier part is counted twice.
-                Stream.concat(expiredDays.keySet().stream(), expiredRows.keySet().stream())
+                Stream.of(expiredDays, expiredRows, expiredViolations)
+                        .flatMap(byWeek -> byWeek.keySet().stream())
                         .distinct()
                         .forEach(week -> archiver.archive(week,
                                 expiredDays.getOrDefault(week, List.of()),
-                                expiredRows.getOrDefault(week, List.of())));
+                                expiredRows.getOrDefault(week, List.of()),
+                                expiredViolations.getOrDefault(week, List.of())));
 
                 // Marked before they are dropped, in this same transaction, so a day is never both
                 // gone from here and unmarked - which would be a day only a bucket can answer for
@@ -223,12 +232,14 @@ public class PathwayNarrower {
                 expiredDays.values().forEach(rows -> drop(writer, pathwaysDb.getObservedValues(), rows));
                 droppableRows.values().forEach(rows ->
                         mutationLog.drop(writer, pathwaysDb.getMutations(), rows));
-                changed |= !expiredDays.isEmpty() || !expiredRows.isEmpty();
+                expiredViolations.values().forEach(rows -> drop(writer, pathwaysDb.getViolations(), rows));
+                changed |= !expiredDays.isEmpty() || !expiredRows.isEmpty() || !expiredViolations.isEmpty();
 
                 for (int i = 0; i < keys.size(); i++) {
                     final byte[] key = keys.get(i);
                     changed |= narrowPathway(writer, pathwaysDb, key, pathways.get(i),
-                            byPathway.getOrDefault(asText(key), Window.NOTHING), oldestDay, messages);
+                            byPathway.getOrDefault(asText(key), Window.NOTHING), oldestDay, docLocks,
+                            messages);
                 }
 
                 // Forgetting is still a change to the shard. Were it not said so, a pass that only
@@ -247,6 +258,7 @@ public class PathwayNarrower {
                                    final Pathway pathway,
                                    final Window window,
                                    final int oldestDay,
+                                   final PathwayLocks docLocks,
                                    final MessageReceiver messages) {
         if (window.values().isEmpty()) {
             // Nothing has been seen in the window. Narrowing to nothing would say this pathway admits
@@ -262,7 +274,8 @@ public class PathwayNarrower {
         final NanoTime now = NanoTimeUtil.fromInstant(Instant.now());
         final List<PathwayMutation> mutations = new ArrayList<>();
         final List<PathNode> gone = new ArrayList<>();
-        PathNode narrowedRoot = narrowNode(pathway.getRoot(), window, now, mutations, gone);
+        final EffectiveLocks locks = EffectiveLocks.of(docLocks).and(pathway.getLocks());
+        PathNode narrowedRoot = narrowNode(pathway.getRoot(), window, locks, now, mutations, gone);
         for (final PathNode node : gone) {
             narrowedRoot = MutationLog.delete(narrowedRoot, node, MutationType.NODE_RETIRED, now, mutations);
         }
@@ -436,6 +449,10 @@ public class PathwayNarrower {
                 (Consumer<ByteBuffer>) keyByteBuffer -> db.delete(writer, keyByteBuffer)));
     }
 
+    private static void addTo(final Map<String, List<Row>> byWeek, final Map<String, List<Row>> more) {
+        more.forEach((week, rows) -> byWeek.computeIfAbsent(week, w -> new ArrayList<>()).addAll(rows));
+    }
+
     /**
      * Where records go when the window has passed them.
      *
@@ -445,16 +462,18 @@ public class PathwayNarrower {
      *
      * <p>Anything it throws stops them being deleted, so the next pass hands them over again.
      *
-     * @param dayRecords what each model was given on a day, for the days in this week
-     * @param logRows    the traces applied in this week, their changes, and the node rows those name
+     * @param dayRecords    what each model was given on a day, for the days in this week
+     * @param logRows       the traces applied in this week, their changes, and the node rows those name
+     * @param violationRows the violations tried in this week, kept apart from the changes because their
+     *                      keys have the same shape and belong in a table of their own
      */
     @FunctionalInterface
     interface ExpiredArchiver {
 
-        void archive(String dateLabel, List<Row> dayRecords, List<Row> logRows);
+        void archive(String dateLabel, List<Row> dayRecords, List<Row> logRows, List<Row> violationRows);
 
-        /** Drops them, which is what the narrowing did before buckets existed. */
-        ExpiredArchiver DISCARD = (dateLabel, dayRecords, logRows) -> {
+        /** Drops them without storing them anywhere. */
+        ExpiredArchiver DISCARD = (dateLabel, dayRecords, logRows, violationRows) -> {
         };
     }
 
@@ -518,19 +537,25 @@ public class PathwayNarrower {
 
     // Every node of a model, narrowed to what the window still covers. A constraint the window says
     // nothing about is left alone: no values were given to it lately, which is a node that has gone
-    // quiet rather than a constraint that should stop allowing what it allows.
+    // quiet rather than a constraint that should stop allowing what it allows. Nor is one whose
+    // changes are locked, at any level from the document down to the constraint itself.
     private static PathNode narrowNode(final PathNode node,
                                        final Window window,
+                                       final EffectiveLocks inherited,
                                        final NanoTime time,
                                        final List<PathwayMutation> mutations,
                                        final List<PathNode> gone) {
         if (node == null) {
             return null;
         }
+        final EffectiveLocks locks = inherited.and(node.getLocks());
         final Map<String, ConstraintValue> seen = window.values().get(node.getNodePath());
         final Map<String, Constraint> constraints = new LinkedHashMap<>(NullSafe.map(node.getConstraints()));
         if (seen != null) {
             constraints.replaceAll((name, constraint) -> {
+                if (!locks.and(constraint.getLocks()).constraintMutation()) {
+                    return constraint;
+                }
                 final ConstraintValue narrowed = narrowedTo(constraint.getValue(), seen.get(name));
                 if (narrowed == null) {
                     return constraint;
@@ -538,7 +563,7 @@ public class PathwayNarrower {
                 mutations.add(new PathwayMutation(0L, time, time, -1, null, null, node.getNodePath(),
                         node.getUuid(), name, MutationType.CONSTRAINT_NARROWED, constraint.isOptional(),
                         constraint.getValue(), narrowed));
-                return new Constraint(name, narrowed, constraint.isOptional());
+                return constraint.copy().value(narrowed).build();
             });
         }
 
@@ -548,7 +573,7 @@ public class PathwayNarrower {
                 gone.add(child);
                 children.add(child);
             } else {
-                children.add(narrowNode(child, window, time, mutations, gone));
+                children.add(narrowNode(child, window, locks, time, mutations, gone));
             }
         }
 

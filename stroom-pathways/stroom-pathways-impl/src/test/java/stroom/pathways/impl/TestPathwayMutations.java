@@ -34,6 +34,7 @@ import stroom.pathways.shared.pathway.NamePathKey;
 import stroom.pathways.shared.pathway.NanoTimeRange;
 import stroom.pathways.shared.pathway.NanoTimeValue;
 import stroom.pathways.shared.pathway.PathNode;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.PathwayMutation;
 import stroom.pathways.shared.pathway.Regex;
 import stroom.pathways.shared.pathway.StringSet;
@@ -441,7 +442,9 @@ class TestPathwayMutations {
     @Test
     void aValueMissingTheRegexKeepsItWhereMutationIsNotAllowed() {
         final List<String> messages = new ArrayList<>();
-        final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
         final PathNode root = mutator().process(trace("POST", PING), key(), withMethodPattern("G.T"),
                 recording(messages), fixed);
 
@@ -493,7 +496,9 @@ class TestPathwayMutations {
     @Timeout(5)
     void aMatchThatReadsTooMuchIsCutOffAndKeptWhereMutationIsNotAllowed() {
         final List<String> messages = new ArrayList<>();
-        final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
         final PathNode root = mutator().process(trace(SLOW_INPUT, PING), key(), withMethodPattern(SLOW_PATTERN),
                 recording(messages), fixed);
 
@@ -536,7 +541,9 @@ class TestPathwayMutations {
     @Test
     void aNewNodeTakesItsFirstValuesWhereConstraintCreationIsOff() {
         final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
-        final PathwaysDoc noCreation = doc().copy().allowConstraintCreation(false).build();
+        final PathwaysDoc noCreation = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
 
         final PathNode grown = mutator().process(trace("GET", PING, "Commit"), key(), root, quiet(),
                 noCreation);
@@ -551,7 +558,9 @@ class TestPathwayMutations {
     @Test
     void aKnownNodeGetsNoNewConstraintWhereConstraintCreationIsOff() {
         final PathNode root = mutator().process(trace(null, PING), key(), null, quiet(), doc());
-        final PathwaysDoc noCreation = doc().copy().allowConstraintCreation(false).build();
+        final PathwaysDoc noCreation = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
         final List<String> messages = new ArrayList<>();
 
         final PathNode after = mutator().process(trace("GET", PING), key(), root, recording(messages),
@@ -565,7 +574,9 @@ class TestPathwayMutations {
 
     @Test
     void aDeletedNodeIsAddedAsNewWhereConstraintCreationIsOff() {
-        final PathwaysDoc noCreation = doc().copy().allowConstraintCreation(false).build();
+        final PathwaysDoc noCreation = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintDiscovery(false).build())
+                .build();
         final PathNode learnt = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
         final String oldUuid = child(learnt, PING).getUuid();
 
@@ -586,7 +597,9 @@ class TestPathwayMutations {
 
     @Test
     void aNewPathwayTakesItsFirstValuesWhereMutationIsOff() {
-        final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
 
         final NodeMutatorImpl mutator = mutator();
         final PathNode root = mutator.process(trace("GET"), key(), null, quiet(), fixed);
@@ -598,8 +611,10 @@ class TestPathwayMutations {
     }
 
     @Test
-    void aDeletedNodeIsRefusedWhereMutationIsOff() {
-        final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+    void aDeletedNodeIsRefusedWhereNodeDiscoveryIsOff() {
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowNodeDiscovery(false).build())
+                .build();
         final PathNode learnt = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
         final List<String> messages = new ArrayList<>();
 
@@ -613,7 +628,9 @@ class TestPathwayMutations {
     @Test
     void aKnownConstraintIsNotWidenedWhereMutationIsOff() {
         final PathNode root = mutator().process(trace("GET", PING), key(), null, quiet(), doc());
-        final PathwaysDoc fixed = doc().copy().allowPathwayMutation(false).build();
+        final PathwaysDoc fixed = doc().copy()
+                .locks(PathwayLocks.builder().allowConstraintMutation(false).build())
+                .build();
         final List<String> messages = new ArrayList<>();
 
         final PathNode after = mutator().process(trace("POST", PING), key(), root, recording(messages),
@@ -680,10 +697,6 @@ class TestPathwayMutations {
         return PathwaysDoc.builder()
                 .uuid(UUID.randomUUID().toString())
                 .name("Test Pathways")
-                .allowPathwayCreation(true)
-                .allowPathwayMutation(true)
-                .allowConstraintCreation(true)
-                .allowConstraintMutation(true)
                 .build();
     }
 

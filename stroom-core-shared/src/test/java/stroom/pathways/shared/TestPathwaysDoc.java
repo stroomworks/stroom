@@ -32,8 +32,8 @@ class TestPathwaysDoc {
 
     @Test
     void propertiesThisDocumentNoLongerHasAreIgnored() throws Exception {
-        // As a saved document reads on disk: settings that are still live, alongside two the document
-        // no longer carries. Refusing the file over those would make every existing document unopenable.
+        // A stored document carrying settings that are live alongside several this document does not
+        // have. Refusing the file over those would make it unopenable.
         final String json = """
                 {
                   "type" : "Pathways",
@@ -41,6 +41,9 @@ class TestPathwaysDoc {
                   "name" : "Self Monitoring",
                   "description" : "Watches Stroom",
                   "allowPathwayCreation" : false,
+                  "allowPathwayMutation" : false,
+                  "allowConstraintCreation" : false,
+                  "allowConstraintMutation" : false,
                   "tracesDocRef" : {
                     "type" : "Traces",
                     "uuid" : "1b4d9a44-1d0f-4a35-9a8e-2c7a2e1f9d30",
@@ -52,11 +55,10 @@ class TestPathwaysDoc {
 
         final PathwaysDoc doc = JsonUtil.getMapper().readValue(json, PathwaysDoc.class);
 
-        assertThat(doc.getName()).isEqualTo("Self Monitoring");
-        assertThat(doc.getDescription()).isEqualTo("Watches Stroom");
-        assertThat(doc.isAllowPathwayCreation())
+        assertThat(doc.getName())
                 .as("a setting saved beside the dropped ones still arrives")
-                .isFalse();
+                .isEqualTo("Self Monitoring");
+        assertThat(doc.getDescription()).isEqualTo("Watches Stroom");
     }
 
     @Test

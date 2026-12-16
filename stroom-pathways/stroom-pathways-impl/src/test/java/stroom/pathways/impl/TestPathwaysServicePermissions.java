@@ -20,11 +20,13 @@ import stroom.cluster.lock.api.ClusterLockService;
 import stroom.docref.DocRef;
 import stroom.pathways.shared.DeletePathway;
 import stroom.pathways.shared.EditConstraint;
+import stroom.pathways.shared.EditLocks;
 import stroom.pathways.shared.PathwaysDoc;
 import stroom.pathways.shared.RemoveConstraints;
 import stroom.pathways.shared.RemoveNode;
 import stroom.pathways.shared.RollbackNode;
 import stroom.pathways.shared.pathway.Constraint;
+import stroom.pathways.shared.pathway.PathwayLocks;
 import stroom.pathways.shared.pathway.Regex;
 import stroom.pathways.shared.pathway.StringValue;
 import stroom.planb.shared.SharedFileStoreSettings;
@@ -88,6 +90,7 @@ class TestPathwaysServicePermissions {
                 null,
                 null,
                 null,
+                null,
                 securityContext);
     }
 
@@ -127,6 +130,28 @@ class TestPathwaysServicePermissions {
                 .isInstanceOf(PermissionException.class);
 
         verify(securityContext).hasDocumentPermission(docRef, DocumentPermission.EDIT);
+        verifyNoInteractions(clusterLockService, shardStore);
+    }
+
+    @Test
+    void editLocksRefusedWithoutEdit() {
+        assertThatThrownBy(() -> service.editLocks(new EditLocks(docRef, PATHWAY, "node-uuid", null,
+                PathwayLocks.builder().allowNodeDiscovery(false).build())))
+                .isInstanceOf(PermissionException.class);
+
+        verify(securityContext).hasDocumentPermission(docRef, DocumentPermission.EDIT);
+        verifyNoInteractions(clusterLockService, shardStore);
+    }
+
+    @Test
+    void editLocksNamingAConstraintWithoutItsNodeIsRefusedBeforeLock() {
+        when(securityContext.hasDocumentPermission(docRef, DocumentPermission.EDIT)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.editLocks(new EditLocks(docRef, PATHWAY, null, "duration",
+                PathwayLocks.builder().allowConstraintMutation(false).build())))
+                .isInstanceOf(EntityServiceException.class)
+                .hasMessageContaining("without its node");
+
         verifyNoInteractions(clusterLockService, shardStore);
     }
 

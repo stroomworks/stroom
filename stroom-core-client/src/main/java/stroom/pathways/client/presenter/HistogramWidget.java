@@ -33,6 +33,8 @@ import com.google.gwt.safehtml.shared.SafeHtml;
 import com.google.gwt.user.client.Event;
 import com.google.gwt.user.client.ui.Composite;
 import com.google.gwt.user.client.ui.HTML;
+import com.google.gwt.user.client.ui.InsertPanel;
+import com.google.gwt.user.client.ui.Widget;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -259,6 +261,23 @@ public class HistogramWidget extends Composite {
             }
         }
         return null;
+    }
+
+    /**
+     * Puts the strip over a pager view's grid. The pager view takes only a grid as its data widget, so
+     * the strip goes into the same box in front of it, and that box is made a column so the strip keeps
+     * its height and the rows take what is left.
+     *
+     * @param grid the grid the pager view shows.
+     */
+    public void placeAbove(final Widget grid) {
+        final Widget box = grid.getParent();
+        if (box instanceof final InsertPanel above) {
+            box.addStyleName("dock-container-vertical");
+            addStyleName("dock-min");
+            grid.addStyleName("dock-max");
+            above.insert(this, 0);
+        }
     }
 
     public void setZoomHandler(final BiConsumer<Long, Long> zoomHandler) {
