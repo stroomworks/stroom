@@ -182,15 +182,19 @@ class TestPathwayLocks {
 
         // The second trace carries no http.method, which would normally loosen that required
         // constraint to optional. Constraint mutation is locked, so the loosening is refused and
-        // reported rather than recorded as a change.
+        // reported rather than recorded as a change, and the constraint is kept as it was.
         final Recorder rec = new Recorder();
         final NodeMutatorImpl mutator = mutator();
-        mutator.process(trace(null, "A"), key(), root, rec, doc(locks(true, true, false)), null);
+        final PathNode result = mutator.process(
+                trace(null, "A"), key(), root, rec, doc(locks(true, true, false)), null);
 
         assertThat(types(mutator))
                 .as("the required -> optional change is a mutation, so a locked model refuses it")
                 .doesNotContain(MutationType.CONSTRAINT_OPTIONAL);
         assertThat(rec.errors()).anyMatch(m -> m.contains("Constraint required"));
+        assertThat(constraint(result, METHOD))
+                .as("the refused constraint stays as it was")
+                .isEqualTo(constraint(root, METHOD));
     }
 
 
@@ -480,6 +484,20 @@ class TestPathwayLocks {
                 trace("GET", 999, "A"), key(), root, quiet(), doc(), null);
 
         assertThat(constraint(result, METHOD).getLocks())
+                .isEqualTo(PathwayLocks.builder().allowConstraintMutation(false).build());
+    }
+
+    @Test
+    void aLockedRequiredConstraintMissingFromATraceKeepsItsLock() {
+        final PathNode learnt = learn(trace("GET", "A"));
+        final PathNode root = withConstraintLock(learnt, OPERATION, METHOD, false);
+
+        final PathNode result = mutator().process(
+                trace(null, "A"), key(), root, quiet(), doc(), null);
+
+        final Constraint constraint = constraint(result, METHOD);
+        assertThat(constraint.isOptional()).isFalse();
+        assertThat(constraint.getLocks())
                 .isEqualTo(PathwayLocks.builder().allowConstraintMutation(false).build());
     }
 

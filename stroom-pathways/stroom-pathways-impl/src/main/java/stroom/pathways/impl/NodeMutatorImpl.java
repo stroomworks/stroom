@@ -754,7 +754,7 @@ public class NodeMutatorImpl {
         final Map<String, Object> carried = carriedValues(span);
 
         // Make required constraints optional if they don't exist in this set.
-        final Map<String, Constraint> newConstraints = new HashMap<>(constraints.size());
+        final Map<String, Constraint> newConstraints = new HashMap<>(constraints);
         constraints.forEach((key, value) -> {
             if (!carried.containsKey(key) && !value.isOptional() && isCarried(key)) {
                 if (!locks.and(value.getLocks()).constraintMutation()) {
@@ -770,8 +770,6 @@ public class NodeMutatorImpl {
                             value.getValue());
                     newConstraints.put(key, value.copy().optional(true).build());
                 }
-            } else {
-                newConstraints.put(key, value);
             }
         });
 
