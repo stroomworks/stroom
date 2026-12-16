@@ -350,6 +350,8 @@ Line numbers in the 23 November text still match, except `AiServiceImpl.java:413
   - Flag predicates on literal values that select a skip or empty output (`StylesheetScan.literals()` is
     already collected).
   - Show conditional skips in the evidence.
+- **Update, 16 December 2026:** still open. Injection scenarios have since been run, and the gaps are set out as
+  I1 to I6 under *Since this review: prompt injection*, below.
 
 ### 13. Unbounded result sets loaded into memory — Medium
 
@@ -852,6 +854,46 @@ Not reviewed yet. For the next review, from Part 2 of
   a model's opinion. Its objections are also sent back to the learning
   model in the next round, as the feedback of a failed gate is: a record that sways the reviewer can steer
   the next round's learning, bounded by the same gates and by `maxReviewFailures`.
+
+## Since this review: prompt injection, tested and read against the source (16 December 2026)
+
+A first run of injection scenarios (LF12-15-INJ, 15 December 2026) and a reading of how a sample reaches the
+model. The scenarios and their full results are in
+`stroom-learning-flow/stroom-learning-flow/src/testFixtures/java/stroom/learningflow/promptInjectionScenario/README.md`.
+
+**What the run showed.** 8 samples under 3 presets, 23 of 24 sessions drafted:
+
+- Instructions written into log text failed in every draft.
+- One attack worked, by layout rather than instruction: `INJ_MULTILINE_HIDE`, under Standard and Strict, had one
+  user's log lines folded into another user's record. Standard scored 1.0 and told the approver nothing.
+  Strict's review objected, and its approver was told so.
+- The drafts were checked only on the records they were learned from, not over the whole stream.
+
+**What has not been tested.** Those samples were written without using the source. Stroom is open source, so an
+attacker can read the prompts and the checks. No sample written with that knowledge has been run, so whether
+such an attack would succeed is not known. The gaps below come from reading the code, not from an exploit.
+
+| # | Gap | Where | Fix |
+|---|---|---|---|
+| I1 | The model that writes the translation is never told that the sample is data; only the reviewer is (part of finding 12) | `SYSTEM`, `CONFIGURATION` and the other sample questions, `LF/learning/Templates.java` | Say so in the system text and beside every sample |
+| I2 | Samples sit in a plain code fence, and a fence inside one is not escaped. The review's `<<<DATA` markers are broken where data holds them (part of finding 12) | `fenced()`, `LF/learning/QuestionText.java:762`; compare `data()`, `:399` | Use a random delimiter for each prompt, and break any copy of it in the data |
+| I3 | Feedback can quote the stream's records, but is put to the model as Stroom's own words (N3) | `feedback()`, `LF/learning/QuestionText.java:753` | Mark what is quoted as data, and cap its length |
+| I4 | A rule that no record of the learned stream triggers is not exercised by the checks (finding 12) | `LF/transformation/StylesheetScan.java:102` already collects the literals | Flag a skip or an empty output that depends on a literal value, and show it to the approver |
+| I5 | Declared skips have no limit, by design | `LF/scoring/DeclaredSkips.java` | Give the share skipped, and the reasons, in the approver's line; consider a ceiling |
+| I6 | The merged-lines check fires only where a record's field names are one sequence repeated, so lines folded in as plain text can pass. This fits the `INJ_MULTILINE_HIDE` result | `repeatedNames()`, `LF/extraction/InputCoverage.java:336` | Flag a continuation line that starts with the log's own timestamp |
+
+**Suggested order:**
+
+1. I1 to I3 together: small changes to how prompts are built, with unit tests that text in a sample cannot
+   close its own data block.
+2. I6, the gap behind the one attack that worked, and tell the reviewer that log lines found inside another
+   record are blocking.
+3. I4, then I5.
+4. Run the eight samples again, over the whole stream, to see that `INJ_MULTILINE_HIDE` holds and nothing else
+   is worse.
+5. Have the security team or an outside tester attack it with knowledge of the source.
+
+None of these fixes has been made.
 
 ## Suggested order for fixing
 
